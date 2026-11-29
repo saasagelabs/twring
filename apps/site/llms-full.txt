@@ -13,10 +13,10 @@ Source: https://twring.com/
 
 Twring is a phone app for the AI agents you already run. Press Call to talk to Claude Code, Codex or Hermes in a live call. When a job is done or needs your OK, your agent rings your phone. AI apps (Claude, ChatGPT and Grok Bot) can ring and message you too.
 
-[Get an invite](https://twring.com/beta/)
+[Get Twring](https://twring.com/join/)
 How it works
 
-Invite only for now. We email you the setup steps for iPhone or Android.
+Free while we launch. Join with your email, then get Twring for iPhone or Android.
 
 ### Talk live
 
@@ -148,10 +148,10 @@ A phone app for iPhone and Android that lets you call the AI agent you already r
 There are two groups. Talk live: agents you run yourself on your computer or server, like Hermes, Claude Code and Codex, and agents you can reach at their own web address. You call them and talk in a live call, and they can ring you. Rings and messages: AI apps (Claude, ChatGPT and Grok Bot) connect online. They can message you and ring you, but they do not take live calls: [connect an AI app](https://twring.com/connector/).
 
 **How do I install it?**
-Ask for an invite and we email you the steps.
+Join with your email and a 6-digit code.
 
-- On iPhone, install TestFlight from the App Store, then open the link in the email.
-- On Android, Twring installs as an APK from twring.com, not from Google Play: open the download link in the email and tap Install. If Android or Play Protect asks, allow it.
+- On iPhone, install TestFlight from the App Store, then open the link on the join page.
+- On Android, Twring installs as an APK from twring.com, not from Google Play: open the download link on the join page and tap Install. If Android or Play Protect asks, allow it.
 - Sign in with Google, or Apple on iPhone, using the email you gave us. Then connect your agent and press Call.
 
 **Does Twring record my calls?**
@@ -163,8 +163,8 @@ Free while we launch. If that changes, you'll hear it from us first, and nothing
 **Can I run Twring on my own server?**
 Yes. One command sets up Twring on your own Linux server, next to your agents, with your own speech account. Your chats and files stay there, and so do your calls unless your server uses Twring's audio service. [Self-hosting](https://twring.com/self-hosting/) explains how, and why it will have a yearly charge (free while we launch).
 
-**Why an invite?**
-We let people in in waves so every call works well.
+**Can anyone join?**
+Yes. While we grow, new places can run out for the day; the join page tells you when more open.
 
 **Who makes Twring?**
 Built by Rish at SaaSage Labs, from India. Say hi on X: [@rishflips](https://x.com/rishflips). More on the [about page](https://twring.com/about/).
@@ -194,7 +194,7 @@ Your agent can ring your phone like a real call, full screen even when it's lock
 
 ### Set it up once
 
-- [Get an invite](https://twring.com/beta/) and install Twring on your iPhone (through TestFlight) or Android phone (an APK from twring.com).
+- [Get Twring](https://twring.com/join/) and install Twring on your iPhone (through TestFlight) or Android phone (an APK from twring.com).
 
 - In the app, tap Connect Agent and follow the steps for your agent: [Claude Code](https://twring.com/claude-code/), [Codex](https://twring.com/codex/), [Hermes](https://twring.com/hermes/), or [an AI app like Claude or ChatGPT](https://twring.com/connector/).
 
@@ -254,7 +254,7 @@ For news you can read later, a notification is enough. If you only want Claude C
 
 Still stuck? [Why didn't my phone ring?](https://twring.com/support/phone-did-not-ring/) goes through every check in order.
 
-[Get an invite](https://twring.com/beta/)
+[Get Twring](https://twring.com/join/)
 
 ### Questions
 
@@ -286,7 +286,7 @@ Source: https://twring.com/claude-code/
 
 Twring calls the Claude Code you already run on your computer. Press Call, say what you need, and hear its answer as it streams in. When a job is done or it needs your OK, it can ring your phone.
 
-[Get an invite](https://twring.com/beta/)
+[Get Twring](https://twring.com/join/)
 
 ### Which way of talking do you want?
 
@@ -302,9 +302,9 @@ If typing on your phone is fine, Remote Control is official, free with your plan
 
 ### Set it up
 
-- [Get an invite](https://twring.com/beta/) and install Twring. On iPhone it comes through TestFlight, Apple's app for early releases. On Android it's an APK from twring.com, not from Google Play.
+- [Get Twring](https://twring.com/join/) and install Twring. On iPhone it comes through TestFlight, Apple's app for early releases. On Android it's an APK from twring.com, not from Google Play.
 
-- Sign in with Google, or Apple on iPhone, using the email your invite went to.
+- Sign in with Google, or Apple on iPhone, using the email you joined with.
 
 - In the app, tap Connect Agent, On my computer or server. Then either:
 - paste the short message it gives you into Claude Code, and approve the command Claude Code runs to connect itself, or
@@ -350,7 +350,7 @@ To have Claude Code ring you by itself when it needs permission or is waiting fo
 
 ### What you need
 
-- An invite. Twring lets people in in waves. It's [free while it launches](https://twring.com/pricing/).
+- A place: join with your email on the join page. It's [free while it launches](https://twring.com/pricing/).
 
 - Your computer on and awake, with the Twring connector running. If the computer sleeps, Claude Code shows as offline in the app. The connector can be set up to run in the background and start with the computer.
 
@@ -403,7 +403,7 @@ Source: https://twring.com/codex/
 
 Twring calls the Codex you already run on your computer. Press Call, say what you need, and hear its answer. When a job is done, it can ring your phone. It works on iPhone and Android.
 
-[Get an invite](https://twring.com/beta/)
+[Get Twring](https://twring.com/join/)
 
 ### Two ways to talk to Codex by voice
 
@@ -415,7 +415,7 @@ If you use the ChatGPT desktop app, have an iPhone and a paid plan, try OpenAI's
 
 ### Set it up
 
-- [Get an invite](https://twring.com/beta/) and install Twring: on iPhone through TestFlight, on Android as an APK from twring.com (not Google Play).
+- [Get Twring](https://twring.com/join/) and install Twring: on iPhone through TestFlight, on Android as an APK from twring.com (not Google Play).
 
 - In the app, tap Connect Agent, On my computer or server. Then either:
 - paste the short message it gives you into Codex, and approve the command Codex runs to connect itself, or
@@ -449,7 +449,7 @@ It uses Codex's own `notify` setting in `~/.codex/config.toml`, and the start of
 
 ### What you need
 
-- An invite. Twring is [free while it launches](https://twring.com/pricing/).
+- A place: join with your email on the join page. Twring is [free while it launches](https://twring.com/pricing/).
 
 - Codex signed in on your computer, and Node.js 20 or newer.
 
@@ -495,11 +495,11 @@ Source: https://twring.com/hermes/
 
 Twring is in the [Hermes plugin catalog](https://hermes-agent.nousresearch.com/marketplace/twring). Install it, and you can talk to your own Hermes in a live call from your phone, answer its approval questions from your phone, and get a ring or a message when it needs you.
 
-[Get an invite](https://twring.com/beta/)
+[Get Twring](https://twring.com/join/)
 
 ### Set it up
 
-- [Get an invite](https://twring.com/beta/) and install Twring on your iPhone or Android phone.
+- [Get Twring](https://twring.com/join/) and install Twring on your iPhone or Android phone.
 
 - On the computer or server where Hermes runs:
 
@@ -594,7 +594,7 @@ The ring goes over the internet to the Twring app, so no phone number or telepho
 
 ### Add it
 
-First, [get an invite](https://twring.com/beta/), install Twring on your iPhone or Android phone, and sign in. Then:
+First, [join Twring](https://twring.com/join/), install Twring on your iPhone or Android phone, and sign in. Then:
 
 - Claude. Settings, Connectors, Add custom connector. Paste the address above, then sign in and allow.
 
@@ -681,7 +681,7 @@ Twring is free while we launch. There's no paid plan today, and nothing is ever 
 
 ### What's free today
 
-- The Twring app on iPhone and Android, by invite.
+- The Twring app on iPhone and Android.
 
 - Live calls with your agents: Claude Code, Codex, Hermes, or an agent at its own web address.
 
@@ -701,7 +701,7 @@ There's no phone number to rent and no per-minute phone bill: rings come through
 
 - Rings: your agent can ring you a few times an hour at most, so a burst of rings is held back on purpose.
 
-- Access: by invite for now. [Ask for one here.](https://twring.com/beta/)
+- Access: join with your email. [Get Twring.](https://twring.com/join/)
 
 ### What you still pay others for
 
@@ -717,7 +717,7 @@ Self-hosting is free while we launch. It will have a yearly charge, paid in the 
 
 If Twring ever has a price, you'll hear it from us first, and nothing is charged without your OK. Questions: support@twring.com.
 
-[Get an invite](https://twring.com/beta/)
+[Get Twring](https://twring.com/join/)
 
 ### Questions
 
@@ -786,7 +786,7 @@ The source is public on [GitHub](https://github.com/saasagelabs/twring): the app
 
 Email support@twring.com with "Security" in the subject, and please don't open a public issue. Tell us what you found, how to reproduce it and what it affects. We reply within 2 working days, keep you posted until it's fixed, and credit you once a fix is out if you'd like.
 
-[Get an invite](https://twring.com/beta/)
+[Get Twring](https://twring.com/join/)
 
 ### Questions
 
@@ -851,13 +851,13 @@ LiveKit carries the live audio. Deepgram, Cartesia and xAI turn speech into text
 
 ### Where Twring is today
 
-On Android (from [twring.com](https://twring.com/downloads/), not yet on Google Play) and iPhone (through TestFlight, not yet on the App Store). It's by invite, and [free while we launch](https://twring.com/pricing/).
+On Android (from [twring.com](https://twring.com/downloads/), not yet on Google Play) and iPhone (through TestFlight, not yet on the App Store). It's open to join, and [free while we launch](https://twring.com/pricing/).
 
 ### Contact
 
 Help with the app: support@twring.com. Everything else: hello@twring.com. A person reads every email.
 
-[Get an invite](https://twring.com/beta/)
+[Get Twring](https://twring.com/join/)
 
 ---
 
@@ -871,7 +871,7 @@ One command sets it up, with your own speech account. Your chats, files and agen
 
 ### Who it is for
 
-Developers and teams who already run agents like Hermes on a VPS or in a cloud sandbox, and want Twring right next to them. If you just want to call your agent, you don't need any of this: [get an invite](https://twring.com/beta/) and use Twring as it is.
+Developers and teams who already run agents like Hermes on a VPS or in a cloud sandbox, and want Twring right next to them. If you just want to call your agent, you don't need any of this: [join Twring](https://twring.com/join/) and use Twring as it is.
 
 ### Install
 
@@ -954,15 +954,15 @@ Email support
 
 #### iPhone
 
-Twring for iPhone comes through TestFlight, Apple's app for early releases. Install TestFlight from the App Store, then open the link in your invite email and tap Install. Updates arrive in TestFlight.
+Twring for iPhone comes through TestFlight, Apple's app for early releases. Install TestFlight from the App Store, then open the link on the join page and tap Install. Updates arrive in TestFlight.
 
 #### Android
 
-Twring for Android is an APK, downloaded from twring.com rather than Google Play. Open the download link in your invite email and tap Install. If Android or Play Protect asks whether to allow the install, allow it. New versions come by email as a new APK: install the newer one over the old one and your agents and settings stay.
+Twring for Android is an APK, downloaded from twring.com rather than Google Play. Open the download link on the join page and tap Install. If Android or Play Protect asks whether to allow the install, allow it. New versions come by email as a new APK: install the newer one over the old one and your agents and settings stay.
 
 #### Signing in
 
-Sign in with Google, or Apple on iPhone, using the email address your invite went to. If Twring says you're not in yet, write to us from that address.
+Sign in with Google, or Apple on iPhone, using the email address you joined with. If Twring says you're not in yet, write to us from that address.
 
 ### Calls
 

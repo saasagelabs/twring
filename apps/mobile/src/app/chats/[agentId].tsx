@@ -807,6 +807,7 @@ export default function ChatScreen() {
                   });
                 }}
                 keyboardDismissMode="interactive"
+                showsVerticalScrollIndicator={false}
                 data={rows}
                 renderItem={render}
                 keyExtractor={(item) => item.key}

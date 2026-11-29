@@ -39,6 +39,10 @@ export interface AuthBackend {
    * accepts only the emails it lists (PASSWORD_SIGNIN_EMAILS). Throws `AuthBackendError`.
    */
   signInWithPassword(email: string, password: string): Promise<AuthSession>;
+  /** Emails a 6-digit code; the account is created on first use. Throws `AuthBackendError`. */
+  sendEmailCode(email: string): Promise<void>;
+  /** Exchanges the emailed code for a session. Throws `AuthBackendError`. */
+  verifyEmailCode(email: string, code: string): Promise<AuthSession>;
   /**
    * A fresh session. Null when the refresh token is no longer valid (the user must sign in again);
    * throws when Supabase could not be reached, which is not a reason to sign the user out.
@@ -49,7 +53,7 @@ export interface AuthBackend {
 }
 
 export class AuthBackendError extends Error {
-  constructor(readonly kind: 'network' | 'rejected') {
+  constructor(readonly kind: 'network' | 'rejected' | 'rate_limited' | 'expired') {
     super(`auth backend ${kind}`);
     this.name = 'AuthBackendError';
   }
@@ -125,6 +129,21 @@ export function signInErrorCopy(error: unknown, provider: SignInProvider = 'goog
   return provider === 'apple'
     ? "Twring couldn't sign you in with that Apple Account. Try again."
     : "Twring couldn't sign you in with that Google account. Try again, or use another account.";
+}
+
+export const EMAIL_CODE_WRONG_COPY =
+  "That code didn't work. Check the newest email, or send a new code.";
+export const EMAIL_CODE_EXPIRED_COPY = 'This code has expired. Send a new one.';
+export const EMAIL_CODE_RATE_COPY = 'Too many tries. Wait a minute and try again.';
+export const EMAIL_INVALID_COPY = 'Enter a valid email address.';
+
+function emailCodeCopy(error: unknown): string {
+  if (error instanceof AuthBackendError) {
+    if (error.kind === 'network') return signInErrorCopy(error);
+    if (error.kind === 'rate_limited') return EMAIL_CODE_RATE_COPY;
+    if (error.kind === 'expired') return EMAIL_CODE_EXPIRED_COPY;
+  }
+  return EMAIL_CODE_WRONG_COPY;
 }
 
 export const TEST_SIGN_IN_MISSING_COPY = 'Enter the test email and password you were given.';
@@ -283,6 +302,30 @@ export class AuthController {
         return signInErrorCopy(error);
       }
       return TEST_SIGN_IN_REJECTED_COPY;
+    }
+  }
+
+  /** Emails a 6-digit code (creates the account on first use). Undefined on success, else copy. */
+  async sendEmailCode(email: string): Promise<string | undefined> {
+    const address = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return EMAIL_INVALID_COPY;
+    try {
+      await this.deps.backend.sendEmailCode(address);
+      return undefined;
+    } catch (error) {
+      return emailCodeCopy(error);
+    }
+  }
+
+  /** Signs in with the code from the email. Undefined on success, else copy. */
+  async verifyEmailCode(email: string, code: string): Promise<string | undefined> {
+    const digits = code.replace(/\D/g, '');
+    if (digits.length !== 6) return EMAIL_CODE_WRONG_COPY;
+    try {
+      this.apply(await this.deps.backend.verifyEmailCode(email.trim().toLowerCase(), digits));
+      return undefined;
+    } catch (error) {
+      return emailCodeCopy(error);
     }
   }
 

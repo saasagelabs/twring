@@ -159,13 +159,17 @@ export function apiErrorCopy(
       });
     case 'not_invited':
       return withDetail({
-        message:
-          "This Google account isn't in the Twring beta yet. Sign in with the account your invite went to, or join the waitlist at twring.com.",
+        message: "You haven't joined Twring yet. Close and reopen Twring to join.",
         retryable: false,
       });
     case 'invite_invalid':
       return withDetail({
         message: "That code isn't valid. Check it, or ask for a new one.",
+        retryable: false,
+      });
+    case 'invites_ended':
+      return withDetail({
+        message: 'Invite codes have ended. Close and reopen Twring to join.',
         retryable: false,
       });
     case 'daily_limit_reached':

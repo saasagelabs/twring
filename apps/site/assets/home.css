@@ -345,7 +345,7 @@ button.rv-reply { cursor: pointer; text-decoration: underline; text-decoration-c
 
 /* Footer */
 footer { padding-block: 3.5rem 2.5rem; border-top: 1px solid var(--line); overflow: hidden; }
-/* The footer: the brand and one invite link on the left, five even columns of links on the right. */
+/* The footer: the brand and one join link on the left, five even columns of links on the right. */
 .foot-in { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 3.4fr); gap: 2.5rem clamp(2rem, 5vw, 4rem); }
 .foot-brand p { margin-top: 1rem; max-width: 17rem; color: var(--text-sec); font-size: 0.875rem; }
 .foot-cta { display: inline-flex; align-items: center; min-height: 2.75rem; margin-top: 1.25rem; padding-inline: 1.15rem; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--cyan-line); color: var(--cyan); font-size: 0.875rem; font-weight: 600; text-decoration: none; transition: background-color 0.2s, color 0.2s; }

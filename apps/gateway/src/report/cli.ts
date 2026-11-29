@@ -10,9 +10,9 @@ import { parseArgs } from 'node:util';
 
 import type { z } from 'zod';
 
-import { redemptionRecordSchema } from '../beta/invites';
 import { feedbackRecordSchema } from '../calls/feedback-store';
 import { refusalRowSchema } from '../calls/refusal-counter';
+import { placeRecordSchema } from '../places/places';
 import { inviteRecordSchema } from '../ring/store';
 import { historyRecordSchema } from '../store/repositories';
 import { dailyReport, formatReport } from './daily';
@@ -59,8 +59,8 @@ async function main(): Promise<void> {
   if (!Number.isInteger(cap) || cap < 0) throw new Error('--cap-seconds must be a whole number');
   if (!Number.isInteger(days) || days < 1 || days > 60) throw new Error('--days must be 1 to 60');
 
-  const [redemptions, history, rings, feedback, refusals] = await Promise.all([
-    readRows(dir, 'invite-redemptions.json', redemptionRecordSchema),
+  const [places, history, rings, feedback, refusals] = await Promise.all([
+    readRows(dir, 'places.json', placeRecordSchema),
     readRows(dir, 'call-history.json', historyRecordSchema),
     readRows(dir, 'ring-invites.json', inviteRecordSchema),
     readRows(dir, 'call-feedback.json', feedbackRecordSchema),
@@ -70,7 +70,12 @@ async function main(): Promise<void> {
     now: new Date(),
     days,
     capSeconds: cap,
-    redemptions: redemptions.rows,
+    // New people by the day they got a place; the ones imported from the old list are not new.
+    redemptions: places.rows.flatMap((place) =>
+      place.via === 'migrated'
+        ? []
+        : [{ at: place.joined_at, ...(place.user_id !== undefined && { user_id: place.user_id }) }],
+    ),
     history: history.rows,
     rings: rings.rows,
     feedback: feedback.rows,
@@ -78,7 +83,7 @@ async function main(): Promise<void> {
   });
   process.stdout.write(`${formatReport(report)}\n`);
   const skipped =
-    redemptions.skipped + history.skipped + rings.skipped + feedback.skipped + refusals.skipped;
+    places.skipped + history.skipped + rings.skipped + feedback.skipped + refusals.skipped;
   if (skipped > 0) process.stdout.write(`(${skipped} unreadable rows skipped)\n`);
 }
 

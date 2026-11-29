@@ -1,6 +1,6 @@
 # Twring gateway
 
-The Twring server: one Node.js process (Fastify, TypeScript) that runs calls, voice, rings, chats, accounts and invites. Production is `api.twring.com`.
+The Twring server: one Node.js process (Fastify, TypeScript) that runs calls, voice, rings, chats, accounts and sign-up (a place under a live daily limit on hosted Twring). Production is `api.twring.com`.
 
 ## What lives where
 
@@ -14,7 +14,7 @@ The Twring server: one Node.js process (Fastify, TypeScript) that runs calls, vo
 | `src/ring` | Rings: Firebase push for Android, Apple push for iPhone |
 | `src/threads`, `src/files` | Chats, voice notes and files |
 | `src/mcp` | The connector AI apps use to ring and message (`/mcp`) |
-| `src/waitlist`, `src/beta` | Access requests, invite codes and invite emails |
+| `src/places`, `src/email` | Places for new people under a daily limit; email to people and the owner |
 | `src/me`, `src/auth*` | The signed-in person: Supabase and Apple sign-in, settings, deleting data |
 | `src/notify` | Alert emails to the owner (failures, disk, capacity) |
 | `src/store` | File-backed storage with encrypted credentials |

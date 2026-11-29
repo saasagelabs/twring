@@ -17,6 +17,10 @@ import {
   type AuthBackend,
   type AuthSession,
   type GoogleSignIn,
+  EMAIL_CODE_EXPIRED_COPY,
+  EMAIL_CODE_RATE_COPY,
+  EMAIL_CODE_WRONG_COPY,
+  EMAIL_INVALID_COPY,
 } from './controller';
 
 const SESSION: AuthSession = { accessToken: 'tok-1', userId: 'user-1', email: 'a@example.com' };
@@ -31,6 +35,8 @@ function fakeBackend(stored: AuthSession | null = null) {
     }),
     signInWithIdToken: vi.fn((_idToken: string) => Promise.resolve(SESSION)),
     signInWithPassword: vi.fn((_email: string, _password: string) => Promise.resolve(SESSION)),
+    sendEmailCode: vi.fn((_email: string) => Promise.resolve()),
+    verifyEmailCode: vi.fn((_email: string, _code: string) => Promise.resolve(SESSION)),
     refresh: vi.fn(() => Promise.resolve<AuthSession | null>({ ...SESSION, accessToken: 'tok-2' })),
     signOut: vi.fn(() => Promise.resolve()),
   } satisfies AuthBackend;
@@ -528,5 +534,57 @@ describe('test sign-in (email and password, for store and directory reviewers)',
     await expect(auth.signInWithPassword('a@example.com', 'pw')).resolves.toMatch(
       /couldn't reach its sign-in service/,
     );
+  });
+});
+
+describe('email code sign-in', () => {
+  async function started() {
+    const { backend } = fakeBackend(null);
+    const auth = new AuthController({ backend, google: fakeGoogle() });
+    auth.start();
+    await flush();
+    return { backend, auth };
+  }
+
+  it('rejects an invalid email without calling the backend', async () => {
+    const { backend, auth } = await started();
+    await expect(auth.sendEmailCode('nope')).resolves.toBe(EMAIL_INVALID_COPY);
+    expect(backend.sendEmailCode).not.toHaveBeenCalled();
+  });
+
+  it('sends the code to the trimmed, lowercased email', async () => {
+    const { backend, auth } = await started();
+    await expect(auth.sendEmailCode('  A@X.co ')).resolves.toBeUndefined();
+    expect(backend.sendEmailCode).toHaveBeenCalledWith('a@x.co');
+  });
+
+  it('rejects a code that is not 6 digits without calling the backend', async () => {
+    const { backend, auth } = await started();
+    await expect(auth.verifyEmailCode('a@x.co', '12345')).resolves.toBe(EMAIL_CODE_WRONG_COPY);
+    expect(backend.verifyEmailCode).not.toHaveBeenCalled();
+  });
+
+  it('signs in with the digits of the code', async () => {
+    const { backend, auth } = await started();
+    await expect(auth.verifyEmailCode(' A@x.co', '123 456')).resolves.toBeUndefined();
+    expect(backend.verifyEmailCode).toHaveBeenCalledWith('a@x.co', '123456');
+    expect(auth.getState()).toMatchObject({ status: 'signed_in', userId: 'user-1' });
+  });
+
+  it('maps failures to plain copy', async () => {
+    const { backend, auth } = await started();
+    backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('expired'));
+    await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_EXPIRED_COPY);
+    backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('rate_limited'));
+    await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_RATE_COPY);
+    backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('rejected'));
+    await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_WRONG_COPY);
+    backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('network'));
+    await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toMatch(
+      /couldn't reach its sign-in service/,
+    );
+    backend.sendEmailCode.mockRejectedValueOnce(new AuthBackendError('rate_limited'));
+    await expect(auth.sendEmailCode('a@x.co')).resolves.toBe(EMAIL_CODE_RATE_COPY);
+    expect(auth.getState()).toEqual({ status: 'signed_out' });
   });
 });

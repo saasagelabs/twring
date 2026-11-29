@@ -27,6 +27,7 @@ vi.mock('@/auth', () => ({
 }));
 vi.mock('@/components/Brand', () => ({ TwringLockup: 'TwringLockup' }));
 vi.mock('@/components/ErrorNotice', () => ({ ErrorNotice: 'ErrorNotice' }));
+vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
 vi.mock('@/components/Screen', () => ({ Screen: 'Screen' }));
 vi.mock('@/components/TextButton', () => ({ TextButton: 'TextButton' }));

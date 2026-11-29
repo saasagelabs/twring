@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect, type Socket } from 'node:net';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -17,6 +17,7 @@ import { buildApp } from '../app';
 import { AuthError, createRequestAuth } from '../auth';
 import { hashConnectorToken } from '../connectors/pairing';
 import { createLoggerOptions } from '../logger';
+import type { PlaceRecord } from '../places/places';
 import { CredentialCipher, messageKeys } from '../store/cipher';
 import { createMemoryStores } from '../store/repositories';
 import { ThreadService, type ThreadTurnTimeouts } from '../threads/service';
@@ -89,7 +90,8 @@ async function setup(
     script?: Script;
     limits?: { quotaBytes: number; perDay: number };
     withAuth?: boolean;
-    membersFile?: string;
+    /** Emails that already have a place (hosted Twring's gate); unset: no gate. */
+    placeEmails?: string[];
     logSink?: Writable;
     timeouts?: Partial<ThreadTurnTimeouts>;
     uploadRate?: number;
@@ -198,7 +200,7 @@ async function setup(
       THREADS_ENABLED: 'true',
       FILES_ENABLED: 'true',
       LOG_LEVEL: 'info',
-      ...(options.membersFile && { BETA_MEMBERS_FILE: options.membersFile }),
+      ...(options.placeEmails && { PLACES_ENABLED: 'true', SIGNUP_DAILY_LIMIT: '0' }),
     }),
   );
   const auth = options.withAuth
@@ -226,8 +228,19 @@ async function setup(
     inCall: () => false,
     logger: recordingLogger(),
   });
+  const placeStore = new MemoryCollection<PlaceRecord>();
+  await placeStore.update(() => ({
+    items: (options.placeEmails ?? []).map((email) => ({
+      email,
+      joined_at: '2026-11-01T00:00:00.000Z',
+      via: 'migrated' as const,
+    })),
+    result: undefined,
+  }));
+  const noLimitFile = join(tmpdir(), 'no-such-signup-limit.json');
   const app = buildApp({
     env,
+    ...(options.placeEmails && { places: { places: placeStore, limitFile: noLimitFile } }),
     ...(auth ? { auth } : { userFor: (request) => String(request.headers['x-user'] ?? 'alice') }),
     ...(options.logSink && { logger: { ...createLoggerOptions(env), stream: options.logSink } }),
     agents: { stores, policy: { env: 'development' }, writeRatePerMinute: 100 },
@@ -379,12 +392,8 @@ describe('verifier 4a: connector file route auth and exemptions', () => {
     expect((await t.connectorUpload(token2)).statusCode).toBe(401);
   });
 
-  it('is exempt from sign-in and the beta list, and nothing else is', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cord-members-'));
-    dirs.push(dir);
-    const members = join(dir, 'members.json');
-    writeFileSync(members, '{"emails":["member@example.com"]}');
-    const t = await setup({ withAuth: true, membersFile: members });
+  it('is exempt from sign-in and places, and nothing else is', async () => {
+    const t = await setup({ withAuth: true, placeEmails: ['member@example.com'] });
     expect((await t.connectorUpload(token)).statusCode).toBe(201);
     expect((await t.connectorUpload(undefined)).statusCode).toBe(401);
     const upload = (
@@ -399,7 +408,7 @@ describe('verifier 4a: connector file route auth and exemptions', () => {
         payload: method === 'POST' ? png : undefined,
       });
     const query = `client_id=${randomUUID()}&name=a.png`;
-    // the owner route still needs sign-in and membership
+    // the owner route still needs sign-in and a place
     expect((await upload({}, `/v1/agents/${agent}/files?${query}`)).statusCode).toBe(401);
     expect(
       (

@@ -150,14 +150,14 @@ interface Layout {
   loading: boolean;
   signedIn: boolean;
   member: boolean;
-  waitlist: boolean;
+  full: boolean;
 }
-const COLD_START: Layout = { loading: true, signedIn: false, member: false, waitlist: false };
+const COLD_START: Layout = { loading: true, signedIn: false, member: false, full: false };
 /** Signed in, access still unknown, being checked, or the check failed (offline). */
-const ACCESS_PENDING: Layout = { loading: false, signedIn: true, member: false, waitlist: false };
-const MEMBER: Layout = { loading: false, signedIn: true, member: true, waitlist: false };
-const WAITLIST: Layout = { loading: false, signedIn: true, member: false, waitlist: true };
-const SIGNED_OUT: Layout = { loading: false, signedIn: false, member: false, waitlist: false };
+const ACCESS_PENDING: Layout = { loading: false, signedIn: true, member: false, full: false };
+const MEMBER: Layout = { loading: false, signedIn: true, member: true, full: false };
+const FULL: Layout = { loading: false, signedIn: true, member: false, full: true };
+const SIGNED_OUT: Layout = { loading: false, signedIn: false, member: false, full: false };
 
 const settle = () => new Promise((done) => setTimeout(done, 0));
 
@@ -242,11 +242,11 @@ describe('the stored ring account across sign-in, access and sign-out', () => {
     expect(t.unregistered).toEqual(['device-1']);
   });
 
-  it('is cleared for an account on the waitlist, which is not rung', async () => {
+  it('is cleared for an account when Twring is full, which is not rung', async () => {
     t.auth = { status: 'signed_in', userId: 'user-1' };
     render(COLD_START);
     render(ACCESS_PENDING);
-    render(WAITLIST);
+    render(FULL);
     await settle();
 
     expect(t.account).toEqual([null]);

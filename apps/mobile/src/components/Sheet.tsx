@@ -63,7 +63,9 @@ export function Sheet({
         >
           <View style={styles.handle} />
           {title && <Text style={[styles.title, { color: palette.textPrimary }]}>{title}</Text>}
-          <ScrollView contentContainerStyle={styles.content}>{children}</ScrollView>
+          <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+            {children}
+          </ScrollView>
         </Animated.View>
       </View>
     </Modal>

@@ -409,7 +409,7 @@ They must not interfere with STT/audio session routing.
 
 ## 25. Website
 
-The home page hero is four things: the headline, one paragraph, one action (Get an invite) with a quiet second link, and the film. What happens after the action (install steps) lives in the FAQ and on the invite page, with one line under the buttons to say an email follows. (Audit 2026-11-12: the hero also carried a three-row install list.)
+The home page hero is four things: the headline, one paragraph, one action (Get the app; joining happens in the app with an email code, Google or Apple, ADR-051) with a quiet second link, and the film. What happens after the action (install steps) lives in the FAQ and on the invite page, with one line under the buttons to say an email follows. (Audit 2026-11-12: the hero also carried a three-row install list.)
 
 Pages reached from inside another product's flow (`/connector/`, `/oauth/consent/`) look like the rest of the site. The consent page has a logo-only header: nothing invites leaving in the middle of signing in.
 

@@ -79,7 +79,7 @@ export function ConnectionPill({
 
 const styles = StyleSheet.create({
   pill: {
-    alignSelf: 'flex-start',
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

@@ -15,7 +15,12 @@ export function AttachmentTray({
   const palette = usePalette();
   if (!files.length) return null;
   return (
-    <ScrollView horizontal contentContainerStyle={styles.tray} accessibilityLabel="Attachments">
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.tray}
+      accessibilityLabel="Attachments"
+    >
       {files.map((file) => (
         <View
           key={file.clientId}

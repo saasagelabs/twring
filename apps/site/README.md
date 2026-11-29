@@ -5,7 +5,7 @@ Static pages, no build step.
 | Page | Path |
 | --- | --- |
 | Home | `index.html` (twring.com) |
-| Request access | `beta/index.html` (twring.com/beta) |
+| Join | `join/index.html` (twring.com/join) |
 | Support | `support/index.html` (twring.com/support) |
 | Terms of service | `terms/index.html` (twring.com/terms) |
 | Connect AI apps | `connector/index.html` (twring.com/connector) |

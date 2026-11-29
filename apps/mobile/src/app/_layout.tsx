@@ -76,10 +76,10 @@ function RootLayout() {
   const userId = auth.status === 'signed_in' ? auth.userId : undefined;
   useEffect(() => setCrashUser(userId), [userId]);
 
-  // Agents can ring this phone while a member is signed in. Signed out or on the waitlist, they
+  // Agents can ring this phone while a member is signed in. Signed out or while Twring is full, they
   // cannot; while sign-in or access is still read, the last account stays as it is.
-  const waitlist = signedIn && sameAccount && access.status === 'waitlist';
-  useRingCoordinator(ringState({ loading, signedIn, member, waitlist }));
+  const full = signedIn && sameAccount && access.status === 'full';
+  useRingCoordinator(ringState({ loading, signedIn, member, full }));
 
   if (loading || accessPending || !fontsReady) return null;
   return (
@@ -133,11 +133,12 @@ function RootLayout() {
                 />
               </Stack.Protected>
               <Stack.Protected guard={signedIn && !member}>
-                <Stack.Screen name="waitlist" options={{ gestureEnabled: false }} />
+                <Stack.Screen name="full" options={{ gestureEnabled: false }} />
               </Stack.Protected>
               <Stack.Protected guard={!signedIn}>
                 <Stack.Screen name="sign-in" options={{ gestureEnabled: false }} />
                 <Stack.Screen name="test-sign-in" />
+                <Stack.Screen name="email-sign-in" />
               </Stack.Protected>
               <Stack.Screen name="pair" />
               <Stack.Screen name="privacy" />

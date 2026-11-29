@@ -178,10 +178,46 @@ describe('password sign-in', () => {
     expect(response.statusCode).toBe(401);
   });
 
-  it('refuses an email-only account even when the session does not say password', async () => {
+  const otp = { amr: [{ method: 'otp', timestamp: 1 }] };
+
+  it('accepts a sign-in by email code', async () => {
     const { key, base, get } = await setup();
     const response = await get(
-      `Bearer ${await token(key, base, { extra: { amr: [{ method: 'otp', timestamp: 1 }], ...emailAccount } })}`,
+      `Bearer ${await token(key, base, { email: 'new@person.co', extra: { ...otp, ...emailAccount } })}`,
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ user: USER });
+  });
+
+  it('accepts a refreshed email-code session (amr keeps otp)', async () => {
+    const { key, base, get } = await setup();
+    const response = await get(
+      `Bearer ${await token(key, base, { email: 'new@person.co', extra: { ...otp, ...emailAccount, iat: Math.floor(Date.now() / 1000) - 3600 } })}`,
+    );
+    expect(response.statusCode).toBe(200);
+  });
+
+  it('refuses an email account whose session proves nothing (no amr)', async () => {
+    const { key, base, get } = await setup();
+    const response = await get(
+      `Bearer ${await token(key, base, { email: 'x@y.co', extra: { ...emailAccount } })}`,
+    );
+    expect(response.statusCode).toBe(401);
+  });
+
+  it('refuses password even when the same account later used a code', async () => {
+    const { key, base, get } = await setup();
+    const response = await get(
+      `Bearer ${await token(key, base, {
+        email: 'x@y.co',
+        extra: {
+          amr: [
+            { method: 'password', timestamp: 2 },
+            { method: 'otp', timestamp: 1 },
+          ],
+          ...emailAccount,
+        },
+      })}`,
     );
     expect(response.statusCode).toBe(401);
   });
@@ -422,4 +458,42 @@ describe('dev authentication', () => {
     expect(response.statusCode).toBe(503);
     expect(codeOf(response)).toBe('auth_unavailable');
   });
+});
+
+// ADR-051: which sign-in methods prove a person, and which only a listed reviewer may use.
+describe('sign-in methods by amr', () => {
+  const REVIEWER = 'reviewer@example.com';
+  const emailAccount = { app_metadata: { provider: 'email', providers: ['email'] } };
+  const amr = (method: string) => ({ amr: [{ method, timestamp: 1 }], ...emailAccount });
+
+  it.each(['magiclink', 'email/signup'])('accepts a %s session', async (method) => {
+    const { key, base, get } = await setup();
+    const response = await get(
+      `Bearer ${await token(key, base, { email: 'new@person.co', extra: amr(method) })}`,
+    );
+    expect(response.statusCode).toBe(200);
+  });
+
+  it.each(['recovery', 'invite', 'email_change'])(
+    'refuses a %s session from a non-reviewer with 401',
+    async (method) => {
+      const { key, base, get } = await setup({ passwordEmails: [REVIEWER] });
+      const response = await get(
+        `Bearer ${await token(key, base, { email: 'stranger@example.com', extra: amr(method) })}`,
+      );
+      expect(response.statusCode).toBe(401);
+      expect(codeOf(response)).toBe('auth_invalid');
+    },
+  );
+
+  it.each(['recovery', 'invite', 'email_change'])(
+    'accepts a %s session for a listed reviewer',
+    async (method) => {
+      const { key, base, get } = await setup({ passwordEmails: [REVIEWER] });
+      const response = await get(
+        `Bearer ${await token(key, base, { email: REVIEWER, extra: amr(method) })}`,
+      );
+      expect(response.statusCode).toBe(200);
+    },
+  );
 });

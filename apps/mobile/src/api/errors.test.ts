@@ -5,6 +5,11 @@ import { ApiError } from './client';
 import { apiErrorCopy } from './errors';
 
 describe('apiErrorCopy', () => {
+  it('says invite codes have ended', () => {
+    const copy = apiErrorCopy(new ApiError('http', 'invites_ended', undefined, undefined, 410));
+    expect(copy.message).toBe('Invite codes have ended. Close and reopen Twring to join.');
+    expect(copy.retryable).toBe(false);
+  });
   it('asks for the admin to update an outdated computer link', () => {
     const copy = apiErrorCopy(
       new ApiError('http', 'computer_link_outdated', 'req-1', undefined, 409),

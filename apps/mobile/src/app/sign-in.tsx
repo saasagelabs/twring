@@ -6,6 +6,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { authController, useAuth } from '@/auth';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { TwringLockup } from '@/components/Brand';
+import { GhostButton } from '@/components/GhostButton';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Screen } from '@/components/Screen';
 import { TextButton } from '@/components/TextButton';
@@ -63,6 +64,12 @@ export default function SignInScreen() {
             accessibilityHint="Opens Google sign-in"
             onPress={() => void signIn('google')}
           />
+          <GhostButton
+            label="Continue with email"
+            disabled={busy}
+            accessibilityHint="Sends a 6-digit code to your email"
+            onPress={() => router.push('/email-sign-in')}
+          />
           {/* Servers this phone is paired with; nothing when none are saved. */}
           <SavedServers />
         </View>
@@ -85,10 +92,8 @@ export default function SignInScreen() {
           Sign in to Twring
         </Text>
         <Text style={[type.body, { color: palette.textSecondary }]}>
-          Your agents and call history belong to your account, so only you can see and call them.
-          {apple
-            ? ' Twring keeps only your email address and name from Apple or Google.'
-            : ' From Google, Twring keeps only your email address and profile name and picture.'}
+          Your agents and call history belong to your account, so only you can see and call them.{' '}
+          Twring keeps only your email address, and your name if Apple or Google shares it.
         </Text>
         {notice !== undefined && error === undefined && (
           <Text accessibilityRole="alert" style={[type.body, { color: palette.textPrimary }]}>

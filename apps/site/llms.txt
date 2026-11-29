@@ -2,7 +2,7 @@
 
 > Twring is a phone app (Android and iPhone) that lets you call the AI agents you already run and talk to them in a live, real-time voice call: Claude Code, Codex, Hermes, or an agent server you can reach at its own web address, such as OpenClaw. Your agent can also ring your phone, full screen even when it is locked, when a job is done or needs your OK. No phone number or phone service account is needed. Twring handles the voice: speech recognition, speech, turn-taking and interruptions. Your agent keeps its own brain, memory, tools and permissions; Twring never runs its tools.
 
-Twring is made by SaaSage Labs. It is free while it launches, and access is by invite. It does not record or keep call audio. The source is public on GitHub, and Twring can run on your own server.
+Twring is made by SaaSage Labs. It is free while it launches, and anyone can join with their email. It does not record or keep call audio. The source is public on GitHub, and Twring can run on your own server.
 
 ## Key facts
 
@@ -28,7 +28,7 @@ Twring is made by SaaSage Labs. It is free while it launches, and access is by i
 
 - [Home](https://twring.com/): what Twring does, how calls and rings work, FAQ
 - [Let your agent call you](https://twring.com/agent-calls-you/): how Claude Code, Codex, Hermes and AI apps ring your phone, full screen even when locked; setup per agent, quiet hours, limits
-- [Get an invite](https://twring.com/beta/): ask for access on iPhone or Android
+- [Get Twring](https://twring.com/join/): join with your email on iPhone or Android
 - [Claude Code](https://twring.com/claude-code/): talk to Claude Code from your phone; it can ring you when a job is done or it needs your OK
 - [Codex](https://twring.com/codex/): talk to Codex from your phone; it can ring you when a job is done
 - [Hermes](https://twring.com/hermes/): the Twring plugin for Hermes: calls, voice approvals, rings for scheduled jobs

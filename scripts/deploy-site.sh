@@ -3,9 +3,12 @@
 #
 #   CORD_PROD_HOST=ubuntu@<server> CORD_PROD_KEY=<ssh key> \
 #   TWRING_SUPABASE_URL=https://<ref>.supabase.co TWRING_SUPABASE_PUBLISHABLE_KEY=<key> \
+#   [TWRING_API_URL=https://api.twring.com] \
 #   scripts/deploy-site.sh
 #
-# Pages that sign in (the OAuth consent page) carry __SUPABASE_URL__ and
+# The join page also carries __API_URL__ (the gateway origin, TWRING_API_URL, default
+# https://api.twring.com; set it to the staging gateway when publishing to staging).
+# Pages that sign in (the OAuth consent page and the join page) carry __SUPABASE_URL__ and
 # __SUPABASE_PUBLISHABLE_KEY__; they are filled in a temporary copy here, never in the repo. Both
 # values are public by design (the app ships them too).
 #
@@ -96,11 +99,16 @@ mkdir -p "$(dirname "$VERSIONS")"
 cp "$STAGED_VERSIONS" "$VERSIONS"
 
 if grep -rlqE '__SUPABASE_URL__|__SUPABASE_PUBLISHABLE_KEY__' "$STAGE"; then
+  API_URL="${TWRING_API_URL:-https://api.twring.com}"
+  API_URL="${API_URL%/}"
+  [[ "$API_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "TWRING_API_URL must look like https://api.example.com (no path, no spaces)."
   [ -n "${TWRING_SUPABASE_URL:-}" ] && [ -n "${TWRING_SUPABASE_PUBLISHABLE_KEY:-}" ] ||
     die "set TWRING_SUPABASE_URL and TWRING_SUPABASE_PUBLISHABLE_KEY (the consent page needs them)."
-  [[ "$TWRING_SUPABASE_URL" == https://* ]] || die "TWRING_SUPABASE_URL must start with https://."
+  SB_URL="${TWRING_SUPABASE_URL%/}"
+  [[ "$SB_URL" =~ ^https://[a-z0-9]+\.supabase\.co$ ]] || die "TWRING_SUPABASE_URL must look like https://<ref>.supabase.co."
+  [[ "$TWRING_SUPABASE_PUBLISHABLE_KEY" =~ ^[A-Za-z0-9_.-]+$ ]] || die "TWRING_SUPABASE_PUBLISHABLE_KEY has unexpected characters."
   grep -rlE '__SUPABASE_URL__|__SUPABASE_PUBLISHABLE_KEY__' "$STAGE" | while read -r file; do
-    sed -i -e "s|__SUPABASE_URL__|${TWRING_SUPABASE_URL%/}|g" \
+    sed -i -e "s|__API_URL__|${API_URL}|g" -e "s|__SUPABASE_URL__|${TWRING_SUPABASE_URL%/}|g" \
       -e "s|__SUPABASE_PUBLISHABLE_KEY__|${TWRING_SUPABASE_PUBLISHABLE_KEY}|g" "$file"
   done
 fi
@@ -119,7 +127,7 @@ tar -C "$STAGE" -cf - . | ssh -i "$KEY" -o BatchMode=yes "$HOST" 'set -e
   sudo install -m 644 -o root -g root "$tmp/downloads/index.html" /var/www/cord-downloads/index.html
   rm -rf "$tmp"'
 
-for path in / /beta/ /support/ /downloads/ /terms/ /connector/ /oauth/consent/ /self-hosting/ /self-hosting/guide/ /install.sh /selfhost/versions.json; do
+for path in / /join/ /beta/ /support/ /downloads/ /terms/ /connector/ /oauth/consent/ /self-hosting/ /self-hosting/guide/ /install.sh /selfhost/versions.json; do
   code=$(curl -sS -o /dev/null -w '%{http_code}' "$URL$path")
   [ "$code" = 200 ] || die "$URL$path answered $code after publishing."
 done

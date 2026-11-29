@@ -29,8 +29,6 @@ import { buildApp, type ReadinessCheck } from './app';
 import { createRequestAuth, selectAuthenticator, mcpAuthenticator } from './auth';
 import { startAdminListener } from './selfhost/admin';
 import { buildSelfhost, ringPushWiring } from './selfhost/wiring';
-import { createBetaMembers } from './beta/members';
-import { createInviteService, redemptionRecordSchema } from './beta/invites';
 import { ConnectorHub } from './connectors/hub';
 import { E2eDeviceStore } from './e2e/devices-store';
 import { privateChatAccess } from './e2e/flag';
@@ -96,15 +94,10 @@ import {
 } from './ring/store';
 import { flushSentry, initSentry } from './sentry';
 import { JsonFileCollection } from './store/collection';
-import { waitlistRecordSchema } from './waitlist/routes';
-import { createResendNotifier, createResendSender } from './waitlist/notify';
-import {
-  APPROVALS_EVERY_MS,
-  DIGEST_EVERY_MS,
-  InviteFlow,
-  readApprovalsFile,
-} from './waitlist/invite-flow';
-import { NoAgentReminder, noAgentReminderRecordSchema } from './waitlist/no-agent-reminder';
+import { createResendSender } from './email/resend';
+import { NoAgentReminder, noAgentReminderRecordSchema } from './email/no-agent-reminder';
+import { bootstrapPlaces } from './places/legacy-import';
+import { createPlaceService, placeRecordSchema } from './places/places';
 import { createFileStores } from './store/repositories';
 import { EncryptedSpeechKeyVault } from './store/speech-keys';
 import { CredentialCipher, messageKeys } from './store/cipher';
@@ -204,10 +197,10 @@ const stores = keys && createFileStores(env.CORD_DATA_DIR, keys);
 let threadService: ThreadService | undefined;
 // Service alerts to the owner (wave 1): sent through Resend, once per subject a day.
 const ownerAlert =
-  env.OWNER_ALERT_TO && env.RESEND_API_KEY && env.WAITLIST_NOTIFY_FROM
+  env.OWNER_ALERT_TO && env.RESEND_API_KEY && env.EMAIL_FROM
     ? createOwnerAlert({
         apiKey: env.RESEND_API_KEY,
-        from: env.WAITLIST_NOTIFY_FROM,
+        from: env.EMAIL_FROM,
         to: env.OWNER_ALERT_TO,
         log: pino(createLoggerOptions(env)).child({ component: 'alerts' }),
       })
@@ -606,101 +599,37 @@ const readinessChecks: ReadinessCheck[] = [];
 const ownRooms = calls?.rooms;
 if (ownRooms !== undefined) readinessChecks.push({ name: 'livekit', check: () => ownRooms.ping() });
 
-const notifyVars = ['RESEND_API_KEY', 'WAITLIST_NOTIFY_TO', 'WAITLIST_NOTIFY_FROM'] as const;
+const notifyVars = ['RESEND_API_KEY', 'WAITLIST_NOTIFY_TO', 'EMAIL_FROM'] as const;
 const missingNotifyVars = notifyVars.filter((key) => env[key] === undefined);
 const notifyLog = pino(createLoggerOptions(env));
 if (missingNotifyVars.length > 0 && missingNotifyVars.length < notifyVars.length) {
   notifyLog.warn(
-    { event: 'waitlist_notify_incomplete', missing: missingNotifyVars },
-    'waitlist notification is not configured',
+    { event: 'email_notify_incomplete', missing: missingNotifyVars },
+    'email to people and the owner is not configured',
   );
 }
-const notifier =
-  env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.WAITLIST_NOTIFY_FROM
-    ? createResendNotifier({
-        apiKey: env.RESEND_API_KEY,
-        to: env.WAITLIST_NOTIFY_TO,
-        from: env.WAITLIST_NOTIFY_FROM,
-        log: notifyLog,
-      })
-    : undefined;
-const inviteStores = env.BETA_MEMBERS_FILE
-  ? {
-      codesFile: join(env.CORD_DATA_DIR, 'invite-codes.json'),
-      redemptions: new JsonFileCollection(
-        join(env.CORD_DATA_DIR, 'invite-redemptions.json'),
-        redemptionRecordSchema,
-      ),
-    }
-  : undefined;
-const inviteService =
-  env.BETA_MEMBERS_FILE && inviteStores
-    ? createInviteService({
-        members: createBetaMembers(env.BETA_MEMBERS_FILE),
-        ...inviteStores,
-        autoAdmitPerDay: env.AUTO_ADMIT_PER_DAY,
-      })
-    : undefined;
-const waitlistRecords = new JsonFileCollection(
-  join(env.CORD_DATA_DIR, 'waitlist.json'),
-  waitlistRecordSchema,
-);
-// Wave 1 invites: one combined email of new requests to the owner,
-// and the owner's approvals turned into invite emails. Without the invite gate, each request
-// still sends its own email.
-const inviteFlow =
-  env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.WAITLIST_NOTIFY_FROM && inviteService
-    ? new InviteFlow({
-        records: waitlistRecords,
-        ownerTo: env.WAITLIST_NOTIFY_TO,
-        send: createResendSender({
-          apiKey: env.RESEND_API_KEY,
-          from: env.INVITE_FROM ?? env.WAITLIST_NOTIFY_FROM,
-          log: notifyLog,
-        }),
-        letIn: (email) => inviteService.letIn(email),
-        isMember: (email) => inviteService.isMember(email),
-        autoInvitePerDay: env.AUTO_ADMIT_PER_DAY,
-        readApprovals: () =>
-          readApprovalsFile(join(env.CORD_DATA_DIR, 'invite-approvals.json'), () =>
-            notifyLog.warn(
-              { event: 'invite_approvals_invalid' },
-              'invite-approvals.json is invalid',
-            ),
-          ),
-        links: {
-          ...(env.TWRING_DOWNLOAD_URL && { android: env.TWRING_DOWNLOAD_URL }),
-          ...(env.TWRING_TESTFLIGHT_URL && { iphone: env.TWRING_TESTFLIGHT_URL }),
-        },
-      })
-    : undefined;
-const onNewSignup = inviteFlow === undefined ? notifier : undefined;
-if (inviteFlow !== undefined) {
-  const every = (ms: number, run: () => Promise<void>, event: string) => {
-    let busy = false;
-    setInterval(() => {
-      if (busy) return;
-      busy = true;
-      run()
-        .catch((error: unknown) => notifyLog.warn({ event, err: toSafeError(error) }, event))
-        .finally(() => (busy = false));
-    }, ms).unref();
-  };
-  every(DIGEST_EVERY_MS, () => inviteFlow.sendDigest(), 'invite_digest_failed');
-  every(APPROVALS_EVERY_MS, () => inviteFlow.processApprovals(), 'invite_approvals_failed');
-  notifyLog.info({ event: 'invite_flow_enabled' }, 'invite flow enabled');
-} else if (onNewSignup) {
-  notifyLog.info({ event: 'waitlist_notify_enabled' }, 'waitlist notification enabled');
+// Hosted Twring keeps places for new people (ADR-051); a self-hosted server has none.
+const placesEnabled = env.PLACES_ENABLED && selfhost === undefined;
+if (
+  !placesEnabled &&
+  selfhost === undefined &&
+  env.AUTH_MODE === 'supabase' &&
+  env.CORD_ENV === 'production'
+) {
+  notifyLog.warn(
+    { event: 'places_disabled_in_production' },
+    'PLACES_ENABLED is off: every signed-in person can use this hosted server',
+  );
 }
+const placesCollection = new JsonFileCollection(
+  join(env.CORD_DATA_DIR, 'places.json'),
+  placeRecordSchema,
+);
 // One reminder to connect an agent, 24 h after a member first opens the app with none
-// (owner decision 2026-11-18). Hosted Twring only: it needs the invite emails and saved agents.
+// (owner decision 2026-11-18). Hosted Twring only: it needs places and saved agents.
 const AGENT_REMINDER_EVERY_MS = 10 * 60_000;
 const agentReminder =
-  env.RESEND_API_KEY &&
-  env.WAITLIST_NOTIFY_TO &&
-  env.WAITLIST_NOTIFY_FROM &&
-  inviteService &&
-  stores
+  env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.EMAIL_FROM && placesEnabled && stores
     ? new NoAgentReminder({
         records: new JsonFileCollection(
           join(env.CORD_DATA_DIR, 'no-agent-reminders.json'),
@@ -710,7 +639,7 @@ const agentReminder =
         hasCalled: async (userId) => (await stores.history.list(userId, 1)).length > 0,
         send: createResendSender({
           apiKey: env.RESEND_API_KEY,
-          from: env.INVITE_FROM ?? env.WAITLIST_NOTIFY_FROM,
+          from: env.EMAIL_FROM,
           log: notifyLog,
         }),
         replyTo: env.WAITLIST_NOTIFY_TO,
@@ -733,7 +662,7 @@ if (agentReminder !== undefined) {
   }, AGENT_REMINDER_EVERY_MS).unref();
 }
 // Post-call notes and ratings of 3 stars or fewer reach the owner every hour.
-if (env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.WAITLIST_NOTIFY_FROM) {
+if (env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.EMAIL_FROM) {
   const markFile = join(env.CORD_DATA_DIR, 'feedback-digest.json');
   const feedbackDigest = new FeedbackDigest({
     to: env.WAITLIST_NOTIFY_TO,
@@ -743,7 +672,7 @@ if (env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.WAITLIST_NOTIFY_FROM) {
     saveMark: (at) => saveDigestMark(markFile, at),
     send: createResendSender({
       apiKey: env.RESEND_API_KEY,
-      from: env.WAITLIST_NOTIFY_FROM,
+      from: env.EMAIL_FROM,
       log: notifyLog,
     }),
     agentName: async (userId, agentId) => (await stores?.agents.get(userId, agentId))?.name,
@@ -806,13 +735,8 @@ const wordsAdded =
 const app = buildApp({
   ...(wordsAdded !== undefined && { wordsAdded }),
   env,
-  ...(inviteStores && { invites: inviteStores }),
+  places: { places: placesCollection },
   ...(agentReminder && { agentReminder }),
-  waitlist: {
-    records: waitlistRecords,
-    allowedOrigins: env.WAITLIST_ALLOWED_ORIGINS,
-    ...(onNewSignup && { onNewSignup }),
-  },
   logger: createLoggerOptions(env),
   readinessChecks,
   auth,
@@ -1025,6 +949,21 @@ process.once('SIGTERM', (signal) => void shutdown(signal));
 const adminServer = selfhost?.adminServer(pairings);
 
 try {
+  // Before the server listens, so no request is gated before the old members have places. A
+  // corrupt old file stops startup rather than silently locking people out.
+  // placesCollection is shared with buildApp on purpose: one instance, one write lock.
+  if (placesEnabled) {
+    await bootstrapPlaces({
+      placesFile: join(env.CORD_DATA_DIR, 'places.json'),
+      dataDir: env.CORD_DATA_DIR,
+      ...(env.BETA_MEMBERS_FILE && { betaMembersFile: env.BETA_MEMBERS_FILE }),
+      service: createPlaceService({
+        places: placesCollection,
+        limit: { read: () => Promise.resolve(null) },
+      }),
+      log: notifyLog,
+    });
+  }
   await app.listen({ host: env.HOST, port: env.PORT });
   if (adminServer) await startAdminListener(adminServer);
   if (threadService) app.log.info({ db: basename(threadDbPath) }, 'threads enabled');

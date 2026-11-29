@@ -10,7 +10,7 @@ describe('shouldShowCallBar', () => {
   });
 
   it('hides on call, incoming, and access screens', () => {
-    for (const path of ['/call', '/incoming/123', '/sign-in', '/onboarding', '/waitlist']) {
+    for (const path of ['/call', '/incoming/123', '/sign-in', '/onboarding', '/full']) {
       expect(shouldShowCallBar(path, active)).toBe(false);
     }
   });

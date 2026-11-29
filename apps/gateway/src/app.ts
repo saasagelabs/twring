@@ -19,10 +19,7 @@ import { defaultVoiceId } from './agents/voices';
 import { visibleAgents, type SharedAgents } from './agents/shared';
 import { registerVoiceSampleRoutes, type VoiceSampleRoutesOptions } from './agents/voice-samples';
 import type { RequestAuth, UserResolver } from './auth';
-import { devUserResolver, PUBLIC_ROUTES } from './auth';
-import { createBetaMembers } from './beta/members';
-import { createInviteService, redemptionRecordSchema, type InviteService } from './beta/invites';
-import { registerInviteRoutes } from './beta/routes';
+import { devUserResolver } from './auth';
 import { registerCallRoutes, type CallRoutesOptions, type CallStarter } from './calls/routes';
 import { FeedbackStore, feedbackRecordSchema } from './calls/feedback-store';
 import { appNoteSchema, NoteStore } from './me/notes';
@@ -66,14 +63,21 @@ import type { RingService } from './ring/service';
 import type { RingStores } from './ring/store';
 import type { AgentRecord, Stores } from './store/repositories';
 import { captureError } from './sentry';
-import { registerWaitlistRoutes, type WaitlistRoutesOptions } from './waitlist/routes';
+import {
+  createPlaceService,
+  placeRecordSchema,
+  type PlaceRecord,
+  type PlaceService,
+} from './places/places';
+import { placeCors, placesGate, registerPlaceRoutes } from './places/routes';
+import { createSignupLimit } from './places/signup-limit';
+import type { FixedWindowLimiter } from './rate-limit';
 import { JsonFileCollection, type Collection } from './store/collection';
 import { RecordLimitError } from './store/record-limits';
 import { connectedAppBlockSchema, McpContacts } from './mcp/contacts';
 import { registerConnectedAppRoutes, registerMcpMetadata, registerMcpRoutes } from './mcp/routes';
 import type { McpIdentity } from './auth';
 import type { FastifyRequest } from 'fastify';
-import type { RedemptionRecord } from './beta/invites';
 
 /** A dependency probe for /health/ready. Must resolve or reject within `timeoutMs`. */
 export interface ReadinessCheck {
@@ -120,14 +124,17 @@ export interface BuildAppOptions {
   usage?: Omit<UsageRoutesOptions, 'userFor'>;
   /** Mounts the public GET /privacy and GET /account-deletion pages when provided. */
   publicPages?: PublicPagesConfig;
-  /** Mounts the public beta waitlist when provided. */
-  waitlist?: WaitlistRoutesOptions;
-  invites?: {
-    codesFile: string;
-    redemptions: Collection<RedemptionRecord>;
+  /**
+   * Hosted Twring only (PLACES_ENABLED): where places are kept and the live daily limit is read.
+   * Tests pass their own; the server uses places.json and signup-limit.json in CORD_DATA_DIR.
+   */
+  places?: {
+    places: Collection<PlaceRecord>;
+    limitFile?: string;
+    statusLimiter?: FixedWindowLimiter;
   };
   /**
-   * The one reminder to connect an agent (waitlist/no-agent-reminder.ts): told of each member
+   * The one reminder to connect an agent (email/no-agent-reminder.ts): told of each person
    * who opens the app, and forgets a person on Delete my data.
    */
   agentReminder?: {
@@ -228,8 +235,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     speechKeys,
     usage,
     publicPages,
-    waitlist,
-    invites,
+    places,
     auth,
     connectors,
     ring,
@@ -308,25 +314,19 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       done();
     });
   }
-  const betaMembers =
-    env.BETA_MEMBERS_FILE === undefined
-      ? undefined
-      : createBetaMembers(env.BETA_MEMBERS_FILE, {
-          onUnavailable: () => app.log.warn({ event: 'beta_members_unavailable' }),
-        });
-  const inviteStores = invites ?? {
-    codesFile: join(env.CORD_DATA_DIR, 'invite-codes.json'),
-    redemptions: new JsonFileCollection(
-      join(env.CORD_DATA_DIR, 'invite-redemptions.json'),
-      redemptionRecordSchema,
-    ),
-  };
-  const inviteService: InviteService | undefined = betaMembers
-    ? createInviteService({
-        members: betaMembers,
-        ...inviteStores,
-        autoAdmitPerDay: env.AUTO_ADMIT_PER_DAY,
-        onUnavailable: () => app.log.warn({ event: 'invite_codes_unavailable' }),
+  const placesEnabled = env.PLACES_ENABLED && selfhost === undefined;
+  const placeService: PlaceService | undefined = placesEnabled
+    ? createPlaceService({
+        places:
+          places?.places ??
+          new JsonFileCollection(join(env.CORD_DATA_DIR, 'places.json'), placeRecordSchema),
+        ...(env.PASSWORD_SIGNIN_EMAILS !== undefined && { alwaysIn: env.PASSWORD_SIGNIN_EMAILS }),
+        limit: createSignupLimit({
+          path: places?.limitFile ?? join(env.CORD_DATA_DIR, 'signup-limit.json'),
+          fallback: env.SIGNUP_DAILY_LIMIT,
+          onInvalid: () =>
+            app.log.warn({ event: 'signup_limit_invalid' }, 'signup-limit.json is invalid'),
+        }),
       })
     : undefined;
 
@@ -334,6 +334,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     void reply.header('x-request-id', request.id);
     done();
   });
+  // CORS first, so the join page can read a 401 from the auth hook below.
+  if (auth !== undefined && placeService !== undefined)
+    app.addHook('onRequest', placeCors(env.SITE_ALLOWED_ORIGINS ?? []));
   // Before any route is registered, so every /v1 route is covered; runs before the body is read.
   if (auth !== undefined)
     app.addHook('onRequest', async (request, reply) => {
@@ -345,37 +348,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       )
         await auth.hook(request, reply);
     });
-  if (auth !== undefined && inviteService !== undefined) {
-    app.addHook('onRequest', async (request, reply) => {
-      const route = request.routeOptions.url;
-      if (
-        route === undefined ||
-        !route.startsWith('/v1/') ||
-        PUBLIC_ROUTES.has(route) ||
-        route === '/v1/connectors/messages' ||
-        route === '/v1/connectors/files' ||
-        route === '/v1/connectors/files/:fileId' ||
-        route === '/v1/me/access' ||
-        route === '/v1/me/invite' ||
-        route === '/v1/files/:fileId'
-      )
-        return;
-      if (
-        request.method === 'DELETE' &&
-        (route === '/v1/me/data' || route === '/v1/me/devices/:deviceId')
-      )
-        return;
-      // Deleting an account is open to everyone signed in, members or not.
-      if (request.method === 'POST' && route === '/v1/me/apple-revoke') return;
-      if (await inviteService.isMember(auth.profileFor(request).email)) return;
-      request.log.info({ event: 'beta_access_denied' }, 'beta access denied');
-      return reply
-        .code(403)
-        .send(
-          errorBody('not_invited', "This Google account isn't in the Twring beta yet.", request.id),
-        );
-    });
-  }
+  if (auth !== undefined && placeService !== undefined)
+    app.addHook(
+      'onRequest',
+      placesGate({ service: placeService, profileFor: auth.profileFor, userFor: auth.userFor }),
+    );
 
   app.get('/health/live', (): HealthLiveResponse => ({ status: 'ok' }));
 
@@ -734,14 +711,13 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerSelfhostRoutes(app, { ...selfhost, userFor: userFor ?? devUserResolver });
   }
   if (publicPages !== undefined) registerPublicPages(app, publicPages);
-  // The beta waitlist is hosted Twring's; a self-hosted server never mounts it.
-  if (waitlist !== undefined && selfhost === undefined) registerWaitlistRoutes(app, waitlist);
-  if (auth !== undefined && inviteService !== undefined)
-    registerInviteRoutes(app, {
-      service: inviteService,
+  // Places are hosted Twring's; a self-hosted server never mounts them.
+  if (auth !== undefined && placeService !== undefined)
+    registerPlaceRoutes(app, {
+      service: placeService,
       profileFor: auth.profileFor,
       userFor: auth.userFor,
-      ...(waitlist && { waitlist }),
+      ...(places?.statusLimiter !== undefined && { statusLimiter: places.statusLimiter }),
       ...(agentReminder !== undefined && {
         onMemberSeen: (userId: string, email: string | undefined) => {
           // Opened while Delete my data runs: note nothing. One that starts later stops the write.

@@ -23,6 +23,7 @@ import { FakeTransport, ManualScheduler, flushMicrotasks, recordingLogger } from
 import { mintCallerToken, mintGatewayToken } from './livekit/tokens';
 import { createLoggerOptions } from './logger';
 import { FixedWindowLimiter } from './rate-limit';
+import type { PlaceRecord } from './places/places';
 import { MemoryCollection } from './store/collection';
 import { createFileStores, createMemoryStores, type Stores } from './store/repositories';
 
@@ -115,6 +116,62 @@ async function createAgent(send: ReturnType<typeof setup>['send']) {
 function codeOf(res: { json(): unknown }): string {
   return errorResponseSchema.parse(res.json()).error.code;
 }
+
+describe('places gate (ADR-051)', () => {
+  const users: Record<string, { id: string; email: string }> = {
+    u1: { id: 'u1', email: 'one@example.com' },
+    u2: { id: 'u2', email: 'two@example.com' },
+    u3: { id: 'u3', email: 'three@example.com' },
+    rev: { id: 'rev', email: 'reviewer@example.com' },
+  };
+  function gated(envOverrides: Record<string, string>) {
+    const places = new MemoryCollection<PlaceRecord>();
+    const built = setup({
+      env: loadGatewayEnv(gatewayEnvFixture({ SIGNUP_DAILY_LIMIT: '1', ...envOverrides })),
+      auth: createRequestAuth((request) => {
+        const user = users[String(request.headers['x-test-user'])];
+        return user === undefined ? Promise.reject(new Error('no user')) : Promise.resolve(user);
+      }),
+      places: { places, limitFile: join(tmpdir(), 'no-such-signup-limit.json') },
+    });
+    const as = (user: string) => ({ 'x-test-user': user });
+    return { ...built, places, as };
+  }
+
+  it('keeps people out until they ask, lets the first in, and says full to the next', async () => {
+    const { send, as } = gated({ PLACES_ENABLED: 'true' });
+    const blocked = await send('GET', '/v1/agents', undefined, as('u1'));
+    expect(blocked.statusCode).toBe(403);
+    expect(codeOf(blocked)).toBe('not_invited');
+    expect((await send('GET', '/v1/me/access', undefined, as('u1'))).json()).toMatchObject({
+      member: true,
+    });
+    expect((await send('GET', '/v1/agents', undefined, as('u1'))).statusCode).not.toBe(403);
+    expect((await send('GET', '/v1/me/access', undefined, as('u2'))).json()).toMatchObject({
+      member: false,
+      full: true,
+    });
+  });
+
+  it('a reviewer test login is always in and takes no place', async () => {
+    const { send, as, places } = gated({
+      PLACES_ENABLED: 'true',
+      SIGNUP_DAILY_LIMIT: '0',
+      PASSWORD_SIGNIN_EMAILS: 'reviewer@example.com',
+    });
+    expect((await send('GET', '/v1/me/access', undefined, as('rev'))).json()).toMatchObject({
+      member: true,
+    });
+    expect((await send('GET', '/v1/agents', undefined, as('rev'))).statusCode).not.toBe(403);
+    expect(await places.read()).toEqual([]);
+  });
+
+  it('self-hosted: no gate, and no sign-up status endpoint', async () => {
+    const { send, as } = gated({ PLACES_ENABLED: 'false' });
+    expect((await send('GET', '/v1/agents', undefined, as('u3'))).statusCode).not.toBe(403);
+    expect((await send('GET', '/v1/signup/status')).statusCode).toBe(404);
+  });
+});
 
 describe('rate limits', () => {
   it('connection tests have their own tight budget and answer 429 rate_limited', async () => {
@@ -303,17 +360,18 @@ describe('DELETE /v1/me/data edges', () => {
   it('an app opened on another phone while Delete my data runs does not bring the reminder back', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'cord-reminder-delete-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const membersFile = join(dir, 'beta-members.json');
-    await writeFile(membersFile, JSON.stringify({ emails: ['member@example.com'] }));
-    await writeFile(join(dir, 'invite-codes.json'), JSON.stringify({ codes: [] }));
     const seen: string[] = [];
     let openDuringDeletion: (() => Promise<unknown>) | undefined;
     const { send } = setup({
       env: loadGatewayEnv(
-        gatewayEnvFixture({ BETA_MEMBERS_FILE: membersFile, CORD_DATA_DIR: dir }),
+        gatewayEnvFixture({
+          PLACES_ENABLED: 'true',
+          SIGNUP_DAILY_LIMIT: 'off',
+          CORD_DATA_DIR: dir,
+        }),
       ),
       auth: createRequestAuth(() => Promise.resolve({ id: 'u1', email: 'member@example.com' })),
-      invites: { codesFile: join(dir, 'invite-codes.json'), redemptions: new MemoryCollection() },
+      places: { places: new MemoryCollection(), limitFile: join(dir, 'signup-limit.json') },
       agentReminder: {
         seen: (userId, _email, stillWanted) => {
           if (stillWanted?.() !== false) seen.push(userId);
@@ -466,25 +524,24 @@ describe('DELETE /v1/me/data edges', () => {
 
 describe('rate-limit keys behind a proxy', () => {
   // Signed-in routes limit per person (review finding 6); the address still keys the routes
-  // used before sign-in, here the public waitlist (one request a minute per address).
+  // used before sign-in, here the public sign-up status (one request a minute per address).
   function appWith(trustProxy: string) {
     const app = buildApp({
-      env: loadGatewayEnv(gatewayEnvFixture({ TRUST_PROXY: trustProxy })),
+      env: loadGatewayEnv(gatewayEnvFixture({ TRUST_PROXY: trustProxy, PLACES_ENABLED: 'true' })),
       onError: () => undefined,
-      waitlist: {
-        records: new MemoryCollection(),
-        allowedOrigins: [],
-        limiter: new FixedWindowLimiter(1, 60_000),
+      auth: createRequestAuth(() => Promise.resolve({ id: 'u1' })),
+      places: {
+        places: new MemoryCollection(),
+        limitFile: join(tmpdir(), 'no-such-signup-limit.json'),
+        statusLimiter: new FixedWindowLimiter(1, 60_000),
       },
     });
     cleanups.push(() => app.close());
-    let n = 0;
     const remove = (remoteAddress: string, forwardedFor?: string) =>
       app
         .inject({
-          method: 'POST',
-          url: '/v1/waitlist',
-          payload: { email: `person${(n += 1)}@example.com` },
+          method: 'GET',
+          url: '/v1/signup/status',
           remoteAddress,
           ...(forwardedFor !== undefined && { headers: { 'x-forwarded-for': forwardedFor } }),
         })

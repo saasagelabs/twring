@@ -275,7 +275,7 @@
     };
   }
   var field = makeField(byId('field'), 0.17);
-  // The same dots, dimmer, behind the closing section. Pointing at or focusing the invite button
+  // The same dots, dimmer, behind the closing section. Pointing at or focusing the join button
   // sends one ripple from it.
   (function () {
     var f = makeField(byId('fieldAccess'), 0.1), btn = byId('accessBtn');

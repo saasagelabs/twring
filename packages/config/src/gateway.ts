@@ -1,6 +1,7 @@
 import { twringEnvironmentSchema } from '@twring/contracts';
 import { z } from 'zod';
 
+import { parseDailyLimit } from './daily-limit';
 import { parseEnv, type EnvSource } from './parse';
 
 export { ConfigError } from './parse';
@@ -110,7 +111,6 @@ const SELFHOST_FORBIDDEN = [
   'FCM_SERVICE_ACCOUNT_FILE',
   'APNS_KEY_FILE',
   'RESEND_API_KEY',
-  'INVITE_FROM',
   'WAITLIST_NOTIFY_TO',
   'WAITLIST_NOTIFY_FROM',
 ] as const;
@@ -178,18 +178,30 @@ export const gatewayEnvSchema = z
   .object({
     CORD_ENV: twringEnvironmentSchema.default('development'),
     CORD_RELEASE: z.string().default('dev'),
-    /** Optional JSON membership file; unset leaves the invite gate off. */
+    /** The old member list, read once to give those people places (ADR-051). Deleted in Part F. */
     BETA_MEMBERS_FILE: z.string().min(1).optional(),
     TWRING_DOWNLOAD_URL: z.url().optional(),
     /** The public TestFlight link sent in iPhone invites (wave 1). */
     TWRING_TESTFLIGHT_URL: z.url().optional(),
-    /** Sender of invite emails to people (default WAITLIST_NOTIFY_FROM). */
-    INVITE_FROM: z.string().min(3).max(200).optional(),
+    /** New people per UTC day when signup-limit.json is missing or invalid: off or a number (ADR-051). */
+    SIGNUP_DAILY_LIMIT: z
+      .string()
+      .optional()
+      .transform((value, ctx) => {
+        try {
+          return parseDailyLimit(value) ?? null;
+        } catch (error) {
+          ctx.addIssue({ code: 'custom', message: (error as Error).message });
+          return z.NEVER;
+        }
+      }),
+    /** Hosted Twring: only people with a place may use /v1 (places.json). Self-hosted leaves it off. */
+    PLACES_ENABLED: envBoolean.default(false),
     /**
-     * People let in each UTC day without the owner approving: app sign-ins get in at once, and
-     * website requests get their code by email (each up to this many a day). 0 turns it off.
+     * Sender of every email Twring sends: alerts, the no-agent reminder and the feedback digest
+     * (default WAITLIST_NOTIFY_FROM).
      */
-    AUTO_ADMIT_PER_DAY: z.coerce.number().int().min(0).max(1000).default(0),
+    EMAIL_FROM: z.string().min(3).max(200).optional(),
     HOST: z.string().default('0.0.0.0'),
     PORT: z.coerce.number().int().min(0).max(65535).default(8080),
     LOG_LEVEL: z
@@ -211,6 +223,11 @@ export const gatewayEnvSchema = z
       .string()
       .default('https://twring.com,https://www.twring.com')
       .transform((value) => value.split(',').map((entry) => entry.trim())),
+    /** Exact browser origins allowed to call the site endpoints (default WAITLIST_ALLOWED_ORIGINS). */
+    SITE_ALLOWED_ORIGINS: z
+      .string()
+      .optional()
+      .transform((value) => value?.split(',').map((entry) => entry.trim())),
     /** Optional owner notification for new beta requests. All three values enable it. */
     RESEND_API_KEY: z.string().min(1).optional(),
     WAITLIST_NOTIFY_TO: z.email().optional(),
@@ -379,7 +396,7 @@ export const gatewayEnvSchema = z
      * are refused with `service_busy`; calls in progress finish. 80% sends the owner an alert.
      */
     SERVICE_DAILY_CALL_SECONDS: z.coerce.number().int().min(0).max(10_000_000).default(0),
-    /** Where service alerts go (needs RESEND_API_KEY and WAITLIST_NOTIFY_FROM). */
+    /** Where service alerts go (needs RESEND_API_KEY and EMAIL_FROM). */
     OWNER_ALERT_TO: z.email().optional(),
 
     /** Who runs this Twring, as printed on the public /privacy and /account-deletion pages. */
@@ -604,19 +621,23 @@ export const gatewayEnvSchema = z
         path: ['CORD_PUBLIC_URL'],
         message: 'must use https:// outside development',
       });
-    for (const origin of env.WAITLIST_ALLOWED_ORIGINS) {
-      const localhost =
-        env.CORD_ENV === 'development' && /^http:\/\/localhost:[1-9]\d{0,4}$/.test(origin);
-      const secureOrigin =
-        /^https:\/\/(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[1-9]\d{0,4})?$/.test(origin);
-      if (!z.url().safeParse(origin).success || !(secureOrigin || localhost)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['WAITLIST_ALLOWED_ORIGINS'],
-          message: 'must contain HTTPS origins (or development localhost with a port)',
-        });
+    for (const [name, origins] of [
+      ['WAITLIST_ALLOWED_ORIGINS', env.WAITLIST_ALLOWED_ORIGINS],
+      ['SITE_ALLOWED_ORIGINS', env.SITE_ALLOWED_ORIGINS ?? []],
+    ] as const)
+      for (const origin of origins) {
+        const localhost =
+          env.CORD_ENV === 'development' && /^http:\/\/localhost:[1-9]\d{0,4}$/.test(origin);
+        const secureOrigin =
+          /^https:\/\/(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[1-9]\d{0,4})?$/.test(origin);
+        if (!z.url().safeParse(origin).success || !(secureOrigin || localhost)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [name],
+            message: 'must contain HTTPS origins (or development localhost with a port)',
+          });
+        }
       }
-    }
     const selfhost = env.TWRING_MODE === 'selfhost';
     const present = LIVEKIT_KEYS.filter((key) => env[key] !== undefined);
     if (present.length > 0 && present.length < LIVEKIT_KEYS.length) {
@@ -778,12 +799,13 @@ export const gatewayEnvSchema = z
     }
     if (
       env.OWNER_ALERT_TO !== undefined &&
-      (env.RESEND_API_KEY === undefined || env.WAITLIST_NOTIFY_FROM === undefined)
+      (env.RESEND_API_KEY === undefined ||
+        (env.EMAIL_FROM ?? env.WAITLIST_NOTIFY_FROM) === undefined)
     ) {
       ctx.addIssue({
         code: 'custom',
         path: ['OWNER_ALERT_TO'],
-        message: 'needs RESEND_API_KEY and WAITLIST_NOTIFY_FROM, or the alerts can never send',
+        message: 'needs RESEND_API_KEY and EMAIL_FROM, or the alerts can never send',
       });
     }
     if (
@@ -904,6 +926,8 @@ export const gatewayEnvSchema = z
     ...env,
     CORD_PUBLIC_URL: (env.CORD_PUBLIC_URL ?? `http://localhost:${env.PORT}`).replace(/\/+$/, ''),
     CORD_DATA_DIR: env.CORD_DATA_DIR ?? './data',
+    SITE_ALLOWED_ORIGINS: env.SITE_ALLOWED_ORIGINS ?? env.WAITLIST_ALLOWED_ORIGINS,
+    EMAIL_FROM: env.EMAIL_FROM ?? env.WAITLIST_NOTIFY_FROM,
     SPEECH_KEYS_ENABLED: env.SPEECH_KEYS_ENABLED ?? env.TWRING_MODE === 'selfhost',
     // Only development can reach this default: elsewhere the refinement above requires supabase.
     AUTH_MODE: env.AUTH_MODE ?? ('dev' as const),

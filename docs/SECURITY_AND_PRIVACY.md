@@ -327,7 +327,7 @@ need it, the audio service. The operator guide is https://twring.com/self-hostin
 - A computer link replaced by a connection from another address logs `connector_replaced` (no
   addresses) on every self-hosted server and, with chats on, tells the computer's owner in a chat,
   at most once an hour.
-- The beta waitlist route is hosted-only; a self-hosted server answers 404.
+- Hosted sign-up (ADR-051): `places.json` keeps one row per Supabase user id (email, join time, how they joined). `GET /v1/me/access` is rate limited (30/h per user, 60/h per IP). `GET /v1/signup/status` is public, hosted-only (a self-hosted server answers 404), never returns counts and is limited to 60/min per IP. CORS for these two routes is for `SITE_ALLOWED_ORIGINS` only. The gateway accepts email-code sessions; password-style sign-ins work only for the reviewer emails in `PASSWORD_SIGNIN_EMAILS`.
 
 ### Admin listener
 

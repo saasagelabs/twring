@@ -1,0 +1,168 @@
+import {
+  accessResponseSchema,
+  accessViaSchema,
+  signupStatusResponseSchema,
+  type ErrorCode,
+} from '@twring/contracts';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+
+import { PUBLIC_ROUTES, type ProfileResolver, type UserResolver } from '../auth';
+import { FixedWindowLimiter, ipKey } from '../rate-limit';
+import type { PlaceService } from './places';
+
+function error(
+  reply: FastifyReply,
+  status: number,
+  code: ErrorCode,
+  message: string,
+): FastifyReply {
+  return reply.code(status).send({ error: { code, message, request_id: reply.request.id } });
+}
+
+const CORS_ROUTES: ReadonlySet<string> = new Set(['/v1/me/access', '/v1/signup/status']);
+
+/**
+ * CORS for the join page on the two routes it reads. An onRequest hook, registered before the
+ * auth hook, so the headers ride on every answer including 401, 403 and 429: the page can then
+ * read why it was refused. Only an exact listed origin is allowed, and never credentials.
+ */
+export function placeCors(siteOrigins: readonly string[]) {
+  const origins = new Set(siteOrigins);
+  return (request: FastifyRequest, reply: FastifyReply, done: () => void): void => {
+    const route = request.routeOptions.url;
+    if (route !== undefined && CORS_ROUTES.has(route)) {
+      const existing = reply.getHeader('vary');
+      const vary = Array.isArray(existing) ? existing.join(', ') : existing;
+      void reply.header(
+        'vary',
+        vary === undefined || vary === '' || vary === 0 ? 'Origin' : `${String(vary)}, Origin`,
+      );
+      const origin = request.headers.origin;
+      if (origin !== undefined && origins.has(origin)) {
+        void reply.header('access-control-allow-origin', origin);
+      }
+    }
+    done();
+  };
+}
+
+export function registerPlaceRoutes(
+  app: FastifyInstance,
+  options: {
+    service: PlaceService;
+    profileFor: ProfileResolver;
+    userFor: UserResolver;
+    onMemberSeen?: (userId: string, email: string | undefined) => Promise<void>;
+    userLimiter?: FixedWindowLimiter;
+    ipLimiter?: FixedWindowLimiter;
+    statusLimiter?: FixedWindowLimiter;
+  },
+): void {
+  const userLimiter = options.userLimiter ?? new FixedWindowLimiter(30, 60 * 60_000);
+  const ipLimiter = options.ipLimiter ?? new FixedWindowLimiter(60, 60 * 60_000);
+  const statusLimiter = options.statusLimiter ?? new FixedWindowLimiter(60, 60_000);
+
+  const preflight = (_request: FastifyRequest, reply: FastifyReply) => {
+    void reply.header('access-control-allow-methods', 'GET');
+    void reply.header('access-control-allow-headers', 'authorization');
+    void reply.header('access-control-max-age', '600');
+    return reply.code(204).send();
+  };
+  app.options('/v1/me/access', preflight);
+  app.options('/v1/signup/status', preflight);
+
+  app.get('/v1/me/access', async (request, reply) => {
+    const userId = options.userFor(request);
+    if (!userLimiter.tryAcquire(userId) || !ipLimiter.tryAcquire(ipKey(request.ip))) {
+      return error(reply, 429, 'rate_limited', 'Too many requests. Try again later.');
+    }
+    const email = options.profileFor(request).email?.trim().toLowerCase();
+    const viaParsed = accessViaSchema.safeParse((request.query as { via?: unknown }).via);
+    const via = viaParsed.success ? viaParsed.data : 'app';
+    const result = await options.service.ask(userId, email, via);
+    if (result.status === 'full') {
+      request.log.info({ event: 'places_full' });
+      return reply.send(
+        accessResponseSchema.parse({
+          member: false,
+          ...(email && { email }),
+          full: true,
+          opens_at: result.opensAt,
+        }),
+      );
+    }
+    if (result.status === 'joined') request.log.info({ event: 'places_joined', via });
+    if (options.onMemberSeen !== undefined) {
+      options
+        .onMemberSeen(userId, email)
+        .catch(() =>
+          request.log.warn({ event: 'agent_reminder_seen_failed' }, 'could not note member'),
+        );
+    }
+    return reply.send(accessResponseSchema.parse({ member: true, ...(email && { email }) }));
+  });
+
+  app.get('/v1/signup/status', async (request, reply) => {
+    if (!statusLimiter.tryAcquire(ipKey(request.ip))) {
+      return error(reply, 429, 'rate_limited', 'Too many requests. Try again later.');
+    }
+    const status = await options.service.status();
+    return reply.send(
+      signupStatusResponseSchema.parse({
+        full: status.full,
+        ...(status.opensAt && { opens_at: status.opensAt }),
+      }),
+    );
+  });
+
+  app.post('/v1/me/invite', async (_request, reply) =>
+    error(reply, 410, 'invites_ended', 'Invite codes have ended. Close and reopen Twring to join.'),
+  );
+}
+
+const OPEN_ROUTES: ReadonlySet<string> = new Set([
+  '/v1/connectors/messages',
+  '/v1/connectors/files',
+  '/v1/connectors/files/:fileId',
+  '/v1/files/:fileId',
+  '/v1/me/access',
+  '/v1/me/invite',
+]);
+
+/** Only people with a place use /v1 (ADR-051). Account deletion stays open to everyone signed in. */
+export function placesGate(options: {
+  service: PlaceService;
+  profileFor: ProfileResolver;
+  userFor: UserResolver;
+}) {
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
+    const route = request.routeOptions.url;
+    if (request.method === 'OPTIONS') return;
+    if (
+      route === undefined ||
+      !route.startsWith('/v1/') ||
+      PUBLIC_ROUTES.has(route) ||
+      OPEN_ROUTES.has(route)
+    ) {
+      return;
+    }
+    if (
+      request.method === 'DELETE' &&
+      (route === '/v1/me/data' || route === '/v1/me/devices/:deviceId')
+    ) {
+      return;
+    }
+    if (request.method === 'POST' && route === '/v1/me/apple-revoke') return;
+    if (await options.service.isIn(options.userFor(request), options.profileFor(request).email)) {
+      return;
+    }
+    request.log.info({ event: 'places_access_denied' }, 'no place');
+    return reply.code(403).send({
+      error: {
+        code: 'not_invited',
+        message: "You haven't joined Twring yet. Open the app to join.",
+        request_id: request.id,
+      },
+    });
+  };
+}

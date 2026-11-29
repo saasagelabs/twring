@@ -9,7 +9,7 @@ import { z } from 'zod';
 
 import { feedbackRecordSchema, type FeedbackRecord } from '../calls/feedback-store';
 import { appNoteSchema, type AppNote } from '../me/notes';
-import type { OutgoingEmail, SendResult } from '../waitlist/invite-flow';
+import type { OutgoingEmail, SendResult } from '../email/resend';
 
 /** How often new feedback is checked. */
 // Hourly: at most 24 emails a day, leaving the shared email allowance for invites and alerts.

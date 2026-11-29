@@ -382,7 +382,7 @@ function registerSignedIn(): void {
 /**
  * Whether agents can ring this phone now:
  * - `on`: a member is signed in;
- * - `off`: nobody is signed in, or the account is on the waitlist;
+ * - `off`: nobody is signed in, or Twring is full for the account;
  * - `unknown`: sign-in or access is still being read (a cold start, up to 8 seconds offline), or
  *   the access check failed.
  */
@@ -393,18 +393,18 @@ export function ringState(app: {
   loading: boolean;
   signedIn: boolean;
   member: boolean;
-  waitlist: boolean;
+  full: boolean;
 }): RingState {
   if (app.loading) return 'unknown';
   if (!app.signedIn) return 'off';
   if (app.member) return 'on';
-  return app.waitlist ? 'off' : 'unknown';
+  return app.full ? 'off' : 'unknown';
 }
 
 /**
  * Wires the ring into the app while a member is signed in: registers for pushes, opens the
  * incoming-call screen on a ring, and sends declines tapped on the notification. Only a real
- * sign-out or a waitlist answer clears the stored ring account. While the state is unknown it
+ * sign-out or a full answer clears the stored ring account. While the state is unknown it
  * stays as it is: the ring gates and the iPhone's message alerts read it, and clearing it at
  * every cold start silenced rings and hid message text until access was known.
  */

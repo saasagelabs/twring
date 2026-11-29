@@ -4,7 +4,6 @@ import {
   type SealedEnvelopeV1,
   agentListResponseSchema,
   accessResponseSchema,
-  inviteRedeemRequestSchema,
   agentSchema,
   createAgentResponseSchema,
   createCallResponseSchema,
@@ -70,6 +69,7 @@ import {
   type ThreadMessage,
   deviceRegistrationResponseSchema,
   type DeviceRegistrationResponse,
+  type AccessVia,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -125,8 +125,10 @@ export interface TwringApi {
   agentAvatarUrl(agentId: string): Promise<{ uri: string; headers: Record<string, string> }>;
   setAgentAvatar(agentId: string, fileUri: string, signal?: AbortSignal): Promise<Agent>;
   removeAgentAvatar(agentId: string, signal?: AbortSignal): Promise<Agent>;
-  getAccess?(signal?: AbortSignal): Promise<{ member: boolean; email?: string }>;
-  redeemInvite?(code: string, signal?: AbortSignal): Promise<{ member: boolean; email?: string }>;
+  getAccess?(
+    signal?: AbortSignal,
+    via?: AccessVia,
+  ): Promise<{ member: boolean; email?: string; full?: boolean; opensAt?: string }>;
   messageSpeechUrl(
     agentId: string,
     messageId: string,
@@ -644,19 +646,19 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         withKnownVoice(await request('DELETE', `${agentPath(agentId)}/avatar`, { signal })),
       );
     },
-    async getAccess(signal) {
+    async getAccess(signal, via = 'app') {
       try {
-        return parse(accessResponseSchema, await request('GET', '/v1/me/access', { signal }));
+        const { opens_at: opensAt, ...access } = parse(
+          accessResponseSchema,
+          await request('GET', `/v1/me/access?via=${via}`, { signal }),
+        );
+        return { ...access, ...(opensAt !== undefined && { opensAt }) };
       } catch (error) {
         if (error instanceof ApiError && error.status === 404 && error.code === 'not_found') {
           return { member: true };
         }
         throw error;
       }
-    },
-    async redeemInvite(code, signal) {
-      const body = inviteRedeemRequestSchema.parse({ code });
-      return parse(accessResponseSchema, await request('POST', '/v1/me/invite', { body, signal }));
     },
     messageSpeechUrl(agentId, messageId) {
       return withAuth(

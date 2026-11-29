@@ -7,6 +7,6 @@ export function shouldShowCallBar(pathname: string, call: CallState): boolean {
     !pathname.startsWith('/incoming/') &&
     pathname !== '/sign-in' &&
     pathname !== '/onboarding' &&
-    pathname !== '/waitlist'
+    pathname !== '/full'
   );
 }

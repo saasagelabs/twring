@@ -12,7 +12,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app';
 import { AuthError, createRequestAuth } from '../auth';
 import { createLoggerOptions } from '../logger';
+import type { PlaceRecord } from '../places/places';
 import { CredentialCipher, messageKeys } from '../store/cipher';
+import { MemoryCollection } from '../store/collection';
 import { createMemoryStores } from '../store/repositories';
 import { ThreadService } from '../threads/service';
 import { SqliteThreadStore } from '../threads/store';
@@ -40,7 +42,8 @@ async function setup(
   options: {
     limits?: { quotaBytes: number; perDay: number };
     withAuth?: boolean;
-    membersFile?: string;
+    /** Emails that already have a place (hosted Twring's gate); unset: no gate. */
+    placeEmails?: string[];
     holdFirstTurn?: boolean;
     logSink?: Writable;
   } = {},
@@ -115,7 +118,7 @@ async function setup(
       THREADS_ENABLED: 'true',
       FILES_ENABLED: 'true',
       LOG_LEVEL: 'info',
-      ...(options.membersFile && { BETA_MEMBERS_FILE: options.membersFile }),
+      ...(options.placeEmails && { PLACES_ENABLED: 'true', SIGNUP_DAILY_LIMIT: '0' }),
     }),
   );
   const auth = options.withAuth
@@ -127,8 +130,19 @@ async function setup(
         return Promise.resolve({ id: user, ...(typeof email === 'string' && { email }) });
       })
     : undefined;
+  const placeStore = new MemoryCollection<PlaceRecord>();
+  await placeStore.update(() => ({
+    items: (options.placeEmails ?? []).map((email) => ({
+      email,
+      joined_at: '2026-11-01T00:00:00.000Z',
+      via: 'migrated' as const,
+    })),
+    result: undefined,
+  }));
+  const noLimitFile = join(tmpdir(), 'no-such-signup-limit.json');
   const app = buildApp({
     env,
+    ...(options.placeEmails && { places: { places: placeStore, limitFile: noLimitFile } }),
     ...(auth ? { auth } : { userFor: (request) => String(request.headers['x-user'] ?? 'alice') }),
     ...(options.logSink && { logger: { ...createLoggerOptions(env), stream: options.logSink } }),
     agents: { stores, policy: { env: 'development' }, writeRatePerMinute: 100 },
@@ -359,12 +373,8 @@ describe('verifier: signed links', () => {
 });
 
 describe('verifier: auth exemption', () => {
-  it('exempts only the signed link route from sign-in and beta membership', async () => {
-    const dirName = mkdtempSync(join(tmpdir(), 'cord-members-'));
-    dirs.push(dirName);
-    const members = join(dirName, 'members.json');
-    writeFileSync(members, '{"emails":["member@example.com"]}');
-    const t = await setup({ withAuth: true, membersFile: members });
+  it('exempts only the signed link route from sign-in and a place', async () => {
+    const t = await setup({ withAuth: true, placeEmails: ['member@example.com'] });
     const member = { 'x-user': 'alice', 'x-email': 'member@example.com' };
     const created = await t.upload(png, 'p.png', randomUUID(), { ...octet, ...member });
     expect(created.statusCode).toBe(201);
@@ -381,7 +391,7 @@ describe('verifier: auth exemption', () => {
     const mine = `/v1/agents/${agent}/files/${id}`;
     expect((await t.app.inject({ method: 'GET', url: mine })).statusCode).toBe(401);
     expect((await t.upload(png, 'p.png')).statusCode).toBe(401);
-    // ...and membership.
+    // ...and a place.
     expect(
       (
         await t.app.inject({

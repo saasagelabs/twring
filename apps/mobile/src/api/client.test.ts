@@ -314,7 +314,7 @@ describe('cord api client', () => {
       Promise.resolve(json(200, { member: false, email: 'a@b.test' })),
     );
     expect(await api.getAccess!()).toEqual({ member: false, email: 'a@b.test' });
-    expect(calls[0]?.url).toBe('https://api.cord.invalid/v1/me/access');
+    expect(calls[0]?.url).toBe('https://api.cord.invalid/v1/me/access?via=app');
     const missing = client(() =>
       Promise.resolve(json(404, { error: { code: 'not_found', message: 'missing' } })),
     );
@@ -340,20 +340,22 @@ describe('cord api client', () => {
     await expect(failing.api.getLanguage!()).rejects.toBeInstanceOf(ApiError);
   });
 
-  it('redeems an invite and exposes an invalid code as ApiError', async () => {
-    const { api, calls } = client(() =>
-      Promise.resolve(json(200, { member: true, email: 'a@b.test' })),
+  it('maps opens_at to opensAt when places are full', async () => {
+    const { api } = client(() =>
+      Promise.resolve(
+        json(200, { member: false, full: true, opens_at: '2026-11-30T00:00:00.000Z' }),
+      ),
     );
-    expect(await api.redeemInvite!('123456')).toEqual({ member: true, email: 'a@b.test' });
-    expect(calls[0]?.init.method).toBe('POST');
-    expect(calls[0]?.url).toBe('https://api.cord.invalid/v1/me/invite');
-    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ code: '123456' });
-    const invalid = client(() =>
-      Promise.resolve(json(400, { error: { code: 'invite_invalid', message: 'bad' } })),
-    );
-    await expect(invalid.api.redeemInvite!('000000')).rejects.toEqual(
-      new ApiError('http', 'invite_invalid', undefined, undefined, 400),
-    );
+    expect(await api.getAccess!()).toEqual({
+      member: false,
+      full: true,
+      opensAt: '2026-11-30T00:00:00.000Z',
+    });
+  });
+
+  it('has no invite redemption', () => {
+    const { api } = client(() => Promise.resolve(json(200, {})));
+    expect('redeemInvite' in api).toBe(false);
   });
 
   it('builds an authenticated message speech source', async () => {
@@ -783,11 +785,9 @@ describe('api error copy', () => {
     expect(copy.retryable).toBe(true);
   });
 
-  it('explains how an uninvited account can join the beta', () => {
+  it('tells an account that has not joined how to join', () => {
     const copy = apiErrorCopy(new ApiError('http', 'not_invited'));
-    expect(copy.message).toBe(
-      "This Google account isn't in the Twring beta yet. Sign in with the account your invite went to, or join the waitlist at twring.com.",
-    );
+    expect(copy.message).toBe("You haven't joined Twring yet. Close and reopen Twring to join.");
     expect(copy.retryable).toBe(false);
   });
 

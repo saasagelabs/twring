@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
-import { twringApi, type ErrorCopy, apiErrorCopy } from '../api';
+import { twringApi } from '../api';
 import { ApiError, setNotInvitedHandler } from '../api/client';
 import type { AuthState } from '../auth';
 import { profileStore } from '../servers/profiles';
@@ -12,11 +12,11 @@ export type AccessState =
   | { status: 'unknown' }
   | { status: 'checking' }
   | { status: 'member' }
-  | { status: 'waitlist'; email?: string }
+  | { status: 'full'; email?: string; opensAt?: string }
   | { status: 'error' };
 
 let state: AccessState = { status: 'unknown' };
-/** The waiting screen's re-check in flight (recheckAccess); dropped when the account changes. */
+/** The full screen's re-check in flight (recheckAccess); dropped when the account changes. */
 let recheck: Promise<void> | undefined;
 let auth: AuthState = { status: 'loading' };
 let identity: string | undefined;
@@ -35,6 +35,46 @@ export const subscribeAccess = (listener: () => void): (() => void) => {
   return () => listeners.delete(listener);
 };
 
+/** A place can open at most a day away; anything later is not scheduled. */
+const MAX_OPEN_WAIT_MS = 26 * 60 * 60_000;
+let opensTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Stops the timer that re-asks when today's places reopen. */
+export function clearOpenTimer(): void {
+  if (opensTimer) clearTimeout(opensTimer);
+  opensTimer = undefined;
+}
+
+/** Never ask again sooner than this, even if the server keeps giving a past opening time. */
+const MIN_OPEN_WAIT_MS = 30_000;
+/** After a failed timed re-ask: one minute, then every five while it keeps failing. */
+const RETRY_WAIT_MS = 60_000;
+const RETRY_BACKOFF_MS = 300_000;
+let failedRechecks = 0;
+
+function scheduleOpen(opensAt: string | undefined): void {
+  clearOpenTimer();
+  if (opensAt === undefined) return;
+  const wait = Math.max(Date.parse(opensAt) - Date.now() + 2_000, MIN_OPEN_WAIT_MS);
+  if (!Number.isFinite(wait) || wait > MAX_OPEN_WAIT_MS) return;
+  opensTimer = setTimeout(() => void recheckAccess(), wait);
+}
+
+function setFull(email: string | undefined, opensAt: string | undefined): void {
+  setState({
+    status: 'full',
+    ...(email !== undefined && { email }),
+    ...(opensAt !== undefined && { opensAt }),
+  });
+  scheduleOpen(opensAt);
+}
+
+/** Local time of day, like "5:30 AM", for when new places open. */
+export function formatOpensAt(iso: string, locale?: string, timeZone?: string): string {
+  if (Number.isNaN(Date.parse(iso))) return '';
+  return new Date(iso).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZone });
+}
+
 export function useAccess(): AccessState {
   return useSyncExternalStore(subscribeAccess, getAccessState);
 }
@@ -51,6 +91,8 @@ export function resetAccess(nextAuth: AuthState): void {
     identity = nextIdentity;
     generation += 1;
     recheck = undefined;
+    failedRechecks = 0;
+    clearOpenTimer();
     setState({ status: 'unknown' });
     if (nextAuth.status === 'signed_out') void rememberMember(undefined);
   }
@@ -71,8 +113,7 @@ export async function checkAccess(nextAuth?: AuthState): Promise<void> {
     }
     return;
   }
-  if (state.status === 'checking' || state.status === 'member' || state.status === 'waitlist')
-    return;
+  if (state.status === 'checking' || state.status === 'member' || state.status === 'full') return;
   const userId = auth.userId;
   const requestGeneration = ++generation;
   setState({ status: 'checking' });
@@ -96,7 +137,8 @@ export async function checkAccess(nextAuth?: AuthState): Promise<void> {
     ]);
     if (generation !== requestGeneration) return;
     void rememberMember(result.member ? userId : undefined);
-    setState(result.member ? { status: 'member' } : { status: 'waitlist', email: result.email });
+    if (result.member) setState({ status: 'member' });
+    else setFull(result.email, result.opensAt);
   } catch {
     // A known member stays in when the check fails: the server's gate still answers not_invited.
     if (generation === requestGeneration && !known) setState({ status: 'error' });
@@ -106,11 +148,11 @@ export async function checkAccess(nextAuth?: AuthState): Promise<void> {
 }
 
 /**
- * From the waiting screen: asks again without leaving it (no loading flash), so someone let in
+ * From the full screen: asks again without leaving it (no loading flash), so someone let in
  * later (a free place the next day) goes straight in. One request at a time.
  */
 export function recheckAccess(): Promise<void> {
-  if (auth.status !== 'signed_in' || state.status !== 'waitlist') return Promise.resolve();
+  if (auth.status !== 'signed_in' || state.status !== 'full') return Promise.resolve();
   recheck ??= (async () => {
     const userId = auth.status === 'signed_in' ? auth.userId : undefined;
     const requestGeneration = generation;
@@ -118,12 +160,28 @@ export function recheckAccess(): Promise<void> {
       const api = twringApi();
       if (!api?.getAccess) return;
       const result = await api.getAccess(new AbortController().signal);
-      if (generation !== requestGeneration || !result.member || userId === undefined) return;
+      if (generation !== requestGeneration || userId === undefined) return;
+      failedRechecks = 0;
+      if (!result.member) {
+        // Still full: keep the screen, and move the timer to the latest opening time.
+        const known = state.status === 'full' ? state : undefined;
+        if (known?.opensAt !== result.opensAt || known?.email !== (result.email ?? known?.email)) {
+          setFull(result.email ?? known?.email, result.opensAt);
+        } else scheduleOpen(result.opensAt);
+        return;
+      }
       generation += 1;
+      clearOpenTimer();
       void rememberMember(userId);
       setState({ status: 'member' });
     } catch {
-      // Still waiting: the screen stays, and the next return to the app asks again.
+      // The re-ask failed: the screen stays, a retry is armed, and a return to the app asks again.
+      if (generation === requestGeneration && state.status === 'full') {
+        clearOpenTimer();
+        const wait = failedRechecks === 0 ? RETRY_WAIT_MS : RETRY_BACKOFF_MS;
+        failedRechecks += 1;
+        opensTimer = setTimeout(() => void recheckAccess(), wait);
+      }
     }
   })();
   const mine = recheck;
@@ -133,46 +191,28 @@ export function recheckAccess(): Promise<void> {
   return mine;
 }
 
-/** Checks again each time the app comes back to the front while the waiting screen shows. */
+/**
+ * Checks again each time the app comes back to the front while the full screen shows. The
+ * reopening timer is paused in the background (the return check restarts it) and on unmount.
+ */
 export function useRecheckOnReturn(): void {
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (next) => {
       if (next === 'active') void recheckAccess();
+      else clearOpenTimer();
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      clearOpenTimer();
+    };
   }, []);
-}
-
-export async function redeem(
-  code: string,
-): Promise<{ ok: true } | { ok: false; error: ErrorCopy }> {
-  const digits = code.replace(/\D/g, '');
-  if (digits.length !== 6) {
-    return { ok: false, error: apiErrorCopy(new ApiError('http', 'invite_invalid')) };
-  }
-  const requestGeneration = generation;
-  try {
-    const api = twringApi();
-    if (!api?.redeemInvite) throw new ApiError('network');
-    await api.redeemInvite(digits);
-    if (generation === requestGeneration) {
-      if (auth.status === 'signed_in') void rememberMember(auth.userId);
-      setState({ status: 'member' });
-    }
-    return { ok: true };
-  } catch (error) {
-    if (generation === requestGeneration) {
-      setState({ status: 'waitlist', email: auth.status === 'signed_in' ? auth.email : undefined });
-    }
-    return { ok: false, error: apiErrorCopy(error) };
-  }
 }
 
 export function markNotInvited(): void {
   if (auth.status === 'signed_in') {
     void rememberMember(undefined);
     generation += 1;
-    setState({ status: 'waitlist', email: auth.email });
+    setFull(auth.email, undefined);
   }
 }
 

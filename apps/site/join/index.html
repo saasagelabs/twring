@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Join Twring</title>
+<meta name="description" content="Join Twring with your email: call the AI agents you already run, and let them call you.">
+<link rel="canonical" href="https://twring.com/join/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://twring.com/join/">
+<meta property="og:site_name" content="Twring">
+<meta property="og:title" content="Join Twring">
+<meta property="og:description" content="Join Twring with your email: call the AI agents you already run, and let them call you.">
+<meta property="og:image" content="https://twring.com/media/twring-in-30-seconds.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src https://*.supabase.co __API_URL__; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="stylesheet" href="/assets/site.css?v=10">
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="logo" href="/" aria-label="Twring home">
+      <svg viewBox="0 0 100 66" aria-hidden="true"><path d="M 50 33 L 68 15 L 86 33 L 68 51 L 50 33 L 32 15 L 14 33 L 32 51 Z" fill="none" stroke="#19D6F2" stroke-width="5" stroke-linecap="square" stroke-linejoin="miter"/></svg>
+      <span class="wordmark">twring</span>
+    </a>
+    <nav class="nav-links" id="navLinks" aria-label="Site">
+      <a href="/#how">How it works</a>
+      <a href="/#ring">Rings</a>
+      <a href="/#faq">FAQ</a>
+      <a href="/self-hosting/">Self-hosting</a>
+      <a href="/support/">Support</a>
+    </nav>
+    <div class="nav-right">
+      <button class="menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks"><span></span><span></span></button>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="page">
+  <div class="wrap">
+    <h1 id="title" tabindex="-1">Join Twring.</h1>
+    <p class="lead" id="lead">Call the AI agents you already run, and let them call you. Free while we launch.</p>
+    <p class="form-note err" id="err" role="alert" hidden></p>
+
+    <section id="full" hidden>
+      <p class="lead">Twring is full for today. New places open <span id="opensWhen">at </span><b id="opens">tomorrow</b><span id="opensTail"> your time</span>.</p>
+    </section>
+
+    <section id="email" hidden>
+      <form class="get" id="emailForm" novalidate>
+        <label for="emailInput" class="sr">Your email</label>
+        <input id="emailInput" type="email" placeholder="you@gmail.com" autocomplete="email" inputmode="email" required>
+        <button class="btn btn-primary" id="sendBtn" type="submit">Send code</button>
+      </form>
+    </section>
+
+    <section id="code" hidden>
+      <p class="lead">We sent a 6-digit code to <b id="sentTo"></b>. It can take a minute to arrive.</p>
+      <form class="get" id="codeForm" novalidate>
+        <label for="codeInput" class="sr">6-digit code</label>
+        <input id="codeInput" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="123456" required>
+        <button class="btn btn-primary" id="joinBtn" type="submit">Join</button>
+      </form>
+      <p class="signed-in"><button type="button" id="retry" hidden>Try again</button><button type="button" id="resend">Send again</button><button type="button" id="other">Use a different email</button></p>
+    </section>
+
+    <section id="in" hidden>
+      <p class="lead">You're in.</p>
+      <div class="pair">
+        <a class="btn btn-apple" href="https://testflight.apple.com/join/qjYpm7dN">Get it for iPhone</a>
+        <a class="btn btn-primary" href="https://twring.com/downloads/">Get it for Android</a>
+      </div>
+      <p class="signed-in">In the app, tap Continue with email and use the same address.</p>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-in">
+      <div class="foot-brand">
+        <a class="logo" href="/" aria-label="Twring home"><svg viewBox="0 0 100 66" aria-hidden="true"><path d="M 50 33 L 68 15 L 86 33 L 68 51 L 50 33 L 32 15 L 14 33 L 32 51 Z" fill="none" stroke="#19D6F2" stroke-width="5" stroke-linecap="square"/></svg><span class="wordmark">twring</span></a>
+        <p>Call the AI agents you already run. Let them ring you when it matters.</p>
+        <a class="foot-cta" href="/join/">Join Twring</a>
+      </div>
+      <nav class="foot-links" aria-label="Footer">
+        <div><b>Product</b><a href="/#how">How it works</a><a href="/#ring">Rings</a><a href="/pricing/">Pricing</a><a href="/compare/">Compare</a><a href="/blog/">Blog</a><a href="/#faq">FAQ</a></div>
+        <div><b>Agents</b><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
+        <div><b>Help</b><a href="/about/">About</a><a href="/support/">Support</a><a href="/security/">Security</a><a href="/changelog/">Changelog</a><a href="/downloads/">Downloads</a><a href="/self-hosting/">Run your own server</a></div>
+        <div><b>Contact</b><a href="mailto:support@twring.com">support@twring.com</a><a href="mailto:hello@twring.com">hello@twring.com</a><a href="https://x.com/rishflips" rel="me">X: @rishflips</a></div>
+        <div><b>Legal</b><a href="/privacy">Privacy</a><a href="/terms/">Terms</a><a href="/account-deletion">Delete your account</a></div>
+      </nav>
+    </div>
+    <div class="legal"><span>Built by <a href="https://x.com/rishflips" rel="me">Rish</a> at <a href="https://saasage.in">SaaSage Labs</a>. Free while we launch.</span><span>© 2026 SaaSage Labs</span></div>
+  </div>
+</footer>
+
+<script src="/assets/site.js?v=2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.min.js" integrity="sha384-WgXwGL6fUsYJWNaKJgVbrJKGRQwc1vieh2oy4kw9nXqpNDz3tdSsqEYUgeHD/NuF" crossorigin="anonymous"></script>
+<script>
+(function () {
+  // The placeholders are filled in by scripts/deploy-site.sh. Nothing is stored in the browser: the
+  // sign-in session lives in memory only and is dropped as soon as the place is confirmed.
+  var TWRING = { supabaseUrl: '__SUPABASE_URL__', supabaseKey: '__SUPABASE_PUBLISHABLE_KEY__' };
+  var API = '__API_URL__';
+  var STATES = ['full', 'email', 'code', 'in'];
+  var client = null, pending = false, resendTimer = null;
+  var email = '';
+  function $(id) { return document.getElementById(id); }
+  function setText(id, text) { $(id).textContent = text; }
+  function showError(text) {
+    var e = $('err');
+    e.textContent = '';
+    e.hidden = false;
+    requestAnimationFrame(function () { e.textContent = text; });
+  }
+  function isNetwork(error) {
+    return !!error && (error.status === 0 || error.name === 'AuthRetryableFetchError');
+  }
+  var NET = "We couldn't reach Twring. Check your connection and try again.";
+  function clearError() { var e = $('err'); e.textContent = ''; e.hidden = true; }
+  function show(name) {
+    STATES.forEach(function (s) { $(s).hidden = s !== name; });
+    $('lead').hidden = name !== 'email';
+    clearError();
+    var focus = { email: 'emailInput', code: 'codeInput' }[name];
+    if (focus) $(focus).focus(); else $('title').focus();
+  }
+  function busy(on, btn) { pending = on; $(btn).disabled = on; }
+  function localTime(iso) {
+    return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  function opensAt(iso) {
+    var ok = iso && !isNaN(new Date(iso).getTime());
+    $('opensWhen').textContent = ok ? 'at ' : '';
+    setText('opens', ok ? localTime(iso) : 'tomorrow');
+    $('opensTail').hidden = !ok;
+  }
+  function startResendTimer() {
+    var left = 60, b = $('resend');
+    clearInterval(resendTimer);
+    b.disabled = true;
+    function tick() {
+      if (left <= 0) { clearInterval(resendTimer); b.disabled = false; b.textContent = 'Send again'; return; }
+      b.textContent = 'Send again in ' + left + 's';
+      left--;
+    }
+    tick();
+    resendTimer = setInterval(tick, 1000);
+  }
+  async function status() {
+    try {
+      var r = await fetch(API + '/v1/signup/status');
+      if (!r.ok) return show('email');
+      var s = await r.json();
+      if (s.full) { opensAt(s.opens_at); return show('full'); }
+    } catch (e) { /* the status is a courtesy: let them try */ }
+    show('email');
+  }
+  function fail(error) {
+    var code = (error && error.code) || '';
+    if (isNetwork(error)) return showError(NET);
+    if (code === 'otp_expired') return showError('This code has expired. Send a new one.');
+    if (code === 'over_email_send_rate_limit' || (error && error.status === 429)) return showError('Too many tries. Wait a minute and try again.');
+    if (code === 'validation_failed' || code === 'email_address_invalid') return showError('Enter a valid email address.');
+    return showError("That code didn't work. Check the newest email, or send a new code.");
+  }
+  async function sendCode(address, btn, next) {
+    if (pending) return;
+    var sent = false, b = $('resend');
+    busy(true, btn); clearError();
+    try {
+      var res = await client.auth.signInWithOtp({ email: address, options: { shouldCreateUser: true } });
+      if (res.error) {
+        var c = res.error.code || '';
+        if (isNetwork(res.error)) return showError(NET);
+        if (c === 'validation_failed' || c === 'email_address_invalid') return showError('Enter a valid email address.');
+        if (c === 'over_email_send_rate_limit' || res.error.status === 429) return showError('Too many tries. Wait a minute and try again.');
+        return showError("We couldn't send the code. Check the address and try again.");
+      }
+      dropSession();
+      email = address;
+      sent = true;
+      setText('sentTo', address);
+      if (next) { show('code'); $('codeInput').value = ''; }
+      startResendTimer();
+    } catch (e) {
+      showError(NET);
+    } finally { busy(false, btn); if (sent && !next) b.disabled = true; }
+  }
+  var token = '';
+  async function dropSession() {
+    token = '';
+    $('retry').hidden = true;
+    try { if (client) await client.auth.signOut({ scope: 'local' }); } catch (e) { /* nothing is stored */ }
+  }
+  // Asks the server for the place with the kept sign-in. Never uses the code again.
+  async function access() {
+    if (pending) return;
+    busy(true, 'joinBtn'); clearError();
+    $('retry').disabled = true;
+    try {
+      var r = await fetch(API + '/v1/me/access?via=site', { headers: { authorization: 'Bearer ' + token } });
+      if (!r.ok) throw new Error('access ' + r.status);
+      var a = await r.json();
+      await dropSession();
+      if (a.member) show('in');
+      else { opensAt(a.opens_at); show('full'); }
+    } catch (e) {
+      $('retry').hidden = false;
+      showError("We couldn't finish joining. Try again in a minute.");
+    } finally { busy(false, 'joinBtn'); $('retry').disabled = false; }
+  }
+  async function join(code) {
+    if (pending) return;
+    busy(true, 'joinBtn'); clearError();
+    var ok = false;
+    try {
+      var res = await client.auth.verifyOtp({ email: email, token: code.replace(/\D/g, ''), type: 'email' });
+      if (res.error) return fail(res.error);
+      token = res.data.session.access_token;
+      ok = true;
+    } catch (e) {
+      showError(NET);
+    } finally { busy(false, 'joinBtn'); }
+    if (ok) await access();
+  }
+  if (!window.supabase || TWRING.supabaseUrl.indexOf('__') === 0) {
+    show('email');
+    showError('Joining is not available right now. Try again later.');
+    $('sendBtn').disabled = true;
+    return;
+  }
+  client = window.supabase.createClient(TWRING.supabaseUrl, TWRING.supabaseKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  $('emailForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = $('emailInput').value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { showError('Enter a valid email address, like you@gmail.com.'); $('emailInput').focus(); return; }
+    sendCode(v, 'sendBtn', true);
+  });
+  $('codeForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (token) { access(); return; }
+    var v = $('codeInput').value;
+    if (v.replace(/\D/g, '').length !== 6) { showError('Enter the 6-digit code from the email.'); $('codeInput').focus(); return; }
+    join(v);
+  });
+  $('resend').addEventListener('click', function () { sendCode(email, 'resend', false); });
+  $('retry').addEventListener('click', function () { access(); });
+  $('other').addEventListener('click', function () { clearInterval(resendTimer); email = ''; dropSession(); show('email'); });
+  status();
+})();
+</script>
+</body>
+</html>

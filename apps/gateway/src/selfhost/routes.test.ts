@@ -23,7 +23,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app';
 import { createRequestAuth, SELFHOST_PUBLIC_ROUTES } from '../auth';
 import { CredentialCipher } from '../store/cipher';
-import { MemoryCollection } from '../store/collection';
 import { createMemoryStores } from '../store/repositories';
 
 import { REMOVED_PHONE_MESSAGE, pairingAuthenticator } from './auth';
@@ -47,7 +46,7 @@ async function server(
     pairPerMinutePerIp?: number;
     pairPerHour?: number;
     ringService?: RingServiceProvider;
-    waitlist?: boolean;
+    places?: boolean;
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'twring-selfhost-'));
@@ -61,7 +60,12 @@ async function server(
   });
   const auth = createRequestAuth(pairingAuthenticator(stores.devices), SELFHOST_PUBLIC_ROUTES);
   const app = buildApp({
-    env: loadGatewayEnv(gatewayEnvFixture({ CORD_DATA_DIR: dir })),
+    env: loadGatewayEnv(
+      gatewayEnvFixture({
+        CORD_DATA_DIR: dir,
+        ...(options.places === true && { PLACES_ENABLED: 'true' }),
+      }),
+    ),
     logger: { level: 'info', stream },
     auth,
     agents: {
@@ -70,9 +74,6 @@ async function server(
       writeRatePerMinute: 100,
     },
     me: { deleteRatePerMinute: 100 },
-    ...(options.waitlist === true && {
-      waitlist: { records: new MemoryCollection(), allowedOrigins: ['https://twring.com'] },
-    }),
     selfhost: {
       stores,
       remover: new PersonRemover(stores),
@@ -168,14 +169,10 @@ describe('GET /v1/server?nonce= (identity proof)', () => {
   });
 });
 
-describe('waitlist on a self-hosted server', () => {
-  it('POST /v1/waitlist answers 404', async () => {
-    const { app } = await server({ waitlist: true });
-    const response = await app.inject({
-      method: 'POST',
-      url: '/v1/waitlist',
-      payload: { email: 'a@example.com', source: 'beta' },
-    });
+describe('places on a self-hosted server', () => {
+  it('GET /v1/signup/status answers 404, even with PLACES_ENABLED set', async () => {
+    const { app } = await server({ places: true });
+    const response = await app.inject({ method: 'GET', url: '/v1/signup/status' });
     expect(response.statusCode).toBe(404);
   });
 });

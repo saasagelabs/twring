@@ -33,6 +33,8 @@ export const errorCodeSchema = z.enum([
   /** The signed-in Google account is not in this server's invite-only beta (403). */
   'not_invited',
   'invite_invalid',
+  /** Invite codes ended with open sign-up (ADR-051); old apps get this from POST /v1/me/invite (410). */
+  'invites_ended',
   /** The user's calling allowance for this UTC day is used up; `resets_at` says when it renews. */
   'daily_limit_reached',
   /** A connector pairing code is wrong, used, or expired (ADR-023). */

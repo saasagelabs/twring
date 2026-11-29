@@ -19,3 +19,6 @@ apps/gateway/src/pages/privacy.generated.ts
 apps/site/
 
 LICENSES/
+
+# Email-client markup is hand-tuned; prettier would reflow it.
+supabase/templates/*.html

@@ -358,15 +358,15 @@ function ActiveCall({
   return (
     <>
       <View style={styles.topBar}>
-        <View style={styles.topSide}>
-          <CallBackButton onPress={minimize} hint="The call keeps going" showLabel />
-        </View>
+        <CallBackButton onPress={minimize} hint="The call keeps going" showLabel />
+      </View>
+      {/* Its own row under Back, centred: in the top bar it sat up against the status bar. */}
+      <View style={styles.connectionRow}>
         {connectionPill(status) ? (
           <ConnectionPill {...connectionPill(status)!} />
         ) : (
           <View style={styles.connectionSlot} />
         )}
-        <View style={styles.topSide} />
       </View>
 
       <View style={styles.body}>
@@ -809,8 +809,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  // Equal sides keep the connection pill centred whatever width "Back" takes at large text.
-  topSide: { flex: 1, minWidth: 48, alignItems: 'flex-start' },
+  connectionRow: { alignItems: 'center', paddingTop: 4, paddingBottom: 2 },
   connectionSlot: { height: 32 },
   body: { flex: 1, minHeight: 0, justifyContent: 'space-evenly' },
   portrait: { alignItems: 'center', gap: 6 },

@@ -1,4 +1,5 @@
-import { createClient } from '@supabase/supabase-js';
+import { AuthApiError, AuthRetryableFetchError, createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthBackendError, AuthController, RESTORE_TIMEOUT_MS } from './controller';
@@ -479,5 +480,60 @@ describe('supabase backend starting with an expired session', () => {
     const backend = supabaseBackend(supabase.auth, () => Promise.resolve('not json'));
     await expect(backend.getSession()).resolves.toBeNull();
     await expect(backend.storedSession?.()).resolves.toBeNull();
+  });
+});
+
+describe('supabase backend email code', () => {
+  const SESSION_ROW = session('code-tok', 3600);
+  const authError = (code: string, status: number) => new AuthApiError(code, status, code);
+  function backendWith(methods: Record<string, unknown>) {
+    return supabaseBackend(methods as unknown as SupabaseClient['auth']);
+  }
+
+  it('sends a code that may create the account', async () => {
+    const signInWithOtp = vi.fn().mockResolvedValue({ data: {}, error: null });
+    await backendWith({ signInWithOtp }).sendEmailCode('a@x.co');
+    expect(signInWithOtp).toHaveBeenCalledWith({
+      email: 'a@x.co',
+      options: { shouldCreateUser: true },
+    });
+  });
+
+  it('maps Supabase rate limits, expiry, rejection and network failures', async () => {
+    const send = (error: unknown) =>
+      backendWith({
+        signInWithOtp: vi.fn().mockResolvedValue({ data: {}, error }),
+      }).sendEmailCode('a@x.co');
+    const verify = (error: unknown) =>
+      backendWith({
+        verifyOtp: vi.fn().mockResolvedValue({ data: { session: null }, error }),
+      }).verifyEmailCode('a@x.co', '123456');
+    await expect(send(authError('over_email_send_rate_limit', 429))).rejects.toMatchObject({
+      kind: 'rate_limited',
+    });
+    await expect(send(authError('unknown', 429))).rejects.toMatchObject({ kind: 'rate_limited' });
+    await expect(verify(authError('otp_expired', 403))).rejects.toMatchObject({ kind: 'expired' });
+    await expect(verify(authError('invalid_credentials', 400))).rejects.toMatchObject({
+      kind: 'rejected',
+    });
+    await expect(verify(new AuthRetryableFetchError('offline', 0))).rejects.toMatchObject({
+      kind: 'network',
+    });
+  });
+
+  it('verifies a code into a session', async () => {
+    const verifyOtp = vi.fn().mockResolvedValue({ data: { session: SESSION_ROW }, error: null });
+    const result = await backendWith({ verifyOtp }).verifyEmailCode('a@x.co', '123456');
+    expect(result.accessToken).toBe('code-tok');
+    expect(verifyOtp).toHaveBeenCalledWith({ email: 'a@x.co', token: '123456', type: 'email' });
+  });
+
+  it('rejects a verification that returns no session', async () => {
+    const verifyOtp = vi.fn().mockResolvedValue({ data: { session: null }, error: null });
+    await expect(
+      backendWith({ verifyOtp }).verifyEmailCode('a@x.co', '123456'),
+    ).rejects.toMatchObject({
+      kind: 'rejected',
+    });
   });
 });

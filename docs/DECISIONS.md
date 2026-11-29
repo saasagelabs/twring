@@ -1198,6 +1198,8 @@ Spanish answers were read by an English voice for the rest of the call.
 
 ## ADR-039: One email reminder to connect an agent (2026-11-18)
 
+> Access now comes from places (ADR-051).
+
 ### Context
 
 On 2026-11-17, 10 people had signed in more than a day earlier and never connected an agent, while
@@ -1690,3 +1692,46 @@ left only a card (length, outcome) in the chat.
 
 This reverses ADR-031's "card only" for people who turn transcripts on. Privacy and security docs
 describe the stored transcript; deleting the chat, the agent or the account deletes it.
+
+
+## ADR-051: Open sign-up with email codes and a daily limit (2026-11-29)
+
+### Context
+
+Hosted Twring let people in through invite codes, a waitlist, waves and approvals by hand. That
+was slow for people who wanted in and a chore for the owner. The goal is that anyone can join,
+while the owner can still cap how many new people arrive each day.
+
+### Decision
+
+- **Three ways in:** an email code, Google, or Apple. Joining is done in the app.
+- **Places.** A hosted gateway runs with `PLACES_ENABLED=true`. `places.json` in `CORD_DATA_DIR`
+  holds one place per Supabase user id (`user_id`, `email`, `joined_at`, `via`: `site`, `app` or
+  `migrated`). `GET /v1/me/access?via=site|app` asks for a place and answers `{member, email?,
+  full?, opens_at?}`; 30 an hour per user and 60 an hour per IP.
+- **A live daily limit.** `signup-limit.json` in `CORD_DATA_DIR` holds `{"perDay": n|null}` and is
+  read on every ask, so changing it needs no restart. An owner script writes it. When the file is
+  missing the env `SIGNUP_DAILY_LIMIT` (`off` or a number) applies. An invalid file logs
+  `signup_limit_invalid` at most once a minute. After the official launch the owner sets it off.
+  When today's places are used up, the answer is `full: true` with `opens_at` (the next UTC day).
+- **Status for the site.** `GET /v1/signup/status` is public, hosted only, answers `{full,
+  opens_at?}` and never a count; 60 a minute per IP. A self-hosted gateway answers 404.
+- **The gate.** Without a place, a signed-in user gets 403 `not_invited` ("You haven't joined
+  Twring yet. Open the app to join."). CORS for `/v1/me/access` and `/v1/signup/status` is for
+  `SITE_ALLOWED_ORIGINS` only, and OPTIONS preflights skip auth.
+- **Sessions.** The gateway accepts email-code sessions (`amr` otp, magiclink, email/signup).
+  Password-style sign-ins stay reviewer-only (`PASSWORD_SIGNIN_EMAILS`); those reviewer test
+  logins are always in, never counted and never full.
+- **Self-host stays open.** No places, no limit, no gate.
+- **`EMAIL_FROM`** replaces `WAITLIST_NOTIFY_FROM` (the old name is accepted for one release).
+
+### Consequences
+
+- Existing members, invite redemptions and waitlist entries become `migrated` places at the first
+  start; nobody is emailed. Migrated places do not count against the limit.
+- Old apps keep working through `/v1/me/access`. `POST /v1/me/invite` answers 410
+  `invites_ended` for one release, then goes.
+- ADR-039's reminder now keys on places, not invites.
+- A hosted production gateway with `PLACES_ENABLED` off warns `places_disabled_in_production` at
+  startup, because it would let everyone in.
+- Ring invites (ADR-024) are unchanged.
