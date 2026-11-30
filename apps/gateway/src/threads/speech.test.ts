@@ -20,6 +20,7 @@ function setup({
   owner = 'alice',
   fetcher = vi.fn(() => Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }))),
   withCartesia = true,
+  recordUsage,
 }: {
   voice?: string;
   text?: string;
@@ -27,6 +28,7 @@ function setup({
   owner?: string;
   fetcher?: typeof fetch;
   withCartesia?: boolean;
+  recordUsage?: MessageSpeechOptions['recordUsage'];
 } = {}) {
   const app = Fastify();
   const options: MessageSpeechOptions = {
@@ -41,6 +43,7 @@ function setup({
     ...(withCartesia && { cartesia: { apiKey: 'cartesia-key', ttsModel: 'sonic-3' } }),
     userFor: (request) => String(request.headers['x-user'] ?? 'alice'),
     fetch: fetcher,
+    ...(recordUsage && { recordUsage }),
   };
   registerMessageSpeechRoute(app, options);
   return { app, fetcher };
@@ -477,6 +480,46 @@ describe('message speech on a self-hosted server with only its own xAI key', () 
     const res = await app.inject({ method: 'GET', url });
     expect(res.statusCode).toBe(502);
     expect(res.json()).toMatchObject({ error: { code: 'service_unavailable' } });
+    await app.close();
+  });
+});
+
+describe('message speech usage (Listen counters)', () => {
+  it('records one synthesis with its provider, source and characters, not the cache hit', async () => {
+    const recordUsage = vi.fn();
+    const { app } = setup({ recordUsage });
+    await app.inject({ method: 'GET', url });
+    await app.inject({ method: 'GET', url });
+    expect(recordUsage).toHaveBeenCalledTimes(1);
+    expect(recordUsage).toHaveBeenCalledWith('alice', {
+      kind: 'listen',
+      provider: 'cartesia',
+      source: 'twring',
+      chars: 'Hello there.'.length,
+    });
+    await app.close();
+  });
+
+  it('records the backup provider when the first voice fails', async () => {
+    const recordUsage = vi.fn();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([4, 5]), { status: 200 }));
+    const { app } = setup({ fetcher, recordUsage });
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+    expect(recordUsage.mock.calls).toEqual([
+      ['alice', { kind: 'listen', provider: 'deepgram', source: 'twring', chars: 12 }],
+    ]);
+    await app.close();
+  });
+
+  it('records nothing when synthesis fails', async () => {
+    const recordUsage = vi.fn();
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status: 500 })));
+    const { app } = setup({ fetcher, recordUsage });
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(502);
+    expect(recordUsage).not.toHaveBeenCalled();
     await app.close();
   });
 });

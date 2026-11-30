@@ -39,6 +39,7 @@ import {
   type ProviderSpeech,
   type SpeechResolver,
 } from '../voice/speech-resolver';
+import type { SpeechUsageRecorder } from './speech-usage';
 
 export interface ThreadRoutesOptions {
   service: ThreadService;
@@ -81,6 +82,8 @@ export interface ThreadRoutesOptions {
   languageFor?: (userId: string) => Promise<SpeakerLanguage>;
   /** Operator alert for a speech key store that cannot be read. */
   onError?: (error: Error, context: { requestId: string }) => void;
+  /** Counts each voice note transcribed (pricing): provider, whose key, seconds. Never content. */
+  recordUsage?: SpeechUsageRecorder;
   /** The words a voice note to this agent should hear right, as its calls do. */
   wordsFor?: (userId: string, agentId: string) => Promise<readonly string[]>;
   filesEnabled?: boolean;
@@ -531,6 +534,14 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
             )
               throw new SpeechKeyRefusedError(xai !== undefined ? 'xai' : 'deepgram');
             throw cause;
+          });
+          // Transcribed, so paid for. The seconds are the phone's own measure of the note (checked
+          // above to 1 to 120.5 s): the transcribers return text only, not the provider's figure.
+          options.recordUsage?.(userId, {
+            kind: 'voice_note',
+            provider: xai !== undefined ? 'xai' : 'deepgram',
+            source: (xai ?? deepgram)?.source ?? 'twring',
+            audio_s: Math.round(durationMs / 100) / 10,
           });
           const text = transcript.slice(0, MAX_USER_MESSAGE_CHARS);
           if (!text.trim()) throw new PrerecordedTranscriptionError('empty');

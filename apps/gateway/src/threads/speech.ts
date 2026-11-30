@@ -24,6 +24,7 @@ import {
   type SpeechResolver,
 } from '../voice/speech-resolver';
 import { XaiSynthesisError, synthesizeWithXai } from '../voice/xai-rest';
+import type { SpeechUsageRecorder } from './speech-usage';
 import type { SqliteThreadStore } from './store';
 
 const CACHE_MS = 600_000;
@@ -41,6 +42,8 @@ export interface MessageSpeechOptions {
   speech?: SpeechResolver;
   /** Operator alert for a speech key store that cannot be read. */
   onError?: (error: Error, context: { requestId: string }) => void;
+  /** Counts each reply actually synthesized (pricing); never cache hits or joined requests. */
+  recordUsage?: SpeechUsageRecorder;
   userFor?: UserResolver;
   fetch?: typeof fetch;
   now?: () => number;
@@ -71,6 +74,12 @@ class SpeechProviderError extends Error {
     super('speech provider failed');
     this.name = 'SpeechProviderError';
   }
+}
+
+interface Synthesized {
+  bytes: Buffer;
+  provider: 'deepgram' | 'cartesia' | 'xai';
+  source: 'own' | 'twring';
 }
 
 export class MessageSpeech {
@@ -122,7 +131,13 @@ export class MessageSpeech {
           return this.synthesize(backup, text, keys);
         });
       })
-      .then((bytes) => {
+      .then(({ bytes, provider, source }) => {
+        this.options.recordUsage?.(userId, {
+          kind: 'listen',
+          provider,
+          source,
+          chars: text.length,
+        });
         this.cache.set(key, { userId, bytes, expires: this.now() + CACHE_MS });
         while ([...this.cache.values()].filter((entry) => entry.userId === userId).length > 3) {
           const oldest = [...this.cache].find(([, entry]) => entry.userId === userId);
@@ -178,15 +193,21 @@ export class MessageSpeech {
     return keys.cartesia && this.cartesiaSettings() ? CARTESIA_DEFAULT_VOICE_ID : undefined;
   }
 
-  private async synthesize(voiceId: string, text: string, keys: ResolvedSpeech): Promise<Buffer> {
+  /** The audio, and which provider made it on whose key (for the Listen counters). */
+  private async synthesize(
+    voiceId: string,
+    text: string,
+    keys: ResolvedSpeech,
+  ): Promise<Synthesized> {
     const grok = xaiVoice(voiceId);
     if (grok !== undefined) {
       if (keys.xai === undefined) throw new Error('voice unavailable');
       try {
-        return await synthesizeWithXai(keys.xai.apiKey, grok, text, {
+        const bytes = await synthesizeWithXai(keys.xai.apiKey, grok, text, {
           fetch: this.fetcher,
           timeoutMs: TIMEOUT_MS,
         });
+        return { bytes, provider: 'xai', source: keys.xai.source };
       } catch (error) {
         // A refusal of the person's own key is theirs to fix; the server's key is not.
         if (
@@ -264,7 +285,7 @@ export class MessageSpeech {
         }),
       ]);
       if (bytes.length === 0) throw new Error('empty speech response');
-      return bytes;
+      return { bytes, provider, source };
     } finally {
       if (timer) clearTimeout(timer);
       controller.abort();
