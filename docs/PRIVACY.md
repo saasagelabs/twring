@@ -2,7 +2,7 @@
 
 **Operator:** {{OPERATOR}}\
 **Contact:** {{CONTACT_EMAIL}}\
-**Effective:** 26 November 2026
+**Effective:** 30 November 2026
 
 Twring is a voice layer for an AI agent you already use. You connect your agent, then call it or type to it in a chat. Twring handles the audio and the chat; your agent does the thinking.
 
@@ -19,7 +19,7 @@ Speech providers: **Deepgram** (speech-to-text and text-to-speech). Some deploym
 
 ## 2. What Twring stores
 
-- **Your account:** you sign in with Google. Twring's sign-in service, **Supabase** (Supabase Auth), keeps your email address, your Google account id, and the name and profile picture link Google shares, plus sign-in times. Twring never sees your Google password. Your agents and call summaries are tied to this account so only you can reach them.
+- **Your account:** you sign in with a code sent to your email address, with Google, or with Apple. Twring's sign-in service, **Supabase** (Supabase Auth), keeps your email address and sign-in times, plus, when you use Google or Apple, that account's id and the name (and for Google, the profile picture link) it shares. Sign-in codes are emailed through **Resend**. Twring never sees your Google or Apple password. Your agents and call summaries are tied to this account so only you can reach them.
 - **Agent settings:** name, endpoint address, protocol, chosen voice, and the words to listen for.
 - **Agent credential (API key):** encrypted with AES-256-GCM on the Twring server. It is never shown again, never logged, and decrypted only in the server process when a call or connection test connects to your agent.
 - **Your own voice account keys (optional):** if you add a Deepgram, Cartesia or xAI key, it is encrypted with AES-256-GCM on the Twring server, never shown again (only its last four characters), never logged, and used only for your own calls, voice notes, replies read aloud and previews of voices Twring doesn't offer itself. Delete it any time in Settings; Delete my data removes it.
@@ -81,7 +81,7 @@ To remove an app, go to Settings, Connected AI apps, Remove. This deletes its ch
 | Private chats: recovery key backup | Until you save a new one or delete your data |
 | Call ratings                     | Until you delete your data                                                               |
 | Notes from Settings              | Until you delete your data                                                               |
-| Account (email, Google profile)  | Until you ask us to delete your account                                                  |
+| Account (email, Google or Apple profile) | Until you ask us to delete your account                                                  |
 | Agent settings and encrypted key | Until you delete the agent or your data                                                  |
 | Your own voice account keys      | Until you remove them, or delete your data or account                                    |
 | Call summaries                   | Last 200 calls per user, or until you delete your data                                   |
@@ -97,7 +97,7 @@ To remove an app, go to Settings, Connected AI apps, Remove. This deletes its ch
 - **Clear chat** (agent info → Clear chat): removes your messages with that agent from Twring. The agent keeps its own memory, which Twring does not control.
 - **Delete an agent** (agent screen → Delete agent): removes its settings, key and chat at once, and ends any call using it.
 - **Delete my data** (Settings → Delete my data): removes all your agents, keys, chats, call summaries, push tokens, notification keys, ring settings, rings, and your private chat devices, approvals and recovery key backup, and ends any call in progress. The app shows what was deleted.
-- **Delete account** (Settings → Delete account): removes all of the above and your sign-in account (email and Google profile at Supabase), then signs you out. Signing out alone (Settings → Sign out) removes the session from your phone but keeps the account.
+- **Delete account** (Settings → Delete account): removes all of the above and your sign-in account (email and Google or Apple profile at Supabase), then signs you out. Signing out alone (Settings → Sign out) removes the session from your phone but keeps the account.
 - **Without the app:** the account deletion page (`/account-deletion` on the Twring server) explains how to ask by email; write to {{CONTACT_EMAIL}} from the address you sign in with. We delete within 30 days and reply to confirm.
 
 ## 7. Security
@@ -106,7 +106,7 @@ TLS for every connection; agent endpoints must be public `https://` or `wss://` 
 
 ## 8. Children
 
-Twring is not directed at children under 13 (or the minimum age in your country).
+Twring is for adults: you must be 18 or older to use it. We do not knowingly collect data from anyone under 18. If you think someone under 18 is using Twring, write to {{CONTACT_EMAIL}} and we will delete the account.
 
 ## 9. Changes
 
@@ -133,7 +133,7 @@ Under Play's definitions, data sent to a service provider that processes it for 
 | Data type (Play category) | Collected | Shared | Purpose | Optional | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Audio → Voice or sound recordings | Yes (processed in transit, not stored) | No | App functionality | Required to make a call; voice notes optional | Call audio and voice notes go to Deepgram (or xAI with the user's own key) for speech-to-text; never stored |
-| Personal info → Email address | Yes | No | App functionality, account management, developer communications | No (sign-in is required) | From Google or Apple sign-in; also on notes sent from Settings; one reminder email to connect an agent |
+| Personal info → Email address | Yes | No | App functionality, account management, developer communications | No (sign-in is required) | From sign-in (an email code, Google or Apple); also on notes sent from Settings; one reminder email to connect an agent |
 | Personal info → Name | Yes | No | Account management | No | Profile name from sign-in |
 | Personal info → User IDs | Yes | No | App functionality, account management | No | Sign-in account id and Twring user id |
 | Personal info → Other info | Yes | No | App functionality | Yes | User-entered agent name and address, linked computer name |
@@ -152,4 +152,4 @@ Agent API keys and the user's own speech account keys are stored encrypted, but 
 - Data encrypted in transit: **Yes**.
 - Users can request that data be deleted: **Yes** (in app: Settings → Delete my data or Delete account; on the web: `/account-deletion`; or {{CONTACT_EMAIL}}).
 - Independent security review: **No**.
-- Account: **Yes**, Google sign-in through Supabase Auth (ADR-021). Account deletion: in the app (Settings → Delete account) and on the web (`/account-deletion`).
+- Account: **Yes**, sign-in with an email code, Google or Apple through Supabase Auth (ADR-021). Account deletion: in the app (Settings → Delete account) and on the web (`/account-deletion`).
