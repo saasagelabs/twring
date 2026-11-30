@@ -196,6 +196,18 @@ describe('loadGatewayEnv', () => {
     expect(() => loadGatewayEnv({ OWNER_ALERT_TO: 'not an email' })).toThrow(/OWNER_ALERT_TO/);
   });
 
+  it('takes the LiveKit monthly participant minutes and refuses bad ones', () => {
+    expect(
+      loadGatewayEnv({ LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: '5000' })
+        .LIVEKIT_MONTHLY_PARTICIPANT_MINUTES,
+    ).toBe(5000);
+    for (const bad of ['-1', '1.5', '10000001', 'lots']) {
+      expect(() => loadGatewayEnv({ LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: bad }), bad).toThrow(
+        /LIVEKIT_MONTHLY_PARTICIPANT_MINUTES/,
+      );
+    }
+  });
+
   it('takes per-person calling seconds as id=seconds pairs and refuses bad ones', () => {
     const env = loadGatewayEnv({
       DAILY_CALL_SECONDS_OVERRIDES: ' f72c8694-47fa-4aa4-b340-3a0eb3437171=10800, u_2=0 ',
@@ -310,6 +322,7 @@ describe('loadGatewayEnv', () => {
       APNS_ENV: 'production',
       APPLE_SIGNIN_CLIENT_ID: 'com.twring.app',
       SERVICE_DAILY_CALL_SECONDS: 0,
+      LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: 0,
       CORD_DATA_DIR: './data',
       CORD_CREDENTIALS_KEY_VERSION: 1,
     });

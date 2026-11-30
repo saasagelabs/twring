@@ -146,3 +146,24 @@ describe('usageReport', () => {
     });
   });
 });
+
+describe('LiveKit minutes in the usage report', () => {
+  it('adds this month participant minutes when the LiveKit file was read', () => {
+    const report = usageReport({
+      now: NOW,
+      days: 7,
+      history: [],
+      speech: [],
+      livekit: [
+        { month: '2026-10', participant_s: 60_000, alerted: [70] },
+        { month: '2026-11', participant_s: 6_030, alerted: [] },
+      ],
+    });
+    expect(report.livekit_participant_minutes_this_month).toBe(100);
+  });
+
+  it('leaves the field out when there is no LiveKit file', () => {
+    const report = usageReport({ now: NOW, days: 7, history: [], speech: [] });
+    expect(report).not.toHaveProperty('livekit_participant_minutes_this_month');
+  });
+});

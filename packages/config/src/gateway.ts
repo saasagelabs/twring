@@ -398,6 +398,12 @@ export const gatewayEnvSchema = z
      * are refused with `service_busy`; calls in progress finish. 80% sends the owner an alert.
      */
     SERVICE_DAILY_CALL_SECONDS: z.coerce.number().int().min(0).max(10_000_000).default(0),
+    /**
+     * The LiveKit plan's participant minutes a UTC month (0 = off). Calls are never refused for it
+     * (LiveKit's free plan does that itself at the cap); the owner hears at 70%, 90% and 100%.
+     * Counted as twice each call's gateway-connected time (the phone and the gateway).
+     */
+    LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: z.coerce.number().int().min(0).max(10_000_000).default(0),
     /** Where service alerts go (needs RESEND_API_KEY and EMAIL_FROM). */
     OWNER_ALERT_TO: z.email().optional(),
 

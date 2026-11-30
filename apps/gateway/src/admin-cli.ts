@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, rename, writeFile } from 'node:fs/promises';
+import { access, chmod, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import QRCode from 'qrcode';
@@ -7,6 +8,7 @@ import { buildPairLink } from '@twring/contracts';
 
 import { readRows } from './report/read-rows';
 import { usageReport } from './report/usage';
+import { livekitMonthRowSchema } from './calls/livekit-month';
 import { ADMIN_HOST, ADMIN_PORT } from './selfhost/admin';
 import { historyRecordSchema } from './store/repositories';
 import { speechUsageRowSchema } from './threads/speech-usage';
@@ -153,13 +155,24 @@ async function printUsage(
     return 2;
   }
   try {
-    const [history, speech] = await Promise.all([
+    const hasLivekit = await access(join(dir, 'livekit-month.json')).then(
+      () => true,
+      () => false,
+    );
+    const [history, speech, livekit] = await Promise.all([
       readRows(dir, 'call-history.json', historyRecordSchema),
       readRows(dir, 'speech-usage.json', speechUsageRowSchema),
+      hasLivekit ? readRows(dir, 'livekit-month.json', livekitMonthRowSchema) : undefined,
     ]);
     out(
       JSON.stringify(
-        usageReport({ now: new Date(), days, history: history.rows, speech: speech.rows }),
+        usageReport({
+          now: new Date(),
+          days,
+          history: history.rows,
+          speech: speech.rows,
+          ...(livekit && { livekit: livekit.rows }),
+        }),
         null,
         2,
       ),

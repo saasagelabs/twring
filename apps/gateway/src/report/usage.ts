@@ -1,6 +1,7 @@
 import { DEMO_AGENT_ID, type CallHistoryItem } from '@twring/contracts';
 
 import { utcDay } from '../calls/daily-limits';
+import { participantMinutesIn, type LivekitMonthRow } from '../calls/livekit-month';
 import type { SpeechUsageRow } from '../threads/speech-usage';
 
 /** A call history row as stored: the item and whose it is. */
@@ -36,6 +37,8 @@ export interface UsageReport {
     by: Record<string, { count: number; audio_minutes: number }>;
   };
   listen: { count: number; chars: number; by: Record<string, { count: number; chars: number }> };
+  /** LiveKit participant minutes this UTC month (livekit-month.json); absent without the file. */
+  livekit_participant_minutes_this_month?: number;
 }
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
@@ -60,6 +63,8 @@ export function usageReport(input: {
   days: number;
   history: readonly UsageHistoryRow[];
   speech: readonly SpeechUsageRow[];
+  /** Rows of livekit-month.json; undefined when the file does not exist. */
+  livekit?: readonly LivekitMonthRow[];
 }): UsageReport {
   const { now, days } = input;
   const since = utcDay(new Date(now.getTime() - (days - 1) * 86_400_000));
@@ -140,5 +145,8 @@ export function usageReport(input: {
       ),
     },
     listen,
+    ...(input.livekit !== undefined && {
+      livekit_participant_minutes_this_month: participantMinutesIn(input.livekit, now),
+    }),
   };
 }

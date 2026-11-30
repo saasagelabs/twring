@@ -101,6 +101,11 @@ export interface CallRegistryOptions {
     startedAt: Date;
     durationS: number;
   }) => Promise<void>;
+  /**
+   * Told when any call ends (demo lines and test rings included) with how long the gateway was in
+   * its LiveKit room, for the monthly LiveKit minutes alert. Never blocks or fails the hang-up.
+   */
+  onRoomUsage?: (gatewayConnectedS: number) => Promise<void>;
   scheduler: Scheduler;
   logger: CallLogger;
   newIds?: () => CallIds;
@@ -686,6 +691,7 @@ export class CallRegistry {
         record.endedAt = this.now();
         this.recordHistory(record, failed, reason, usage, transcript);
         this.recordFinished(record);
+        this.recordRoomUsage(record, usage.gateway_connected_s);
         delete record.answer;
         // A replaced call nobody ever joined was never had: its daily count goes back, so the
         // call that replaced it is the one counted.
@@ -769,6 +775,22 @@ export class CallRegistry {
         logger.warn(
           { event: 'daily_usage_failed', call_id: record.ids.callId, err: toSafeError(error) },
           'could not record daily usage',
+        );
+      })
+      .finally(() => this.pendingHistory.delete(write));
+    this.pendingHistory.add(write);
+  }
+
+  /** Counts the call's LiveKit room time. Never blocks or fails the hang-up. */
+  private recordRoomUsage(record: CallRecord, gatewayConnectedS: number): void {
+    const { onRoomUsage, logger } = this.options;
+    if (onRoomUsage === undefined || !(gatewayConnectedS > 0)) return;
+    const write = Promise.resolve()
+      .then(() => onRoomUsage(gatewayConnectedS))
+      .catch((error: unknown) => {
+        logger.warn(
+          { event: 'livekit_usage_failed', call_id: record.ids.callId, err: toSafeError(error) },
+          'could not record LiveKit room usage',
         );
       })
       .finally(() => this.pendingHistory.delete(write));

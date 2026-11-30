@@ -212,6 +212,8 @@ Alert when:
 
 Do not alert on every user's broken custom endpoint.
 
+LiveKit monthly minutes: set `LIVEKIT_MONTHLY_PARTICIPANT_MINUTES` to the LiveKit plan's participant minutes a month (5000 on the free Build plan; 0 turns it off). The gateway counts each call as twice its gateway-connected time (the phone and the gateway, an estimate) in `livekit-month.json` and emails `OWNER_ALERT_TO` once each at 70%, 90% and 100% of the month (UTC). It never refuses calls itself; on the free plan LiveKit refuses new connections at the cap until the 1st. `twring usage` prints `livekit_participant_minutes_this_month`.
+
 ## 14. Synthetic checks
 
 Periodic staging checks:

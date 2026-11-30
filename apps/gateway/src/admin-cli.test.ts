@@ -342,4 +342,19 @@ describe('usage', () => {
     expect(await runAdminCli(['usage', 'x'], { token: undefined, env, out })).toBe(2);
     expect(await runAdminCli(['usage'], { token: undefined, env: {}, out })).toBe(2);
   });
+
+  it('adds this month LiveKit minutes only when livekit-month.json exists', async () => {
+    const lines: string[] = [];
+    const out = (text: string) => lines.push(text);
+    const dir = dataDir();
+    await runAdminCli(['usage'], { token: undefined, env: { CORD_DATA_DIR: dir }, out });
+    expect(JSON.parse(lines.pop()!)).not.toHaveProperty('livekit_participant_minutes_this_month');
+    const month = new Date().toISOString().slice(0, 7);
+    writeFileSync(
+      join(dir, 'livekit-month.json'),
+      JSON.stringify([{ month, participant_s: 1200, alerted: [] }]),
+    );
+    await runAdminCli(['usage'], { token: undefined, env: { CORD_DATA_DIR: dir }, out });
+    expect(JSON.parse(lines.pop()!)).toMatchObject({ livekit_participant_minutes_this_month: 20 });
+  });
 });
