@@ -251,6 +251,8 @@ Cost rates come from config, in USD, and default to 0 (unknown, left out of the 
 
 `CallHistoryRepository.usageRollup(userId, sinceDay?)` sums usage per UTC day and agent for later dashboards. It covers only the history still kept (200 calls per user in the V1 store); a Supabase `usage_records` table (DATA_MODEL §8) replaces it when billing needs full history.
 
+Pricing data (2026-11-30): each call-history row also carries `speech_providers` (`stt`, `tts`: the provider that listened and spoke when the call started, plus `tts_failed_over` when the voice moved to its backup for good), next to `speech_source` (whose key). Voice notes and Listen are counted per person, UTC day, kind, provider and key source in `speech-usage.json` (`count`, `audio_s` from the phone's measured note length, `chars` sent to TTS; no text, no ids beyond the user id; pruned after 90 days, removed by Delete my data). `node dist/admin-cli.js usage [days]` (default 30) reads `CORD_DATA_DIR` read-only and prints JSON aggregates: calls, call minutes, callers, per-caller median/p90/max, top-5 share, minutes by voice provider and key, TTS characters per call minute, demo-line calls, and voice notes and Listen by provider and source. No user ids, emails, agent names or text.
+
 ### Long calls (Milestone 8 audit)
 
 - LiveKit: tokens are checked only at join. The server refreshes tokens for connected participants, so the caller's 10-minute token and the gateway's call-length token do not end a long call; a caller that fully rejoins after `CALL_TOKEN_TTL_S` relies on the SDK's refreshed token.
