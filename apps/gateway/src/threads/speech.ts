@@ -132,13 +132,17 @@ export class MessageSpeech {
         });
       })
       .then(({ bytes, provider, source }) => {
-        this.options.recordUsage?.(userId, {
-          kind: 'listen',
-          provider,
-          source,
-          chars: text.length,
-        });
         this.cache.set(key, { userId, bytes, expires: this.now() + CACHE_MS });
+        try {
+          this.options.recordUsage?.(userId, {
+            kind: 'listen',
+            provider,
+            source,
+            chars: text.length,
+          });
+        } catch {
+          // Metering never fails Listen.
+        }
         while ([...this.cache.values()].filter((entry) => entry.userId === userId).length > 3) {
           const oldest = [...this.cache].find(([, entry]) => entry.userId === userId);
           if (oldest) this.cache.delete(oldest[0]);

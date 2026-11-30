@@ -47,7 +47,7 @@ export class SpeechUsageStore {
     const day = utcDay(now);
     const oldest = utcDay(new Date(now.getTime() - SPEECH_USAGE_KEEP_DAYS * 86_400_000));
     return this.rows.update((items) => {
-      const kept = items.filter((r) => r.day >= oldest);
+      const kept = items.filter((r) => r.day > oldest);
       const same = (r: SpeechUsageRow) =>
         r.user_id === userId &&
         r.day === day &&

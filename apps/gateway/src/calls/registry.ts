@@ -34,6 +34,7 @@ import {
   type CallAudioErrorCode,
 } from '../livekit/call-audio';
 import type { SttProvider, TtsProvider } from '../voice/types';
+import { hasFailedOver } from '../voice/failover-tts';
 import { serverXaiListensOnDeepgram, serverXaiTtsSide } from '../voice/server-xai-voice';
 import type { ResolvedSpeech } from '../voice/speech-resolver';
 import { DEEPGRAM_VOICES, cartesiaVoice, xaiVoice } from '../agents/voices';
@@ -740,8 +741,8 @@ export class CallRegistry {
           ...(record.speechProviders && {
             speech_providers: {
               ...record.speechProviders,
-              // The failover voice names itself `primary→backup` once the call moved for good.
-              ...(record.tts?.name.includes('→') === true && { tts_failed_over: true as const }),
+              ...(record.tts !== undefined &&
+                hasFailedOver(record.tts.name) && { tts_failed_over: true as const }),
             },
           }),
         },

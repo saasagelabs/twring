@@ -96,7 +96,7 @@ export function createFailoverTts(
 
   return {
     get name() {
-      return switched ? `${primary.name}→${backup.name}` : primary.name;
+      return switched ? failoverName(primary.name, backup.name) : primary.name;
     },
     async open(onEvent, signal) {
       if (switched) return openBackupOnly(onEvent, signal);
@@ -323,4 +323,16 @@ export function createFailoverTts(
       };
     },
   };
+}
+
+/** The name a failover voice takes once the call moved to the backup for good. */
+export function failoverName(primary: string, backup: string): string {
+  return `${primary}${FAILED_OVER_MARK}${backup}`;
+}
+
+const FAILED_OVER_MARK = '→';
+
+/** True when a TTS name says the call moved to the backup voice. */
+export function hasFailedOver(name: string): boolean {
+  return name.includes(FAILED_OVER_MARK);
 }

@@ -59,12 +59,13 @@ describe('SpeechUsageStore', () => {
   it('prunes rows older than 90 days on write', async () => {
     const { rows, store, at } = storeAt('2026-08-01T10:00:00Z');
     await store.record('u1', { kind: 'listen', provider: 'deepgram', source: 'twring', chars: 5 });
+    // 2026-08-01 through 2026-10-29 is exactly 90 calendar days.
+    at('2026-10-29T10:00:00Z');
+    await store.record('u2', { kind: 'listen', provider: 'deepgram', source: 'twring', chars: 5 });
+    expect((await rows.read()).map((r) => r.day)).toEqual(['2026-08-01', '2026-10-29']);
     at('2026-10-30T10:00:00Z');
     await store.record('u2', { kind: 'listen', provider: 'deepgram', source: 'twring', chars: 5 });
-    expect((await rows.read()).map((r) => r.day)).toEqual(['2026-08-01', '2026-10-30']);
-    at('2026-10-31T10:00:00Z');
-    await store.record('u2', { kind: 'listen', provider: 'deepgram', source: 'twring', chars: 5 });
-    expect((await rows.read()).map((r) => r.day)).toEqual(['2026-10-30', '2026-10-31']);
+    expect((await rows.read()).map((r) => r.day)).toEqual(['2026-10-29', '2026-10-30']);
   });
 
   it('keeps every count when many records race', async () => {
