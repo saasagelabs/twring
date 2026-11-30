@@ -67,6 +67,17 @@ describe('SpeechUsageStore', () => {
     expect((await rows.read()).map((r) => r.day)).toEqual(['2026-10-30', '2026-10-31']);
   });
 
+  it('keeps every count when many records race', async () => {
+    const { rows, store } = storeAt('2026-11-30T10:00:00Z');
+    await Promise.all(
+      Array.from({ length: 50 }, () =>
+        store.record('u1', { kind: 'listen', provider: 'deepgram', source: 'twring', chars: 2 }),
+      ),
+    );
+    const [row] = await rows.read();
+    expect(row).toMatchObject({ count: 50, chars: 100 });
+  });
+
   it('deletes everything of one person', async () => {
     const { rows, store } = storeAt('2026-11-30T10:00:00Z');
     await store.record('u1', { kind: 'listen', provider: 'deepgram', source: 'twring', chars: 5 });

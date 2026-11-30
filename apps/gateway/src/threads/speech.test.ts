@@ -8,6 +8,7 @@ import { buildApp } from '../app';
 import { StoreCorruptError } from '../store/collection';
 import { SpeechKeyUnreadableError, type SpeechResolver } from '../voice/speech-resolver';
 import { registerMessageSpeechRoute, type MessageSpeechOptions } from './speech';
+import { speechUsageRecorder } from './speech-usage';
 
 const agentId = `agt_${'a'.repeat(20)}`;
 const messageId = `msg_${'b'.repeat(20)}`;
@@ -511,6 +512,36 @@ describe('message speech usage (Listen counters)', () => {
     expect(recordUsage.mock.calls).toEqual([
       ['alice', { kind: 'listen', provider: 'deepgram', source: 'twring', chars: 12 }],
     ]);
+    await app.close();
+  });
+
+  it('records once for concurrent requests that join one synthesis', async () => {
+    const recordUsage = vi.fn();
+    const { app } = setup({ recordUsage });
+    const [a, b] = await Promise.all([
+      app.inject({ method: 'GET', url }),
+      app.inject({ method: 'GET', url }),
+    ]);
+    expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+    expect(recordUsage).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
+  it('still answers when recording fails, synchronously or not', async () => {
+    const warn = vi.fn();
+    const recordUsage = speechUsageRecorder(
+      {
+        record: vi
+          .fn()
+          .mockImplementationOnce(() => {
+            throw new Error('disk full');
+          })
+          .mockRejectedValue(new Error('disk full')),
+      },
+      { warn },
+    );
+    const { app } = setup({ recordUsage });
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
     await app.close();
   });
 
