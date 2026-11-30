@@ -36,7 +36,7 @@ import {
 import type { SttProvider, TtsProvider } from '../voice/types';
 import { serverXaiListensOnDeepgram, serverXaiTtsSide } from '../voice/server-xai-voice';
 import type { ResolvedSpeech } from '../voice/speech-resolver';
-import { cartesiaVoice, xaiVoice } from '../agents/voices';
+import { DEEPGRAM_VOICES, cartesiaVoice, xaiVoice } from '../agents/voices';
 
 export interface CallTokens {
   caller(request: { room: string; identity: string; ttlSeconds: number }): Promise<string>;
@@ -192,6 +192,10 @@ interface CallRecord {
   speech?: ResolvedSpeech;
   /** Whose key each provider used, for history. Never the key. */
   speechSource?: NonNullable<CallHistoryItem['speech_source']>;
+  /** Which provider listened and spoke when the call started, for history. */
+  speechProviders?: { stt: 'deepgram' | 'xai'; tts: SpeechSide['provider'] };
+  /** The call's voice, so history can tell whether it moved to the backup provider. */
+  tts?: TtsProvider;
   /** The caller has been in the room at least once. */
   callerJoined?: boolean;
   /**
@@ -612,8 +616,11 @@ export class CallRegistry {
           ? this.options.ttsForVoice(agent.voiceId, speech)
           : this.options.voice.tts,
     };
-    const ownKeyProviders =
-      agent && speech && ownKeySides(agent.voiceId, speech, this.options.speaksServerXai === true);
+    const sides =
+      agent && speech && speechSides(agent.voiceId, speech, this.options.speaksServerXai === true);
+    const ownKeyProviders = sides && ownKeySides(sides);
+    if (sides) record.speechProviders = { stt: sides.stt.provider, tts: sides.tts.provider };
+    if (voice) record.tts = voice.tts;
     if (voice) {
       // Which providers this call runs on and whose key: provider names only, never a key.
       logger.info({
@@ -730,6 +737,13 @@ export class CallRegistry {
           end_reason: publicEndReason(reason),
           usage,
           ...(record.speechSource && { speech_source: record.speechSource }),
+          ...(record.speechProviders && {
+            speech_providers: {
+              ...record.speechProviders,
+              // The failover voice names itself `primary→backup` once the call moved for good.
+              ...(record.tts?.name.includes('→') === true && { tts_failed_over: true as const }),
+            },
+          }),
         },
         transcript,
       )
@@ -785,40 +799,60 @@ export class CallRegistry {
   }
 }
 
+/** One side of a call: the provider that runs it and whose key it runs on. */
+interface SpeechSide {
+  provider: 'deepgram' | 'cartesia' | 'xai';
+  source: 'own' | 'twring';
+}
+
 /**
- * Which sides of a call run on the person's own key, mirroring the TTS router's and the call
- * STT's choices: a Cartesia voice speaks on Cartesia when a Cartesia key exists, a Grok voice on
- * xAI when an xAI key exists (always the person's own), otherwise on Deepgram.
+ * Which provider hears and speaks a call when it starts, and on whose key, mirroring the TTS
+ * router's and the call STT's choices: a Grok voice speaks on xAI when an xAI key exists (always
+ * the person's own), a Cartesia voice on Cartesia when a Cartesia key exists, a Deepgram voice for
+ * a non-English speaker on Cartesia's default voice when Cartesia can speak (ADR-036), otherwise
+ * Deepgram. A mid-call move to the backup voice is not reflected here (see `recordHistory`).
  */
-function ownKeySides(
+function speechSides(
   voiceId: string,
   speech: ResolvedSpeech,
   serverXai: boolean,
-): NonNullable<CallRuntimeOptions['ownKeyProviders']> {
+): { stt: SpeechSide & { provider: 'deepgram' | 'xai' }; tts: SpeechSide } {
+  const sourceOf = (provider: SpeechSide['provider']) => speech[provider]?.source ?? 'twring';
   if (serverXai) {
-    // Mirrors `serverXaiCallVoice`: each side is blamed on the key it actually ran on.
-    const stt = serverXaiListensOnDeepgram(speech)
-      ? ('deepgram' as const)
-      : speech.listening === 'xai'
-        ? ('xai' as const)
-        : undefined;
+    // Mirrors `serverXaiCallVoice`: xAI hears on the person's key only when they chose xAI;
+    // otherwise on the server's own xAI key, unless they chose their own Deepgram key.
     const tts = serverXaiTtsSide(voiceId, speech);
     return {
-      ...(stt !== undefined && speech[stt]?.source === 'own' && { stt }),
-      ...(speech[tts]?.source === 'own' && { tts }),
+      stt: serverXaiListensOnDeepgram(speech)
+        ? { provider: 'deepgram', source: 'own' }
+        : { provider: 'xai', source: speech.listening === 'xai' ? sourceOf('xai') : 'twring' },
+      tts: { provider: tts, source: sourceOf(tts) },
     };
   }
-  const ttsProvider =
+  const tts =
     xaiVoice(voiceId) !== undefined && speech.xai !== undefined
       ? 'xai'
       : cartesiaVoice(voiceId) !== undefined && speech.cartesia !== undefined
         ? 'cartesia'
-        : 'deepgram';
-  const sttProvider =
-    speech.listening === 'xai' && speech.xai !== undefined ? 'xai' : ('deepgram' as const);
+        : speech.language !== undefined &&
+            speech.cartesia !== undefined &&
+            DEEPGRAM_VOICES.some((voice) => voice.id === voiceId)
+          ? 'cartesia'
+          : 'deepgram';
+  const stt = speech.listening === 'xai' && speech.xai !== undefined ? 'xai' : 'deepgram';
   return {
-    ...(speech[sttProvider]?.source === 'own' && { stt: sttProvider }),
-    ...(speech[ttsProvider]?.source === 'own' && { tts: ttsProvider }),
+    stt: { provider: stt, source: sourceOf(stt) },
+    tts: { provider: tts, source: sourceOf(tts) },
+  };
+}
+
+/** Which sides of a call run on the person's own key, so a refusal is blamed on the right key. */
+function ownKeySides(
+  sides: ReturnType<typeof speechSides>,
+): NonNullable<CallRuntimeOptions['ownKeyProviders']> {
+  return {
+    ...(sides.stt.source === 'own' && { stt: sides.stt.provider }),
+    ...(sides.tts.source === 'own' && { tts: sides.tts.provider }),
   };
 }
 
