@@ -43,9 +43,9 @@ describe('createOwnerAlert', () => {
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValue(new Response(null, { status: 200 }));
     const alert = createOwnerAlert({ ...options, fetch: send, log: log() });
-    await alert('Busy day', 'a');
-    await alert('Busy day', 'b');
-    await alert('Busy day', 'c');
+    expect(await alert('Busy day', 'a')).toBe(false);
+    expect(await alert('Busy day', 'b')).toBe(true);
+    expect(await alert('Busy day', 'c')).toBe(true);
     expect(send).toHaveBeenCalledTimes(2);
   });
 
@@ -54,9 +54,11 @@ describe('createOwnerAlert', () => {
     const failing = vi.fn<typeof fetch>().mockRejectedValue(new Error('network'));
     await expect(
       createOwnerAlert({ ...options, fetch: failing, log: logger })('Busy day', 'x'),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     const refused = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 500 }));
-    await createOwnerAlert({ ...options, fetch: refused, log: logger })('Busy day', 'x');
+    expect(
+      await createOwnerAlert({ ...options, fetch: refused, log: logger })('Busy day', 'x'),
+    ).toBe(false);
     expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 });

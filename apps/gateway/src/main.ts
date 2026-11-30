@@ -266,16 +266,18 @@ const livekitMonth = new LivekitMonth({
     livekitMonthRowSchema,
   ),
   limitMinutes: env.LIVEKIT_MONTHLY_PARTICIPANT_MINUTES,
-  onThreshold: (share, used, limit) =>
-    void ownerAlert?.(
-      `Twring: ${share}% of this month's LiveKit minutes used`,
-      `On ${new Date().toISOString().slice(0, 10)}, calls have used about ${used} of ${limit} ` +
-        'LiveKit participant minutes this month (LIVEKIT_MONTHLY_PARTICIPANT_MINUTES; each call ' +
-        'minute counts as 2, the phone and the server). At 100% on the free plan, new calls fail ' +
-        'until the 1st of next month (UTC). To keep calls working, upgrade the LiveKit plan to ' +
-        'Ship, then raise the setting (or set it to 0 to turn this alert off) in ' +
-        '/etc/cord/gateway.env and restart.',
-    ),
+  onThreshold:
+    ownerAlert &&
+    ((share, used, limit) =>
+      ownerAlert(
+        `Twring: ${share}% of this month's LiveKit minutes used`,
+        `On ${new Date().toISOString().slice(0, 10)}, calls have used about ${used} of ${limit} ` +
+          'LiveKit participant minutes this month (LIVEKIT_MONTHLY_PARTICIPANT_MINUTES; each call ' +
+          'minute counts as 2, the phone and the server). At 100% on the free plan, new calls fail ' +
+          'until the 1st of next month (UTC). To keep calls working, upgrade the LiveKit plan to ' +
+          'Ship, then raise the setting (or set it to 0 to turn this alert off) in ' +
+          '/etc/cord/gateway.env and restart.',
+      )),
 });
 // Computers paired with `cord-connect` dial in here (ADR-023); only with saved agents configured.
 const connectorLogger = pino(createLoggerOptions(env)).child({ component: 'connectors' });

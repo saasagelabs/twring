@@ -11,7 +11,10 @@ function setup(limitMinutes: number, start = '2026-11-10T12:00:00Z') {
   const month = new LivekitMonth({
     rows,
     limitMinutes,
-    onThreshold: (share, used, limit) => alerts.push({ share, used, limit }),
+    onThreshold: (share, used, limit) => {
+      alerts.push({ share, used, limit });
+      return Promise.resolve(true);
+    },
     now: () => now,
   });
   return { rows, alerts, month, setNow: (iso: string) => (now = new Date(iso)) };
@@ -65,7 +68,10 @@ describe('LivekitMonth', () => {
     const again = new LivekitMonth({
       rows: first.rows,
       limitMinutes: 100,
-      onThreshold: (share) => alerts.push(share),
+      onThreshold: (share) => {
+        alerts.push(share);
+        return Promise.resolve(true);
+      },
       now: () => new Date('2026-11-11T00:00:00Z'),
     });
     await again.addCall(60);
@@ -88,7 +94,7 @@ describe('LivekitMonth', () => {
     expect(await rows.read()).toEqual([]);
   });
 
-  it('a throwing alert does not fail the count', async () => {
+  it('a throwing alert does not fail the count and is tried again', async () => {
     const rows = new MemoryCollection<LivekitMonthRow>();
     const month = new LivekitMonth({
       rows,
@@ -96,8 +102,58 @@ describe('LivekitMonth', () => {
       onThreshold: () => {
         throw new Error('mail down');
       },
+      now: () => new Date('2026-11-10T12:00:00Z'),
     });
     await expect(month.addCall(60)).resolves.toBeUndefined();
+    expect(await rows.read()).toEqual([{ month: '2026-11', participant_s: 120, alerted: [] }]);
+  });
+
+  it('a failed send is retried on the next call end, then not again', async () => {
+    const rows = new MemoryCollection<LivekitMonthRow>();
+    const sends: { share: number; ok: boolean }[] = [];
+    let ok = false;
+    const retrying = new LivekitMonth({
+      rows,
+      limitMinutes: 100,
+      onThreshold: (share) => {
+        sends.push({ share, ok });
+        return Promise.resolve(ok);
+      },
+      now: () => new Date('2026-11-10T12:00:00Z'),
+    });
+    await retrying.addCall(36 * 60); // 72%: send fails
+    expect(await rows.read()).toEqual([{ month: '2026-11', participant_s: 4320, alerted: [] }]);
+    ok = true;
+    await retrying.addCall(60); // 74%: retried and sent
+    await retrying.addCall(60); // 76%: already told
+    expect(sends).toEqual([
+      { share: 70, ok: false },
+      { share: 70, ok: true },
+    ]);
+    expect((await rows.read())[0]?.alerted).toEqual([70]);
+  });
+
+  it('without an alert sender keeps counting and marks nothing', async () => {
+    const rows = new MemoryCollection<LivekitMonthRow>();
+    const quiet = new LivekitMonth({
+      rows,
+      limitMinutes: 1,
+      now: () => new Date('2026-11-10T12:00:00Z'),
+    });
+    await quiet.addCall(60);
+    expect(await rows.read()).toEqual([{ month: '2026-11', participant_s: 120, alerted: [] }]);
+    const alerts: number[] = [];
+    const told = new LivekitMonth({
+      rows,
+      limitMinutes: 1,
+      onThreshold: (share) => {
+        alerts.push(share);
+        return Promise.resolve(true);
+      },
+      now: () => new Date('2026-11-10T12:00:00Z'),
+    });
+    await told.addCall(1);
+    expect(alerts).toEqual([100]);
     expect((await rows.read())[0]?.alerted).toEqual([70, 90, 100]);
   });
 });

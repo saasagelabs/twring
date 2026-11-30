@@ -38,7 +38,15 @@ export interface LivekitMonthOptions {
   rows: Collection<LivekitMonthRow>;
   /** 0 turns counting and alerts off. */
   limitMinutes: number;
-  onThreshold?: (sharePercent: number, usedMinutes: number, limitMinutes: number) => void;
+  /**
+   * Sends the alert; resolves true once the owner was told. Without it (email not set up) the
+   * count is kept but no threshold is marked, so the alert goes out once email is configured.
+   */
+  onThreshold?: (
+    sharePercent: number,
+    usedMinutes: number,
+    limitMinutes: number,
+  ) => Promise<boolean>;
   now?: () => Date;
 }
 
@@ -65,9 +73,14 @@ export class LivekitMonth {
       const participantS =
         Math.round((current.participant_s + PARTICIPANTS_PER_CALL * gatewayConnectedS) * 10) / 10;
       const usedShare = (participantS / 60 / limitMinutes) * 100;
-      const fresh = LIVEKIT_ALERT_SHARES.filter(
-        (share) => usedShare >= share && !current.alerted.includes(share),
-      );
+      // Marked under the lock so concurrent call ends send one email; unmarked below if the
+      // send fails, so the next call end tries again.
+      const fresh: number[] =
+        onThreshold === undefined
+          ? []
+          : LIVEKIT_ALERT_SHARES.filter(
+              (share) => usedShare >= share && !current.alerted.includes(share),
+            );
       const next: LivekitMonthRow = {
         month,
         participant_s: participantS,
@@ -76,14 +89,24 @@ export class LivekitMonth {
       const others = kept.filter((r) => r.month !== month);
       return {
         items: [...others, next],
-        result: { share: fresh.at(-1), usedMinutes: Math.floor(participantS / 60) },
+        result: { fresh, share: fresh.at(-1), usedMinutes: Math.floor(participantS / 60) },
       };
     });
     if (crossed.share === undefined || onThreshold === undefined) return;
-    try {
-      onThreshold(crossed.share, crossed.usedMinutes, limitMinutes);
-    } catch {
-      // The alert is best effort; the count is already saved.
-    }
+    const { share, usedMinutes } = crossed;
+    // A sender that throws (sync or async) counts as not sent.
+    const sent = await Promise.resolve()
+      .then(() => onThreshold(share, usedMinutes, limitMinutes))
+      .catch(() => false);
+    if (sent) return;
+    // Not sent: unmark this call's thresholds so the owner still hears before the cap.
+    await rows.update((items) => ({
+      items: items.map((r) =>
+        r.month === month
+          ? { ...r, alerted: r.alerted.filter((share) => !crossed.fresh.includes(share)) }
+          : r,
+      ),
+      result: undefined,
+    }));
   }
 }
