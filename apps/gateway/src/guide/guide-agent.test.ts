@@ -250,6 +250,11 @@ describe('guide knowledge', () => {
     expect(GUIDE_SYSTEM_PROMPT.length / 4).toBeLessThan(20_000);
   });
 
+  it('ends the call with the hang-up marker once the caller says goodbye', () => {
+    expect(GUIDE_SYSTEM_PROMPT).toContain('⟪hangup⟫');
+    expect(GUIDE_SYSTEM_PROMPT).toMatch(/says goodbye/);
+  });
+
   it('listens for agent names within the keyterm limits', () => {
     expect(GUIDE_KEYTERMS.length).toBeLessThanOrEqual(40);
     expect(new Set(GUIDE_KEYTERMS.map((w) => w.toLowerCase())).size).toBe(GUIDE_KEYTERMS.length);
