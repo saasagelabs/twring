@@ -131,9 +131,12 @@ export function signInErrorCopy(error: unknown, provider: SignInProvider = 'goog
     : "Twring couldn't sign you in with that Google account. Try again, or use another account.";
 }
 
+/**
+ * Supabase answers `otp_expired` for a wrong or replaced code too, so a failed code never says
+ * "expired": it points to the newest email, which is what fixes it in almost every case.
+ */
 export const EMAIL_CODE_WRONG_COPY =
-  "That code didn't work. Check the newest email, or send a new code.";
-export const EMAIL_CODE_EXPIRED_COPY = 'This code has expired. Send a new one.';
+  "That code didn't work. Use the code from the newest Twring email: each new code replaces the one before.";
 export const EMAIL_CODE_RATE_COPY = 'Too many tries. Wait a minute and try again.';
 export const EMAIL_INVALID_COPY = 'Enter a valid email address.';
 export const EMAIL_SEND_FAILED_COPY =
@@ -143,7 +146,6 @@ function emailCodeCopy(error: unknown): string {
   if (error instanceof AuthBackendError) {
     if (error.kind === 'network') return signInErrorCopy(error);
     if (error.kind === 'rate_limited') return EMAIL_CODE_RATE_COPY;
-    if (error.kind === 'expired') return EMAIL_CODE_EXPIRED_COPY;
   }
   return EMAIL_CODE_WRONG_COPY;
 }

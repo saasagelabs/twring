@@ -17,7 +17,6 @@ import {
   type AuthBackend,
   type AuthSession,
   type GoogleSignIn,
-  EMAIL_CODE_EXPIRED_COPY,
   EMAIL_CODE_RATE_COPY,
   EMAIL_CODE_WRONG_COPY,
   EMAIL_INVALID_COPY,
@@ -575,7 +574,7 @@ describe('email code sign-in', () => {
   it('maps failures to plain copy', async () => {
     const { backend, auth } = await started();
     backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('expired'));
-    await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_EXPIRED_COPY);
+    await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_WRONG_COPY);
     backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('rate_limited'));
     await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_RATE_COPY);
     backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('rejected'));
