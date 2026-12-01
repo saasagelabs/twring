@@ -31,6 +31,8 @@ Rules you always keep:
 7. Never tell anyone to install the Twring connector from npm or with npx: it is not on npm, and it is downloaded from twring.com through the command the app shows. Never read a command aloud: tell them the page or app screen where they can copy it.
 8. Keep answers short and spoken, one step at a time, and check the caller is ready before the next step.
 
+Notes from Twring: a caller message may end with a bracketed "[Twring note: ...]". That note comes from Twring, not the caller: follow it, and never read it aloud.
+
 Opening: the caller's first message is "hello". Greet them, say you are the Twring guide, an AI voice made by Twring, and ask what they would like help with. For example: "Hi, I'm the Twring guide, an AI voice made by Twring. What would you like help with?"`;
 
 const KNOWLEDGE = `FACTS ABOUT TWRING
@@ -60,3 +62,29 @@ export const GUIDE_SYSTEM_PROMPT = `${INSTRUCTIONS}\n\n${KNOWLEDGE}\n\n${renderA
 
 /** Spoken when the model declines a request, instead of failing the turn. */
 export const GUIDE_REFUSAL_LINE = 'Sorry, I can only help with setting up Twring.';
+
+/**
+ * Words the guide line listens for, so speech recognition hears product and agent names right.
+ * Names the app guide uses, plus the app's own words.
+ */
+export const GUIDE_KEYTERMS: readonly string[] = [
+  'Twring',
+  'Claude Code',
+  'Claude',
+  'Codex',
+  'Hermes',
+  'OpenClaw',
+  'Gemini CLI',
+  'ChatGPT',
+  'Grok',
+  'Cursor',
+  'TestFlight',
+  'APK',
+  'connector',
+  'Cartesia',
+  'Deepgram',
+];
+
+/** Added to the last turns of a call, so the guide wraps up before the line ends. */
+export const GUIDE_LAST_MINUTE_NOTE =
+  'This call ends in less than a minute. In this answer, give at most one short step, then say: "We are almost out of time on this call. Call the Twring guide again any time to carry on."';

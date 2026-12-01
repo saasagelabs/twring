@@ -8,6 +8,7 @@ import {
 
 import { CARTESIA_DEFAULT_VOICE_ID, DEEPGRAM_DEFAULT_VOICE_ID } from '../agents/voices';
 import { GuideAgent } from '../guide/guide-agent';
+import { GUIDE_KEYTERMS } from '../guide/knowledge';
 
 import type { DailyLimits } from './daily-limits';
 import type { SavedAgentCall, SavedAgentExtras } from './registry';
@@ -56,9 +57,15 @@ export function demoLineCall(
       agentName: GUIDE_AGENT_NAME,
       protocol: 'cord-rest',
       voiceId: guide.cartesia ? CARTESIA_DEFAULT_VOICE_ID : DEEPGRAM_DEFAULT_VOICE_ID,
-      keyterms: [],
+      keyterms: [...GUIDE_KEYTERMS],
       createAgent: () =>
-        Promise.resolve(new GuideAgent({ apiKey: guide.apiKey, model: guide.model })),
+        Promise.resolve(
+          new GuideAgent({
+            apiKey: guide.apiKey,
+            model: guide.model,
+            maxDurationS: GUIDE_CALL_MAX_S,
+          }),
+        ),
       // The guide greets first, from the opening 'hello'.
       openingTurn: 'hello',
       maxDurationS: GUIDE_CALL_MAX_S,

@@ -8,6 +8,7 @@ import { FakeAgentAdapter, TEST_RING_TURN } from '@twring/agent-adapter';
 import { expect, it } from 'vitest';
 
 import { CARTESIA_DEFAULT_VOICE_ID, DEEPGRAM_DEFAULT_VOICE_ID } from '../agents/voices';
+import { GUIDE_KEYTERMS } from '../guide/knowledge';
 import { GuideAgent } from '../guide/guide-agent';
 
 import {
@@ -48,7 +49,7 @@ it('is the short test line when answered from a test ring', () => {
 
 const guide = { apiKey: 'fake-anthropic-key', model: 'claude-haiku-5-5', cartesia: true };
 
-it('is the Twring guide when a key is set: Cartesia voice, five minutes', async () => {
+it('is the Twring guide when a key is set: Cartesia voice, ten minutes, agent names', async () => {
   const call = demoLineCall('user_1', undefined, guide);
   expect(call).toMatchObject({
     agentId: DEMO_AGENT_ID,
@@ -56,6 +57,7 @@ it('is the Twring guide when a key is set: Cartesia voice, five minutes', async 
     voiceId: CARTESIA_DEFAULT_VOICE_ID,
     maxDurationS: GUIDE_CALL_MAX_S,
     openingTurn: 'hello',
+    keyterms: [...GUIDE_KEYTERMS],
   });
   expect(await call.createAgent('call_1')).toBeInstanceOf(GuideAgent);
 });

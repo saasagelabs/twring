@@ -17,7 +17,7 @@ import {
   type UserTurn,
 } from '@twring/contracts';
 
-import { GUIDE_REFUSAL_LINE, GUIDE_SYSTEM_PROMPT } from './knowledge';
+import { GUIDE_LAST_MINUTE_NOTE, GUIDE_REFUSAL_LINE, GUIDE_SYSTEM_PROMPT } from './knowledge';
 
 export const DEFAULT_GUIDE_MODEL = 'claude-haiku-5-5';
 /** Messages kept for one call; the oldest pairs drop first. */
@@ -38,9 +38,15 @@ export interface GuideAgentOptions {
   /** Server-side only: never sent to the phone, never logged. */
   apiKey: string;
   model?: string;
+  /** The call's length cap: in its last minute the guide is told to wrap up. */
+  maxDurationS?: number;
   /** Injected in tests. */
   client?: GuideClient;
+  now?: () => number;
 }
+
+/** How long before the cap the guide starts wrapping up. */
+export const GUIDE_WRAP_UP_MS = 60_000;
 
 /** Maps an SDK failure to an adapter error. Never carries the provider's message text. */
 export function guideError(error: unknown): AdapterError {
@@ -83,10 +89,16 @@ export class GuideAgent implements TwringAgentAdapter {
   private readonly history: MessageParam[] = [];
   private connected = false;
   private closed = false;
+  private readonly now: () => number;
+  private readonly maxDurationMs: number | undefined;
+  private startedAt = 0;
 
   constructor(options: GuideAgentOptions) {
     this.client = options.client ?? new Anthropic({ apiKey: options.apiKey });
     this.model = options.model ?? DEFAULT_GUIDE_MODEL;
+    this.now = options.now ?? Date.now;
+    this.maxDurationMs =
+      options.maxDurationS === undefined ? undefined : options.maxDurationS * 1000;
   }
 
   /** A copy of the call's history, for tests. */
@@ -98,6 +110,7 @@ export class GuideAgent implements TwringAgentAdapter {
     if (this.closed) return Promise.reject(new AdapterError('not_connected'));
     if (signal.aborted) return Promise.reject(signal.reason as Error);
     this.connected = true;
+    this.startedAt = this.now();
     return Promise.resolve();
   }
 
@@ -140,7 +153,17 @@ export class GuideAgent implements TwringAgentAdapter {
           system: [
             { type: 'text', text: GUIDE_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } },
           ],
-          messages: [...this.history],
+          messages: this.lastMinute()
+            ? [
+                ...this.history.slice(0, -1),
+                {
+                  role: 'user',
+                  content: `${turn.text}
+
+[Twring note: ${GUIDE_LAST_MINUTE_NOTE}]`,
+                },
+              ]
+            : [...this.history],
         },
         { signal },
       );
@@ -165,6 +188,14 @@ export class GuideAgent implements TwringAgentAdapter {
       // Whatever was said stays in history, even when the caller cut in.
       if (text !== '') this.history.push({ role: 'assistant', content: text });
     }
+  }
+
+  /** The call is in its last minute. The note is sent with the turn, never kept in history. */
+  private lastMinute(): boolean {
+    return (
+      this.maxDurationMs !== undefined &&
+      this.now() - this.startedAt >= this.maxDurationMs - GUIDE_WRAP_UP_MS
+    );
   }
 
   /** Keeps at most GUIDE_HISTORY_MAX messages, dropping the oldest; the first stays a user turn. */

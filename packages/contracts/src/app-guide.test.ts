@@ -28,7 +28,7 @@ describe('app guide', () => {
   it('has no em dash and no npm install of the connector', () => {
     for (const section of APP_GUIDE_SECTIONS) {
       const all = [section.title, section.text, ...section.keywords].join(' ');
-      expect(all, section.id).not.toContain('—');
+      expect(all, section.id).not.toContain(String.fromCharCode(0x2014));
       expect(all, section.id).not.toMatch(/npx\s+(twring|cord)-connect/);
     }
   });

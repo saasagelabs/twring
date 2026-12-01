@@ -9,8 +9,19 @@ import { AdapterError } from '@twring/agent-adapter';
 import type { AgentEvent, UserTurn } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { GUIDE_HISTORY_MAX, GuideAgent, guideError, type GuideClient } from './guide-agent';
-import { GUIDE_REFUSAL_LINE, GUIDE_SYSTEM_PROMPT } from './knowledge';
+import {
+  GUIDE_HISTORY_MAX,
+  GUIDE_WRAP_UP_MS,
+  GuideAgent,
+  guideError,
+  type GuideClient,
+} from './guide-agent';
+import {
+  GUIDE_KEYTERMS,
+  GUIDE_LAST_MINUTE_NOTE,
+  GUIDE_REFUSAL_LINE,
+  GUIDE_SYSTEM_PROMPT,
+} from './knowledge';
 
 const delta = (text: string) =>
   ({
@@ -171,6 +182,29 @@ describe('GuideAgent', () => {
     });
   });
 
+  it('tells the guide to wrap up in the last minute, without keeping the note', async () => {
+    const fake = fakeClient([say('one'), say('two')]);
+    let now = 1_000_000;
+    const agent = new GuideAgent({
+      apiKey: 'fake-key',
+      client: fake.client,
+      maxDurationS: 600,
+      now: () => now,
+    });
+    await agent.connect({ callId: 'call_1', sessionId: 'ses_1' }, new AbortController().signal);
+    await collect(agent.sendTurn(turn(1), new AbortController().signal));
+    expect(fake.requests[0]?.messages.at(-1)).toMatchObject({ role: 'user' });
+    now += 600_000 - GUIDE_WRAP_UP_MS;
+    await collect(agent.sendTurn(turn(2), new AbortController().signal));
+    expect(fake.requests[1]?.messages.at(-1)).toEqual({
+      role: 'user',
+      content: `question 2
+
+[Twring note: ${GUIDE_LAST_MINUTE_NOTE}]`,
+    });
+    expect(JSON.stringify(agent.messages)).not.toContain('Twring note');
+  });
+
   it('refuses turns before connect and after close', async () => {
     const agent = new GuideAgent({ apiKey: 'fake-key', client: fakeClient([]).client });
     await expect(
@@ -216,8 +250,14 @@ describe('guide knowledge', () => {
     expect(GUIDE_SYSTEM_PROMPT.length / 4).toBeLessThan(20_000);
   });
 
+  it('listens for agent names within the keyterm limits', () => {
+    expect(GUIDE_KEYTERMS.length).toBeLessThanOrEqual(40);
+    expect(new Set(GUIDE_KEYTERMS.map((w) => w.toLowerCase())).size).toBe(GUIDE_KEYTERMS.length);
+    expect(GUIDE_KEYTERMS).toEqual(expect.arrayContaining(['Twring', 'Claude Code', 'Hermes']));
+  });
+
   it('has no em dash, which the repo lint forbids', () => {
-    expect(GUIDE_SYSTEM_PROMPT).not.toContain('—');
+    expect(GUIDE_SYSTEM_PROMPT).not.toContain(String.fromCharCode(0x2014));
   });
 });
 
