@@ -284,6 +284,10 @@ export const gatewayEnvSchema = z
     CALLS_ENABLED: envBoolean.default(true),
     /** The built-in demo line. Off refuses demo calls (404 demo_unavailable); the test ring still works. */
     DEMO_LINE_ENABLED: envBoolean.default(true),
+    /** Set: the demo line is the Twring guide (ADR-052), on this server-side key. Never logged. */
+    ANTHROPIC_API_KEY: z.string().min(1).optional(),
+    /** The guide's model. */
+    TWRING_GUIDE_MODEL: z.string().min(1).default('claude-haiku-5-5'),
     CALL_MAX_CONCURRENT: z.coerce.number().int().min(1).max(1000).default(4),
     CALL_MAX_DURATION_S: z.coerce
       .number()
