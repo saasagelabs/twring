@@ -36,16 +36,16 @@ describe('consent per account', () => {
   it('asks a new account, remembers "I agree" and reads it back after a restart', async () => {
     expect(await loadConsent('user-a')).toBe(false);
     await giveConsent('user-a');
-    expect(store.items.get(CONSENT_KEY)).toBe('user-a:v1');
+    expect(store.items.get(CONSENT_KEY)).toBe('user-a:v2');
     resetConsentForTests();
     expect(await loadConsent('user-a')).toBe(true);
   });
   it("ignores another account's agreement", async () => {
-    store.items.set(CONSENT_KEY, 'user-b:v1');
+    store.items.set(CONSENT_KEY, 'user-b:v2');
     expect(await loadConsent('user-a')).toBe(false);
   });
   it('asks again when the wording version changed', async () => {
-    store.items.set(CONSENT_KEY, 'user-a:v0');
+    store.items.set(CONSENT_KEY, 'user-a:v1');
     expect(await loadConsent('user-a')).toBe(false);
   });
   it('asks when the store cannot be read', async () => {
