@@ -167,7 +167,7 @@ Settings, Calls: "Ready to ring" lists what to allow: "Microphone", "Notificatio
     id: 'voice-accounts',
     title: 'Your own voice service',
     keywords: ['deepgram', 'cartesia', 'xai', 'own key', 'voice service', 'listening'],
-    text: `Settings, Advanced, "Use your own voice service": add your own Deepgram, Cartesia or xAI key ("Add key", "Paste your key", "Save", "Replace", "Remove"). "Where do I get a key?" opens that company's website. "Listening": choose Deepgram or xAI to listen on calls. Without a key Twring's own voice service is used. Paste keys only in this screen; never say them on a call.`,
+    text: `Settings, Advanced, "Use your own voice service": add your own Deepgram, Cartesia or xAI key ("Add key", "Paste your key", "Save", "Replace", "Remove"). "Where do I get a key?" opens that company's website. "Listening": choose Deepgram or xAI to listen on calls. Without a key Twring's own voice service is used. Only Deepgram, Cartesia and xAI keys go here, never a key for an AI model such as Anthropic, OpenAI or Gemini. Paste keys only in this screen; never say them on a call.`,
   },
   {
     id: 'private-chats',
