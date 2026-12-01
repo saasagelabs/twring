@@ -59,6 +59,7 @@ overrides:
   'fast-uri@>=4.0.0 <4.2.3': ^4.2.3
   'glob@>=9.0.0 <14.0.2': ^14.0.6
   'minimatch@>=7.0.0 <11.0.1': ^11.0.5
+  'cross-spawn@>=7.0.0 <7.1.0': ^7.1.2
 
 # Advisories with no usable patched release. Each line says why it is safe to carry; remove it once
 # a fixed version ships.
