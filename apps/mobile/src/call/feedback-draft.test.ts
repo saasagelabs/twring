@@ -58,4 +58,36 @@ describe('feedback on leave', () => {
     expect(() => sender.leave()).not.toThrow();
     await Promise.resolve();
   });
+  it('Send sends now, and leaving afterwards sends nothing more', async () => {
+    const send = vi.fn(() => Promise.resolve());
+    const sender = createFeedbackSender(send);
+    sender.update(withRating(EMPTY_DRAFT, 5));
+    await expect(sender.send()).resolves.toBe(true);
+    sender.update(withRating(EMPTY_DRAFT, 1));
+    sender.leave();
+    await expect(sender.send()).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({ rating: 5, issues: [] });
+  });
+
+  it('Send with no star sends nothing', async () => {
+    const send = vi.fn(() => Promise.resolve());
+    await expect(createFeedbackSender(send).send()).resolves.toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a failed Send can be tried again, and leaving tries once more', async () => {
+    const send = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(undefined);
+    const sender = createFeedbackSender(send);
+    sender.update(withRating(EMPTY_DRAFT, 2));
+    await expect(sender.send()).resolves.toBe(false);
+    sender.leave();
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledTimes(2);
+    await expect(sender.send()).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
 });

@@ -69,17 +69,17 @@ export function demoLimitMessage(
   format: TimeFormatter = localTime,
   callsAllowed: number = DEMO_CALLS_PER_DAY,
 ): string {
-  return `You've used today's ${callsAllowed} demo calls. They're back ${demoBackPhrase(resetsAt, now, format)}.`;
+  return `You've used today's ${callsAllowed} Twring guide calls. They're back ${demoBackPhrase(resetsAt, now, format)}.`;
 }
 
 /** The screen reader label of the Agents demo row once today's demo calls are used up. */
 export function demoExhaustedA11yLabel(when: string): string {
-  return `Twring demo. Demo calls are back ${when}. Connect your own agent.`;
+  return `Twring guide. Guide calls are back ${when}. Connect your own agent.`;
 }
 
 /** What the phone says when the demo line is switched off (`demo_unavailable`). */
 export const DEMO_UNAVAILABLE_MESSAGE =
-  "The demo line isn't available right now. Connect your own agent to keep talking.";
+  "The Twring guide isn't available right now. Connect your own agent to keep talking.";
 
 function minutes(seconds: number): string {
   const m = Math.floor(seconds / 60);

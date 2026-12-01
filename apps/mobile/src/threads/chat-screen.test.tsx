@@ -160,6 +160,7 @@ vi.mock('@/components/chat/NewReplyPill', () => ({
   NewReplyPill: 'NewReplyPill',
   UnreadDivider: 'UnreadDivider',
 }));
+vi.mock('@/components/ReportSheet', () => ({ ReportSheet: () => null }));
 vi.mock('@/components/chat/MessageActions', () => ({
   MessageActionSheet: 'MessageActionSheet',
   ReplyBar: 'ReplyBar',

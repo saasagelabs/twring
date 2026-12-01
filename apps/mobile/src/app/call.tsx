@@ -34,6 +34,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { aiCaption } from '@/call/ai-caption';
 import { routeFailureText, routeLabel, type AudioOutput } from '@/call/audio-routes';
 import { callAgentLocation } from '@/agents/labels';
 import { twringApi } from '@/api';
@@ -78,7 +79,11 @@ import { Icon, type IconName } from '@/components/Icon';
 import { NoticeLine } from '@/components/NoticeLine';
 import { OfflineHelp } from '@/components/OfflineHelp';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { ReportSheet } from '@/components/ReportSheet';
 import { Sheet } from '@/components/Sheet';
+import { TextButton } from '@/components/TextButton';
+import { REPORT_COPY, type ReportTarget } from '@/report/note';
+import { useActiveServer } from '@/servers/active';
 import { Waveform } from '@/components/Waveform';
 import { showAudioRoutePicker } from '@/platform/audio-route';
 import {
@@ -424,6 +429,9 @@ function ActiveCall({
             {title}
           </Text>
           <Text numberOfLines={1} style={[type.caption, styles.serverLabel]}>
+            {aiCaption(agentId === DEMO_AGENT_ID)}
+          </Text>
+          <Text numberOfLines={1} style={[type.caption, styles.serverLabel]}>
             {location ?? ' '}
           </Text>
         </View>
@@ -693,6 +701,10 @@ function FinishedCall({
   const failed = call.status === 'FAILED' ? call.error : undefined;
   const needsSettings = failed?.code === 'MIC_PERMISSION_DENIED';
   const [waveWidth, setWaveWidth] = useState(0);
+  const [report, setReport] = useState<ReportTarget>();
+  // Reports go to Twring's service, like ratings; a person's own server has no one to send them to.
+  const selfhosted = useActiveServer().kind === 'selfhost';
+  const reportCallId = 'callId' in call ? call.callId : undefined;
   const userId = firstRunUser(useAuth());
   const finishedDemo = demo && view.connectedAt !== undefined;
   useEffect(() => {
@@ -821,6 +833,12 @@ function FinishedCall({
             view.finishedAt - view.connectedAt >= 5_000 && (
               <CallFeedback key={call.callId} sender={sender} />
             )}
+          {!selfhosted && reportCallId !== undefined && (
+            <TextButton
+              label={REPORT_COPY.callLink}
+              onPress={() => setReport({ kind: 'call', callId: reportCallId })}
+            />
+          )}
           {!demo && (
             <>
               <View style={styles.switchRow}>
@@ -858,6 +876,7 @@ function FinishedCall({
           )}
         </View>
       </Animated.View>
+      <ReportSheet target={report} onClose={() => setReport(undefined)} />
     </KeyboardAvoidingView>
   );
 }

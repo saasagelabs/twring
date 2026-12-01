@@ -735,7 +735,7 @@ describe('api error copy', () => {
     ['agent_tests_disabled', 'test it again later'],
     ['voice_samples_disabled', 'still choose a voice'],
     ['daily_limit_reached', "today's calling time"],
-    ['demo_limit_reached', 'demo calls'],
+    ['demo_limit_reached', 'Twring guide calls'],
     ['demo_unavailable', 'Connect your own agent'],
     ['service_busy', 'very busy today'],
     ['pairing_invalid', 'Get a new code'],

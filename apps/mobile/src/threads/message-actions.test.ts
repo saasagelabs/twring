@@ -45,6 +45,7 @@ describe('message actions offered', () => {
       'copy',
       'share',
       'delete',
+      'report',
     ]);
   });
   it('does not offer delete while the agent is still on it', () => {

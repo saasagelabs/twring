@@ -791,7 +791,18 @@ const app = buildApp({
     allowTestLine: env.CORD_ENV !== 'production',
     dailyLimits,
     // The built-in demo line every account can call (redesign spec 5.4), counted in its own file.
-    demoLine: { enabled: env.DEMO_LINE_ENABLED, limits: demoLimits },
+    demoLine: {
+      enabled: env.DEMO_LINE_ENABLED,
+      limits: demoLimits,
+      // With an Anthropic key the line is the Twring guide (ADR-052). The key stays here.
+      ...(env.ANTHROPIC_API_KEY !== undefined && {
+        guide: {
+          apiKey: env.ANTHROPIC_API_KEY,
+          model: env.TWRING_GUIDE_MODEL,
+          cartesia: cartesia !== undefined,
+        },
+      }),
+    },
     refusals: new RefusalCounter(
       new JsonFileCollection(join(env.CORD_DATA_DIR, 'call-refusals.json'), refusalRowSchema),
     ),

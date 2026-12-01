@@ -8,14 +8,14 @@ import { demoBackPhrase } from '@/usage/copy';
 
 import { rowDivider, type SettingsGroupSpec } from '../groups';
 
-/** The demo row: starts the demo call, or when today's calls are used up says when it is back. */
+/** The guide row: calls the Twring guide, or when today's calls are used up says when it is back. */
 function DemoRow({ divider, exhausted }: { divider: boolean; exhausted: boolean }) {
   const demo = useDemoLine();
   const resetsAt = typeof demo === 'string' ? undefined : demo.resetsAt;
   if (exhausted)
     return (
       <SettingsRow
-        label="Try the demo call"
+        label="Call the Twring guide"
         value={`Back ${demoBackPhrase(resetsAt, new Date())}`}
         layout="stacked"
         accessibilityHint="Opens Connect, so you can use your own agent"
@@ -25,8 +25,8 @@ function DemoRow({ divider, exhausted }: { divider: boolean; exhausted: boolean 
     );
   return (
     <SettingsRow
-      label="Try the demo call"
-      value="Hear how a call feels. 2 minutes."
+      label="Call the Twring guide"
+      value="Ask how Twring works, or get help connecting your agent."
       layout="stacked"
       onPress={() => startCall(DEMO_TARGET)}
       divider={divider}
@@ -34,7 +34,7 @@ function DemoRow({ divider, exhausted }: { divider: boolean; exhausted: boolean 
   );
 }
 
-/** Try the demo call, Send feedback and the privacy page. */
+/** Call the Twring guide, Send feedback and the privacy page. */
 export function HelpSection({
   group,
   demoExhausted,

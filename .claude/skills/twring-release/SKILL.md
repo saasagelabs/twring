@@ -36,3 +36,4 @@ Every new version gets a GitHub release.
 
 - **Reloading Caddy drops every connected computer at once.** It closes all proxied WebSockets. On 2026-11-18 a site change dropped 38 computers, all back within 5 seconds, and the "computers dropping" alert fired. Reload Caddy only at 0 live calls (a reload also cuts a call), and expect that alert.
 - **Restarting the gateway (or the server it runs on) also cuts every live call and drops every connected computer.** Check for 0 live calls first, and expect the same alert while computers reconnect.
+- **`sudo caddy validate` can break the next reload.** Validating as root opens every `output file` log as root and creates any missing one owned by root, and Caddy (running as `caddy`) then refuses the reload with "permission denied". Run `sudo chown -R caddy:caddy /var/log/caddy` after a validate and before `systemctl reload caddy`. On 2026-11-30 this rolled back the first production server switch.

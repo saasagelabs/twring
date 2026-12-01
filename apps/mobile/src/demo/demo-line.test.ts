@@ -13,6 +13,8 @@ const usage = (demo?: MeUsageResponse['demo']): MeUsageResponse => ({
   ...(demo === undefined ? {} : { demo }),
 });
 const RESET = '2026-12-01T00:00:00.000Z';
+// A fixed "now" before RESET, so the checks below do not depend on today's date.
+const NOW = Date.parse('2026-11-30T10:00:00Z');
 
 describe('demo line store', () => {
   it('apply takes a fetched usage once, and drops it when a change happened since', () => {
@@ -32,7 +34,7 @@ describe('demo line store', () => {
     const store = createDemoLine();
     expect(store.state).toBe('unknown');
     expect(demoOff(store.state)).toBe(false);
-    expect(demoExhausted(store.state)).toBe(false);
+    expect(demoExhausted(store.state, NOW)).toBe(false);
   });
 
   it('reads the usage demo block', async () => {
@@ -51,7 +53,7 @@ describe('demo line store', () => {
       callsAllowed: 3,
       resetsAt: new Date(RESET),
     });
-    expect(demoExhausted(store.state)).toBe(false);
+    expect(demoExhausted(store.state, NOW)).toBe(false);
     expect(listener).toHaveBeenCalledOnce();
   });
 
@@ -60,7 +62,7 @@ describe('demo line store', () => {
     await store.load({ usage: () => Promise.resolve(usage()) });
     expect(store.state).toEqual({ enabled: true });
     expect(demoOff(store.state)).toBe(false);
-    expect(demoExhausted(store.state)).toBe(false);
+    expect(demoExhausted(store.state, NOW)).toBe(false);
   });
 
   it('reads off and used up', async () => {
@@ -78,7 +80,7 @@ describe('demo line store', () => {
           usage({ enabled: true, calls_used: 3, calls_allowed: 3, resets_at: RESET }),
         ),
     });
-    expect(demoExhausted(store.state)).toBe(true);
+    expect(demoExhausted(store.state, NOW)).toBe(true);
   });
 
   it('keeps what it knew when the read fails or is aborted', async () => {
@@ -96,7 +98,7 @@ describe('demo line store', () => {
     const store = createDemoLine();
     const resetsAt = new Date(RESET);
     store.markExhausted(resetsAt);
-    expect(demoExhausted(store.state)).toBe(true);
+    expect(demoExhausted(store.state, NOW)).toBe(true);
     expect(store.state).toMatchObject({ resetsAt });
     store.markUnavailable();
     expect(demoOff(store.state)).toBe(true);

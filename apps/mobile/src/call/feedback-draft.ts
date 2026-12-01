@@ -26,20 +26,35 @@ export function feedbackBody(draft: FeedbackDraft): CallFeedbackRequest | undefi
   return { rating: draft.rating, issues: [...draft.issues], ...(note !== '' && { note }) };
 }
 
-/** Holds the latest draft; leaving the screen (any way) sends it once. */
+/**
+ * Holds the latest draft. Send sends it now; leaving the screen (any way) sends it if
+ * Send was not pressed. Either way it goes once.
+ */
 export function createFeedbackSender(send: (body: CallFeedbackRequest) => Promise<void>) {
   let draft = EMPTY_DRAFT;
   let sent = false;
+  /** Sends the draft once. True when it was sent; false when there was nothing to send or it failed. */
+  const sendNow = async (): Promise<boolean> => {
+    if (sent) return true;
+    const body = feedbackBody(draft);
+    if (body === undefined) return false;
+    sent = true;
+    try {
+      await send(body);
+      return true;
+    } catch {
+      // A failed Send can be pressed again, and leaving tries once more.
+      sent = false;
+      return false;
+    }
+  };
   return {
     update(next: FeedbackDraft) {
-      draft = next;
+      if (!sent) draft = next;
     },
+    send: sendNow,
     leave() {
-      if (sent) return;
-      const body = feedbackBody(draft);
-      if (body === undefined) return;
-      sent = true;
-      void send(body).catch(() => undefined);
+      void sendNow();
     },
   };
 }

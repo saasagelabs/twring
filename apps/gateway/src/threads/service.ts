@@ -4,6 +4,7 @@ import { isAdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import {
   APPROVAL_HOLD_MS,
   CONNECTOR_APPROVALS_MAX_PENDING,
+  DEMO_AGENT_ID,
   MAX_ACTIVITY_LABEL_CHARS,
   MAX_STORED_AGENT_MESSAGE_CHARS,
   parseConnectorEndpoint,
@@ -433,8 +434,11 @@ export class ThreadService {
     if (item.kind === 'missed_invite') return;
     try {
       let attach: CallTranscript | undefined;
+      // The Twring guide (demo line) never keeps or holds a transcript: the privacy notice
+      // says Twring does not keep that call's words (ADR-052).
       if (
         transcript !== undefined &&
+        item.agent_id !== DEMO_AGENT_ID &&
         !(await this.options.store.isPrivate(userId, item.agent_id))
       ) {
         // A settings read failing must not lose the call card: hold the transcript instead.
