@@ -18,8 +18,8 @@ it('connect params carry firstRun only when the demo came from first run', () =>
   expect(connectParamsAfterDemo(false)).toEqual({});
 });
 
-it('calls the demo line as Twring demo', () => {
-  expect(DEMO_TARGET).toEqual({ agentId: DEMO_AGENT_ID, name: 'Twring demo' });
+it('calls the guide line as Twring guide', () => {
+  expect(DEMO_TARGET).toEqual({ agentId: DEMO_AGENT_ID, name: 'Twring guide' });
 });
 
 it('remembers that the demo came from first run until cleared', () => {
@@ -40,7 +40,7 @@ it('keeps the welcome words of the spec', () => {
   expect(WELCOME_COPY).toMatchObject({
     title: 'Call the agent you already use.',
     connect: 'Connect my agent',
-    demo: 'Hear a demo first',
-    caption: 'About 2 minutes.',
+    demo: 'Talk to the Twring guide',
+    caption: 'Ask it anything about Twring.',
   });
 });

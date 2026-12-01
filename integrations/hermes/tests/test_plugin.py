@@ -27,7 +27,7 @@ def manifest_list(field):
 
 def test_one_version_everywhere():
     version = re.search(r"^version: (\S+)$", manifest_text(), re.MULTILINE).group(1)
-    assert version == "0.2.0"
+    assert version == "0.2.1"
     assert twring_core.PLUGIN_VERSION == version
     assert cli.USER_AGENT == f"twring-hermes/{version}"
     assert twring_outbound.USER_AGENT == f"twring-hermes/{version}"

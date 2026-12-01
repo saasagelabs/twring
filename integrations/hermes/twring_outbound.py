@@ -38,15 +38,20 @@ _MD_MARKS = re.compile(r"[*_`#>~|]")
 
 
 def setting(name: str) -> str:
-    """One Twring setting from the active Hermes profile's secret scope (the process env outside
-    Hermes). Never logged."""
-    value: Any = None
+    """One Twring setting from the active Hermes profile's secret scope. Never logged.
+
+    Only outside Hermes (the import fails: tests, a bare Python) is the process env read. Inside
+    Hermes one gateway process serves every profile and its env holds the launch profile's values,
+    so a scoped read that fails means "not linked", never another profile's token."""
     try:
         from gateway.platforms._shared import get_scoped_secret
-
-        value = get_scoped_secret(name)
-    except Exception:
-        value = os.environ.get(name)
+    except ImportError:
+        return str(os.environ.get(name) or "").strip()
+    try:
+        value: Any = get_scoped_secret(name)
+    except Exception as error:  # noqa: BLE001: any failure reads as not linked
+        logger.warning("twring: %s could not be read from this profile (%s); acting as not linked", name, type(error).__name__)
+        return ""
     return str(value or "").strip()
 
 

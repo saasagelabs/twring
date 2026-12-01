@@ -35,6 +35,9 @@ import { demoBackPhrase, demoExhaustedA11yLabel } from '@/usage/copy';
 
 const savedAgents = agentCache();
 
+const GUIDE_LINE = 'Ask how Twring works, or get help connecting your agent.';
+const GUIDE_A11Y_LABEL = 'Twring guide, ask how Twring works';
+
 /** Keeps the shared missed-call list fresh, also on return to the foreground. */
 function useMissedRefresh(): void {
   useFocusRefresh(() => {
@@ -105,6 +108,44 @@ export default function AgentsScreen() {
   const sorted = waitingForChats ? [] : sortChatAgents(agents.data ?? [], chats.threads);
   const summaries = new Map(chats.threads.map((thread) => [thread.agent_id, thread]));
   const empty = agents.data?.length === 0 && !agents.stale;
+  // The Twring guide answers questions about Twring: first for someone with no agents yet,
+  // after their own agents for everyone else.
+  const guideBack = demoExhausted(demo)
+    ? demoBackPhrase(typeof demo === 'string' ? undefined : demo.resetsAt, new Date())
+    : undefined;
+  const guideRow = demoOff(demo) ? null : (
+    <ListRow
+      avatar={<Avatar id={DEMO_TARGET.agentId} name={DEMO_TARGET.name} size={48} online />}
+      title={DEMO_TARGET.name}
+      lineLines={2}
+      line={guideBack !== undefined ? `Guide calls are back ${guideBack}` : GUIDE_LINE}
+      accessibilityLabel={
+        guideBack === undefined
+          ? GUIDE_A11Y_LABEL
+          : empty
+            ? demoExhaustedA11yLabel(guideBack)
+            : `Twring guide. Guide calls are back ${guideBack}.`
+      }
+      accessibilityHint={guideBack !== undefined && empty ? `Opens ${CONNECT_FIRST}` : undefined}
+      onPress={() => {
+        if (guideBack === undefined) startCall(DEMO_TARGET);
+        else if (empty) router.push('/connect');
+      }}
+      right={
+        guideBack !== undefined ? (
+          empty ? (
+            <Icon name="chev" size={20} color={palette.textTertiary} />
+          ) : undefined
+        ) : (
+          <CallButton
+            name={DEMO_TARGET.name}
+            variant="outline"
+            onPress={() => startCall(DEMO_TARGET)}
+          />
+        )
+      }
+    />
+  );
   return (
     <Screen
       brand
@@ -160,38 +201,7 @@ export default function AgentsScreen() {
             : 'No agents yet. Connect one to start a chat or call.'}
         </Text>
       )}
-      {empty && !demoOff(demo) && (
-        <ListRow
-          avatar={<Avatar id={DEMO_TARGET.agentId} name={DEMO_TARGET.name} size={48} online />}
-          title={DEMO_TARGET.name}
-          lineLines={2}
-          line={
-            demoExhausted(demo)
-              ? `Demo calls are back ${demoBackPhrase(typeof demo === 'string' ? undefined : demo.resetsAt, new Date())}`
-              : 'Hear how a call feels. 2 minutes.'
-          }
-          accessibilityLabel={
-            demoExhausted(demo)
-              ? demoExhaustedA11yLabel(
-                  demoBackPhrase(typeof demo === 'string' ? undefined : demo.resetsAt, new Date()),
-                )
-              : 'Twring demo, hear how a call feels'
-          }
-          accessibilityHint={demoExhausted(demo) ? `Opens ${CONNECT_FIRST}` : undefined}
-          onPress={() => (demoExhausted(demo) ? router.push('/connect') : startCall(DEMO_TARGET))}
-          right={
-            demoExhausted(demo) ? (
-              <Icon name="chev" size={20} color={palette.textTertiary} />
-            ) : (
-              <CallButton
-                name={DEMO_TARGET.name}
-                variant="outline"
-                onPress={() => startCall(DEMO_TARGET)}
-              />
-            )
-          }
-        />
-      )}
+      {empty && guideRow}
       <View>
         {sorted.map((agent) => {
           const row = homeRow(
@@ -262,6 +272,7 @@ export default function AgentsScreen() {
             />
           );
         })}
+        {sorted.length > 0 && guideRow}
         {sorted.length > 0 && (
           <ListRow
             avatar={

@@ -98,25 +98,25 @@ describe('demo line copy', () => {
 
   it('matches the demo limit copy exactly', () => {
     expect(demoLimitMessage(new Date(2026, 8, 30, 17, 30), now, lower)).toBe(
-      "You've used today's 3 demo calls. They're back at 17:30 am.",
+      "You've used today's 3 Twring guide calls. They're back at 17:30 am.",
     );
     expect(demoLimitMessage(new Date(2026, 9, 1, 5, 30), now, lower)).toBe(
-      "You've used today's 3 demo calls. They're back tomorrow at 5:30 am.",
+      "You've used today's 3 Twring guide calls. They're back tomorrow at 5:30 am.",
     );
     expect(demoLimitMessage(undefined, now, lower)).toBe(
-      "You've used today's 3 demo calls. They're back tomorrow.",
+      "You've used today's 3 Twring guide calls. They're back tomorrow.",
     );
     expect(DEMO_UNAVAILABLE_MESSAGE).toBe(
-      "The demo line isn't available right now. Connect your own agent to keep talking.",
+      "The Twring guide isn't available right now. Connect your own agent to keep talking.",
     );
   });
 
   it('labels the exhausted row for a screen reader', () => {
     expect(demoExhaustedA11yLabel('tomorrow at 5:30 am')).toBe(
-      'Twring demo. Demo calls are back tomorrow at 5:30 am. Connect your own agent.',
+      'Twring guide. Guide calls are back tomorrow at 5:30 am. Connect your own agent.',
     );
     expect(demoLimitMessage(undefined, now, lower, 5)).toBe(
-      "You've used today's 5 demo calls. They're back tomorrow.",
+      "You've used today's 5 Twring guide calls. They're back tomorrow.",
     );
   });
 });

@@ -111,7 +111,7 @@ describe('sealed message bubbles', () => {
       own: false,
       opened: true,
       quote: { from: 'You', text: 'earlier' },
-      actions: ['reply', 'copy', 'share'],
+      actions: ['reply', 'copy', 'share', 'report'],
     });
   });
 

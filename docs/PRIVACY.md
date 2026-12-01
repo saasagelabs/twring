@@ -2,7 +2,7 @@
 
 **Operator:** {{OPERATOR}}\
 **Contact:** {{CONTACT_EMAIL}}\
-**Effective:** 30 November 2026
+**Effective:** 1 December 2026
 
 Twring is a voice layer for an AI agent you already use. You connect your agent, then call it or type to it in a chat. Twring handles the audio and the chat; your agent does the thinking.
 
@@ -16,6 +16,8 @@ Twring is a voice layer for an AI agent you already use. You connect your agent,
 | Reply audio                 | Streamed back to your phone                             | Not kept                                            |
 
 Speech providers: **Deepgram** (speech-to-text and text-to-speech). Some deployments may use **Cartesia** for text-to-speech instead; if so, it receives only the reply text. If you add your own voice account key, **xAI** can also do your listening and voice, but only for you and only with your own key: it receives your call audio (for listening), your agent's reply text (for voice), the audio of voice notes you send, and the reply text when you tap Listen. **LiveKit** carries the real-time audio between your phone and the Twring server.
+
+**The Twring guide:** Twring has a built-in line, the Twring guide, that answers questions about Twring and helps you connect your agent. When you call it, the text of what you say on that call goes to **Anthropic**, which runs the AI behind the guide, and the guide's replies go to the speech provider to become audio. Twring does not keep that call's words. Anthropic processes them under its commercial terms.
 
 ## 2. What Twring stores
 
@@ -128,7 +130,7 @@ Everything else stays on the self-hosted server: accounts, people and their phon
 
 ## Google Play Data safety answers
 
-Under Play's definitions, data sent to a service provider that processes it for Twring (Supabase, LiveKit, Deepgram, Cartesia, Firebase Cloud Messaging, Sentry, Resend), or sent where the user directs (their own agent, or an AI app they connected), is not "shared". So every row is "Shared: No".
+Under Play's definitions, data sent to a service provider that processes it for Twring (Supabase, LiveKit, Deepgram, Cartesia, Anthropic for the Twring guide, Firebase Cloud Messaging, Sentry, Resend), or sent where the user directs (their own agent, or an AI app they connected), is not "shared". So every row is "Shared: No".
 
 | Data type (Play category) | Collected | Shared | Purpose | Optional | Notes |
 | --- | --- | --- | --- | --- | --- |

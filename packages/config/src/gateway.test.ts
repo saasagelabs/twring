@@ -262,6 +262,7 @@ describe('loadGatewayEnv', () => {
       AUTH_MODE: 'dev',
       CALLS_ENABLED: true,
       DEMO_LINE_ENABLED: true,
+      TWRING_GUIDE_MODEL: 'claude-haiku-5-5',
       CALL_MAX_CONCURRENT: 4,
       CALL_MAX_DURATION_S: 1800,
       CALL_TOKEN_TTL_S: 600,

@@ -9,6 +9,7 @@ import {
   type ThreadSocketFrame,
   type UserTurn,
   CALL_TRANSCRIPT_HOLD_MS,
+  DEMO_AGENT_ID,
 } from '@twring/contracts';
 import { apnsRequestFor, redactMessagePush } from '@twring/push';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -461,6 +462,19 @@ describe('call transcripts in threads (ADR-050)', () => {
     await t.service.recordCall('owner', finished, transcript);
     expect(await card(t.store)).toBeDefined();
     expect(await t.service.sendCallTranscript('owner', callId)).toBe('sent');
+  });
+
+  it('a Twring guide call never gets one, and nothing is held for it', async () => {
+    const t = setup(undefined, { ring: ringWith(true) });
+    const guideCall = { ...finished, agent_id: DEMO_AGENT_ID, agent_name: 'Twring guide' };
+    await t.service.recordCall('owner', guideCall, transcript);
+    const message = (
+      await t.store.listMessages('owner', DEMO_AGENT_ID, { limit: 10 })
+    ).messages.find((row) => row.kind === 'call');
+    expect(message).toBeDefined();
+    expect(message?.kind === 'call' && message.transcript).toBeFalsy();
+    expect(await t.service.sendCallTranscript('owner', callId)).toBe('not_found');
+    expect(JSON.stringify(t.frames)).not.toContain('green');
   });
 
   it('a private chat never gets one, and nothing is held for it', async () => {

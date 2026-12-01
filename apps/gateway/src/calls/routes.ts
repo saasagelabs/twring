@@ -316,8 +316,8 @@ export function registerCallRoutes(app: FastifyInstance, options: CallRoutesOpti
     const erasures = registry.erasureCount(userId);
     let agent: SavedAgentCall | undefined;
     if (agentId === DEMO_AGENT_ID && options.demoLine !== undefined) {
-      // Twring's own scripted line: no saved agent, no computer, no tools.
-      agent = demoLineCall(userId, extras);
+      // Twring's own line (scripted, or the guide with a key): no saved agent, no tools.
+      agent = demoLineCall(userId, extras, options.demoLine.guide);
     } else if (agentId !== undefined) {
       if (options.resolveAgent === undefined) {
         return refuse(

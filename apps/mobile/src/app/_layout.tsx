@@ -15,6 +15,13 @@ import { systemTimers } from '@/call/timers';
 import { checkAccess, useAccess, useAccessIdentity } from '@/access/store';
 import { twringApi } from '@/api';
 import { StartupWait } from '@/components/StartupWait';
+import {
+  consentForUser,
+  consentRoute,
+  consentSnapshot,
+  loadConsent,
+  subscribeConsent,
+} from '@/consent/state';
 import { REDESIGN } from '@/config/redesign';
 import { mobileEnv } from '@/config/env';
 import { useSlowStart } from '@/hooks/slow-start';
@@ -113,6 +120,14 @@ function RootLayout() {
   const member = signedIn && sameAccount && access.status === 'member';
   const accessPending =
     signedIn && (!sameAccount || access.status === 'unknown' || access.status === 'checking');
+  // Once per account on this phone: where voice, words and files go, before anything else.
+  const consentUser = member ? firstRunUser(auth) : undefined;
+  const consentLoaded = useSyncExternalStore(subscribeConsent, consentSnapshot);
+  const consent = consentRoute({ member, consented: consentForUser(consentLoaded, consentUser) });
+  useEffect(() => {
+    if (consentUser !== undefined && consent === 'wait') void loadConsent(consentUser);
+  }, [consentUser, consent]);
+  const inApp = consent === 'app';
   // The link the app was opened with: a screen link skips first run on this cold start.
   const [opened, setOpened] = useState<{ deepLink: boolean } | undefined>(undefined);
   useEffect(() => {
@@ -131,7 +146,7 @@ function RootLayout() {
 
   // First run is decided here before the member app mounts, on every entry into it, so a new
   // person opens straight on first run and Agents is never drawn for them.
-  const firstRunFor = member ? firstRunUser(auth) : undefined;
+  const firstRunFor = inApp ? firstRunUser(auth) : undefined;
   const [decidedFor, setDecidedFor] = useState<string | undefined>(undefined);
   const opening = useSyncExternalStore(subscribeFirstRunOpening, firstRunOpening);
   useEffect(() => {
@@ -168,10 +183,11 @@ function RootLayout() {
 
   const gateInput = {
     loading,
-    accessPending,
+    // While the consent answer is read, the app waits as it does for access: no flash of it.
+    accessPending: accessPending || consent === 'wait',
     fontsReady,
     linkKnown: opened !== undefined,
-    member,
+    member: inApp,
     firstRunDecided: decidedFor === firstRunFor,
     deepLink,
     splashUp: !appSplash.hidden(),
@@ -250,7 +266,10 @@ function RootLayout() {
           Signed out, the only screens are Sign in, Pair with your own server and Privacy. Pair is
           also open signed in, so a pair link always lands: it asks to sign out first.
         */}
-              <Stack.Protected guard={member}>
+              <Stack.Protected guard={consent === 'consent'}>
+                <Stack.Screen name="consent" options={{ gestureEnabled: false }} />
+              </Stack.Protected>
+              <Stack.Protected guard={inApp}>
                 <Stack.Screen name="(tabs)" />
                 {/* Opened straight on first run, it is the first screen: no slide in. */}
                 <Stack.Screen

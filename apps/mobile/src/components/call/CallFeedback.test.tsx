@@ -53,15 +53,22 @@ vi.mock('@/theme/tokens', () => ({
     border: 'gray',
     surface: 'black',
     surfaceRaised: 'gray',
+    textSecondary: 'silver',
+    danger: 'red',
   }),
   space: { xs: 4, sm: 8, md: 12 },
 }));
 vi.mock('@/components/Field', () => ({ Field: 'Field' }));
+vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 
 import { CallFeedback } from './CallFeedback';
 
 type Sender = Parameters<typeof CallFeedback>[0]['sender'];
-const render = (props: { sender: Sender } = { sender: { update: vi.fn(), leave: vi.fn() } }) => {
+const render = (
+  props: { sender: Sender } = {
+    sender: { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() },
+  },
+) => {
   harness.cursor = 0;
   return CallFeedback(props);
 };
@@ -95,7 +102,7 @@ beforeEach(() => {
 describe('CallFeedback', () => {
   it('shows the issues only after a low rating and feeds the sender', () => {
     const update = vi.fn();
-    const sender = { update, leave: vi.fn() };
+    const sender = { update, send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
     let tree = render({ sender });
     expect(byLabel(tree, 'Cut me off')).toBeUndefined();
     byLabel(tree, '2 stars')?.props.onPress?.();
@@ -105,7 +112,7 @@ describe('CallFeedback', () => {
   });
 
   it('hides the issues again after four or five stars', () => {
-    const sender = { update: vi.fn(), leave: vi.fn() };
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
     byLabel(render({ sender }), '2 stars')?.props.onPress?.();
     byLabel(render({ sender }), 'Slow replies')?.props.onPress?.();
     expect(sender.update).toHaveBeenLastCalledWith({ rating: 2, issues: ['slow'], note: '' });
@@ -114,14 +121,43 @@ describe('CallFeedback', () => {
     expect(sender.update).toHaveBeenLastCalledWith({ rating: 5, issues: [], note: '' });
   });
 
-  it('has no Send or Skip button', () => {
-    const tree = render({ sender: { update: vi.fn(), leave: vi.fn() } });
-    expect(byLabel(tree, 'Send')).toBeUndefined();
-    expect(byLabel(tree, 'Skip')).toBeUndefined();
+  it('shows Send rating only once a star is picked, and no Skip', () => {
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
+    expect(byLabel(render({ sender }), 'Send rating')).toBeUndefined();
+    byLabel(render({ sender }), '4 stars')?.props.onPress?.();
+    expect(byLabel(render({ sender }), 'Send rating')).toBeDefined();
+    expect(byLabel(render({ sender }), 'Skip')).toBeUndefined();
+  });
+
+  it('Send rating sends now, then thanks and locks the stars', async () => {
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
+    byLabel(render({ sender }), '5 stars')?.props.onPress?.();
+    byLabel(render({ sender }), 'Send rating')?.props.onPress?.();
+    expect(sender.send).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    const tree = render({ sender });
+    expect(byLabel(tree, 'Send rating')).toBeUndefined();
+    expect(find(tree, (props) => props.children === 'Thanks, your rating was sent.')).toBeDefined();
+    expect(byLabel(tree, '5 stars')?.props.disabled).toBe(true);
+    byLabel(tree, '1 star')?.props.onPress?.();
+    expect(sender.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed Send says so and can be pressed again', async () => {
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(false)), leave: vi.fn() };
+    byLabel(render({ sender }), '3 stars')?.props.onPress?.();
+    byLabel(render({ sender }), 'Send rating')?.props.onPress?.();
+    await Promise.resolve();
+    const tree = render({ sender });
+    expect(
+      find(tree, (props) => String(props.children).startsWith("Couldn't send your rating")),
+    ).toBeDefined();
+    byLabel(tree, 'Send rating')?.props.onPress?.();
+    expect(sender.send).toHaveBeenCalledTimes(2);
   });
 
   it('announces the reveal on iOS and uses a live region for it', () => {
-    const sender = { update: vi.fn(), leave: vi.fn() };
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
     byLabel(render({ sender }), '2 stars')?.props.onPress?.();
     harness.effects = [];
     const tree = render({ sender });

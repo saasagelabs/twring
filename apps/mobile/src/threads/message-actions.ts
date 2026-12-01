@@ -3,13 +3,14 @@ import type { ThreadMessage } from '@twring/contracts';
 import { ApiError } from '../api/client';
 import { apiErrorCopy } from '../api/errors';
 
-export type MessageAction = 'reply' | 'copy' | 'share' | 'delete';
+export type MessageAction = 'reply' | 'copy' | 'share' | 'delete' | 'report';
 
 export const ACTION_LABELS: Record<MessageAction, string> = {
   reply: 'Reply',
   copy: 'Copy',
   share: 'Share',
   delete: 'Delete',
+  report: 'Report this reply',
 };
 
 /** What a long press offers for one message, in the order the sheet lists them. */
@@ -32,6 +33,8 @@ export function messageActions(
   // The server refuses (409) while the agent still answers it.
   if (message.kind !== 'user_text' || (message.status !== 'sent' && message.status !== 'working'))
     actions.push('delete');
+  // An agent's reply can be reported (store rules on AI content).
+  if (message.kind === 'agent_text') actions.push('report');
   return actions;
 }
 

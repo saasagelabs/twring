@@ -24,6 +24,8 @@ export type CreateCallRequest = z.infer<typeof createCallRequestSchema>;
 /** The built-in Twring demo line and test ring (redesign spec 5.4, 5.5). */
 export const DEMO_AGENT_ID = 'agt_twringdemoline000000';
 export const DEMO_CALL_MAX_S = 120;
+/** The demo line when the Twring guide answers it (ADR-052). */
+export const GUIDE_CALL_MAX_S = 600;
 export const DEMO_CALLS_PER_DAY = 3;
 export const TEST_RING_CALL_MAX_S = 15;
 export const TEST_RINGS_PER_DAY = 5;

@@ -53,6 +53,8 @@ import { DateSeparator } from '@/components/chat/DateSeparator';
 import { NewReplyPill, UnreadDivider } from '@/components/chat/NewReplyPill';
 import { LinkSheet } from '@/components/chat/LinkSheet';
 import { MessageActionSheet, ReplyBar } from '@/components/chat/MessageActions';
+import { ReportSheet } from '@/components/ReportSheet';
+import type { ReportTarget } from '@/report/note';
 import { ListenButton, stopMessageSpeech } from '@/components/chat/ListenButton';
 import { Notice } from '@/components/chat/Notice';
 import { StatusLine } from '@/components/chat/StatusLine';
@@ -208,6 +210,7 @@ export default function ChatScreen() {
   );
   const [url, setUrl] = useState<string>();
   const [actionTarget, setActionTarget] = useState<ActionTarget>();
+  const [reportTarget, setReportTarget] = useState<ReportTarget>();
   const [replyTo, setReplyTo] = useState<{ id: string; from: string; text: string }>();
   const [copiedKey, setCopiedKey] = useState<string>();
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -599,6 +602,16 @@ export default function ChatScreen() {
         ]);
         return;
       }
+      case 'report':
+        if (target.id)
+          setReportTarget({
+            kind: 'reply',
+            messageId: target.id,
+            agentId: id,
+            text: target.text,
+            private: !!chat.private,
+          });
+        return;
     }
   };
   const actionProps = (target: ActionTarget, key: string) => ({
@@ -1103,6 +1116,7 @@ export default function ChatScreen() {
           if (actionTarget) runAction(actionTarget, action, actionKey.current);
         }}
       />
+      <ReportSheet target={reportTarget} onClose={() => setReportTarget(undefined)} />
     </SafeAreaView>
   );
 }
