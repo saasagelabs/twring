@@ -762,13 +762,13 @@ describe('CallController failures', () => {
       'demo_limit_reached',
       'DEMO_LIMIT_REACHED',
       false,
-      /^You've used today's 3 demo calls\. They're back /,
+      /^You've used today's 3 Twring guide calls\. They're back /,
     ],
     [
       'demo_unavailable',
       'DEMO_UNAVAILABLE',
       false,
-      /^The demo line isn't available right now\. Connect your own agent to keep talking\.$/,
+      /^The Twring guide isn't available right now\. Connect your own agent to keep talking\.$/,
     ],
     [
       'rate_limited',

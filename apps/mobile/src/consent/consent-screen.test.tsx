@@ -85,7 +85,7 @@ describe('consent screen', () => {
     const list = texts();
     expect(list[0]).toBe('Before you talk to your agent');
     expect(list.indexOf('Your voice')).toBeLessThan(list.indexOf('Your words and files'));
-    expect(list.indexOf('Your words and files')).toBeLessThan(list.indexOf('The demo call'));
+    expect(list.indexOf('Your words and files')).toBeLessThan(list.indexOf('The Twring guide'));
     expect(list).toContain('Agents are AI, and the voices you hear are computer-made.');
   });
   it('"I agree" stores the answer for this account', () => {

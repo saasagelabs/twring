@@ -11,10 +11,15 @@ import {
   type Issue,
 } from '../../call/feedback-draft';
 import { Field } from '@/components/Field';
+import { GhostButton } from '@/components/GhostButton';
 import { useActiveServer } from '@/servers/active';
 import { space, type, usePalette, radius } from '@/theme/tokens';
 
 const REVEAL_TEXT = 'What went wrong? Choose what applies, or add a note.';
+const SENT_TEXT = 'Thanks, your rating was sent.';
+const FAILED_TEXT = "Couldn't send your rating. Check your connection and try again.";
+
+type SendState = 'idle' | 'sending' | 'sent' | 'failed';
 
 const issues: readonly { label: string; value: Issue }[] = [
   { label: 'Cut me off', value: 'cut_off' },
@@ -22,21 +27,33 @@ const issues: readonly { label: string; value: Issue }[] = [
   { label: 'Slow replies', value: 'slow' },
 ];
 
-/** The rating is kept as you tap and sent when you leave the screen: no Send, no Skip. */
+/** Send sends the rating now; leaving the screen without pressing it still sends it once. */
 export function CallFeedback({ sender }: { sender: ReturnType<typeof createFeedbackSender> }) {
   const palette = usePalette();
   const selfhosted = useActiveServer().kind === 'selfhost';
   const [draft, setDraft] = useState<FeedbackDraft>(EMPTY_DRAFT);
+  const [sendState, setSendState] = useState<SendState>('idle');
+  const sent = sendState === 'sent';
   const change = (next: FeedbackDraft) => {
+    if (sent) return;
     setDraft(next);
     sender.update(next);
+    if (sendState === 'failed') setSendState('idle');
+  };
+  const submit = () => {
+    if (sendState === 'sending' || sent) return;
+    setSendState('sending');
+    void sender.send().then((ok) => setSendState(ok ? 'sent' : 'failed'));
   };
   const { rating } = draft;
-  const revealed = showsIssues(draft);
+  const revealed = showsIssues(draft) && !sent;
   // Android reads the polite live region below; iOS needs an explicit announcement.
   useEffect(() => {
     if (revealed && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(REVEAL_TEXT);
   }, [revealed]);
+  useEffect(() => {
+    if (sent && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(SENT_TEXT);
+  }, [sent]);
 
   // Ratings go to Twring's service; a person's own server has no one to send them to.
   if (selfhosted) return null;
@@ -55,7 +72,8 @@ export function CallFeedback({ sender }: { sender: ReturnType<typeof createFeedb
             key={star}
             accessibilityRole="radio"
             accessibilityLabel={`${star} ${star === 1 ? 'star' : 'stars'}`}
-            accessibilityState={{ checked: rating === star }}
+            accessibilityState={{ checked: rating === star, disabled: sent }}
+            disabled={sent}
             onPress={() => change(withRating(draft, star))}
             style={styles.star}
           >
@@ -115,6 +133,26 @@ export function CallFeedback({ sender }: { sender: ReturnType<typeof createFeedb
             maxLength={280}
           />
         </>
+      )}
+      {rating !== undefined && !sent && (
+        <GhostButton
+          label={sendState === 'sending' ? 'Sending...' : 'Send rating'}
+          tone="accent"
+          disabled={sendState === 'sending'}
+          onPress={submit}
+        />
+      )}
+      {(sent || sendState === 'failed') && (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[
+            type.body,
+            styles.centered,
+            { color: sent ? palette.textSecondary : palette.danger },
+          ]}
+        >
+          {sent ? SENT_TEXT : FAILED_TEXT}
+        </Text>
       )}
     </View>
   );

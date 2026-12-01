@@ -10,7 +10,7 @@ describe('call screen AI caption', () => {
     expect(aiCaption(false)).toBe('AI agent, computer voice');
   });
   it('names the demo line', () => {
-    expect(aiCaption(true)).toBe('Twring demo, computer voice');
+    expect(aiCaption(true)).toBe('Twring guide, computer voice');
   });
   it('is drawn under the name on the call screen', () => {
     const source = readFileSync(join(__dirname, '..', 'app', 'call.tsx'), 'utf8');

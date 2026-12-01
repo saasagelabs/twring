@@ -59,7 +59,7 @@ export interface SettingsGroupSpec {
 
 /**
  * The demo is an Agents row until the first agent is connected (spec 5.4); only then does it
- * move to Help as "Try the demo call".
+ * move to Help as "Call the Twring guide".
  * Twring-only rows: a self-hosted server has no accounts, apps or demo line behind it. */
 export function settingsGroups(state: SettingsState): SettingsGroupSpec[] {
   const hosted = state.signedIn && !state.selfhosted;

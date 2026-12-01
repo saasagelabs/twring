@@ -12,8 +12,8 @@ export const CONSENT_COPY = {
       body: 'What you say, type or attach (messages, photos, files) goes to the agent you connect, such as Claude Code or Codex, and the AI company behind it.',
     },
     {
-      title: 'The demo call',
-      body: "The demo is Twring's own scripted line, using the same voice service.",
+      title: 'The Twring guide',
+      body: 'The Twring guide is an AI line that answers questions about Twring. What you say to it goes to Anthropic, the AI company behind it, and the same voice service.',
     },
   ],
   aiLine: 'Agents are AI, and the voices you hear are computer-made.',
