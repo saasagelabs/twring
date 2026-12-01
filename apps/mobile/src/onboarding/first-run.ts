@@ -3,15 +3,15 @@ import { DEMO_AGENT_ID } from '@twring/contracts';
 export const FIRST_RUN_TOTAL = 3;
 export type FirstRunPath = 'connect' | 'demo';
 
-/** The built-in demo line (spec 5.4): scripted, no tools, 2 minutes, 3 calls a day. */
-export const DEMO_TARGET = { agentId: DEMO_AGENT_ID, name: 'Twring demo' } as const;
+/** The built-in guide line (ADR-052): answers questions about Twring, no tools, up to 10 minutes. */
+export const DEMO_TARGET = { agentId: DEMO_AGENT_ID, name: 'Twring guide' } as const;
 
 export const WELCOME_COPY = {
   title: 'Call the agent you already use.',
   body: 'Talk to it the way you would on a phone call.',
   connect: 'Connect my agent',
-  demo: 'Hear a demo first',
-  caption: 'About 2 minutes.',
+  demo: 'Talk to the Twring guide',
+  caption: 'Ask it anything about Twring.',
   later: 'Not now',
 } as const;
 

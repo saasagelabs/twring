@@ -43,7 +43,7 @@ export const PRIVACY_SECTIONS: readonly { title: string; body: readonly string[]
   {
     title: 'Who processes it',
     body: [
-      'Supabase handles sign-in. LiveKit carries the call audio. Deepgram turns speech into text. Deepgram or Cartesia, depending on the voice you pick, turns text into speech. Your own agent gets the text of what you say.',
+      'Supabase handles sign-in. LiveKit carries the call audio. Deepgram turns speech into text. Deepgram or Cartesia, depending on the voice you pick, turns text into speech. Your own agent gets the text of what you say. On a call to the Twring guide, Anthropic gets the text of what you say instead.',
     ],
   },
   {

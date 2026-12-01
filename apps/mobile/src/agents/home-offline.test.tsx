@@ -76,7 +76,7 @@ vi.mock('@/onboarding/state', () => ({
   rememberOnboardingSeen: mocks.remember,
 }));
 vi.mock('@/onboarding/first-run', () => ({
-  DEMO_TARGET: { agentId: 'demo', name: 'Twring demo' },
+  DEMO_TARGET: { agentId: 'demo', name: 'Twring guide' },
 }));
 vi.mock('@/ring/missed-seen', () => ({
   markAgentMissedSeen: vi.fn(),
@@ -216,7 +216,7 @@ describe('agents home help and demo rows', () => {
 
   const empty = { data: [], stale: false, error: undefined, loading: false };
   const demoRow = (tree: ReactElement<Props>[]) =>
-    tree.find((e) => e.type === 'ListRow' && e.props.title === 'Twring demo');
+    tree.find((e) => e.type === 'ListRow' && e.props.title === 'Twring guide');
 
   it('shows the demo row with a Call button when enabled or unknown', async () => {
     mocks.resource = empty;
@@ -224,7 +224,9 @@ describe('agents home help and demo rows', () => {
     for (const demo of states) {
       mocks.demo = demo;
       const tree = await render();
-      expect(demoRow(tree)?.props.line).toBe('Hear how a call feels. 2 minutes.');
+      expect(demoRow(tree)?.props.line).toBe(
+        'Ask how Twring works, or get help connecting your agent.',
+      );
       expect(tree.some((e) => e.type === 'CallButton')).toBe(true);
       demoRow(tree)?.props.onPress?.();
     }
@@ -236,15 +238,37 @@ describe('agents home help and demo rows', () => {
     mocks.demo = { enabled: true, callsUsed: 3, callsAllowed: 3, resetsAt: undefined };
     const tree = await render();
     const row = demoRow(tree);
-    expect(row?.props.line).toBe('Demo calls are back tomorrow');
+    expect(row?.props.line).toBe('Guide calls are back tomorrow');
     expect(row?.props.accessibilityLabel).toBe(
-      'Twring demo. Demo calls are back tomorrow. Connect your own agent.',
+      'Twring guide. Guide calls are back tomorrow. Connect your own agent.',
     );
     expect(row?.props.accessibilityHint).toBe('Opens Connect an agent');
     expect(tree.some((e) => e.type === 'Icon' && e.props.name === 'chev')).toBe(true);
     expect(tree.some((e) => e.type === 'CallButton')).toBe(false);
     row?.props.onPress?.();
     expect(mocks.push).toHaveBeenCalledWith('/connect');
+    expect(mocks.startCall).not.toHaveBeenCalled();
+  });
+
+  it('shows the guide row after their own agents for someone with agents', async () => {
+    mocks.resource = { data: [agent], stale: false, error: undefined, loading: false };
+    mocks.demo = 'unknown';
+    const tree = await render();
+    const rows = tree.filter((e) => e.type === 'ListRow').map((e) => e.props.title);
+    expect(rows.indexOf('Twring guide')).toBeGreaterThan(rows.indexOf('Home agent'));
+    demoRow(tree)?.props.onPress?.();
+    expect(mocks.startCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('a used-up guide row for someone with agents only says when it is back', async () => {
+    mocks.resource = { data: [agent], stale: false, error: undefined, loading: false };
+    mocks.demo = { enabled: true, callsUsed: 3, callsAllowed: 3, resetsAt: undefined };
+    const tree = await render();
+    const row = demoRow(tree);
+    expect(row?.props.accessibilityLabel).toBe('Twring guide. Guide calls are back tomorrow.');
+    expect(row?.props.accessibilityHint).toBeUndefined();
+    row?.props.onPress?.();
+    expect(mocks.push).not.toHaveBeenCalledWith('/connect');
     expect(mocks.startCall).not.toHaveBeenCalled();
   });
 

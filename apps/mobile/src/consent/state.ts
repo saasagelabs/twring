@@ -2,8 +2,11 @@ import { secureStore } from '../platform/secure-store';
 
 /** One account per phone agreed to where their voice, words and files go (store rules on AI). */
 export const CONSENT_KEY = 'twring.ai_consent';
-/** Raised when the wording changes enough to ask everyone again. */
-export const CONSENT_VERSION = 'v1';
+/**
+ * Raised when the wording changes enough to ask everyone again. v2 (2026-12-02): the Twring guide
+ * sends what you say to Anthropic (ADR-052).
+ */
+export const CONSENT_VERSION = 'v2';
 
 export function consentValue(userId: string): string {
   return `${userId}:${CONSENT_VERSION}`;

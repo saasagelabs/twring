@@ -136,7 +136,7 @@ const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
   },
   // Replaced with the local reset time where it is known (`demoLimitMessage`).
   DEMO_LIMIT_REACHED: {
-    message: "You've used today's 3 demo calls. They're back tomorrow.",
+    message: "You've used today's 3 Twring guide calls. They're back tomorrow.",
     retryable: false,
   },
   DEMO_UNAVAILABLE: { message: DEMO_UNAVAILABLE_MESSAGE, retryable: false },
