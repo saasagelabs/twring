@@ -24,6 +24,14 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
 <link rel="stylesheet" href="/assets/site.css?v=10">
+<style>
+.sent { display: flex; align-items: center; gap: 0.6rem; margin-top: 1.5rem; padding: 0.9rem 1.1rem; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--cyan-line); background: var(--raise); color: var(--text); font-size: 1.0625rem; font-weight: 500; max-width: 36rem; }
+.sent-mark { color: var(--cyan); font-size: 1.25rem; line-height: 1; }
+.join-steps { margin: 1.25rem 0 0; padding-left: 1.4rem; max-width: 36rem; color: var(--text-sec); line-height: 1.6; }
+.join-steps li + li { margin-top: 0.5rem; }
+.join-steps b { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.form-note .link { min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--cyan-line); text-underline-offset: 0.2em; cursor: pointer; overflow-wrap: anywhere; }
+</style>
 </head>
 <body>
 
@@ -63,10 +71,17 @@
         <input id="emailInput" type="email" placeholder="you@gmail.com" autocomplete="email" inputmode="email" required>
         <button class="btn btn-primary" id="sendBtn" type="submit">Send code</button>
       </form>
+      <p class="form-note" id="suggest" hidden>Did you mean <button type="button" class="link" id="useSuggest"></button>? Tap it to use it, or tap Send code again to keep what you typed.</p>
+      <p class="signed-in">Already joined? <button type="button" id="haveApp">Get the app</button></p>
     </section>
 
     <section id="code" hidden>
-      <p class="lead">We sent a 6-digit code to <b id="sentTo"></b>. It can take a minute to arrive.</p>
+      <p class="sent" role="status"><span class="sent-mark" aria-hidden="true">&#10003;</span><span id="sentHead">Code sent. Check your email.</span></p>
+      <ol class="join-steps">
+        <li>Open the email inbox for <b id="sentTo"></b>.</li>
+        <li>Find the email from Twring. Its subject starts with your code, like &ldquo;482913 is your Twring code&rdquo;. Not there after a minute? Look in Spam, Junk or Promotions.</li>
+        <li>Type the 6 numbers below and tap Join.</li>
+      </ol>
       <form class="get" id="codeForm" novalidate>
         <label for="codeInput" class="sr">6-digit code</label>
         <input id="codeInput" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="123456" required>
@@ -76,12 +91,27 @@
     </section>
 
     <section id="in" hidden>
-      <p class="lead">You're in.</p>
+      <p class="lead" id="inLead">You're in.</p>
       <div class="pair">
-        <a class="btn btn-apple" href="https://testflight.apple.com/join/qjYpm7dN">Get it for iPhone</a>
-        <a class="btn btn-primary" href="https://twring.com/downloads/twring.apk">Get it for Android</a>
+        <a class="btn btn-apple" id="getIos" href="https://testflight.apple.com/join/qjYpm7dN">Get it for iPhone</a>
+        <a class="btn btn-primary" id="getAndroid" href="https://twring.com/downloads/twring.apk">Get it for Android</a>
       </div>
-      <p class="signed-in">In the app, tap Continue with email and use the same address.</p>
+      <p class="signed-in" id="otherPhone" hidden>Different phone? <button type="button" id="showBoth">Show both</button></p>
+      <ol class="join-steps" id="stepsIos" hidden>
+        <li>Tap <b>Get it for iPhone</b>. It opens TestFlight, Apple's app for early releases. Install TestFlight if it asks, then tap <b>Install</b> next to Twring.</li>
+        <li>Open Twring and tap <b>Continue with email</b>.</li>
+        <li>Use <b class="same-email">the same email</b>. The app sends its own code there.</li>
+      </ol>
+      <ol class="join-steps" id="stepsAndroid" hidden>
+        <li>Tap <b>Get it for Android</b>, then open the file when it finishes downloading.</li>
+        <li>If your phone asks, allow installs from your browser, then tap <b>Install</b>.</li>
+        <li>Open Twring, tap <b>Continue with email</b> and use <b class="same-email">the same email</b>. The app sends its own code there.</li>
+      </ol>
+      <ol class="join-steps" id="stepsAny" hidden>
+        <li>On your phone, open <b>twring.com/join</b> and tap <b>Get the app</b>.</li>
+        <li>Install Twring, open it and tap <b>Continue with email</b>.</li>
+        <li>Use <b class="same-email">the same email</b>. The app sends its own code there.</li>
+      </ol>
     </section>
   </div>
 </main>
@@ -137,7 +167,52 @@
     var focus = { email: 'emailInput', code: 'codeInput' }[name];
     if (focus) $(focus).focus(); else $('title').focus();
   }
-  function busy(on, btn) { pending = on; $(btn).disabled = on; }
+  // While a button works it says so, so nobody taps it again wondering if anything happened.
+  var BUSY = { sendBtn: 'Sending…', joinBtn: 'Checking…' };
+  function busy(on, btn) {
+    var b = $(btn);
+    pending = on; b.disabled = on;
+    if (!BUSY[btn]) return;
+    if (on) { if (!b.dataset.label) b.dataset.label = b.textContent; b.textContent = BUSY[btn]; }
+    else if (b.dataset.label) { b.textContent = b.dataset.label; delete b.dataset.label; }
+  }
+  function phone() {
+    var ua = navigator.userAgent || '';
+    if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
+    if (/Android/i.test(ua)) return 'android';
+    return 'other';
+  }
+  // The download screen shows the button for the phone in hand, with the next steps spelled out.
+  function showIn(lead) {
+    var p = phone();
+    setText('inLead', lead);
+    $('getIos').hidden = p === 'android';
+    $('getAndroid').hidden = p === 'ios';
+    $('otherPhone').hidden = p === 'other';
+    $('stepsIos').hidden = p !== 'ios';
+    $('stepsAndroid').hidden = p !== 'android';
+    $('stepsAny').hidden = p !== 'other';
+    Array.prototype.forEach.call(document.querySelectorAll('.same-email'), function (el) {
+      el.textContent = email || 'the same email';
+    });
+    show('in');
+  }
+  // Common misspellings of the big mail providers. A typo here means the code never arrives.
+  var DOMAIN_FIX = {
+    'gmial.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gmal.com': 'gmail.com', 'gmai.com': 'gmail.com',
+    'gnail.com': 'gmail.com', 'gmaill.com': 'gmail.com', 'gmail.co': 'gmail.com', 'gmail.con': 'gmail.com',
+    'gmail.cm': 'gmail.com', 'gmail.om': 'gmail.com', 'gmail.comm': 'gmail.com', 'gmali.com': 'gmail.com',
+    'hotmial.com': 'hotmail.com', 'hotmal.com': 'hotmail.com', 'hotmail.co': 'hotmail.com', 'hotmail.con': 'hotmail.com',
+    'outlok.com': 'outlook.com', 'outloo.com': 'outlook.com', 'outlook.co': 'outlook.com', 'outlook.con': 'outlook.com',
+    'yahooo.com': 'yahoo.com', 'yaho.com': 'yahoo.com', 'yahoo.co': 'yahoo.com', 'yahoo.con': 'yahoo.com',
+    'iclod.com': 'icloud.com', 'icloud.co': 'icloud.com', 'icloud.con': 'icloud.com', 'icoud.com': 'icloud.com'
+  };
+  var warned = '';
+  function suggestion(address) {
+    var at = address.lastIndexOf('@');
+    var fix = DOMAIN_FIX[address.slice(at + 1).toLowerCase()];
+    return fix ? address.slice(0, at + 1) + fix : '';
+  }
   function localTime(iso) {
     return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   }
@@ -171,10 +246,16 @@
   function fail(error) {
     var code = (error && error.code) || '';
     if (isNetwork(error)) return showError(NET);
-    if (code === 'otp_expired') return showError('This code has expired. Send a new one.');
+    // Supabase answers otp_expired for a wrong code too (an older code, a typo), so never tell people
+    // the code expired: that sends them to "Send again" and into a loop of new codes.
     if (code === 'over_email_send_rate_limit' || (error && error.status === 429)) return showError('Too many tries. Wait a minute and try again.');
     if (code === 'validation_failed' || code === 'email_address_invalid') return showError('Enter a valid email address.');
-    return showError("That code didn't work. Check the newest email, or send a new code.");
+    return showError("That code didn't work. Use the code from the newest Twring email: each new code replaces the one before.");
+  }
+  function announceSent(text) {
+    var h = $('sentHead');
+    h.textContent = '';
+    requestAnimationFrame(function () { h.textContent = text; });
   }
   async function sendCode(address, btn, next) {
     if (pending) return;
@@ -193,7 +274,9 @@
       email = address;
       sent = true;
       setText('sentTo', address);
-      if (next) { show('code'); $('codeInput').value = ''; }
+      $('codeInput').value = '';
+      if (next) { show('code'); announceSent('Code sent. Check your email.'); }
+      else { announceSent('New code sent. Use the code in the newest email.'); $('codeInput').focus(); }
       startResendTimer();
     } catch (e) {
       showError(NET);
@@ -215,7 +298,7 @@
       if (!r.ok) throw new Error('access ' + r.status);
       var a = await r.json();
       await dropSession();
-      if (a.member) show('in');
+      if (a.member) showIn("You're in.");
       else { opensAt(a.opens_at); show('full'); }
     } catch (e) {
       $('retry').hidden = false;
@@ -228,7 +311,7 @@
     var ok = false;
     try {
       var res = await client.auth.verifyOtp({ email: email, token: code.replace(/\D/g, ''), type: 'email' });
-      if (res.error) return fail(res.error);
+      if (res.error) { fail(res.error); $('codeInput').select(); return; }
       token = res.data.session.access_token;
       ok = true;
     } catch (e) {
@@ -249,7 +332,25 @@
     e.preventDefault();
     var v = $('emailInput').value.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { showError('Enter a valid email address, like you@gmail.com.'); $('emailInput').focus(); return; }
+    var fix = suggestion(v);
+    if (fix && warned !== v) {
+      warned = v;
+      setText('useSuggest', fix);
+      $('suggest').hidden = false;
+      return;
+    }
+    $('suggest').hidden = true;
     sendCode(v, 'sendBtn', true);
+  });
+  $('useSuggest').addEventListener('click', function () {
+    var fix = $('useSuggest').textContent;
+    $('emailInput').value = fix;
+    $('suggest').hidden = true;
+    sendCode(fix, 'sendBtn', true);
+  });
+  // Six digits typed or pasted is enough: no need to find the Join button.
+  $('codeInput').addEventListener('input', function () {
+    if (!token && !pending && $('codeInput').value.replace(/\D/g, '').length === 6) join($('codeInput').value);
   });
   $('codeForm').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -260,6 +361,11 @@
   });
   $('resend').addEventListener('click', function () { sendCode(email, 'resend', false); });
   $('retry').addEventListener('click', function () { access(); });
+  // People who already joined come back for the download buttons; the links are public anyway.
+  $('haveApp').addEventListener('click', function () { showIn('Get the app.'); });
+  $('showBoth').addEventListener('click', function () {
+    $('getIos').hidden = false; $('getAndroid').hidden = false; $('otherPhone').hidden = true;
+  });
   $('other').addEventListener('click', function () { clearInterval(resendTimer); email = ''; dropSession(); show('email'); });
   status();
 })();
