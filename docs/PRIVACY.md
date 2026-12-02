@@ -130,6 +130,25 @@ Anyone can run Twring on their own server. On a self-hosted server, the person w
 
 Everything else stays on the self-hosted server: accounts, people and their phones, agents and their keys, chats, files, call summaries and speech account keys. Twring never sees them.
 
+## 11. Who receives data
+
+Twring does not sell data or share it for advertising. These service providers process data only to run Twring:
+
+| Provider | What it receives | Why |
+| --- | --- | --- |
+| Amazon Web Services | Everything the Twring server stores (section 2), encrypted where stated | Hosts the Twring server |
+| Supabase | Your email address, sign-in times, and your Google or Apple profile (section 2) | Sign-in |
+| LiveKit | Call audio, in transit only | Carries real-time call audio |
+| Deepgram | Call audio and voice notes; your agent's reply text | Speech-to-text and voice |
+| Cartesia | Your agent's reply text, on deployments that use it | Voice |
+| xAI | Only with your own xAI key: your call audio, voice notes and reply text | Speech-to-text and voice |
+| Anthropic | What you say on a call with the Twring guide | Runs the Twring guide |
+| Firebase Cloud Messaging, Apple Push Notification service | Push tokens and sealed notifications; for a ring, the agent's name and ring reason | Rings and notifications |
+| Resend | Your email address and the email's text; call ratings and notes you send, on their way to our support inbox | Sign-in codes, the one reminder email, and support |
+| Sentry | Redacted crash reports, your user id only in hashed form | Fixing crashes |
+
+Data also goes where you send it: the text of what you say on a call goes to your own agent, and messages in a connected AI app's chat go to that app (section 4). Their own policies apply.
+
 ## Google Play Data safety answers
 
 Under Play's definitions, data sent to a service provider that processes it for Twring (Supabase, LiveKit, Deepgram, Cartesia, Anthropic for the Twring guide, Firebase Cloud Messaging, Sentry, Resend), or sent where the user directs (their own agent, or an AI app they connected), is not "shared". So every row is "Shared: No".
