@@ -54,6 +54,7 @@ import {
   UsageError,
   baselineFailure,
   holdTurns,
+  settleJoin,
   parseLoadTestArgs,
   type LoadTestOptions,
 } from './lib/load-plan';
@@ -162,6 +163,8 @@ function sampleCpu(pid: number, into: CpuSample[]): () => void {
 
 // --- one simulated phone -------------------------------------------------------------------
 
+/** How long a joined call waits for the rest of its step before holding anyway. */
+const BARRIER_TIMEOUT_MS = 120_000;
 const SILENCE = new Int16Array(SAMPLES_PER_FRAME);
 
 async function runPhone(
@@ -178,16 +181,20 @@ async function runPhone(
   // The gateway's track can arrive while joining, before the speaker below is set up.
   let gatewayTrack: RemoteTrack | undefined;
   let speaker: ((track: RemoteTrack) => void) | undefined = undefined;
-  const joined = await joinCall(base, as, (room) => {
-    room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant) => {
-      if (participant.identity !== GATEWAY_IDENTITY || track.kind !== TrackKind.KIND_AUDIO) return;
-      gatewayTrack = track;
-      speaker?.(track);
-    });
-  });
+  const joined = await settleJoin(() =>
+    joinCall(base, as, (room) => {
+      room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _pub, participant) => {
+        if (participant.identity !== GATEWAY_IDENTITY || track.kind !== TrackKind.KIND_AUDIO) {
+          return;
+        }
+        gatewayTrack = track;
+        speaker?.(track);
+      });
+    }),
+  );
   if (!joined.ok) {
     barrier.arrive();
-    if (joined.callId !== undefined) callIds.add(joined.callId);
+    if ('callId' in joined && joined.callId !== undefined) callIds.add(joined.callId);
     return { callIndex, ok: false, reason: joined.reason };
   }
   live.up();
@@ -272,7 +279,9 @@ async function runPhone(
 
     if (options.holdMs !== undefined) {
       // Turns start only once every call of the step has joined, so all of them overlap.
-      await barrier.opened;
+      if (!(await barrier.wait(BARRIER_TIMEOUT_MS))) {
+        console.error(`call ${callIndex}: not every call joined in time, holding anyway`);
+      }
       const held = await holdTurns({ holdMs: options.holdMs, gapMs: options.gapMs, turn: oneTurn });
       return held.ok ? { callIndex, ok: true } : { callIndex, ok: false, reason: held.reason };
     }

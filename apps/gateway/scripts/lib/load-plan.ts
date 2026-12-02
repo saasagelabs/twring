@@ -155,6 +155,34 @@ export class Barrier {
     this.arrived += 1;
     if (this.arrived === this.expected) this.release();
   }
+
+  /**
+   * Waits for the barrier, but no longer than `timeoutMs`, so one call whose join hangs cannot
+   * hold every other call of the step forever. True when the barrier opened in time.
+   */
+  async wait(timeoutMs: number, clock: Clock = realClock): Promise<boolean> {
+    const stop = new AbortController();
+    let opened = false;
+    await Promise.race([
+      this.opened.then(() => {
+        opened = true;
+      }),
+      clock.sleep(timeoutMs, stop.signal),
+    ]);
+    stop.abort();
+    return opened;
+  }
+}
+
+/** A join that throws (gateway unreachable, malformed reply) reads as a failed join. */
+export async function settleJoin<R extends { ok: boolean }>(
+  join: () => Promise<R>,
+): Promise<R | { ok: false; reason: string }> {
+  try {
+    return await join();
+  } catch (error) {
+    return { ok: false, reason: `join_error: ${error instanceof Error ? error.message : 'error'}` };
+  }
 }
 
 /** Calls live right now, and the most there were at once. */

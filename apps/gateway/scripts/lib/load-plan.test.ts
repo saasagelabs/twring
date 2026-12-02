@@ -12,6 +12,7 @@ import {
   holdTurns,
   parseLoadTestArgs,
   realClock,
+  settleJoin,
 } from './load-plan';
 
 describe('load test flags', () => {
@@ -194,5 +195,72 @@ describe('the one-call baseline in remote mode', () => {
     expect(baselineFailure(report, true)).toMatch(/no gateway reply time/);
     expect(baselineFailure({ ...report, failedCalls: 1 }, false)).toMatch(/call failed/);
     expect(baselineFailure({ ...report, turns: 0 }, false)).toMatch(/no reply/);
+  });
+});
+
+describe('verifier edge cases', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('a barrier with a hung joiner times out instead of waiting forever', async () => {
+    vi.useFakeTimers();
+    const barrier = new Barrier(2);
+    barrier.arrive();
+    const waited = barrier.wait(1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(waited).resolves.toBe(false);
+  });
+
+  it('a barrier that opens in time reports true and leaves no timer', async () => {
+    vi.useFakeTimers();
+    const barrier = new Barrier(1);
+    const waited = barrier.wait(1000);
+    barrier.arrive();
+    await expect(waited).resolves.toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a join that throws becomes a failed join, so the barrier still gets its arrival', async () => {
+    const result = await settleJoin((): Promise<{ ok: true }> => {
+      throw new Error('fetch failed');
+    });
+    expect(result).toEqual({ ok: false, reason: 'join_error: fetch failed' });
+  });
+
+  it.each([
+    'https://API.TWRING.COM',
+    'https://api.twring.com.',
+    'https://api.twring.com:443/x',
+    'https://user@api.twring.com',
+    'https://twring.com',
+  ])('refuses production-looking %s', (url) => {
+    expect(() => checkGatewayUrl(url)).toThrow(UsageError);
+  });
+
+  it.each(['15-5', '-1-5', '5', 'a-b', '5-'])('rejects --gap-seconds %s', (gap) => {
+    expect(() => parseLoadTestArgs(['--hold-seconds', '30', '--gap-seconds', gap])).toThrow(
+      UsageError,
+    );
+  });
+
+  it('a hold shorter than one gap runs no turn and ends at the hold', async () => {
+    vi.useFakeTimers();
+    const turn = vi.fn(() => Promise.resolve({ ok: true as const }));
+    const held = holdTurns({ holdMs: 1000, gapMs: [5000, 5000], turn });
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(held).resolves.toEqual({ ok: true, turns: 0 });
+    expect(turn).not.toHaveBeenCalled();
+  });
+
+  it('peak counts overlapping calls exactly, and extra downs do not go negative', () => {
+    const live = new LiveCalls();
+    live.up();
+    live.up();
+    live.down();
+    live.up();
+    live.down();
+    live.down();
+    live.down();
+    expect(live.peak).toBe(2);
+    expect(live.current).toBe(0);
   });
 });
