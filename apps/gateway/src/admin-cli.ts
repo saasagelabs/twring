@@ -1,11 +1,17 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, rename, writeFile } from 'node:fs/promises';
+import { access, chmod, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import QRCode from 'qrcode';
 import { buildPairLink } from '@twring/contracts';
 
+import { readRows } from './report/read-rows';
+import { usageReport } from './report/usage';
+import { livekitMonthRowSchema } from './calls/livekit-month';
 import { ADMIN_HOST, ADMIN_PORT } from './selfhost/admin';
+import { historyRecordSchema } from './store/repositories';
+import { speechUsageRowSchema } from './threads/speech-usage';
 import { loadServerIdentity } from './selfhost/identity';
 import {
   RelayClient,
@@ -25,6 +31,10 @@ import {
  *   status                   server id and counts
  *   first-admin              the id of the first admin with a paired phone (exit 1: none yet)
  *   connector-code <person>  a code that links a computer's agents for that person
+ *
+ * `usage [days]` (default 30, at most 90) reads the data folder (`CORD_DATA_DIR`) read-only, so it
+ * works on hosted Twring too, which has no admin listener and needs no token. It prints JSON
+ * aggregates for pricing (calls, minutes, providers, voice notes, Listen), never an id or a name.
  *
  * Offline commands talk to Twring's relay, not the admin listener, so the installer can run them
  * with `docker run` before the server starts (Ruling R3). They read `TWRING_RELAY_URL`,
@@ -55,6 +65,7 @@ export async function runAdminCli(
 ): Promise<number> {
   const out = deps.out ?? ((text: string) => process.stdout.write(`${text}\n`));
   if (OFFLINE.has(argv[0] ?? '')) return runOffline(argv, { ...deps, out });
+  if (argv[0] === 'usage') return printUsage(argv[1], deps.env ?? process.env, out);
   if (deps.token === undefined) {
     out('TWRING_ADMIN_TOKEN is not set.');
     return 2;
@@ -104,7 +115,7 @@ export async function runAdminCli(
       break;
     default:
       out(
-        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, ip, register, address, probe, unregister',
+        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], ip, register, address, probe, unregister',
       );
       return 2;
   }
@@ -130,6 +141,48 @@ export async function runAdminCli(
   }
   if (text !== '') out(text);
   return response.ok ? 0 : 1;
+}
+
+async function printUsage(
+  daysArg: string | undefined,
+  env: Record<string, string | undefined>,
+  out: (text: string) => void,
+): Promise<number> {
+  const days = daysArg === undefined ? 30 : Number(daysArg);
+  const dir = env.CORD_DATA_DIR;
+  if (!Number.isInteger(days) || days < 1 || days > 90 || dir === undefined) {
+    out('Usage: usage [days 1-90] (reads CORD_DATA_DIR)');
+    return 2;
+  }
+  try {
+    const hasLivekit = await access(join(dir, 'livekit-month.json')).then(
+      () => true,
+      () => false,
+    );
+    const [history, speech, livekit] = await Promise.all([
+      readRows(dir, 'call-history.json', historyRecordSchema),
+      readRows(dir, 'speech-usage.json', speechUsageRowSchema),
+      hasLivekit ? readRows(dir, 'livekit-month.json', livekitMonthRowSchema) : undefined,
+    ]);
+    out(
+      JSON.stringify(
+        usageReport({
+          now: new Date(),
+          days,
+          history: history.rows,
+          speech: speech.rows,
+          ...(livekit && { livekit: livekit.rows }),
+        }),
+        null,
+        2,
+      ),
+    );
+    return 0;
+  } catch (error) {
+    // readRows never echoes file contents.
+    out(error instanceof Error ? error.message : 'Could not read the data folder.');
+    return 1;
+  }
 }
 
 async function listener(

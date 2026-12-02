@@ -415,3 +415,68 @@ describe('POST /v1/calls with an unreadable saved key', () => {
     expect(admit).not.toHaveBeenCalled();
   });
 });
+
+describe('which speech providers each call used (speech_providers)', () => {
+  async function endedWith(
+    voiceId: string,
+    speech: ResolvedSpeech,
+    serverXai = false,
+    failedOver = false,
+  ) {
+    const { registry, history, ttss } = setup(false, false, serverXai);
+    const call = await registry.create(agentFor('alice', voiceId), 'alice', { speech });
+    await vi.waitFor(() => expect(ttss).toHaveLength(1));
+    if (failedOver) Object.defineProperty(ttss[0]!.tts, 'name', { value: 'cartesia→deepgram' });
+    await registry.end(call.call_id);
+    await flushMicrotasks();
+    expect(history).toHaveLength(1);
+    return history[0]!.item;
+  }
+
+  it('records Deepgram listening and a Deepgram voice', async () => {
+    const item = await endedWith('flux-aura-en', own(OWN_DG));
+    expect(item.speech_providers).toEqual({ stt: 'deepgram', tts: 'deepgram' });
+  });
+
+  it('records a Cartesia voice on Twring’s Cartesia key', async () => {
+    const item = await endedWith(cartesiaId, own(OWN_DG));
+    expect(item.speech_providers).toEqual({ stt: 'deepgram', tts: 'cartesia' });
+  });
+
+  it('records a non-English caller on a Deepgram voice as Cartesia (the call speaks Cartesia)', async () => {
+    const item = await endedWith('flux-haley-en', { ...own(OWN_DG), language: 'es' });
+    expect(item.speech_providers).toEqual({ stt: 'deepgram', tts: 'cartesia' });
+  });
+
+  it('records a call that moved to the backup voice', async () => {
+    const item = await endedWith(cartesiaId, own(OWN_DG), false, true);
+    expect(item.speech_providers).toEqual({
+      stt: 'deepgram',
+      tts: 'cartesia',
+      tts_failed_over: true,
+    });
+  });
+
+  it('records the server-xAI path: xAI listening and a Grok voice', async () => {
+    const item = await endedWith(
+      'xai-rex-en',
+      { deepgram: { apiKey: OWN_DG, source: 'own' }, xai: { apiKey: 's', source: 'twring' } },
+      true,
+    );
+    expect(item.speech_providers).toEqual({ stt: 'xai', tts: 'xai' });
+  });
+
+  it('records the server-xAI path with own Deepgram listening and an own Cartesia voice', async () => {
+    const item = await endedWith(
+      cartesiaId,
+      {
+        deepgram: { apiKey: OWN_DG, source: 'own' },
+        cartesia: { apiKey: 'own-ct', source: 'own' },
+        xai: { apiKey: 's', source: 'twring' },
+        listening: 'deepgram',
+      },
+      true,
+    );
+    expect(item.speech_providers).toEqual({ stt: 'deepgram', tts: 'cartesia' });
+  });
+});

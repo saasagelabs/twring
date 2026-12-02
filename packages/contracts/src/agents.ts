@@ -327,6 +327,17 @@ export const callHistoryItemSchema = z.object({
       xai: z.enum(['own', 'twring']).optional(),
     })
     .optional(),
+  /**
+   * Which provider listened (`stt`) and spoke (`tts`) when the call started. `tts_failed_over`:
+   * the voice moved to the backup provider for the rest of the call. Absent on older calls.
+   */
+  speech_providers: z
+    .object({
+      stt: z.enum(['deepgram', 'xai']).optional(),
+      tts: z.enum(['deepgram', 'cartesia', 'xai']).optional(),
+      tts_failed_over: z.literal(true).optional(),
+    })
+    .optional(),
 });
 export type CallHistoryItem = z.infer<typeof callHistoryItemSchema>;
 

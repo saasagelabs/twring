@@ -29,6 +29,7 @@ export function createLiveKitCalls(
     | 'speaksServerXai'
     | 'history'
     | 'onCallFinished'
+    | 'onRoomUsage'
   >,
 ): LiveKitCalls {
   const { audio, rooms } = callAudioFor(source);

@@ -27,7 +27,7 @@ import {
 } from '../voice/speech-resolver';
 import { ownDeepgramKeyOnly } from '../voice/server-xai-voice';
 import { createXaiTranscriber } from '../voice/xai-rest';
-import { registerThreadRoutes } from './routes';
+import { registerThreadRoutes, type ThreadRoutesOptions } from './routes';
 
 const active: ConnectorGateway[] = [];
 afterEach(async () => {
@@ -462,6 +462,7 @@ describe('voice notes with a person’s own Deepgram key', () => {
     /** A self-hosted server with no Deepgram key: Deepgram notes only on the person's own key. */
     noDeepgram?: boolean;
     languageFor?: (userId: string) => Promise<SpeakerLanguage>;
+    recordUsage?: ThreadRoutesOptions['recordUsage'];
   }) {
     const lines: string[] = [];
     const app = Fastify({
@@ -506,6 +507,7 @@ describe('voice notes with a person’s own Deepgram key', () => {
       wordsFor: () => Promise.resolve(['Gowri']),
       ...(options.speech && { speech: options.speech }),
       ...(options.languageFor && { languageFor: options.languageFor }),
+      ...(options.recordUsage && { recordUsage: options.recordUsage }),
       onError,
     });
     await app.ready();
@@ -612,6 +614,56 @@ describe('voice notes with a person’s own Deepgram key', () => {
     expect(corrupt.lines.some((line) => line.includes('speech_keys_unavailable'))).toBe(true);
     expect(fetcher).not.toHaveBeenCalled();
     await corrupt.app.close();
+  });
+
+  describe('voice note usage counters', () => {
+    it('records one Deepgram note with whose key and its seconds', async () => {
+      const recordUsage = vi.fn();
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(answer('hello'));
+      const { app, post } = await voiceApp({ fetcher, speech: own, recordUsage });
+      expect((await post()).statusCode).toBe(201);
+      expect(recordUsage.mock.calls).toEqual([
+        ['alice', { kind: 'voice_note', provider: 'deepgram', source: 'own', audio_s: 3 }],
+      ]);
+      await app.close();
+    });
+
+    it('records Twring’s key when there is no resolver', async () => {
+      const recordUsage = vi.fn();
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(answer('hello'));
+      const { app, post } = await voiceApp({ fetcher, recordUsage });
+      expect((await post()).statusCode).toBe(201);
+      expect(recordUsage.mock.calls[0]![1]).toMatchObject({
+        provider: 'deepgram',
+        source: 'twring',
+      });
+      await app.close();
+    });
+
+    it('records an xAI note on the server key', async () => {
+      const recordUsage = vi.fn();
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ text: 'hello' }));
+      const { app, post } = await voiceApp({
+        fetcher,
+        speech: createSpeechResolver({ enabled: false, xai: { apiKey: 'server-xai-key' } }),
+        noDeepgram: true,
+        recordUsage,
+      });
+      expect((await post()).statusCode).toBe(201);
+      expect(recordUsage.mock.calls).toEqual([
+        ['alice', { kind: 'voice_note', provider: 'xai', source: 'twring', audio_s: 3 }],
+      ]);
+      await app.close();
+    });
+
+    it('records nothing when transcription fails', async () => {
+      const recordUsage = vi.fn();
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}', { status: 500 }));
+      const { app, post } = await voiceApp({ fetcher, speech: own, recordUsage });
+      expect((await post()).statusCode).toBe(502);
+      expect(recordUsage).not.toHaveBeenCalled();
+      await app.close();
+    });
   });
 
   describe('on a self-hosted server with only its own xAI key', () => {

@@ -4,6 +4,7 @@ import {
   agentKeytermsSchema,
   agentProtocolSchema,
   agentSchema,
+  callHistoryItemSchema,
   createAgentRequestSchema,
   meUsageResponseSchema,
   openAiChatEndpoint,
@@ -156,4 +157,30 @@ it('accepts a usage response with and without the demo block', () => {
   expect(meUsageResponseSchema.safeParse({ ...usage, demo: { enabled: true } }).success).toBe(
     false,
   );
+});
+
+describe('call history speech providers', () => {
+  const item = {
+    call_id: `call_${'a'.repeat(20)}`,
+    agent_id: `agt_${'a'.repeat(20)}`,
+    agent_name: 'Agent',
+    started_at: new Date().toISOString(),
+    duration_s: 60,
+    outcome: 'completed',
+  };
+
+  it('still parses an old row without speech_providers', () => {
+    expect(callHistoryItemSchema.parse(item).speech_providers).toBeUndefined();
+  });
+
+  it('carries which provider listened and spoke', () => {
+    const parsed = callHistoryItemSchema.parse({
+      ...item,
+      speech_providers: { stt: 'xai', tts: 'cartesia', tts_failed_over: true },
+    });
+    expect(parsed.speech_providers).toEqual({ stt: 'xai', tts: 'cartesia', tts_failed_over: true });
+    expect(
+      callHistoryItemSchema.safeParse({ ...item, speech_providers: { tts: 'openai' } }).success,
+    ).toBe(false);
+  });
 });

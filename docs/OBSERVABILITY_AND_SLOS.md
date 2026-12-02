@@ -212,6 +212,8 @@ Alert when:
 
 Do not alert on every user's broken custom endpoint.
 
+LiveKit monthly minutes: set `LIVEKIT_MONTHLY_PARTICIPANT_MINUTES` to the LiveKit plan's participant minutes a month (5000 on the free Build plan; 0 turns it off). The gateway counts each call as twice its gateway-connected time (the phone and the gateway, an estimate) in `livekit-month.json` and emails `OWNER_ALERT_TO` once each at 70%, 90% and 100% of the month (UTC). It never refuses calls itself; on the free plan LiveKit refuses new connections at the cap until the 1st. `twring usage` prints `livekit_participant_minutes_this_month`.
+
 ## 14. Synthetic checks
 
 Periodic staging checks:
@@ -250,6 +252,8 @@ The gateway measures each call itself and, when the call ends, writes one `call_
 Cost rates come from config, in USD, and default to 0 (unknown, left out of the estimate): `CORD_RATE_STT_PER_MIN` (per streamed STT audio minute), `CORD_RATE_TTS_PER_1K_CHARS`, `CORD_RATE_ROOM_PER_MIN` (per gateway-connected minute; set it per call-minute if you want both participants priced). Twring ships no vendor prices: they change and depend on contracts, so the estimate is only as good as the rates you set.
 
 `CallHistoryRepository.usageRollup(userId, sinceDay?)` sums usage per UTC day and agent for later dashboards. It covers only the history still kept (200 calls per user in the V1 store); a Supabase `usage_records` table (DATA_MODEL §8) replaces it when billing needs full history.
+
+Pricing data (2026-11-30): each call-history row also carries `speech_providers` (`stt`, `tts`: the provider that listened and spoke when the call started, plus `tts_failed_over` when the voice moved to its backup for good), next to `speech_source` (whose key). Voice notes and Listen are counted per person, UTC day, kind, provider and key source in `speech-usage.json` (`count`, `audio_s` from the phone's measured note length, `chars` sent to TTS; no text, no ids beyond the user id; pruned after 90 days, removed by Delete my data). `node dist/admin-cli.js usage [days]` (default 30) reads `CORD_DATA_DIR` read-only and prints JSON aggregates: calls, call minutes, callers, per-caller median/p90/max, top-5 share, minutes by voice provider and key, TTS characters per call minute, demo-line calls, and voice notes and Listen by provider and source. No user ids, emails, agent names or text.
 
 ### Long calls (Milestone 8 audit)
 
