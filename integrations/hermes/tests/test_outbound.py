@@ -82,6 +82,13 @@ def test_send_message_posts_to_the_hermes_chat_with_the_token_in_a_header(fake):
     ]
 
 
+def test_send_message_says_why_no_notification_was_needed(fake):
+    fake.message = lambda: httpx.Response(201, json={"message_id": "m", "delivery": "none", "delivery_why": "on_call"})
+    assert send_message("Done.") == {"delivered": "chat", "push": "none", "why": "on_call"}
+    fake.message = lambda: httpx.Response(201, json={"message_id": "m", "delivery": "none"})
+    assert send_message("Done.") == {"delivered": "chat", "push": "none"}
+
+
 def test_send_message_without_a_link_sends_nothing(fake, monkeypatch):
     monkeypatch.delenv("TWRING_TOKEN")
     assert send_message("hi") == {"delivered": "none", "why": "not_linked"}

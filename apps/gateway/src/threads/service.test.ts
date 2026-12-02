@@ -596,12 +596,17 @@ describe('detached results', () => {
     });
     expect((await f.deliver('message')).delivery).toBe('push');
     expect((await f.deliver('typed', 'text_turn')).delivery).toBe('push');
-    expect((await f.deliver('agent', 'agent')).delivery).toBe('push');
+    const pushed = await f.deliver('agent', 'agent');
+    expect(pushed.delivery).toBe('push');
+    expect(pushed.why).toBeUndefined();
     expect((await f.stores.invites.list('owner')).length).toBe(0);
     f.setFocused(true);
-    expect((await f.deliver('focused', 'agent')).delivery).toBe('none');
+    expect(await f.deliver('focused', 'agent')).toMatchObject({
+      delivery: 'none',
+      why: 'chat_open',
+    });
     f.setCall(true);
-    expect((await f.deliver('live')).delivery).toBe('none');
+    expect(await f.deliver('live')).toMatchObject({ delivery: 'none', why: 'on_call' });
   });
 
   it('pushes a saved after-call result when no phone can ring', async () => {

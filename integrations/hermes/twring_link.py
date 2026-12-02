@@ -152,6 +152,12 @@ def wait_for_approval(
     raise LinkError("The code expired. Run the link again for a new one.")
 
 
+#: Asks Twring to say why a message made no ring and no notification (`delivery_why`).
+DELIVERY_WHY_HEADER = "twring-delivery-why"
+#: The owner is on a call with Hermes, or has the Hermes chat on screen: the message is in the chat.
+DELIVERY_WHYS = ("on_call", "chat_open")
+
+
 async def post_message(
     client: httpx.AsyncClient,
     server: str,
@@ -162,16 +168,36 @@ async def post_message(
     turn_id: str | None = None,
 ) -> str:
     """Posts Hermes's text to the owner's Twring chat with Hermes; returns how Twring delivered it
-    (`ring`, `push` or `none`). `origin` `call_turn` with the call's `turn_id` is a reply that
-    finished after the owner hung up: Twring rings with its first sentence when the owner's ring
-    settings allow. One idempotency key, so a retried post is never shown twice."""
+    (`ring`, `push` or `none`). See `post_message_delivery`."""
+    delivery, _ = await post_message_delivery(client, server, token, text, origin=origin, turn_id=turn_id)
+    return delivery
+
+
+async def post_message_delivery(
+    client: httpx.AsyncClient,
+    server: str,
+    token: str,
+    text: str,
+    *,
+    origin: str = "agent",
+    turn_id: str | None = None,
+) -> tuple[str, str | None]:
+    """Posts Hermes's text to the owner's Twring chat with Hermes; returns how Twring delivered it
+    (`ring`, `push` or `none`) and, for `none`, why when Twring says (`on_call` or `chat_open`).
+    `origin` `call_turn` with the call's `turn_id` is a reply that finished after the owner hung up:
+    Twring rings with its first sentence when the owner's ring settings allow. One idempotency key,
+    so a retried post is never shown twice."""
     body: dict[str, Any] = {"local_agent": AGENT_ID, "text": text, "origin": origin}
     if turn_id is not None:
         body["turn_id"] = turn_id
     try:
         response = await client.post(
             f"{server}/v1/connectors/messages",
-            headers={"authorization": f"Bearer {token}", "idempotency-key": uuid.uuid4().hex},
+            headers={
+                "authorization": f"Bearer {token}",
+                "idempotency-key": uuid.uuid4().hex,
+                DELIVERY_WHY_HEADER: "1",
+            },
             json=body,
         )
     except httpx.HTTPError as error:
@@ -182,10 +208,16 @@ async def post_message(
             code=_error_code(response),
         )
     try:
-        delivery = response.json().get("delivery")
-    except (ValueError, AttributeError):
-        delivery = None
-    return delivery if delivery in ("ring", "push", "none") else "none"
+        answer = response.json()
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        return "none", None
+    delivery = answer.get("delivery")
+    if delivery not in ("ring", "push", "none"):
+        return "none", None
+    why = answer.get("delivery_why")
+    return delivery, why if delivery == "none" and why in DELIVERY_WHYS else None
 
 
 async def post_ring(client: httpx.AsyncClient, server: str, token: str, reason: str) -> None:

@@ -11,6 +11,7 @@ from twring_link import (
     check_server,
     create_approval,
     post_message,
+    post_message_delivery,
     post_ring,
     start_link,
     wait_approval,
@@ -158,6 +159,37 @@ async def test_post_message_sends_hermes_text_to_the_twring_chat_with_the_token(
     assert seen["key"]
     assert seen["body"] == {"local_agent": "hermes", "text": "Backup finished.", "origin": "agent"}
     assert delivery == "push"
+
+
+@pytest.mark.asyncio
+async def test_post_message_asks_why_and_keeps_only_a_known_reason_for_no_notification():
+    answers = iter(
+        [
+            {"message_id": "msg_1", "delivery": "none", "delivery_why": "on_call"},
+            {"message_id": "msg_2", "delivery": "none", "delivery_why": "chat_open"},
+            {"message_id": "msg_3", "delivery": "push", "delivery_why": "on_call"},
+            {"message_id": "msg_4", "delivery": "none", "delivery_why": "something_new"},
+            {"message_id": "msg_5", "delivery": "none"},
+            ["not", "an", "object"],
+        ]
+    )
+    asked = []
+
+    def handler(request):
+        asked.append(request.headers.get("twring-delivery-why"))
+        return httpx.Response(201, json=next(answers))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+        got = [await post_message_delivery(c, SERVER, TOKEN, "hi") for _ in range(6)]
+    assert asked == ["1"] * 6
+    assert got == [
+        ("none", "on_call"),
+        ("none", "chat_open"),
+        ("push", None),
+        ("none", None),
+        ("none", None),
+        ("none", None),
+    ]
 
 
 @pytest.mark.asyncio

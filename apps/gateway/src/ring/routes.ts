@@ -13,6 +13,7 @@ import {
   fileUploadResponseSchema,
   MAX_AGENT_KEYTERMS,
   CAN_SEAL_HEADER,
+  DELIVERY_WHY_HEADER,
   fileIdSchema,
   MAX_FILE_BYTES,
   MAX_SEALED_REPLY_TOTAL_CHARS,
@@ -28,6 +29,7 @@ import {
   threadMessageIdSchema,
   type ConnectorApproval,
   type CreateCallResponse,
+  type ConnectorDeliveryWhy,
   type ConnectorMessageResponse,
   type ConnectorWordsResponse,
   type DeviceRegistrationResponse,
@@ -102,6 +104,18 @@ export interface RingRoutesOptions {
  * One sealed post is one message: its envelopes share a sender and a seq, a single one carries no
  * chunk or chunk 0 as final, and several are chunks 0..n-1 with only the last final.
  */
+/** The answer to a computer's message; `delivery_why` only for a computer that sends `DELIVERY_WHY_HEADER`. */
+function messageResponse(
+  result: { messageId: string; delivery: 'ring' | 'push' | 'none'; why?: ConnectorDeliveryWhy },
+  wantsWhy: boolean,
+): ConnectorMessageResponse {
+  return {
+    message_id: result.messageId,
+    delivery: result.delivery,
+    ...(wantsWhy && result.why !== undefined && { delivery_why: result.why }),
+  };
+}
+
 function sealedPostShapeOk(sealed: SealedEnvelopeV1[]): boolean {
   const first = sealed[0];
   if (first === undefined) return false;
@@ -543,7 +557,7 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
           throw cause;
         }
         void reply.code(sealedResult.created ? 201 : 200);
-        return { message_id: sealedResult.messageId, delivery: sealedResult.delivery };
+        return messageResponse(sealedResult, request.headers[DELIVERY_WHY_HEADER] === '1');
       }
       // A call reply can end with the agent's hang-up marker; it is never shown.
       const text = stripHangupMarkers(parsed.data.text ?? '');
@@ -566,7 +580,7 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
         throw cause;
       }
       void reply.code(result.created ? 201 : 200);
-      return { message_id: result.messageId, delivery: result.delivery };
+      return messageResponse(result, request.headers[DELIVERY_WHY_HEADER] === '1');
     },
   );
 
