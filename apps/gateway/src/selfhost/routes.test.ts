@@ -229,7 +229,7 @@ describe('POST /v1/pair', () => {
       });
     for (let i = 1; i <= 6000; i += 1) expect((await attempt(i)).statusCode).toBe(400);
     expect((await attempt(6001)).statusCode).toBe(429);
-  });
+  }, 30_000); // 6,001 requests: about 2 s alone, past the 5 s default under a parallel run
 
   it('malformed requests count only per address, never against the server budget', async () => {
     const { app, paired } = await server({ pairPerHour: 5 });
