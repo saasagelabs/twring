@@ -77,6 +77,38 @@ describe('app config permissions Play would ask about', () => {
   );
 });
 
+describe('app config store privacy answers', () => {
+  // Chat text sits in a local SQLite copy for search: no Android backup carries it off the phone,
+  // so the Play Data safety answers stay true.
+  it.each(['development', 'staging', 'production'])(
+    '%s turns Android backup off',
+    async (variant) => {
+      expect((await configFor(variant)).android?.allowBackup).toBe(false);
+    },
+  );
+
+  // The App Store privacy label and the app's privacy manifest must say the same thing.
+  it('declares the data the iPhone app collects, none of it for tracking', async () => {
+    const manifest = (await configFor('production')).ios?.privacyManifests;
+    const collected = manifest?.NSPrivacyCollectedDataTypes ?? [];
+    expect(collected.map((entry) => entry.NSPrivacyCollectedDataType)).toEqual(
+      expect.arrayContaining([
+        'NSPrivacyCollectedDataTypeEmailAddress',
+        'NSPrivacyCollectedDataTypeUserID',
+        'NSPrivacyCollectedDataTypeDeviceID',
+        'NSPrivacyCollectedDataTypeAudioData',
+        'NSPrivacyCollectedDataTypePhotosorVideos',
+        'NSPrivacyCollectedDataTypeOtherUserContent',
+        'NSPrivacyCollectedDataTypeCrashData',
+      ]),
+    );
+    for (const entry of collected) {
+      expect(entry.NSPrivacyCollectedDataTypeTracking).toBe(false);
+      expect(entry.NSPrivacyCollectedDataTypePurposes.length).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('app config notification service (iPhone)', () => {
   const iosMods = (config: ExpoConfig) =>
     (config as { mods?: { ios?: Record<string, unknown> } }).mods?.ios ?? {};
