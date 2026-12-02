@@ -378,10 +378,23 @@ export const connectorMessageRequestSchema = z
     path: ['file_ids'],
   });
 export type ConnectorMessageRequest = z.infer<typeof connectorMessageRequestSchema>;
+/**
+ * A computer that understands `delivery_why` sends this header (`1`) on `POST /v1/connectors/messages`.
+ * Older connectors parse the answer strictly, so the field goes only to those that ask for it.
+ */
+export const DELIVERY_WHY_HEADER = 'twring-delivery-why';
+/**
+ * Why a delivered message made no ring and no notification: the owner is on a call with this agent
+ * (`on_call`) or has its chat on screen (`chat_open`). The message is in the chat either way.
+ */
+export const connectorDeliveryWhySchema = z.enum(['on_call', 'chat_open']);
+export type ConnectorDeliveryWhy = z.infer<typeof connectorDeliveryWhySchema>;
 export const connectorMessageResponseSchema = z
   .object({
     message_id: threadMessageIdSchema,
     delivery: z.enum(['ring', 'push', 'none']),
+    /** Only with `DELIVERY_WHY_HEADER`, and only when `delivery` is `none` for one of these reasons. */
+    delivery_why: connectorDeliveryWhySchema.optional(),
   })
   .strict();
 export type ConnectorMessageResponse = z.infer<typeof connectorMessageResponseSchema>;
