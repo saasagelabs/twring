@@ -121,7 +121,8 @@ function fakeServer(options: FakeServerOptions = {}) {
         phone_device_id: options.swapDeviceId ?? phoneId,
         phone_public_key: base64urlEncode(claimedKey),
         phone_name: options.swapName ?? 'Pixel',
-        mac: options.tamperMac ? `${mac.slice(0, -2)}AA` : mac,
+        // Always a different MAC: a fixed ending would match the real one about once in 1000 runs.
+        mac: options.tamperMac ? `${mac.slice(0, -2)}${mac.endsWith('AA') ? 'BB' : 'AA'}` : mac,
         ...(key !== undefined && { key }),
       });
     }
