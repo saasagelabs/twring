@@ -76,6 +76,11 @@ export function summarize(
      * phones share one busy process, so their timing is shown but not judged.
      */
     server?: { replyMs: number[]; baselineP95Ms: number };
+    /**
+     * False when the gateway runs on another machine: its CPU cannot be read from here (use
+     * pidstat on the gateway box), so CPU is left out of pass or fail and a note says so.
+     */
+    judgeCpu?: boolean;
   } = {},
 ): LoadReport {
   const replies = samples.map((s) => s.replyMs);
@@ -115,7 +120,9 @@ export function summarize(
       reasons.push(`audio gap ${worstGapMs} ms > ${BUDGET.maxGapMs} ms`);
     } else notes.push(`the phones saw a ${worstGapMs} ms audio stall`);
   }
-  if (cpuP95PercentOfServer > BUDGET.cpuPercentOfServer) {
+  if (options.judgeCpu === false) {
+    notes.push('gateway CPU not judged: it runs on another machine, read pidstat there');
+  } else if (cpuP95PercentOfServer > BUDGET.cpuPercentOfServer) {
     reasons.push(`CPU p95 ${Math.round(cpuP95PercentOfServer)}% > ${BUDGET.cpuPercentOfServer}%`);
   }
   if (failedCalls > 0) reasons.push(`${failedCalls} call${failedCalls === 1 ? '' : 's'} failed`);
