@@ -158,6 +158,36 @@ describe('the barrier and the hold loop', () => {
     await expect(held).resolves.toEqual({ ok: true, turns: 2 });
     expect(turn).toHaveBeenCalledTimes(2);
   });
+
+  it('ends promptly when aborted mid-gap and runs no further turns', async () => {
+    vi.useFakeTimers();
+    const abort = new AbortController();
+    const turn = vi.fn(() => Promise.resolve({ ok: true } as const));
+    let settled = false;
+    const held = holdTurns({
+      holdMs: 600_000,
+      gapMs: [10_000, 10_000],
+      clock: { now: () => Date.now(), sleep: realClock.sleep },
+      turn,
+      signal: abort.signal,
+    }).finally(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(15_000); // one turn, then halfway into the next gap
+    abort.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(true);
+    await expect(held).resolves.toEqual({ ok: true, turns: 1 });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(turn).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting at the barrier when aborted', async () => {
+    vi.useFakeTimers();
+    const abort = new AbortController();
+    const waited = new Barrier(2).wait(120_000, realClock, abort.signal);
+    abort.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(waited).resolves.toBe(false);
+  });
 });
 
 describe('peak live calls', () => {

@@ -166,6 +166,12 @@ function sampleCpu(pid: number, into: CpuSample[]): () => void {
 /** How long a joined call waits for the rest of its step before holding anyway. */
 const BARRIER_TIMEOUT_MS = 120_000;
 const SILENCE = new Int16Array(SAMPLES_PER_FRAME);
+/** Ctrl-C: the first one stops the run and hangs up every call, the second exits at once. */
+const interrupt = new AbortController();
+/** Hang-ups of the calls live right now, so an interrupted run can end them. */
+const hangUps = new Set<() => Promise<void>>();
+/** The whole Ctrl-C cleanup, so a stuck hang-up cannot keep the process alive. */
+const CLEANUP_LIMIT_MS = 10_000;
 
 async function runPhone(
   callIndex: number,
@@ -199,6 +205,8 @@ async function runPhone(
   }
   live.up();
   barrier.arrive();
+  const hangUp = () => joined.phone.hangUp();
+  hangUps.add(hangUp);
   const { call, source } = joined.phone;
   callIds.add(call.call_id);
   let speaking: Int16Array | undefined;
@@ -279,13 +287,19 @@ async function runPhone(
 
     if (options.holdMs !== undefined) {
       // Turns start only once every call of the step has joined, so all of them overlap.
-      if (!(await barrier.wait(BARRIER_TIMEOUT_MS))) {
+      const signal = interrupt.signal;
+      if (!(await barrier.wait(BARRIER_TIMEOUT_MS, undefined, signal)) && !signal.aborted) {
         console.error(`call ${callIndex}: not every call joined in time, holding anyway`);
       }
-      const held = await holdTurns({ holdMs: options.holdMs, gapMs: options.gapMs, turn: oneTurn });
+      const held = await holdTurns({
+        holdMs: options.holdMs,
+        gapMs: options.gapMs,
+        turn: oneTurn,
+        signal,
+      });
       return held.ok ? { callIndex, ok: true } : { callIndex, ok: false, reason: held.reason };
     }
-    for (let turn = 0; turn < turnsPerCall; turn += 1) {
+    for (let turn = 0; turn < turnsPerCall && !interrupt.signal.aborted; turn += 1) {
       const result = await oneTurn(turn);
       if (!result.ok) return { callIndex, ok: false, reason: result.reason };
     }
@@ -296,7 +310,7 @@ async function runPhone(
     live.down();
     running = false;
     await mic.catch(() => undefined);
-    await joined.phone.hangUp();
+    if (hangUps.delete(hangUp)) await hangUp();
   }
 }
 
@@ -316,9 +330,19 @@ async function main(): Promise<number> {
       );
     }
   }
-  process.once('SIGINT', () => {
-    stop();
-    process.exit(130);
+  process.on('SIGINT', () => {
+    if (interrupt.signal.aborted) process.exit(130);
+    interrupt.abort();
+    console.error('Interrupted: hanging up every call (Ctrl-C again to quit at once).');
+    const calls = [...hangUps];
+    hangUps.clear();
+    void Promise.race([
+      Promise.allSettled(calls.map((hangUp) => hangUp())),
+      sleep(CLEANUP_LIMIT_MS),
+    ]).finally(() => {
+      stop();
+      process.exit(130);
+    });
   });
   try {
     await waitReady();
@@ -330,7 +354,7 @@ async function main(): Promise<number> {
       const barrier = new Barrier(n);
       const live = new LiveCalls();
       const phones: Promise<CallOutcome>[] = [];
-      for (let i = 0; i < n; i += 1) {
+      for (let i = 0; i < n && !interrupt.signal.aborted; i += 1) {
         phones.push(runPhone(i, `load-${label}-${i}`, voices, turns, callIds, barrier, live));
         await sleep(CALL_STAGGER_MS);
       }

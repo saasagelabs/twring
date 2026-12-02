@@ -10,7 +10,7 @@
     "build": "node scripts/build.mjs",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run src/ scripts/lib/",
+    "test": "vitest run src/ scripts/lib/ scripts/load-test-report.test.ts",
     "test:integration": "vitest run --dir test",
     "gen:privacy": "tsx scripts/gen-privacy-page.ts",
     "livekit:smoke": "tsx --env-file-if-exists=.env scripts/livekit-smoke.ts",

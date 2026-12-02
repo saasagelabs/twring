@@ -158,10 +158,14 @@ export class Barrier {
 
   /**
    * Waits for the barrier, but no longer than `timeoutMs`, so one call whose join hangs cannot
-   * hold every other call of the step forever. True when the barrier opened in time.
+   * hold every other call of the step forever. True when the barrier opened in time. Gives up
+   * early (false) when `signal` aborts.
    */
-  async wait(timeoutMs: number, clock: Clock = realClock): Promise<boolean> {
+  async wait(timeoutMs: number, clock: Clock = realClock, signal?: AbortSignal): Promise<boolean> {
     const stop = new AbortController();
+    const onAbort = () => stop.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) stop.abort();
     let opened = false;
     await Promise.race([
       this.opened.then(() => {
@@ -169,6 +173,7 @@ export class Barrier {
       }),
       clock.sleep(timeoutMs, stop.signal),
     ]);
+    signal?.removeEventListener('abort', onAbort);
     stop.abort();
     return opened;
   }
