@@ -48,20 +48,40 @@ const sqlite = vi.hoisted(() => {
   };
 });
 
+import type * as Store from './search-store';
+
 vi.mock('expo-sqlite', () => ({
   openDatabaseAsync: sqlite.openDatabaseAsync,
   deleteDatabaseAsync: sqlite.deleteDatabaseAsync,
 }));
 
-import { deleteSearchDatabase, sqliteSearchStore } from './search-store';
+let deleteSearchDatabase: typeof Store.deleteSearchDatabase;
+let sqliteSearchStore: typeof Store.sqliteSearchStore;
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Open handles are kept per launch at module level: each test starts a fresh launch.
+  vi.resetModules();
+  ({ deleteSearchDatabase, sqliteSearchStore } = await import('./search-store'));
   sqlite.calls.length = 0;
   sqlite.deleteFails = 0;
   vi.clearAllMocks();
 });
 
 describe('removing the saved copy', () => {
+  it('a store made again for the same account reuses the open handle, never a second one', async () => {
+    // Signing out and back in makes a new store. A second handle would leave the first to garbage
+    // collection, which on Android closes it natively (NativeDatabase.sharedObjectDidRelease).
+    const first = sqliteSearchStore('acct-reuse');
+    await first.isComplete('agt_1');
+    await first.wipe();
+    sqlite.calls.length = 0;
+    const second = sqliteSearchStore('acct-reuse');
+    await second.isComplete('agt_1');
+    await deleteSearchDatabase('acct-reuse');
+    expect(sqlite.calls).toEqual(['read', 'exec:clear']);
+    expect(sqlite.db.closeAsync).not.toHaveBeenCalled();
+  });
+
   it('wipe empties the open copy in place and never closes it (TWRING-APP-9, TWRING-APP-B)', async () => {
     const store = sqliteSearchStore('acct-1');
     await store.isComplete('agt_1');

@@ -63,22 +63,26 @@ const likeTerm = (term: string) => `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}
 
 export function sqliteSearchStore(scope: string): SearchStore {
   const name = searchDatabaseName(scope);
-  let opening: Promise<{ db: SQLite.SQLiteDatabase; fts: boolean }> | undefined;
   const open = () => {
-    opening ??= (async () => {
-      const db = await SQLite.openDatabaseAsync(name);
-      await db.execAsync(SCHEMA);
-      let fts = true;
-      try {
-        await db.execAsync(FTS);
-      } catch {
-        fts = false; // Plain matching still works on a build without FTS5.
-      }
-      return { db, fts };
-    })().catch((error: unknown) => {
-      opening = undefined;
-      throw error;
-    });
+    let opening = handles.get(name);
+    if (!opening) {
+      opening = (async () => {
+        const db = await SQLite.openDatabaseAsync(name);
+        await db.execAsync(SCHEMA);
+        let fts = true;
+        try {
+          await db.execAsync(FTS);
+        } catch {
+          fts = false; // Plain matching still works on a build without FTS5.
+        }
+        return { db, fts };
+      })();
+      const pending = opening;
+      handles.set(name, pending);
+      pending.catch(() => {
+        if (handles.get(name) === pending) handles.delete(name);
+      });
+    }
     return opening;
   };
 
@@ -106,7 +110,7 @@ export function sqliteSearchStore(scope: string): SearchStore {
     while (wiping) await wiping;
     const done = (async () => {
       await Promise.allSettled([...running]);
-      const current = opening;
+      const current = handles.get(name);
       if (current) {
         const cleared = await current
           .then(async ({ db }) => {
@@ -116,7 +120,7 @@ export function sqliteSearchStore(scope: string): SearchStore {
           .catch(() => false);
         if (cleared) return;
         // Not open or not usable: nothing native is connected, so the file can go.
-        opening = undefined;
+        if (handles.get(name) === current) handles.delete(name);
       }
       if (live.get(name) === wipe) live.delete(name);
       await removeDatabase(name);
@@ -209,6 +213,14 @@ PRAGMA wal_checkpoint(TRUNCATE);
  * empties it on the live handle instead of opening a second handle to the same file.
  */
 const live = new Map<string, () => Promise<void>>();
+
+/**
+ * Open handles by file name, kept for the whole launch and shared by every store for that file.
+ * A store made again after signing back in reuses the handle instead of opening another and
+ * leaving the first to garbage collection, which on Android closes it natively
+ * (NativeDatabase.sharedObjectDidRelease), the same close that aborted the app.
+ */
+const handles = new Map<string, Promise<{ db: SQLite.SQLiteDatabase; fts: boolean }>>();
 
 /** Drops every table, so no chat text is left in a file that could not be deleted. */
 const EMPTY = `
