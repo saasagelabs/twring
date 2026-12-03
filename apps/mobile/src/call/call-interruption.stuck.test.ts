@@ -135,3 +135,90 @@ describe('CallInterruption stuck "began" recovery', () => {
     expect(failed).toEqual([]);
   });
 });
+
+describe('CallInterruption stuck recovery races', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('recovers once when the native "ended" lands while reactivate is in flight', async () => {
+    const { interruption, reactivate, recovered, target } = setup();
+    let finish: () => void = () => undefined;
+    reactivate.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS);
+    expect(reactivate).toHaveBeenCalledTimes(1);
+    await interruption.handle('ended');
+    finish();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(recovered).toEqual(['ended']);
+    expect(target.calls.filter((c) => c === 'unmute')).toHaveLength(1);
+    expect(interruption.getState().paused).toBe(false);
+  });
+
+  it('does not resume or unmute when the call ends while reactivate is in flight', async () => {
+    const { interruption, reactivate, recovered, target } = setup();
+    let finish: () => void = () => undefined;
+    reactivate.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS);
+    interruption.reset();
+    finish();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(recovered).toEqual([]);
+    expect(target.calls).not.toContain('unmute');
+    expect(reactivate).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new interruption during the retry wait starts its own single watch', async () => {
+    const { interruption, reactivate, failed } = setup({ failures: 1 });
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS);
+    expect(reactivate).toHaveBeenCalledTimes(1);
+    await interruption.handle('ended');
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(REACTIVATE_RETRY_MS);
+    expect(reactivate).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS);
+    expect(reactivate).toHaveBeenCalledTimes(2);
+    expect(failed).toEqual([]);
+    expect(interruption.getState().paused).toBe(false);
+  });
+
+  it('keeps the caller mute when reactivation resumes the call', async () => {
+    const { interruption, target, recovered } = setup();
+    target.muted = true;
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS);
+    expect(recovered).toEqual(['reactivated']);
+    expect(target.muted).toBe(true);
+    expect(target.calls).not.toContain('unmute');
+  });
+
+  it('a phone-call check that throws counts as busy: no reactivation', async () => {
+    const { interruption, reactivate } = setup();
+    // Swap in a throwing check through a fresh instance with the same reactivate.
+    const target = fakeTarget();
+    const other = new CallInterruption(target, () => undefined, {
+      stuck: {
+        reactivate,
+        isForeground: () => true,
+        otherCallActive: () => Promise.reject(new Error('no observer')),
+      },
+    });
+    void interruption;
+    await other.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS * 4);
+    expect(reactivate).not.toHaveBeenCalled();
+    expect(other.getState().paused).toBe(true);
+  });
+});

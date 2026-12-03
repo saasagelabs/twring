@@ -36,6 +36,10 @@ vi.mock('expo', () => ({
             currentCallDevice: () => next(state.readBack, null),
             callModeActive: () => next(state.modeActive, true),
             clearCommunicationDevice: () => state.calls.push('clear'),
+            reactivateSession: () => {
+              state.calls.push('reactivate');
+              return Promise.resolve();
+            },
             startWatching: () => state.calls.push('start'),
             stopWatching: () => state.calls.push('stop'),
             addListener: (event: string, listener: (event: unknown) => void) => {
@@ -100,6 +104,17 @@ afterEach(() => {
 });
 
 describe('audio route platform', () => {
+  it('offers session reactivation on iOS only (Android behaviour unchanged)', async () => {
+    let mod = await import('./audio-route');
+    expect(mod.callInterruptionPlatform.reactivate).toBeUndefined();
+
+    vi.resetModules();
+    state.os = 'ios';
+    mod = await import('./audio-route');
+    await mod.callInterruptionPlatform.reactivate!();
+    expect(state.calls).toContain('reactivate');
+  });
+
   it('checks for another phone call on iOS only, and only when CordRing can', async () => {
     state.os = 'ios';
     state.cordRing = 'new';
