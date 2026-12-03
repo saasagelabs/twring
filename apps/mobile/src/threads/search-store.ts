@@ -63,28 +63,34 @@ const likeTerm = (term: string) => `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}
 
 export function sqliteSearchStore(scope: string): SearchStore {
   const name = searchDatabaseName(scope);
-  let opening: Promise<{ db: SQLite.SQLiteDatabase; fts: boolean }> | undefined;
   const open = () => {
-    opening ??= (async () => {
-      const db = await SQLite.openDatabaseAsync(name);
-      await db.execAsync(SCHEMA);
-      let fts = true;
-      try {
-        await db.execAsync(FTS);
-      } catch {
-        fts = false; // Plain matching still works on a build without FTS5.
-      }
-      return { db, fts };
-    })().catch((error: unknown) => {
-      opening = undefined;
-      throw error;
-    });
+    let opening = handles.get(name);
+    if (!opening) {
+      opening = (async () => {
+        const db = await SQLite.openDatabaseAsync(name);
+        await db.execAsync(SCHEMA);
+        let fts = true;
+        try {
+          await db.execAsync(FTS);
+        } catch {
+          fts = false; // Plain matching still works on a build without FTS5.
+        }
+        return { db, fts };
+      })();
+      const pending = opening;
+      handles.set(name, pending);
+      pending.catch(() => {
+        if (handles.get(name) === pending) handles.delete(name);
+      });
+    }
     return opening;
   };
 
-  // Closing the copy while a statement still runs aborts the app natively (TWRING-APP-9, a
-  // sign-out during background filling). So a wipe waits for running work, and work asked for
-  // during a wipe starts only once the file is gone.
+  // Closing a copy with the full-text table connected aborts the app natively while expo-sqlite
+  // finalizes its statements (TWRING-APP-9 on Android, TWRING-APP-B on iOS, still seen after JS
+  // work was serialized). So an open copy is never closed: a wipe waits for running work, empties
+  // the tables on the same handle and keeps it for the next account. Work asked for during a wipe
+  // starts once the copy is empty.
   const running = new Set<Promise<unknown>>();
   let wiping: Promise<void> | undefined;
   const withDb = async <T>(
@@ -99,6 +105,34 @@ export function sqliteSearchStore(scope: string): SearchStore {
       running.delete(task);
     }
   };
+
+  const wipe = async () => {
+    while (wiping) await wiping;
+    const done = (async () => {
+      await Promise.allSettled([...running]);
+      const current = handles.get(name);
+      if (current) {
+        const cleared = await current
+          .then(async ({ db }) => {
+            await db.execAsync(CLEAR);
+            return true;
+          })
+          .catch(() => false);
+        if (cleared) return;
+        // Not open or not usable: nothing native is connected, so the file can go.
+        if (handles.get(name) === current) handles.delete(name);
+      }
+      if (live.get(name) === wipe) live.delete(name);
+      await removeDatabase(name);
+    })();
+    wiping = done;
+    try {
+      await done;
+    } finally {
+      if (wiping === done) wiping = undefined;
+    }
+  };
+  live.set(name, wipe);
 
   return {
     upsert(rows) {
@@ -128,22 +162,7 @@ export function sqliteSearchStore(scope: string): SearchStore {
         await db.runAsync('DELETE FROM complete WHERE agent_id = ?', [agentId]);
       });
     },
-    async wipe() {
-      while (wiping) await wiping;
-      const done = (async () => {
-        await Promise.allSettled([...running]);
-        const current = opening;
-        opening = undefined;
-        if (current) await current.then(({ db }) => db.closeAsync()).catch(() => undefined);
-        await removeDatabase(name);
-      })();
-      wiping = done;
-      try {
-        await done;
-      } finally {
-        if (wiping === done) wiping = undefined;
-      }
-    },
+    wipe,
     search(terms, limit) {
       return withDb(async ({ db, fts }) => {
         const rows = fts
@@ -178,6 +197,31 @@ export function sqliteSearchStore(scope: string): SearchStore {
   };
 }
 
+/**
+ * Empties the copy in place on its open handle. Deleting from messages clears the full-text index
+ * through the triggers; VACUUM and the checkpoint leave no chat text in free pages or the WAL file.
+ */
+const CLEAR = `
+DELETE FROM messages;
+DELETE FROM complete;
+VACUUM;
+PRAGMA wal_checkpoint(TRUNCATE);
+`;
+
+/**
+ * Stores whose copy may be open this launch, by file name, so deleting a signed-out account's copy
+ * empties it on the live handle instead of opening a second handle to the same file.
+ */
+const live = new Map<string, () => Promise<void>>();
+
+/**
+ * Open handles by file name, kept for the whole launch and shared by every store for that file.
+ * A store made again after signing back in reuses the handle instead of opening another and
+ * leaving the first to garbage collection, which on Android closes it natively
+ * (NativeDatabase.sharedObjectDidRelease), the same close that aborted the app.
+ */
+const handles = new Map<string, Promise<{ db: SQLite.SQLiteDatabase; fts: boolean }>>();
+
 /** Drops every table, so no chat text is left in a file that could not be deleted. */
 const EMPTY = `
 DROP TABLE IF EXISTS messages_fts;
@@ -187,7 +231,7 @@ VACUUM;
 `;
 
 /**
- * Deletes the file. When it cannot be deleted (on Android a file still open elsewhere is refused),
+ * Deletes a file no handle in this app has open. When it cannot be deleted (on Android a file still open elsewhere is refused),
  * empties it instead and tries the delete once more, so the promise "removed when you sign out"
  * holds either way. Never throws: signing out must not fail because of search.
  */
@@ -199,6 +243,8 @@ async function removeDatabase(name: string): Promise<void> {
     /* Still open elsewhere, or no file: empty whatever is there. */
   }
   try {
+    // This handle is ours alone and EMPTY drops the full-text table first, so no FTS5 table is
+    // connected when it closes.
     const db = await SQLite.openDatabaseAsync(name);
     try {
       await db.execAsync(EMPTY);
@@ -213,5 +259,8 @@ async function removeDatabase(name: string): Promise<void> {
 
 /** Deletes the saved copy for an account that is signing out, opened this launch or not. */
 export async function deleteSearchDatabase(scope: string): Promise<void> {
-  await removeDatabase(searchDatabaseName(scope));
+  const name = searchDatabaseName(scope);
+  const wipe = live.get(name);
+  if (wipe) await wipe();
+  else await removeDatabase(name);
 }

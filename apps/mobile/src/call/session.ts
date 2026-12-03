@@ -9,6 +9,7 @@ import { activeServerUrl, onActiveServerChanged, useActiveServer } from '@/serve
 import { profileStore } from '../servers/profiles';
 import {
   callBreadcrumb,
+  callStateBreadcrumb,
   reportInterruptionReactivateFailed,
   reportInterruptionUnrecovered,
 } from '@/observability/sentry';
@@ -156,6 +157,7 @@ export function callController(): CallController | undefined {
     const next = created.getView().call;
     report();
     if (next === previous) return;
+    if (next.status !== previous.status) callStateBreadcrumb(previous.status, next.status);
     const feedback = feedbackFor(previous, next);
     if (feedback !== undefined) playCallFeedback(feedback);
     if (isActive(previous) && !isActive(next)) audioRoutes.reset();
