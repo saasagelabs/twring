@@ -1,7 +1,7 @@
 import { registerGlobals } from '@livekit/react-native';
 import { useFonts } from 'expo-font';
 import * as Linking from 'expo-linking';
-import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -26,7 +26,7 @@ import { REDESIGN } from '@/config/redesign';
 import { mobileEnv } from '@/config/env';
 import { useSlowStart } from '@/hooks/slow-start';
 import { setPerfSink, startupDone, startupMark } from '@/observability/perf';
-import { initSentry, setCrashUser, wrapRoot } from '@/observability/sentry';
+import { initSentry, routeBreadcrumb, setCrashUser, wrapRoot } from '@/observability/sentry';
 import {
   decideFirstRunRoute,
   firstRunOpened,
@@ -104,7 +104,14 @@ function RingNavigatorReady() {
   return null;
 }
 
+/** Leaves a breadcrumb per screen, so a native crash shows where the user was. */
+function useRouteBreadcrumbs(): void {
+  const pathname = usePathname();
+  useEffect(() => routeBreadcrumb(pathname), [pathname]);
+}
+
 function RootLayout() {
+  useRouteBreadcrumbs();
   const [fontsLoaded, fontError] = useFonts(FONT_ASSETS);
   const [fontsTimedOut, setFontsTimedOut] = useState(false);
   const auth = useAuth();

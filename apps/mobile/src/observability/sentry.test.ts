@@ -14,11 +14,20 @@ vi.mock('@sentry/react-native', () => ({
   addBreadcrumb: sentry.addBreadcrumb,
   wrap: (component: unknown) => component,
 }));
-vi.mock('expo-constants', () => ({ default: { expoConfig: { version: '1.0.0' } } }));
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+const constants = vi.hoisted(() => ({
+  expoConfig: { version: '1.0.0', ios: { buildNumber: '48' }, android: { versionCode: 50 } },
+}));
+vi.mock('expo-constants', () => ({ default: constants }));
+vi.mock('react-native', () => ({
+  Platform: { OS: 'ios' },
+  AppState: { currentState: 'background' },
+}));
 
 import {
+  appRelease,
+  callStateBreadcrumb,
   initSentry,
+  routeBreadcrumb,
   reportAudioEvent,
   reportClientError,
   reportInterruptionUnrecovered,
@@ -92,13 +101,22 @@ describe('reportAudioEvent', () => {
     );
   });
 
+  it('gives each audio message its own fingerprint and tags the app state (TWRING-APP-7)', () => {
+    reportAudioEvent({ kind: 'route', reason: 'no_route' });
+    expect(sentry.captureMessage).toHaveBeenCalledWith('call_audio_route_no_route', {
+      level: 'warning',
+      fingerprint: ['{{ default }}', 'call_audio_route_no_route'],
+      tags: { platform: 'ios', appState: 'background' },
+    });
+  });
+
   it('an interruption is only a breadcrumb; a missing route is still reported', () => {
     reportAudioEvent({ kind: 'interruption', reason: 'began', cause: 'default' });
     expect(sentry.captureMessage).not.toHaveBeenCalled();
     expect(sentry.addBreadcrumb).toHaveBeenCalledWith(
       expect.objectContaining({
         message: 'audio_event',
-        data: { kind: 'interruption', reason: 'began', cause: 'default' },
+        data: { kind: 'interruption', reason: 'began', cause: 'default', appState: 'background' },
       }),
     );
     reportAudioEvent({ kind: 'route', reason: 'no_route' });
@@ -109,7 +127,41 @@ describe('reportAudioEvent', () => {
     reportInterruptionUnrecovered();
     expect(sentry.captureMessage).toHaveBeenCalledWith('call_audio_interruption_unrecovered', {
       level: 'warning',
-      tags: { platform: 'ios' },
+      fingerprint: ['{{ default }}', 'call_audio_interruption_unrecovered'],
+      tags: { platform: 'ios', appState: 'background' },
+    });
+  });
+});
+
+describe('release and dist', () => {
+  it('uses the embedded version and build number, and passes dist to Sentry', () => {
+    expect(appRelease()).toEqual({ release: 'cord-mobile@1.0.0+48', dist: '48' });
+    sentry.init.mockClear();
+    initSentry({
+      ok: true,
+      env: { SENTRY_DSN: 'https://example.invalid', CORD_ENV: 'development' },
+    } as MobileEnvResult);
+    expect(sentry.init).toHaveBeenCalledWith(
+      expect.objectContaining({ release: 'cord-mobile@1.0.0+48', dist: '48' }),
+    );
+  });
+});
+
+describe('screen and call-state breadcrumbs', () => {
+  it('records the route without its query and call status changes', () => {
+    sentry.addBreadcrumb.mockClear();
+    routeBreadcrumb('/chats/agt_1?q=secret');
+    callStateBreadcrumb('idle', 'connecting');
+    expect(sentry.addBreadcrumb).toHaveBeenNthCalledWith(1, {
+      category: 'navigation',
+      level: 'info',
+      message: '/chats/agt_1',
+    });
+    expect(sentry.addBreadcrumb).toHaveBeenNthCalledWith(2, {
+      category: 'call',
+      level: 'info',
+      message: 'call_state',
+      data: { from: 'idle', to: 'connecting' },
     });
   });
 });

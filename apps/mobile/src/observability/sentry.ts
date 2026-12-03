@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/react-native';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import type { CallTelemetryEvent } from '@/call/controller';
 import type { MobileEnvResult } from '@/config/env';
@@ -17,11 +17,12 @@ let enabled = false;
  */
 export function initSentry(result: MobileEnvResult): boolean {
   if (!result.ok || result.env.SENTRY_DSN === undefined) return false;
-  const version = Constants.expoConfig?.version ?? '0.0.0';
+  const { release, dist } = appRelease();
   Sentry.init({
     dsn: result.env.SENTRY_DSN,
     environment: result.env.CORD_ENV,
-    release: `cord-mobile@${version}`,
+    release,
+    ...(dist !== undefined && { dist }),
     sendDefaultPii: false,
     tracesSampleRate: 0,
     beforeSend: (event) => scrubEvent(event),
@@ -29,6 +30,21 @@ export function initSentry(result: MobileEnvResult): boolean {
   });
   enabled = true;
   return true;
+}
+
+/**
+ * The installed app's version and build number (Android versionCode, iOS build number), from the
+ * config embedded at build time (CI sets CORD_VERSION_CODE and CORD_IOS_BUILD_NUMBER), so every
+ * store build is told apart.
+ */
+export function appRelease(): { release: string; dist: string | undefined } {
+  const config = Constants.expoConfig;
+  const version = config?.version ?? '0.0.0';
+  const androidBuild: number | undefined = config?.android?.versionCode;
+  const iosBuild: string | undefined = config?.ios?.buildNumber;
+  const configBuild = Platform.OS === 'android' ? androidBuild?.toString() : iosBuild;
+  const dist = configBuild;
+  return { release: dist ? `cord-mobile@${version}+${dist}` : `cord-mobile@${version}`, dist };
 }
 
 /** Tags reports with a hash of the signed-in user (never the id itself); undefined clears it. */
@@ -43,6 +59,27 @@ export function callBreadcrumb(event: CallTelemetryEvent): void {
     level: 'info',
     message: event.event,
     data: { ...event },
+  });
+}
+
+/** The screen the user moved to (route path only: no query, so no ids or text from links). */
+export function routeBreadcrumb(pathname: string): void {
+  if (!enabled) return;
+  Sentry.addBreadcrumb({
+    category: 'navigation',
+    level: 'info',
+    message: pathname.split('?')[0].slice(0, 80),
+  });
+}
+
+/** A call status change (a state name only), so a native crash shows whether a call was on. */
+export function callStateBreadcrumb(from: string, to: string): void {
+  if (!enabled) return;
+  Sentry.addBreadcrumb({
+    category: 'call',
+    level: 'info',
+    message: 'call_state',
+    data: { from, to },
   });
 }
 
@@ -70,15 +107,24 @@ export function reportAudioEvent(event: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(event)) {
     if (typeof value === 'string') data[key] = value.slice(0, 60);
   }
+  // Background events after a call (the session handed back) can then be told from live ones.
+  data.appState = AppState.currentState;
   Sentry.addBreadcrumb({ category: 'call', level: 'info', message: 'audio_event', data });
   const silencing =
     (data.reason === 'category_change' &&
       (data.category !== CALL_AUDIO_CATEGORY || data.output === 'none')) ||
     data.reason === 'no_route';
   if (silencing) {
-    Sentry.captureMessage(`call_audio_${data.kind ?? 'event'}_${data.reason ?? 'unknown'}`, {
+    const message = `call_audio_${data.kind ?? 'event'}_${data.reason ?? 'unknown'}`;
+    // One issue per kind of message (TWRING-APP-7), not one for every audio warning.
+    Sentry.captureMessage(message, {
       level: 'warning',
-      tags: { platform: Platform.OS, ...(data.output !== undefined && { output: data.output }) },
+      fingerprint: ['{{ default }}', message],
+      tags: {
+        platform: Platform.OS,
+        appState: data.appState,
+        ...(data.output !== undefined && { output: data.output }),
+      },
     });
   }
 }
@@ -89,7 +135,8 @@ export function reportInterruptionUnrecovered(): void {
   Sentry.addBreadcrumb({ category: 'call', level: 'warning', message: 'interruption_unrecovered' });
   Sentry.captureMessage('call_audio_interruption_unrecovered', {
     level: 'warning',
-    tags: { platform: Platform.OS },
+    fingerprint: ['{{ default }}', 'call_audio_interruption_unrecovered'],
+    tags: { platform: Platform.OS, appState: AppState.currentState },
   });
 }
 
