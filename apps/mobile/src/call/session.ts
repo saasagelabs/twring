@@ -7,7 +7,11 @@ import { twringApi } from '@/api';
 import { mobileEnv } from '@/config/env';
 import { activeServerUrl, onActiveServerChanged, useActiveServer } from '@/servers/active';
 import { profileStore } from '../servers/profiles';
-import { callBreadcrumb, reportInterruptionUnrecovered } from '@/observability/sentry';
+import {
+  callBreadcrumb,
+  callStateBreadcrumb,
+  reportInterruptionUnrecovered,
+} from '@/observability/sentry';
 import { audioRoutePlatform, callInterruptionPlatform } from '@/platform/audio-route';
 import { deviceFacts } from '@/platform/device-facts';
 import {
@@ -139,6 +143,7 @@ export function callController(): CallController | undefined {
     const next = created.getView().call;
     report();
     if (next === previous) return;
+    if (next.status !== previous.status) callStateBreadcrumb(previous.status, next.status);
     const feedback = feedbackFor(previous, next);
     if (feedback !== undefined) playCallFeedback(feedback);
     if (isActive(previous) && !isActive(next)) audioRoutes.reset();
