@@ -22,8 +22,14 @@ export interface CallInterruptionPlatform {
   /** iOS only: whether a phone call that is not Twring's is still on. */
   otherCallActive?: () => Promise<boolean>;
   /** iOS only: reactivates the audio session and resumes playback. Rejects when it could not. */
-  reactivate?: () => Promise<void>;
+  reactivate?: () => Promise<ReactivateResult>;
 }
+
+/**
+ * 'other_audio': an alarm, timer, Siri or another app holds the audio, so nothing was reactivated
+ * and no "ended" was posted; the call keeps waiting and checks again.
+ */
+export type ReactivateResult = 'reactivated' | 'other_audio';
 
 export type InterruptionRecovery = 'ended' | 'foreground' | 'reactivated';
 
@@ -32,7 +38,7 @@ export type InterruptionSleep = (ms: number, signal: AbortSignal) => Promise<voi
 
 /** Recovers a "began" that never ends while the app is in front. Absent: the call waits. */
 export interface StuckInterruptionRecovery {
-  reactivate: () => Promise<void>;
+  reactivate: () => Promise<ReactivateResult>;
   isForeground: () => boolean;
   /** A phone call that is not Twring's is on: the interruption is real, never reactivated. */
   otherCallActive?: () => Promise<boolean>;
@@ -55,6 +61,10 @@ export const RESUME_DELAY_MS = 750;
 export const STUCK_BEGAN_MS = 1500;
 export const REACTIVATE_ATTEMPTS = 3;
 export const REACTIVATE_RETRY_MS = 1000;
+/** A reactivate call that has not answered by then counts as a failed attempt. */
+export const REACTIVATE_TIMEOUT_MS = 3000;
+/** Checks while other audio holds the session (about this many seconds), then it is reported. */
+export const OTHER_AUDIO_CHECKS = 20;
 
 export interface CallInterruptionTarget {
   isMuted(): boolean;
@@ -183,35 +193,41 @@ export class CallInterruption {
       return;
     }
     if (!this.stillStuck(epoch, signal) || !stuck.isForeground()) return;
-    if (stuck.otherCallActive !== undefined) {
-      let busy: boolean;
-      try {
-        busy = await stuck.otherCallActive();
-      } catch {
-        busy = true;
-      }
-      if (busy) return;
-    }
     let detail = 'reactivate failed';
-    for (let attempt = 1; attempt <= REACTIVATE_ATTEMPTS; attempt += 1) {
+    let failures = 0;
+    let otherAudio = 0;
+    for (;;) {
       if (!this.stillStuck(epoch, signal) || !stuck.isForeground()) return;
+      if (await phoneCallOn(stuck)) return;
+      if (!this.stillStuck(epoch, signal)) return;
+      let result: ReactivateResult | 'failed';
       try {
-        await stuck.reactivate();
+        result = await withTimeout(stuck.reactivate(), REACTIVATE_TIMEOUT_MS, sleep, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        detail = error instanceof Error ? error.message : detail;
+        result = 'failed';
+      }
+      if (result === 'reactivated') {
         if (this.stillStuck(epoch, signal)) await this.end('reactivated');
         return;
-      } catch (error) {
-        detail = error instanceof Error ? error.message : detail;
       }
-      if (attempt < REACTIVATE_ATTEMPTS) {
-        try {
-          await sleep(REACTIVATE_RETRY_MS, signal);
-        } catch {
-          return;
-        }
+      if (result === 'other_audio') {
+        otherAudio += 1;
+        detail = 'other_audio';
+      } else {
+        failures += 1;
+      }
+      if (failures >= REACTIVATE_ATTEMPTS || otherAudio >= OTHER_AUDIO_CHECKS) break;
+      try {
+        await sleep(REACTIVATE_RETRY_MS, signal);
+      } catch {
+        return;
       }
     }
     if (!this.stillStuck(epoch, signal)) return;
-    this.callHook(() => this.hooks.onReactivateFailed?.(REACTIVATE_ATTEMPTS, detail));
+    const attempts = failures + otherAudio;
+    this.callHook(() => this.hooks.onReactivateFailed?.(attempts, detail));
   }
 
   private async end(via: InterruptionRecovery): Promise<void> {
@@ -249,6 +265,39 @@ export class CallInterruption {
   private set(state: CallInterruptionState): void {
     this.state = state;
     for (const listener of this.listeners) listener();
+  }
+}
+
+/** A phone call that is not Twring's is on, or the check failed: never reactivate then. */
+async function phoneCallOn(stuck: StuckInterruptionRecovery): Promise<boolean> {
+  if (stuck.otherCallActive === undefined) return false;
+  try {
+    return await stuck.otherCallActive();
+  } catch {
+    return true;
+  }
+}
+
+/** Rejects with 'reactivate timed out' when work has not answered within ms, 'aborted' on abort. */
+async function withTimeout<T>(
+  work: Promise<T>,
+  ms: number,
+  sleep: InterruptionSleep,
+  signal: AbortSignal,
+): Promise<T> {
+  const local = new AbortController();
+  const onAbort = () => local.abort();
+  signal.addEventListener('abort', onAbort, { once: true });
+  const timeout = sleep(ms, local.signal).then(
+    () => Promise.reject(new Error('reactivate timed out')),
+    // Aborted: the watch is over (or the call answered and the race is settled already).
+    () => Promise.reject(new Error('aborted')),
+  );
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    local.abort();
   }
 }
 

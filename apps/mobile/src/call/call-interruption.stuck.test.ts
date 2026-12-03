@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   CallInterruption,
+  OTHER_AUDIO_CHECKS,
   REACTIVATE_ATTEMPTS,
   REACTIVATE_RETRY_MS,
+  REACTIVATE_TIMEOUT_MS,
   STUCK_BEGAN_MS,
   type InterruptionRecovery,
+  type ReactivateResult,
 } from './call-interruption';
 
 function fakeTarget() {
@@ -26,17 +29,32 @@ function fakeTarget() {
   return target;
 }
 
-function setup(options: { failures?: number; foreground?: boolean; otherCall?: boolean } = {}) {
+function setup(
+  options: {
+    failures?: number;
+    foreground?: boolean;
+    otherCall?: boolean;
+    otherAudio?: number;
+  } = {},
+) {
   const target = fakeTarget();
   const recovered: InterruptionRecovery[] = [];
   const failed: Array<[number, string]> = [];
-  const state = { foreground: options.foreground ?? true, failures: options.failures ?? 0 };
-  const reactivate = vi.fn(() => {
+  const state = {
+    foreground: options.foreground ?? true,
+    failures: options.failures ?? 0,
+    otherAudio: options.otherAudio ?? 0,
+  };
+  const reactivate = vi.fn((): Promise<ReactivateResult> => {
+    if (state.otherAudio > 0) {
+      state.otherAudio -= 1;
+      return Promise.resolve('other_audio');
+    }
     if (state.failures > 0) {
       state.failures -= 1;
       return Promise.reject(new Error('session busy'));
     }
-    return Promise.resolve();
+    return Promise.resolve('reactivated');
   });
   const interruption = new CallInterruption(target, () => undefined, {
     onRecovered: (via) => recovered.push(via),
@@ -145,8 +163,8 @@ describe('CallInterruption stuck recovery races', () => {
     let finish: () => void = () => undefined;
     reactivate.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
+        new Promise<ReactivateResult>((resolve) => {
+          finish = () => resolve('reactivated');
         }),
     );
     await interruption.handle('began');
@@ -165,8 +183,8 @@ describe('CallInterruption stuck recovery races', () => {
     let finish: () => void = () => undefined;
     reactivate.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
+        new Promise<ReactivateResult>((resolve) => {
+          finish = () => resolve('reactivated');
         }),
     );
     await interruption.handle('began');
@@ -220,5 +238,62 @@ describe('CallInterruption stuck recovery races', () => {
     await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS * 4);
     expect(reactivate).not.toHaveBeenCalled();
     expect(other.getState().paused).toBe(true);
+  });
+});
+
+describe('CallInterruption stuck recovery with other audio and hung calls', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('never resumes while other audio holds the session, retries, then reports it', async () => {
+    const { interruption, reactivate, failed, recovered } = setup({ otherAudio: 999 });
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS);
+    expect(reactivate).toHaveBeenCalledTimes(1);
+    expect(interruption.getState().paused).toBe(true);
+    await vi.advanceTimersByTimeAsync(REACTIVATE_RETRY_MS * OTHER_AUDIO_CHECKS);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reactivate).toHaveBeenCalledTimes(OTHER_AUDIO_CHECKS);
+    expect(failed).toEqual([[OTHER_AUDIO_CHECKS, 'other_audio']]);
+    expect(recovered).toEqual([]);
+    expect(interruption.getState().paused).toBe(true);
+  });
+
+  it('reactivates once when the other audio stops before the next check', async () => {
+    const { interruption, reactivate, failed, recovered } = setup({ otherAudio: 1 });
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS);
+    expect(reactivate).toHaveBeenCalledTimes(1);
+    expect(interruption.getState().paused).toBe(true);
+    await vi.advanceTimersByTimeAsync(REACTIVATE_RETRY_MS);
+    expect(reactivate).toHaveBeenCalledTimes(2);
+    expect(recovered).toEqual(['reactivated']);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reactivate).toHaveBeenCalledTimes(2);
+    expect(failed).toEqual([]);
+  });
+
+  it('a reactivate that never answers times out, is retried, and is bounded', async () => {
+    const { interruption, reactivate, failed, recovered } = setup();
+    reactivate.mockImplementation(() => new Promise<ReactivateResult>(() => undefined));
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS + REACTIVATE_TIMEOUT_MS - 1);
+    expect(reactivate).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1 + REACTIVATE_RETRY_MS);
+    expect(reactivate).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reactivate).toHaveBeenCalledTimes(REACTIVATE_ATTEMPTS);
+    expect(failed).toEqual([[REACTIVATE_ATTEMPTS, 'reactivate timed out']]);
+    expect(recovered).toEqual([]);
+    expect(interruption.getState().paused).toBe(true);
+  });
+
+  it('a timed-out attempt followed by a working one resumes the call', async () => {
+    const { interruption, reactivate, recovered } = setup();
+    reactivate.mockImplementationOnce(() => new Promise<ReactivateResult>(() => undefined));
+    await interruption.handle('began');
+    await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS + REACTIVATE_TIMEOUT_MS + REACTIVATE_RETRY_MS);
+    expect(reactivate).toHaveBeenCalledTimes(2);
+    expect(recovered).toEqual(['reactivated']);
   });
 });

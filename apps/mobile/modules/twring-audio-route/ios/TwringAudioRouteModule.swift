@@ -24,10 +24,16 @@ public class TwringAudioRouteModule: Module {
     }
     // An interruption "began" that never ended while the app is in front (TWRING-APP-A):
     // reactivate the session, then post the "ended" iOS never sent, so WebRTC's audio session
-    // (which observes it) restarts playout. JS calls this only after a bounded wait.
+    // (which observes it) restarts playout. JS calls this only after a bounded wait, and only with
+    // no phone call on (CordRing). While an alarm, timer, Siri or another app holds the audio,
+    // nothing is touched: resolves "other_audio" and JS checks again later. Else "reactivated".
     AsyncFunction("reactivateSession") { (promise: Promise) in
       DispatchQueue.main.async {
         let session = AVAudioSession.sharedInstance()
+        if session.secondaryAudioShouldBeSilencedHint || session.isOtherAudioPlaying {
+          promise.resolve("other_audio")
+          return
+        }
         do {
           try session.setActive(true)
         } catch {
@@ -41,7 +47,7 @@ public class TwringAudioRouteModule: Module {
             AVAudioSessionInterruptionOptionKey:
               AVAudioSession.InterruptionOptions.shouldResume.rawValue,
           ])
-        promise.resolve(nil)
+        promise.resolve("reactivated")
       }
     }
 

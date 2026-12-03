@@ -9,7 +9,11 @@ import {
   type AudioRoutePlatform,
   type RouteResult,
 } from '@/call/audio-routes';
-import type { CallInterruptionPlatform, InterruptionPhase } from '@/call/call-interruption';
+import type {
+  CallInterruptionPlatform,
+  InterruptionPhase,
+  ReactivateResult,
+} from '@/call/call-interruption';
 
 /**
  * modules/twring-audio-route: route change and call interruption events, and on Android the call
@@ -31,7 +35,7 @@ interface TwringAudioRouteModule {
   /** Android 12+: clears the communication device, only if the last set had this token. */
   clearCommunicationDevice?(token?: number): void;
   /** iOS only: reactivates the audio session after an interruption that never ended. */
-  reactivateSession?(): Promise<void>;
+  reactivateSession?(): Promise<string>;
   startWatching(): void;
   stopWatching(): void;
   addListener(event: 'onRoutesChanged', listener: () => void): { remove(): void };
@@ -220,7 +224,8 @@ export const callInterruptionPlatform: CallInterruptionPlatform = {
   ...(otherCallActive !== undefined && { otherCallActive }),
   ...(Platform.OS === 'ios' &&
     typeof native?.reactivateSession === 'function' && {
-      reactivate: () => native.reactivateSession?.() ?? Promise.resolve(),
+      reactivate: async (): Promise<ReactivateResult> =>
+        (await native.reactivateSession?.()) === 'other_audio' ? 'other_audio' : 'reactivated',
     }),
   ...(native !== null && {
     watch: (listener: (phase: InterruptionPhase) => void) => {
