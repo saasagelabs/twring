@@ -257,7 +257,8 @@ function RootLayout() {
   if (gate === 'nothing') return null;
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <KeyboardProvider>
+      {/* No preload: it hangs launch for about 2 s (react-native-keyboard-controller issue 1202, TWRING-APP-D). */}
+      <KeyboardProvider preload={false}>
         <ThemeProvider value={DarkTheme}>
           <View
             style={{ flex: 1 }}
