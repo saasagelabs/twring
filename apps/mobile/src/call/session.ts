@@ -10,6 +10,7 @@ import { profileStore } from '../servers/profiles';
 import {
   callBreadcrumb,
   callStateBreadcrumb,
+  reportInterruptionReactivateFailed,
   reportInterruptionUnrecovered,
 } from '@/observability/sentry';
 import { audioRoutePlatform, callInterruptionPlatform } from '@/platform/audio-route';
@@ -91,6 +92,8 @@ export function callController(): CallController | undefined {
   });
   const offStartRefused = onBackgroundStartRefused(() => created.backgroundStartRefused());
   // A phone call during the call: mute, show a notice, give route and mic back when it ends.
+  // iOS: a "began" that never ends while the app is in front reactivates the session (APP-A).
+  const reactivate = callInterruptionPlatform.reactivate;
   const interruption = new CallInterruption(
     {
       isMuted: () => created.getView().muted,
@@ -102,6 +105,17 @@ export function callController(): CallController | undefined {
     {
       onRecovered: (via) => callBreadcrumb({ event: 'interruption_recovered', via }),
       onUnrecovered: () => reportInterruptionUnrecovered(),
+      onReactivateFailed: (attempts, detail) =>
+        reportInterruptionReactivateFailed(attempts, detail),
+      ...(reactivate !== undefined && {
+        stuck: {
+          reactivate,
+          isForeground: () => AppState.currentState === 'active',
+          ...(callInterruptionPlatform.otherCallActive !== undefined && {
+            otherCallActive: callInterruptionPlatform.otherCallActive,
+          }),
+        },
+      }),
     },
   );
   currentInterruption = interruption;

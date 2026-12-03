@@ -168,6 +168,21 @@ export function reportInterruptionUnrecovered(): void {
   });
 }
 
+/** A stuck interruption could not be recovered by reactivating the audio session. No values. */
+export function reportInterruptionReactivateFailed(attempts: number, detail: string): void {
+  if (!enabled) return;
+  Sentry.addBreadcrumb({
+    category: 'call',
+    level: 'warning',
+    message: 'interruption_reactivate_failed',
+    data: { attempts, detail: detail.slice(0, 60) },
+  });
+  Sentry.captureMessage('call_audio_interruption_reactivate_failed', {
+    level: 'warning',
+    tags: { platform: Platform.OS },
+  });
+}
+
 /** This phone's native seal code failed its self-test (sealed rings cannot open). No values. */
 export function reportSealSelfTestFailed(): void {
   if (!enabled) return;

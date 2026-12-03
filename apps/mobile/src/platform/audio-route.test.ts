@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   present: true,
   os: 'android',
+  reactivateResult: 'reactivated',
   version: 30,
   /** Read-backs per currentCallDevice call; the last one repeats. */
   readBack: [] as (string | null)[],
@@ -36,6 +37,10 @@ vi.mock('expo', () => ({
             currentCallDevice: () => next(state.readBack, null),
             callModeActive: () => next(state.modeActive, true),
             clearCommunicationDevice: () => state.calls.push('clear'),
+            reactivateSession: () => {
+              state.calls.push('reactivate');
+              return Promise.resolve(state.reactivateResult);
+            },
             startWatching: () => state.calls.push('start'),
             stopWatching: () => state.calls.push('stop'),
             addListener: (event: string, listener: (event: unknown) => void) => {
@@ -84,6 +89,7 @@ function emit(event: string, payload: unknown) {
 beforeEach(() => {
   state.present = true;
   state.os = 'android';
+  state.reactivateResult = 'reactivated';
   state.version = 30;
   state.readBack = [];
   state.modeActive = [];
@@ -100,6 +106,19 @@ afterEach(() => {
 });
 
 describe('audio route platform', () => {
+  it('offers session reactivation on iOS only (Android behaviour unchanged)', async () => {
+    let mod = await import('./audio-route');
+    expect(mod.callInterruptionPlatform.reactivate).toBeUndefined();
+
+    vi.resetModules();
+    state.os = 'ios';
+    mod = await import('./audio-route');
+    expect(await mod.callInterruptionPlatform.reactivate!()).toBe('reactivated');
+    expect(state.calls).toContain('reactivate');
+    state.reactivateResult = 'other_audio';
+    expect(await mod.callInterruptionPlatform.reactivate!()).toBe('other_audio');
+  });
+
   it('checks for another phone call on iOS only, and only when CordRing can', async () => {
     state.os = 'ios';
     state.cordRing = 'new';
