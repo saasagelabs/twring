@@ -271,7 +271,8 @@ export class LiveKitCallTransport implements CallTransport {
   }
 
   async setMicrophoneMuted(muted: boolean): Promise<void> {
-    // Mutes the published track in place (no unpublish), so unmuting is instant.
+    // Mutes the published track in place (no unpublish, no track stop), so unmuting is instant and
+    // the audio session is never deactivated by a mute (TWRING-APP-A).
     await this.room.localParticipant.setMicrophoneEnabled(!muted);
   }
 

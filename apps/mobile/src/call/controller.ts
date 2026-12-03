@@ -87,7 +87,9 @@ export interface CallTelemetryEvent {
   /** Gateway → phone audio received in one sampling window. */
   downlink?: DownlinkWindow;
   /** How a paused call came back from an interruption ('interruption_recovered'). */
-  via?: 'ended' | 'foreground';
+  via?: 'ended' | 'foreground' | 'reactivated';
+  /** Session reactivation attempts after a stuck interruption ('interruption_reactivate_failed'). */
+  attempts?: number;
 }
 
 export interface CallControllerDeps {
