@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/react-native';
 import Constants from 'expo-constants';
+import type { ErrorEvent } from '@sentry/react-native';
 import { AppState, Platform } from 'react-native';
 
 import type { CallTelemetryEvent } from '@/call/controller';
@@ -9,6 +10,9 @@ import { clientErrorMessage } from './scrub';
 import { hashUserId, scrubBreadcrumb, scrubEvent } from './scrub';
 
 let enabled = false;
+
+/** True from the moment a call starts closing (ENDING or ENDED) until the next call starts. */
+let callClosing = false;
 
 /**
  * Crash reporting. Off without EXPO_PUBLIC_SENTRY_DSN. Never sends PII, audio, or transcript
@@ -25,7 +29,7 @@ export function initSentry(result: MobileEnvResult): boolean {
     ...(dist !== undefined && { dist }),
     sendDefaultPii: false,
     tracesSampleRate: 0,
-    beforeSend: (event) => scrubEvent(event),
+    beforeSend: (event) => dropLateNegotiation(scrubEvent(event)),
     beforeBreadcrumb: (breadcrumb) => scrubBreadcrumb(breadcrumb),
   });
   enabled = true;
@@ -33,18 +37,40 @@ export function initSentry(result: MobileEnvResult): boolean {
 }
 
 /**
- * The installed app's version and build number (Android versionCode, iOS build number), from the
- * config embedded at build time (CI sets CORD_VERSION_CODE and CORD_IOS_BUILD_NUMBER), so every
- * store build is told apart.
+ * The same release and dist the build uploads source maps and debug files under:
+ * `<applicationId>@<version>+<build>` with dist `<build>` (sentry-cli's default for Android and
+ * iOS). The id is per variant (`com.twring.app`, `com.twring.app.staging`), read from the config
+ * embedded at build time, as are the version and build number (CI sets CORD_VERSION_CODE and
+ * CORD_IOS_BUILD_NUMBER).
  */
 export function appRelease(): { release: string; dist: string | undefined } {
   const config = Constants.expoConfig;
   const version = config?.version ?? '0.0.0';
-  const androidBuild: number | undefined = config?.android?.versionCode;
-  const iosBuild: string | undefined = config?.ios?.buildNumber;
-  const configBuild = Platform.OS === 'android' ? androidBuild?.toString() : iosBuild;
-  const dist = configBuild;
-  return { release: dist ? `cord-mobile@${version}+${dist}` : `cord-mobile@${version}`, dist };
+  const android = Platform.OS === 'android';
+  const id =
+    (android ? config?.android?.package : config?.ios?.bundleIdentifier) ?? 'twring-mobile';
+  const dist = android ? config?.android?.versionCode?.toString() : config?.ios?.buildNumber;
+  return { release: dist ? `${id}@${version}+${dist}` : `${id}@${version}`, dist };
+}
+
+/**
+ * TWRING-APP-C: livekit-client rejects a pending negotiation when the room closes under it, which
+ * surfaces as an unhandled NegotiationError after the user hung up. Only that exact event, while a
+ * call is closing or over, is dropped (left as a breadcrumb); everything else is still reported.
+ */
+export function dropLateNegotiation<T extends ErrorEvent>(event: T | null): T | null {
+  if (event === null || !callClosing) return event;
+  const late = event.exception?.values?.some(
+    (value) =>
+      value.type === 'NegotiationError' && value.mechanism?.type === 'onunhandledrejection',
+  );
+  if (late !== true) return event;
+  Sentry.addBreadcrumb({
+    category: 'call',
+    level: 'info',
+    message: 'livekit_negotiation_after_close',
+  });
+  return null;
 }
 
 /** Tags reports with a hash of the signed-in user (never the id itself); undefined clears it. */
@@ -74,6 +100,8 @@ export function routeBreadcrumb(pathname: string): void {
 
 /** A call status change (a state name only), so a native crash shows whether a call was on. */
 export function callStateBreadcrumb(from: string, to: string): void {
+  if (to === 'ENDING' || to === 'ENDED') callClosing = true;
+  else if (from === 'IDLE' || to === 'PREPARING') callClosing = false;
   if (!enabled) return;
   Sentry.addBreadcrumb({
     category: 'call',

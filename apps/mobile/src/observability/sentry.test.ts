@@ -15,17 +15,23 @@ vi.mock('@sentry/react-native', () => ({
   wrap: (component: unknown) => component,
 }));
 const constants = vi.hoisted(() => ({
-  expoConfig: { version: '1.0.0', ios: { buildNumber: '48' }, android: { versionCode: 50 } },
+  expoConfig: {
+    version: '1.0.0',
+    ios: { buildNumber: '48', bundleIdentifier: 'com.twring.app' },
+    android: { versionCode: 50, package: 'com.twring.app' },
+  },
 }));
 vi.mock('expo-constants', () => ({ default: constants }));
+const platform = vi.hoisted(() => ({ OS: 'ios' }));
 vi.mock('react-native', () => ({
-  Platform: { OS: 'ios' },
+  Platform: platform,
   AppState: { currentState: 'background' },
 }));
 
 import {
   appRelease,
   callStateBreadcrumb,
+  dropLateNegotiation,
   initSentry,
   routeBreadcrumb,
   reportAudioEvent,
@@ -135,15 +141,36 @@ describe('reportAudioEvent', () => {
 
 describe('release and dist', () => {
   it('uses the embedded version and build number, and passes dist to Sentry', () => {
-    expect(appRelease()).toEqual({ release: 'cord-mobile@1.0.0+48', dist: '48' });
+    expect(appRelease()).toEqual({ release: 'com.twring.app@1.0.0+48', dist: '48' });
     sentry.init.mockClear();
     initSentry({
       ok: true,
       env: { SENTRY_DSN: 'https://example.invalid', CORD_ENV: 'development' },
     } as MobileEnvResult);
     expect(sentry.init).toHaveBeenCalledWith(
-      expect.objectContaining({ release: 'cord-mobile@1.0.0+48', dist: '48' }),
+      expect.objectContaining({ release: 'com.twring.app@1.0.0+48', dist: '48' }),
     );
+  });
+
+  it('matches the Android upload name, staging id included', () => {
+    platform.OS = 'android';
+    try {
+      expect(appRelease()).toEqual({ release: 'com.twring.app@1.0.0+50', dist: '50' });
+      constants.expoConfig.android.package = 'com.twring.app.staging';
+      expect(appRelease().release).toBe('com.twring.app.staging@1.0.0+50');
+    } finally {
+      platform.OS = 'ios';
+      constants.expoConfig.android.package = 'com.twring.app';
+    }
+  });
+
+  it('uses the staging bundle id on iOS', () => {
+    constants.expoConfig.ios.bundleIdentifier = 'com.twring.app.staging';
+    try {
+      expect(appRelease().release).toBe('com.twring.app.staging@1.0.0+48');
+    } finally {
+      constants.expoConfig.ios.bundleIdentifier = 'com.twring.app';
+    }
   });
 });
 
@@ -163,5 +190,53 @@ describe('screen and call-state breadcrumbs', () => {
       message: 'call_state',
       data: { from: 'idle', to: 'connecting' },
     });
+  });
+});
+
+describe('NegotiationError after a call closes (TWRING-APP-C)', () => {
+  const event = (type: string, mechanism = 'onunhandledrejection') =>
+    ({
+      exception: { values: [{ type, mechanism: { type: mechanism, handled: false } }] },
+    }) as never;
+
+  beforeEach(() => {
+    callStateBreadcrumb('ENDED', 'IDLE');
+    callStateBreadcrumb('IDLE', 'PREPARING');
+    sentry.addBreadcrumb.mockClear();
+  });
+
+  it('is kept during an active call', () => {
+    callStateBreadcrumb('PREPARING', 'ACTIVE');
+    const e = event('NegotiationError');
+    expect(dropLateNegotiation(e)).toBe(e);
+  });
+
+  it('is dropped while the call is closing and after it ended, leaving a breadcrumb', () => {
+    callStateBreadcrumb('ACTIVE', 'ENDING');
+    expect(dropLateNegotiation(event('NegotiationError'))).toBeNull();
+    callStateBreadcrumb('ENDING', 'ENDED');
+    expect(dropLateNegotiation(event('NegotiationError'))).toBeNull();
+    expect(sentry.addBreadcrumb).toHaveBeenCalledWith({
+      category: 'call',
+      level: 'info',
+      message: 'livekit_negotiation_after_close',
+    });
+  });
+
+  it('keeps other errors and other mechanisms while closing', () => {
+    callStateBreadcrumb('ACTIVE', 'ENDING');
+    const other = event('TypeError');
+    const handled = event('NegotiationError', 'generic');
+    expect(dropLateNegotiation(other)).toBe(other);
+    expect(dropLateNegotiation(handled)).toBe(handled);
+  });
+
+  it('is reported again once the next call starts', () => {
+    callStateBreadcrumb('ACTIVE', 'ENDED');
+    callStateBreadcrumb('ENDED', 'IDLE');
+    expect(dropLateNegotiation(event('NegotiationError'))).toBeNull();
+    callStateBreadcrumb('IDLE', 'PREPARING');
+    const e = event('NegotiationError');
+    expect(dropLateNegotiation(e)).toBe(e);
   });
 });
