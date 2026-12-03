@@ -201,12 +201,19 @@ export class CallInterruption {
       if (await phoneCallOn(stuck)) return;
       if (!this.stillStuck(epoch, signal)) return;
       let result: ReactivateResult | 'failed';
+      let timedOut = false;
       try {
         result = await withTimeout(stuck.reactivate(), REACTIVATE_TIMEOUT_MS, sleep, signal);
       } catch (error) {
         if (signal.aborted) return;
         detail = error instanceof Error ? error.message : detail;
+        timedOut = detail === REACTIVATE_TIMED_OUT;
         result = 'failed';
+      }
+      // A native call that never answered may still run: another one would overlap it, so stop.
+      if (timedOut) {
+        failures += 1;
+        break;
       }
       if (result === 'reactivated') {
         if (this.stillStuck(epoch, signal)) await this.end('reactivated');
@@ -278,6 +285,8 @@ async function phoneCallOn(stuck: StuckInterruptionRecovery): Promise<boolean> {
   }
 }
 
+const REACTIVATE_TIMED_OUT = 'reactivate timed out';
+
 /** Rejects with 'reactivate timed out' when work has not answered within ms, 'aborted' on abort. */
 async function withTimeout<T>(
   work: Promise<T>,
@@ -289,7 +298,7 @@ async function withTimeout<T>(
   const onAbort = () => local.abort();
   signal.addEventListener('abort', onAbort, { once: true });
   const timeout = sleep(ms, local.signal).then(
-    () => Promise.reject(new Error('reactivate timed out')),
+    () => Promise.reject(new Error(REACTIVATE_TIMED_OUT)),
     // Aborted: the watch is over (or the call answered and the race is settled already).
     () => Promise.reject(new Error('aborted')),
   );

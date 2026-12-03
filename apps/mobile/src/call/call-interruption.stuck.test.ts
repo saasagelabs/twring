@@ -273,27 +273,29 @@ describe('CallInterruption stuck recovery with other audio and hung calls', () =
     expect(failed).toEqual([]);
   });
 
-  it('a reactivate that never answers times out, is retried, and is bounded', async () => {
+  it('a reactivate that never answers times out once, is never overlapped, and is reported', async () => {
     const { interruption, reactivate, failed, recovered } = setup();
     reactivate.mockImplementation(() => new Promise<ReactivateResult>(() => undefined));
     await interruption.handle('began');
     await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS + REACTIVATE_TIMEOUT_MS - 1);
     expect(reactivate).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1 + REACTIVATE_RETRY_MS);
-    expect(reactivate).toHaveBeenCalledTimes(2);
+    expect(failed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failed).toEqual([[1, 'reactivate timed out']]);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(reactivate).toHaveBeenCalledTimes(REACTIVATE_ATTEMPTS);
-    expect(failed).toEqual([[REACTIVATE_ATTEMPTS, 'reactivate timed out']]);
+    expect(reactivate).toHaveBeenCalledTimes(1);
     expect(recovered).toEqual([]);
     expect(interruption.getState().paused).toBe(true);
   });
 
-  it('a timed-out attempt followed by a working one resumes the call', async () => {
+  it('after a timed-out attempt, a native "ended" still resumes the call', async () => {
     const { interruption, reactivate, recovered } = setup();
     reactivate.mockImplementationOnce(() => new Promise<ReactivateResult>(() => undefined));
     await interruption.handle('began');
     await vi.advanceTimersByTimeAsync(STUCK_BEGAN_MS + REACTIVATE_TIMEOUT_MS + REACTIVATE_RETRY_MS);
-    expect(reactivate).toHaveBeenCalledTimes(2);
-    expect(recovered).toEqual(['reactivated']);
+    expect(reactivate).toHaveBeenCalledTimes(1);
+    await interruption.handle('ended');
+    expect(recovered).toEqual(['ended']);
+    expect(interruption.getState().paused).toBe(false);
   });
 });
