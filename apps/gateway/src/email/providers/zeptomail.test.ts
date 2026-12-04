@@ -47,8 +47,10 @@ describe('createZeptoMailSender', () => {
     [401, 'rejected'],
     [403, 'rejected'],
     [429, 'retry'],
-    [500, 'retry'],
-    [503, 'retry'],
+    [500, 'unknown'],
+    [502, 'unknown'],
+    [503, 'unknown'],
+    [504, 'unknown'],
   ] as const)('HTTP %i is %s, and the key is never logged', async (status, outcome) => {
     const log = quietLog();
     const send = createZeptoMailSender({
@@ -68,11 +70,68 @@ describe('createZeptoMailSender', () => {
     const send = createZeptoMailSender({
       apiKey: 'k',
       from: 'hello@twring.com',
-      fetch: () => Promise.reject(new Error('timeout')),
+      fetch: () => Promise.reject(new DOMException('timed out', 'TimeoutError')),
       log,
     });
     expect(await send({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('unknown');
     expect(log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a request that never left (DNS failure) is retry', async () => {
+    const send = createZeptoMailSender({
+      apiKey: 'k',
+      from: 'hello@twring.com',
+      fetch: () =>
+        Promise.reject(
+          Object.assign(new TypeError('fetch failed'), {
+            cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }),
+          }),
+        ),
+      log: quietLog(),
+    });
+    expect(await send({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('retry');
+  });
+
+  const errorBody = (code: string) =>
+    JSON.stringify({
+      error: {
+        code: 'TM_4001',
+        details: [{ code, message: 'about person@example.com', target: 'to' }],
+        message: 'Access Denied',
+      },
+    });
+
+  it.each(['SMI_115', 'LE_101', 'LE_102', 'SM_133', 'SM_128', 'SERR_157', 'SERR_156', 'AE_101'])(
+    'a 4xx with quota, credit, review or auth sub-code %s is retry, logging the code only',
+    async (code) => {
+      const log = quietLog();
+      const send = createZeptoMailSender({
+        apiKey: 'zepto-secret-key',
+        from: 'hello@twring.com',
+        fetch: () => Promise.resolve(new Response(errorBody(code), { status: 400 })),
+        log,
+      });
+      expect(await send({ to: 'person@example.com', subject: 'S', text: 'T' })).toBe('retry');
+      const logged = JSON.stringify(log.warn.mock.calls);
+      expect(logged).toContain(code);
+      expect(logged).not.toContain('person@example.com');
+      expect(logged).not.toContain('zepto-secret');
+    },
+  );
+
+  it.each([
+    ['another sub-code', errorBody('TM_3201')],
+    ['an unparsable body', 'not json'],
+    ['an unexpected shape', '{"error":"nope"}'],
+    ['a body past 16 KB', errorBody('SMI_115') + ' '.repeat(17 * 1024)],
+  ])('a plain 400 with %s is rejected', async (_name, body) => {
+    const send = createZeptoMailSender({
+      apiKey: 'k',
+      from: 'hello@twring.com',
+      fetch: () => Promise.resolve(new Response(body, { status: 400 })),
+      log: quietLog(),
+    });
+    expect(await send({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('rejected');
   });
 
   it('a send that hangs past timeoutMs is aborted and reports unknown', async () => {
@@ -83,7 +142,8 @@ describe('createZeptoMailSender', () => {
       timeoutMs: 20,
       fetch: (_input, init) =>
         new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          const signal = init!.signal!;
+          signal.addEventListener('abort', () => reject(signal.reason as Error));
         }),
       log,
     });

@@ -35,10 +35,36 @@ export interface EmailSenderOptions {
   log: { info(obj: object, msg: string): void; warn(obj: object, msg: string): void };
 }
 
-/** Maps a provider's HTTP status to an outcome: 429 and 5xx try later, any other failure won't go. */
+/**
+ * Maps a provider's HTTP status to an outcome: 429 and 5xx try later, any other failure won't go.
+ * For Resend, whose idempotency key makes a 5xx safe to retry.
+ */
 export function outcomeForStatus(status: number): SendResult {
   if (status >= 200 && status < 300) return 'sent';
   return status === 429 || status >= 500 ? 'retry' : 'rejected';
+}
+
+/** Error codes (Node and undici) for a connection lost after the request was written. */
+const AFTER_WRITE_CODES = new Set(['ECONNRESET', 'UND_ERR_SOCKET']);
+
+/**
+ * The outcome of a send whose fetch threw. 'unknown' only when the request may have reached the
+ * provider: the timeout signal fired (TimeoutError) or the connection was reset after the request
+ * was written (ECONNRESET, UND_ERR_SOCKET, "other side closed"). Anything else (ENOTFOUND,
+ * EAI_AGAIN, ECONNREFUSED, ENETUNREACH, certificate and TLS errors, a refused redirect) failed
+ * before the request left, so it is 'retry'.
+ */
+export function outcomeForThrown(error: unknown, signal?: AbortSignal): 'retry' | 'unknown' {
+  if (signal?.aborted === true) return 'unknown';
+  // undici wraps the cause: TypeError('fetch failed') { cause: Error { code } }.
+  for (let e: unknown = error, depth = 0; e instanceof Error && depth < 5; depth += 1) {
+    const code = (e as { code?: unknown }).code;
+    if (e.name === 'TimeoutError') return 'unknown';
+    if (typeof code === 'string' && AFTER_WRITE_CODES.has(code)) return 'unknown';
+    if (e.message.includes('other side closed')) return 'unknown';
+    e = e.cause;
+  }
+  return 'retry';
 }
 
 /** The sender for the configured provider (EMAIL_PROVIDER). */

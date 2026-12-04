@@ -1,10 +1,16 @@
-import { outcomeForStatus, type EmailSender, type EmailSenderOptions } from '../sender';
+import {
+  outcomeForStatus,
+  outcomeForThrown,
+  type EmailSender,
+  type EmailSenderOptions,
+} from '../sender';
 
 /** Sends one email through Resend. Resolves the outcome; never throws. */
 export function createResendSender(options: EmailSenderOptions): EmailSender {
   const send = options.fetch ?? fetch;
   return async (email) => {
     let response: Response;
+    const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
     try {
       response = await send('https://api.resend.com/emails', {
         method: 'POST',
@@ -20,12 +26,19 @@ export function createResendSender(options: EmailSenderOptions): EmailSender {
           text: email.text,
           ...(email.replyTo !== undefined && { reply_to: email.replyTo }),
         }),
-        signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
+        signal,
         redirect: 'error',
       });
-    } catch {
-      options.log.warn({ event: 'email_send_failed', provider: 'resend' }, 'email not sent');
-      return 'unknown';
+    } catch (error) {
+      // With an idempotency key Resend drops a repeat it already delivered, so even a lost
+      // answer is safe to retry (ADR-053).
+      const outcome =
+        email.idempotencyKey !== undefined ? 'retry' : outcomeForThrown(error, signal);
+      options.log.warn(
+        { event: 'email_send_failed', provider: 'resend', outcome },
+        'email not sent',
+      );
+      return outcome;
     }
     const outcome = outcomeForStatus(response.status);
     if (outcome !== 'sent') {

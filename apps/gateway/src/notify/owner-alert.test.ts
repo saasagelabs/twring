@@ -93,12 +93,13 @@ describe('createOwnerAlert repeatAfterMs (review: a second outage the same day)'
 });
 
 describe('createOwnerAlert over any sender', () => {
-  it('a lost answer keeps the claim, so the next trigger sends no copy', async () => {
-    const send = vi.fn().mockResolvedValue('unknown');
+  it('a lost answer releases the claim like retry: a rare copy beats a missed alert', async () => {
+    const send = vi.fn().mockResolvedValueOnce('unknown').mockResolvedValue('sent');
     const alert = createOwnerAlert({ send, to: 'owner@example.com', log: log() });
     expect(await alert('Busy day', 'a')).toBe(false);
-    await alert('Busy day', 'b');
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(await alert('Busy day', 'b')).toBe(true);
+    await alert('Busy day', 'c');
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('works with ZeptoMail too', async () => {

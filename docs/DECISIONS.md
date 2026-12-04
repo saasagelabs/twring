@@ -1226,7 +1226,8 @@ On 2026-11-17, 10 people had signed in more than a day earlier and never connect
 - Each send carries the idempotency key `no-agent-reminder/<user id>`, so a send whose answer was
   lost and is retried cannot deliver a second copy: Resend keeps keys 24 hours, and retries stop
   23 hours after the reminder fell due.
-  Amended by ADR-053: with any provider, a send whose answer was lost settles as sent.
+  Amended by ADR-053: with Resend the key still makes a lost answer safe to retry, so it is
+  retried; with ZeptoMail (no key) a send that may have gone is `unknown` and settles as sent.
 - The Play Data safety form lists "developer communications" for the email address; mirror it in
   the Play Console when the listing resumes.
 - Hosted Twring only: it needs the invite email settings and saved agents.
@@ -1787,12 +1788,25 @@ ZeptoMail has no such key.
   gateway email; `EMAIL_API_KEY` is its key. With `resend`, `RESEND_API_KEY` still works as the
   key, so servers change nothing until the setting is flipped. `zeptomail` without
   `EMAIL_API_KEY` stops boot (`email_provider_key_missing`); the Resend key is never sent to
-  another provider.
-- **Outcomes:** 2xx sent; 429 and 5xx retry later; any other status rejected; no answer at all
-  (timeout, network) is `unknown`, since the email may have gone.
-- **Guard in the app:** only `retry` is sent again. The reminder settles `unknown` as sent, the
-  feedback digest moves its bookmark past it, and an owner alert keeps its once-a-day claim. A
-  rare lost answer can mean one email that never arrived; it never means two.
+  another provider. A ZeptoMail key pasted with its `Zoho-enczapikey ` prefix (any case) has the
+  prefix dropped, and every key is trimmed of whitespace and CR. Email is hosted-only:
+  `EMAIL_PROVIDER` and `EMAIL_API_KEY` are refused on a self-hosted server.
+- **A thrown send** is classified by one shared helper: `unknown` only for the timeout signal
+  (TimeoutError) or a reset after the request was written (ECONNRESET, UND_ERR_SOCKET, "other
+  side closed"); `retry` for errors before the request left (ENOTFOUND, EAI_AGAIN, ECONNREFUSED,
+  ENETUNREACH, certificate and TLS errors, a refused redirect, anything else).
+- **Resend:** 2xx sent; 429 and 5xx retry; other statuses rejected. A thrown send that carries an
+  idempotency key is always `retry`, since Resend drops the repeat; without a key it uses the
+  helper.
+- **ZeptoMail** (no idempotency key): 2xx sent; 429 retry; 5xx `unknown`, since the email may
+  have gone. Other 4xx: the error body (read up to 16 KB, schema-checked, ignored if unparsable)
+  is `retry` for the quota, credit, review and auth sub-codes SMI_115, LE_101, LE_102, SM_133,
+  SM_128, SERR_157, SERR_156 and AE_101, and `rejected` otherwise. Only the sub-code is logged,
+  never the key or the body text (it can hold addresses).
+- **Guard in the app:** only `retry` is sent again. The reminder settles `unknown` as sent and
+  the feedback digest moves its bookmark past it: a rare lost answer can mean one email that never
+  arrived, never two. An owner alert treats `unknown` like `retry` and releases its once-a-day
+  claim: a rare duplicate service alert is better than a missed one.
 
 ### Consequences
 

@@ -179,6 +179,17 @@ describe('loadGatewayEnv', () => {
     expect(env.EMAIL_API_KEY).toBe('zepto-key');
     expect(() => loadGatewayEnv({ EMAIL_PROVIDER: 'ses' })).toThrow(/EMAIL_PROVIDER/);
   });
+  it('strips a pasted Zoho-enczapikey prefix and whitespace from a ZeptoMail key', () => {
+    const zepto = (key: string) =>
+      loadGatewayEnv({ EMAIL_PROVIDER: 'zeptomail', EMAIL_API_KEY: key }).EMAIL_API_KEY;
+    expect(zepto('Zoho-enczapikey abc123')).toBe('abc123');
+    expect(zepto('  zoho-ENCZAPIKEY abc123\r\n')).toBe('abc123');
+    expect(zepto('abc123\r')).toBe('abc123');
+    expect(() => zepto('Zoho-enczapikey ')).toThrow(/email_provider_key_missing/);
+    expect(loadGatewayEnv({ EMAIL_API_KEY: 'Zoho-enczapikey x' }).EMAIL_API_KEY).toBe(
+      'Zoho-enczapikey x',
+    );
+  });
   it('accepts an optional beta members file path and treats an empty value as unset', () => {
     expect(loadGatewayEnv({}).BETA_MEMBERS_FILE).toBeUndefined();
     expect(loadGatewayEnv({ BETA_MEMBERS_FILE: '' }).BETA_MEMBERS_FILE).toBeUndefined();
@@ -1121,6 +1132,8 @@ describe('loadGatewayEnv self-hosted mode', () => {
     ['FCM_SERVICE_ACCOUNT_FILE', '/f.json'],
     ['APNS_KEY_FILE', '/a.p8'],
     ['RESEND_API_KEY', 're_fake'],
+    ['EMAIL_PROVIDER', 'resend'],
+    ['EMAIL_API_KEY', 'fake-key'],
     ['WAITLIST_NOTIFY_TO', 'o@example.com'],
     ['WAITLIST_NOTIFY_FROM', 'Twring <w@example.com>'],
   ])('forbids %s and names it', (key, value) => {

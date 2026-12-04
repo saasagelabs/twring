@@ -31,8 +31,9 @@ export function createOwnerAlert(options: {
     if (last !== undefined && (repeat === undefined ? last.day === day : at - last.at < repeat)) {
       return true;
     }
-    // Claimed before sending so two triggers at once send one email; released if it fails, so
-    // the next trigger tries again.
+    // Claimed before sending so two triggers at once send one email; released on any failure,
+    // 'unknown' included, so the next trigger tries again: a rare duplicate service alert beats
+    // a missed one (ADR-053).
     const claim = { day, at };
     sentOn.set(subject, claim);
     const release = () => {
@@ -44,8 +45,7 @@ export function createOwnerAlert(options: {
     // The sender never throws and logs its own failures.
     const result = await options.send({ to: options.to, subject, text });
     if (result !== 'sent') {
-      // A lost answer may have been delivered: keep the claim so the owner gets no copy.
-      if (result !== 'unknown') release();
+      release();
       options.log.warn({ event: 'owner_alert_failed', result }, 'owner alert failed');
       return false;
     }
