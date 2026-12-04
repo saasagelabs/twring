@@ -29,22 +29,34 @@ export const ECHO_BIGRAM_MIN_WORDS = 3;
 export const ECHO_BIGRAM_RATIO = 0.6;
 /** Words of the window STT may drop between two matched words of an echo run. */
 const ECHO_MAX_SKIP = 2;
-/** Partial tails this long or longer may carry one misheard word in every four (issue 80). */
+/**
+ * Partial tails this long or longer may carry one misheard word in every four (issue 80): a near-miss
+ * of the agent's word at that place (nearMiss).
+ */
 export const ECHO_SUBSTITUTION_MIN_WORDS = 4;
 /** A commit of at least this many words is echo when this share of it follows the agent's words. */
 export const ECHO_COVERAGE_MIN_WORDS = 3;
 export const ECHO_COVERAGE_RATIO = 0.8;
 /**
  * Speech starting this soon after an answer played out in full is judged at commit against that
- * answer (issue 80): the phone's echo of a whole line can open a turn after the line has ended.
+ * answer as a shadow check only (issue 80): logged as `would_drop`, never dropped.
  */
-export const ECHO_AFTER_TAIL_JUDGE_MS = 1500;
+export const ECHO_AFTER_TAIL_SHADOW_MS = 1500;
 
 const UNITS = [
   'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
   'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen',
 ]; // prettier-ignore
 const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+
+const NUMBER_WORDS: ReadonlySet<string> = new Set([
+  ...UNITS,
+  ...TENS.filter((t) => t !== ''),
+  'hundred',
+  'thousand',
+  'million',
+  'billion',
+]);
 
 const CONTRACTIONS: Readonly<Record<string, string>> = {
   "it's": 'it is',
@@ -209,6 +221,49 @@ export function newWords(prev: readonly string[] | undefined, next: readonly str
   return next.slice(prev.length);
 }
 
+/** Japanese or Chinese: more than half the words are single unspaced characters (ADR-036). */
+function mostlyUnspaced(words: readonly string[]): boolean {
+  const unspaced = words.filter((w) => /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}ー]/u.test(w));
+  return unspaced.length * 2 > words.length;
+}
+
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      row.push(
+        Math.min(prev[j]! + 1, row[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)),
+      );
+    }
+    prev = row;
+  }
+  return prev[b.length]!;
+}
+
+/**
+ * STT mishearing the agent's `said` as `heard` ("parish" for "paris", issue 80): a small edit
+ * distance, and never a number (a caller changing "three" to "four" means it).
+ */
+export function nearMiss(said: string, heard: string): boolean {
+  const isNumber = (w: string) => NUMBER_WORDS.has(w) || /\p{N}/u.test(w);
+  if (said === heard || isNumber(said) || isNumber(heard)) return false;
+  const maxLen = Math.max(said.length, heard.length);
+  return editDistance(said, heard) <= Math.max(1, Math.floor(maxLen / 3));
+}
+
+/** `words[i]` is a near-miss of a window word that sits next to `words[i]`'s neighbour in a run. */
+function nearMissAt(words: readonly string[], i: number, window: EchoWindow): boolean {
+  return window.runs.some((run) =>
+    run.some(
+      (said, p) =>
+        nearMiss(said, words[i]!) &&
+        ((p > 0 && run[p - 1] === words[i - 1]) ||
+          (p + 1 < run.length && run[p + 1] === words[i + 1])),
+    ),
+  );
+}
+
 export interface EchoVerdict {
   echo: boolean;
   /** Words judged. */
@@ -219,15 +274,23 @@ export interface EchoVerdict {
 
 /**
  * A partial's new words are echo iff all are in the window and, 3+ words, 60% of their pairs. A tail
- * of 4+ words may also carry one word in every four that is not (STT mishearing the agent), if its
- * last word is the agent's and 60% of the pairs between the agent's words are in the window.
+ * of 4+ words may also carry one word in every four that is not, if each is a near-miss of the
+ * agent's word at that place (STT mishearing it), its first and last words are the agent's, and 60%
+ * of the pairs between the agent's words are in the window. Japanese and Chinese stay exact.
  */
 export function judgeTail(words: readonly string[], window: EchoWindow): EchoVerdict {
   const n = words.length;
   if (n === 0) return { echo: true, words: 0, overlap: 1 };
   const known = words.filter((w) => window.words.has(w)).length;
-  if (known < n && n >= ECHO_SUBSTITUTION_MIN_WORDS && n - known <= Math.floor(n / 4)) {
-    if (!window.words.has(words[n - 1]!)) return { echo: false, words: n, overlap: known / n };
+  if (
+    known < n &&
+    n >= ECHO_SUBSTITUTION_MIN_WORDS &&
+    n - known <= Math.floor(n / 4) &&
+    !mostlyUnspaced(words)
+  ) {
+    const misheard = words.every((w, i) => window.words.has(w) || nearMissAt(words, i, window));
+    if (!window.words.has(words[0]!) || !window.words.has(words[n - 1]!) || !misheard)
+      return { echo: false, words: n, overlap: known / n };
     let pairs = 0;
     let judged = 0;
     for (let i = 1; i < n; i += 1) {
@@ -249,7 +312,9 @@ export function judgeTail(words: readonly string[], window: EchoWindow): EchoVer
 /**
  * A whole commit judged against the window (issue 80): the share of its words that follow one of
  * the window's runs in order, starting on its first word, where STT may drop agent words and also
- * mishear one (a word that matches nothing is skipped over, at most two in a row). Echo when it has
+ * mishear one: a caller word that is a near-miss of the agent's next word takes its place (not
+ * counted as matched). Any other word ends the match, and so do two unmatched words in a row, so at
+ * most one stands between matched words. Japanese and Chinese allow no unmatched word. Echo when it has
  * ECHO_COVERAGE_MIN_WORDS+ words, ECHO_COVERAGE_RATIO of them match, and it ends on a matched word
  * (a caller's "stop" after echo is theirs).
  */
@@ -257,6 +322,7 @@ export function judgeCommit(words: readonly string[], window: EchoWindow): EchoV
   const n = words.length;
   let best = 0;
   let endsMatched = false;
+  const tolerant = !mostlyUnspaced(words);
   for (const run of window.runs) {
     for (let s = 0; s < run.length && n > 0; s += 1) {
       if (run[s] !== words[0]) continue;
@@ -264,13 +330,21 @@ export function judgeCommit(words: readonly string[], window: EchoWindow): EchoV
       let last = 0;
       let j = s + 1;
       for (let i = 1; i < n && i - last <= 2; i += 1) {
+        let found = -1;
         for (let k = j; k < run.length && k <= j + ECHO_MAX_SKIP; k += 1) {
           if (run[k] === words[i]) {
-            matched += 1;
-            last = i;
-            j = k + 1;
+            found = k;
             break;
           }
+        }
+        if (found >= 0) {
+          matched += 1;
+          last = i;
+          j = found + 1;
+        } else if (tolerant && j < run.length && nearMiss(run[j]!, words[i]!)) {
+          j += 1;
+        } else {
+          break;
         }
       }
       const ends = last === n - 1;

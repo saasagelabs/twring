@@ -2064,7 +2064,7 @@ describe('ConversationController echo rejection (ADR-015)', () => {
     adapter.channels[0]!.done();
     await flushMicrotasks();
     conversation.speechState('gen_1', 'finished');
-    scheduler.advance(2000);
+    scheduler.advance(900);
     conversation.userSpeechStarted();
     conversation.userTurn('how are you');
     await flushMicrotasks();
@@ -2073,9 +2073,10 @@ describe('ConversationController echo rejection (ADR-015)', () => {
       event: 'echo_passed',
       call_id: CALL_ID,
       phase: 'after_tail',
-      since_end_ms: 2000,
+      since_end_ms: 900,
       words: 3,
       overlap: 1,
+      would_drop: true,
     });
   });
 
@@ -2169,10 +2170,10 @@ describe('ConversationController echo rejection, attack pass (verifier)', () => 
     expect(adapter.channels).toHaveLength(2);
   });
 
-  // RISK (issue 80 trade-off): a 3+ word read-back of the agent's question started within
-  // ECHO_AFTER_TAIL_JUDGE_MS of it ending is judged as echo of it and dropped; the caller repeats.
-  // Shorter answers ("the blue", "yes") and later ones are the caller's.
-  it('RISK: a 3-word read-back of the choice question 1.5 s after it is dropped as echo', async () => {
+  // BUG: a short answer to the agent's own question, given within 5 s (the old ECHO_MEMORY_MS) after the question
+  // finished playing, is dropped as echo: nothing happens and the call looks dead. The caller's
+  // speech started after the agent had gone silent, so it cannot be residual echo.
+  it('answering the agent choice question with one of its words is not echo', async () => {
     const { adapter, conversation, scheduler, floors } = await answering(
       'Would you like the red one or the blue one?',
     );
@@ -2185,10 +2186,6 @@ describe('ConversationController echo rejection, attack pass (verifier)', () => 
     conversation.userPartial('the blue');
     scheduler.advance(400);
     conversation.userTurn('The blue one.');
-    await flushMicrotasks();
-    expect(adapter.channels).toHaveLength(1);
-    conversation.userSpeechStarted();
-    conversation.userTurn('The blue.');
     await flushMicrotasks();
     expect(adapter.channels).toHaveLength(2);
   });
@@ -2415,8 +2412,7 @@ describe('ConversationController echo window v2, final pass (verifier)', () => {
   // ms after the caller's onset. A caller answering the agent's closing question promptly (a normal
   // ~300 ms human gap) therefore gets speech-start inside the tail, and a reply made of the
   // question's words ("the blue one") is dropped as echo: dead air, the caller has to repeat.
-  // Issue 80 moved this: a 3+ word read-back started within ECHO_AFTER_TAIL_JUDGE_MS is now dropped.
-  it('RISK: a prompt 3-word read-back of the closing choice question is dropped as echo', async () => {
+  it('BUG: a prompt answer to the closing choice question is not dropped as echo', async () => {
     const { adapter, conversation, scheduler, floors } = await answering(
       'Would you like the red one or the blue one?',
     );
@@ -2430,7 +2426,7 @@ describe('ConversationController echo window v2, final pass (verifier)', () => {
     scheduler.advance(400);
     conversation.userTurn('The blue one.');
     await flushMicrotasks();
-    expect(adapter.channels).toHaveLength(1);
+    expect(adapter.channels).toHaveLength(2);
   });
 
   // Was RISK (1 s tail after a played-out answer). The finished tail is now ECHO_FINISHED_TAIL_MS.
@@ -3923,6 +3919,26 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     scheduler.advance(AGENT_HANGUP_LINGER_MS * 3);
     expect(hangups.count).toBe(0);
     expect(adapter.channels.at(-1)!.turn.text).toContain('and a cab');
+  });
+
+  it('echo of the goodbye dropped at commit does not cancel the hang-up (issue 80)', async () => {
+    const { adapter, scheduler, hangups, conversation, logger } = hangupSetup();
+    conversation.userTurn('that is all');
+    await flushMicrotasks();
+    adapter.channels[0]!.text('Okay, talk to you later, goodbye. ⟪hangup⟫');
+    adapter.channels[0]!.done();
+    await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
+    conversation.speechState('gen_1', 'finished');
+    await flushMicrotasks();
+    scheduler.advance(100);
+    conversation.userSpeechStarted(); // the phone's echo of the goodbye, in the finished tail
+    conversation.userTurn('talk to you later goodbye');
+    await flushMicrotasks();
+    expect(logger.names()).toContain('echo_rejected');
+    expect(adapter.channels).toHaveLength(1);
+    scheduler.advance(AGENT_HANGUP_LINGER_MS);
+    expect(hangups.count).toBe(1);
   });
 
   it('an agent that ends every reply with the marker hangs up only after a reply with no queue', async () => {
@@ -5829,7 +5845,7 @@ describe('ConversationController echo with misheard words and after playout (iss
     );
   });
 
-  it('echo of a line that played out, starting 900 ms after it, is dropped', async () => {
+  it('speech 900 ms after a line played out is never dropped, only shadow-judged', async () => {
     const { adapter, conversation, logger } = await playedOut(
       'Thanks for picking up. This is a reminder about your meeting at four.',
       900,
@@ -5837,11 +5853,13 @@ describe('ConversationController echo with misheard words and after playout (iss
     conversation.userSpeechStarted();
     conversation.userTurn('thanks for picking up this is a remainder about your meeting at four');
     await flushMicrotasks();
-    expect(adapter.channels).toHaveLength(1);
-    expect(logger.events.find((e) => e.fields.event === 'echo_rejected')?.fields).toMatchObject({
+    expect(adapter.channels).toHaveLength(2);
+    expect(logger.names()).not.toContain('echo_rejected');
+    expect(logger.events.find((e) => e.fields.event === 'echo_passed')?.fields).toMatchObject({
       phase: 'after_tail',
       since_end_ms: 900,
       words: 13,
+      would_drop: true,
     });
   });
 
@@ -5869,6 +5887,7 @@ describe('ConversationController echo with misheard words and after playout (iss
     expect(logger.events.find((e) => e.fields.event === 'echo_passed')?.fields).toMatchObject({
       phase: 'after_tail',
       since_end_ms: 2500,
+      would_drop: false,
     });
   });
 
@@ -5879,6 +5898,35 @@ describe('ConversationController echo with misheard words and after playout (iss
     await flushMicrotasks();
     expect(adapter.channels).toHaveLength(2);
   });
+
+  it.each([
+    ['If you want, I can tell you more about it. ', 'tell me more about it'],
+    ['Should I send you the full details now? ', 'send me the full details'],
+    ['Your meeting is at three pm tomorrow. ', 'your meeting is at four pm tomorrow'],
+    ['I have set a timer for fifteen minutes. ', 'a timer for fifty minutes'],
+    ['Book the flight to Paris on Monday morning. ', 'to paris on tuesday morning'],
+  ])('agent "%s": a caller saying "%s" over it reaches the agent', async (agent, caller) => {
+    const { adapter, speech, conversation } = await answering(agent);
+    speech.totals.set('gen_1', (agent.length / 14) * 1000);
+    speech.played.set('gen_1', (agent.length / 14) * 1000);
+    conversation.userSpeechStarted();
+    conversation.userPartial(caller);
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    conversation.userTurn(caller);
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(2);
+    expect(adapter.channels[1]!.turn.text).toBe(caller);
+  });
+
+  it.each(['wait it is sunny', 'no it is sunny in paris'])(
+    'a first partial "%s" confirms the barge-in at once',
+    async (partial) => {
+      const { speech, conversation } = await playing();
+      conversation.userSpeechStarted();
+      conversation.userPartial(partial);
+      expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    },
+  );
 
   it('barge-in timing is unchanged: a caller word cuts the answer on the first partial', async () => {
     const { speech, conversation, scheduler, logger } = await playing();

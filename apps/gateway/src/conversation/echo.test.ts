@@ -257,16 +257,14 @@ describe('echo normalisation and window width, final pass (verifier)', () => {
   it('RISK: spoken forms the normaliser does not map (echo transcribed this way cuts the answer)', () => {
     const inWindow = (agent: string, stt: string) => isEcho(stt, echoWindow([agent]));
     expect(inWindow('It costs 150 dollars.', 'it costs one hundred fifty dollars')).toBe(false);
-    // Issue 80: one unmapped word ("point") in four or more is tolerated.
-    expect(inWindow('It is 3.5 miles away.', 'it is three point five miles away')).toBe(true);
+    expect(inWindow('It is 3.5 miles away.', 'it is three point five miles away')).toBe(false);
     expect(inWindow('That is $5.', 'that is five dollars')).toBe(false);
-    expect(inWindow('On the 1st of May.', 'on the first of may')).toBe(true); // issue 80: one off
+    expect(inWindow('On the 1st of May.', 'on the first of may')).toBe(false);
     // ":00" becomes a phantom "zero" that breaks the agent's word pairs ("ten zero tomorrow").
     expect(inWindow('At 10:00 tomorrow.', 'at 10 tomorrow')).toBe(false);
     expect(inWindow('In 2026.', 'in twenty twenty six')).toBe(false);
     expect(inWindow("It's ready.", 'its ready')).toBe(false);
-    // Issue 80: four or more words with one off ("it" of "it is") are echo.
-    expect(inWindow('Its lid is open.', "it's lid is open")).toBe(true);
+    expect(inWindow('Its lid is open.', "it's lid is open")).toBe(false);
     // Symmetric forms are fine.
     expect(inWindow('We\u2019ll call at 4:30.', "we'll call at four thirty")).toBe(true);
     expect(inWindow('Caf\u00e9 at 5 p.m.', 'caf\u00e9 at 5 PM')).toBe(true);
@@ -373,13 +371,65 @@ describe('judgeCommit edge cases (verifier)', () => {
     expect(judgeCommit(echoWords('yes sunny in paris today'), window).echo).toBe(false);
   });
 
-  it('RISK: a caller correcting one word of a long read-back is judged echo', () => {
+  it('a caller correcting one word of a long read-back is not echo', () => {
     const said = echoWindow(['Your meeting is at three pm tomorrow.']);
-    expect(judgeCommit(echoWords('your meeting is at four pm tomorrow'), said).echo).toBe(true);
+    expect(judgeCommit(echoWords('your meeting is at four pm tomorrow'), said).echo).toBe(false);
+  });
+
+  it('stops at two unmatched words in a row (at most one between matched words)', () => {
+    const said = echoWindow(['It is sunny in Paris today, around twenty degrees.']);
+    expect(judgeCommit(echoWords('it is sunny in parish today'), said).echo).toBe(true);
+    expect(judgeCommit(echoWords('it is sunny inn parish today'), said).echo).toBe(false);
   });
 
   it('does not let three misheard words in a row through', () => {
     const said = echoWindow(['one two three four five six seven eight nine ten']);
     expect(judgeCommit(echoWords('one two x y z three'), said).echo).toBe(false);
+  });
+});
+
+describe('only near-miss words pass as misheard echo (issue 80)', () => {
+  const cases: [string, string][] = [
+    ['If you want, I can tell you more about it.', 'tell me more about it'],
+    ['Should I send you the full details now?', 'send me the full details'],
+    ['Your meeting is at three pm tomorrow', 'your meeting is at four pm tomorrow'],
+    ['I have set a timer for fifteen minutes', 'a timer for fifty minutes'],
+    ['Book the flight to Paris on Monday morning', 'to paris on tuesday morning'],
+  ];
+
+  it.each(cases)('agent "%s", caller "%s" is the caller', (agent, caller) => {
+    expect(judgeCommit(echoWords(caller), echoWindow([agent])).echo).toBe(false);
+    expect(judgeTail(echoWords(caller), echoWindow([agent])).echo).toBe(false);
+  });
+
+  it('misheard spellings of the agent word are still echo', () => {
+    const said = echoWindow(['Book the flight to Paris on Monday morning.']);
+    expect(judgeCommit(echoWords('the flight to parish on monday'), said).echo).toBe(true);
+    const reminder = echoWindow(['This is a reminder about your meeting.']);
+    expect(judgeCommit(echoWords('this is a remainder about your meeting'), reminder).echo).toBe(
+      true,
+    );
+    expect(judgeTail(echoWords('this is a remainder about your meeting'), reminder).echo).toBe(
+      true,
+    );
+  });
+
+  it('a caller word inserted between the agent words is never tolerated', () => {
+    const said = echoWindow(['Book the flight to Paris on Monday morning.']);
+    expect(judgeCommit(echoWords('the flight to paris please on monday'), said).echo).toBe(false);
+    expect(judgeTail(echoWords('the flight to paris please on monday'), said).echo).toBe(false);
+  });
+
+  it('a partial starting on the caller’s own word is not echo', () => {
+    const said = echoWindow(['It is sunny in Paris today, around twenty degrees.']);
+    expect(judgeTail(echoWords('wait it is sunny'), said).echo).toBe(false);
+    expect(judgeTail(echoWords('no it is sunny in paris'), said).echo).toBe(false);
+  });
+
+  it('Japanese allows no misheard character', () => {
+    const said = echoWindow(['明日の天気は晴れです']);
+    expect(judgeCommit(echoWords('明日の天気は雨です'), said).echo).toBe(false);
+    expect(judgeTail(echoWords('天気は雨です'), said).echo).toBe(false);
+    expect(judgeCommit(echoWords('明日の天気は晴れです'), said).echo).toBe(true);
   });
 });

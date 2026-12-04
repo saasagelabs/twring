@@ -15,7 +15,7 @@ import type { Scheduler } from '../calls/scheduler';
 import { toSafeError } from '../redact';
 
 import {
-  ECHO_AFTER_TAIL_JUDGE_MS,
+  ECHO_AFTER_TAIL_SHADOW_MS,
   ECHO_FINISHED_TAIL_MS,
   ECHO_TAIL_MS,
   audibleSpan,
@@ -299,9 +299,11 @@ interface Utterance {
   cut: boolean;
   /**
    * It started shortly after an answer played out (not audible any more): that answer's text and
-   * how long ago it ended, judged at commit within ECHO_AFTER_TAIL_JUDGE_MS, logged after (issue 80).
+   * how long ago it ended, judged at commit as a shadow check, never dropped (issue 80).
    */
   afterTail?: { text: string; sinceEndMs: number };
+  /** Its speech start cancelled the agent's pending hang-up: an echo drop schedules it again. */
+  cancelledHangup?: boolean;
 }
 
 /** A turn starting this soon after an answer played out is logged with how much it repeats it. */
@@ -597,10 +599,12 @@ export class ConversationController {
    */
   userSpeechStarted(): void {
     if (this.closed) return;
+    let cancelledHangup = false;
     if (this.cancelHangup !== undefined) {
       // The owner started speaking in the lingering window: the call goes on.
       this.clearHangup();
       this.log('agent_hangup_cancelled');
+      cancelledHangup = true;
     }
     this.speechStartedAt ??= this.wallClock();
     this.userSpeaking = true;
@@ -621,6 +625,7 @@ export class ConversationController {
       }
       this.utterance = utterance;
     }
+    if (cancelledHangup) this.utterance.cancelledHangup = true;
     const turn = this.turn;
     if (
       this.pendingBargeIn === undefined &&
@@ -777,8 +782,11 @@ export class ConversationController {
     }
   }
 
-  /** A commit judged echo: dropped as if it were noise, re-asking a pending approval it answered. */
-  private dropEchoCommit(text: string): void {
+  /**
+   * A commit judged echo: dropped as if it were noise, re-asking a pending approval it answered and
+   * restoring a hang-up its speech start cancelled (echo of the agent's goodbye).
+   */
+  private dropEchoCommit(text: string, utterance: Utterance): void {
     const approval = this.turn?.approval;
     if (
       approval !== undefined &&
@@ -788,6 +796,14 @@ export class ConversationController {
       this.log('approval_reask_after_echo', { turn_id: this.turn?.id });
     }
     this.userSpeechDiscarded();
+    if (
+      utterance.cancelledHangup === true &&
+      !this.closed &&
+      this.turn === undefined &&
+      this.cancelHangup === undefined
+    ) {
+      this.scheduleHangup();
+    }
   }
 
   /** A committed user turn: sent to the agent exactly once, superseding any turn in progress. */
@@ -797,22 +813,16 @@ export class ConversationController {
     this.utterance = undefined;
     const afterTail = utterance?.afterTail;
     if (afterTail !== undefined) {
-      // Issue 80: speech that began just after an answer played out may be the phone's echo of it.
-      // Within ECHO_AFTER_TAIL_JUDGE_MS it is judged against that answer; later it is only logged
-      // (counts only, never the words).
+      // Issue 80: speech that began just after an answer played out is always the caller's. It is
+      // judged against that answer only as a shadow check (counts only, never the words).
       const verdict = judgeCommit(echoWords(text), echoWindow([afterTail.text]));
-      const fields = {
+      this.log('echo_passed', {
         phase: 'after_tail',
         since_end_ms: afterTail.sinceEndMs,
         words: verdict.words,
         overlap: round2(verdict.overlap),
-      };
-      if (verdict.echo && afterTail.sinceEndMs <= ECHO_AFTER_TAIL_JUDGE_MS) {
-        this.log('echo_rejected', fields);
-        this.dropEchoCommit(text);
-        return;
-      }
-      this.log('echo_passed', fields);
+        would_drop: verdict.echo && afterTail.sinceEndMs <= ECHO_AFTER_TAIL_SHADOW_MS,
+      });
     }
     if (utterance?.audibleStart === true) {
       // An utterance that started over the agent's voice can be echo: it is, if nothing is left once
@@ -835,7 +845,7 @@ export class ConversationController {
           words: words.length,
           overlap,
         });
-        this.dropEchoCommit(text);
+        this.dropEchoCommit(text, utterance);
         return;
       }
     }
