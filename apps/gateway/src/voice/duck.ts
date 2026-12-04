@@ -38,6 +38,19 @@ export interface CallerOnset {
   floorDbfs: number;
 }
 
+/** What the detector saw just now (telemetry for a barge-in it did not duck). */
+export interface DuckSnapshot {
+  armed: boolean;
+  frozen: boolean;
+  floorDbfs: number;
+  /** Loudest caller frame in the last SNAPSHOT_MS. */
+  callerPeakDbfs: number;
+  /** Longest run of caller frames over the bar in the last SNAPSHOT_MS. */
+  longestLoudFrames: number;
+}
+
+const SNAPSHOT_FRAMES = 1_500 / FRAME_MS;
+
 /**
  * Watches caller frames against the echo of the agent frames going out. Pure bookkeeping on the
  * times it is given; it decides nothing about the call.
@@ -48,6 +61,8 @@ export class DuckDetector {
   /** Times agent frames went out, newest last, at most WARM_FRAMES of them. */
   private readonly agentFrames: number[] = [];
   private loudRun = 0;
+  /** Recent caller frames (peak, and whether it was over the bar), newest last. */
+  private readonly recent: { peak: number; loud: boolean }[] = [];
   private fired = false;
   private quietRun = 0;
   private frozen = false;
@@ -71,6 +86,8 @@ export class DuckDetector {
     const floorDbfs = this.floor.length === 0 ? MIN_ONSET_DBFS : Math.max(...this.floor);
     const threshold = Math.max(MIN_ONSET_DBFS, floorDbfs + MARGIN_DB);
     const loud = peakDbfs > threshold;
+    this.recent.push({ peak: peakDbfs, loud });
+    if (this.recent.length > SNAPSHOT_FRAMES) this.recent.shift();
     if (this.fired) {
       this.quietRun = loud ? 0 : this.quietRun + 1;
       if (this.quietRun >= QUIET_RESET_FRAMES) {
@@ -93,6 +110,24 @@ export class DuckDetector {
     this.fired = true;
     this.quietRun = 0;
     return { peakDbfs, floorDbfs };
+  }
+
+  snapshot(now: number): DuckSnapshot {
+    let run = 0;
+    let longest = 0;
+    let peak = Number.NEGATIVE_INFINITY;
+    for (const frame of this.recent) {
+      peak = Math.max(peak, frame.peak);
+      run = frame.loud ? run + 1 : 0;
+      longest = Math.max(longest, run);
+    }
+    return {
+      armed: this.warm(now),
+      frozen: this.frozen,
+      floorDbfs: this.floor.length === 0 ? MIN_ONSET_DBFS : Math.max(...this.floor),
+      callerPeakDbfs: peak,
+      longestLoudFrames: longest,
+    };
   }
 
   /**

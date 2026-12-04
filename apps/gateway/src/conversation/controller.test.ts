@@ -6074,4 +6074,38 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     conversation.callerOnset(ONSET);
     expect(speech.calls).not.toContain('duck');
   });
+
+  it('a barge-in it did not duck logs what the detector saw', async () => {
+    const { speech, conversation, logger } = await speaking();
+    Object.assign(speech, {
+      duckSnapshot: () => ({
+        armed: true,
+        frozen: false,
+        floorDbfs: -46.04,
+        callerPeakDbfs: -31.26,
+        longestLoudFrames: 2,
+      }),
+    });
+    conversation.userSpeechStarted();
+    conversation.userPartial('stop');
+    expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
+      duck_armed: true,
+      duck_frozen: false,
+      duck_floor_dbfs: -46,
+      duck_caller_peak_dbfs: -31.3,
+      duck_loud_frames: 2,
+      duck_false: 0,
+    });
+  });
+
+  it('an onset that must not duck says why', async () => {
+    const { conversation, logger } = await speaking();
+    conversation.userSpeechStarted();
+    conversation.callerOnset(ONSET);
+    expect(logger.events.find((e) => e.fields.event === 'duck_skipped')?.fields).toMatchObject({
+      reason: 'stt_started',
+      peak_dbfs: -18,
+      floor_dbfs: -41.3,
+    });
+  });
 });

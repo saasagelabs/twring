@@ -1331,4 +1331,16 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     const replayed = transport.published.slice(before + 5).map(duckedIndex);
     expect(replayed).toEqual([90, 91, 92, 93, 94]);
   });
+
+  it('a barge-in with no duck carries what the detector saw', async () => {
+    const { stt, logger } = await answering();
+    stt.send({ type: 'speech_started', turnIndex: 1 });
+    stt.send({ type: 'partial', turnIndex: 1, text: 'tell me more' });
+    await flushMicrotasks();
+    expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
+      duck_armed: true,
+      duck_frozen: false,
+      duck_loud_frames: 0,
+    });
+  });
 });

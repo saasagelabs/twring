@@ -13,7 +13,12 @@ import {
 import type { CallLogger } from '../calls/runtime';
 import type { Scheduler } from '../calls/scheduler';
 import { toSafeError } from '../redact';
-import { DUCK_FALSE_BUDGET, DUCK_RELEASE_MS, type CallerOnset } from '../voice/duck';
+import {
+  DUCK_FALSE_BUDGET,
+  DUCK_RELEASE_MS,
+  type CallerOnset,
+  type DuckSnapshot,
+} from '../voice/duck';
 
 import {
   ECHO_AFTER_TAIL_SHADOW_MS,
@@ -254,6 +259,8 @@ export interface SpeechOutput {
    * taking a turn (echo, noise, silence), so its level is echo to learn.
    */
   unduck?(falseOnset: boolean): void;
+  /** What the duck detector saw just now (telemetry). */
+  duckSnapshot?(): DuckSnapshot | undefined;
   /**
    * Plays the short "heard you" tone (ADR-028) on the outgoing audio. Twring's own audio like TTS,
    * but no generation: nothing to echo-match, nothing a barge-in has to cut.
@@ -661,23 +668,18 @@ export class ConversationController {
    */
   callerOnset(onset: CallerOnset): void {
     if (this.closed || this.duck !== undefined || this.falseDucks >= DUCK_FALSE_BUDGET) return;
-    // STT already heard the start of a turn: the barge-in is being judged on its words now.
-    if (this.pendingBargeIn !== undefined || this.userSpeaking) return;
-    const { speech, scheduler } = this.options;
-    const generationId = this.turn?.generationId;
-    if (generationId === undefined || this.turn?.muted === true || speech.duck === undefined)
-      return;
-    // Only the turn's own speech, audible now: never an ended sentence's tail (the duck would
-    // land on the next sentence, which has not started).
-    const generation = this.generations.find((g) => g.id === generationId);
-    if (
-      generation === undefined ||
-      !generation.played ||
-      generation.endedAt !== undefined ||
-      generation.text.trim() === ''
-    ) {
+    const skip = this.duckSkipReason();
+    if (skip !== undefined) {
+      this.log('duck_skipped', {
+        reason: skip,
+        peak_dbfs: round1(onset.peakDbfs),
+        floor_dbfs: round1(onset.floorDbfs),
+      });
       return;
     }
+    const { speech, scheduler } = this.options;
+    const generationId = this.turn?.generationId;
+    if (generationId === undefined || speech.duck === undefined) return;
     speech.duck();
     this.duck = {
       generationId,
@@ -689,6 +691,29 @@ export class ConversationController {
       peak_dbfs: round1(onset.peakDbfs),
       floor_dbfs: round1(onset.floorDbfs),
     });
+  }
+
+  /** Why an onset now must not duck, if it must not. */
+  private duckSkipReason():
+    'stt_started' | 'no_speech' | 'muted' | 'not_playing' | 'unsupported' | undefined {
+    // STT already heard the start of a turn: the barge-in is being judged on its words now.
+    if (this.pendingBargeIn !== undefined || this.userSpeaking) return 'stt_started';
+    const generationId = this.turn?.generationId;
+    if (generationId === undefined) return 'no_speech';
+    if (this.turn?.muted === true) return 'muted';
+    if (this.options.speech.duck === undefined) return 'unsupported';
+    // Only the turn's own speech, audible now: never an ended sentence's tail (the duck would
+    // land on the next sentence, which has not started).
+    const generation = this.generations.find((g) => g.id === generationId);
+    if (
+      generation === undefined ||
+      !generation.played ||
+      generation.endedAt !== undefined ||
+      generation.text.trim() === ''
+    ) {
+      return 'not_playing';
+    }
+    return undefined;
   }
 
   /**
@@ -2009,6 +2034,8 @@ export class ConversationController {
   private bargeIn(turn: Turn, pending: { startedAt: number; onsetAt: number | undefined }): void {
     const { startedAt, onsetAt } = pending;
     const ducked = this.duck;
+    // Not ducked: what the detector saw, to tell a quiet caller from a disarmed detector.
+    const seen = ducked === undefined ? this.options.speech.duckSnapshot?.() : undefined;
     this.endDuck('barge_in');
     this.log('barge_in', {
       turn_id: turn.id,
@@ -2018,6 +2045,14 @@ export class ConversationController {
       // How long the caller had the agent ducked before the cut (ADR-015 duck).
       ...(ducked !== undefined && {
         ducked_ms: Math.round(this.options.scheduler.now() - ducked.startedAt),
+      }),
+      ...(seen !== undefined && {
+        duck_armed: seen.armed,
+        duck_frozen: seen.frozen,
+        duck_floor_dbfs: round1(seen.floorDbfs),
+        duck_caller_peak_dbfs: round1(seen.callerPeakDbfs),
+        duck_loud_frames: seen.longestLoudFrames,
+        duck_false: this.falseDucks,
       }),
     });
     if (turn.inherited) {
