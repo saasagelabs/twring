@@ -13,6 +13,7 @@ import {
 import type { CallLogger } from '../calls/runtime';
 import type { Scheduler } from '../calls/scheduler';
 import { toSafeError } from '../redact';
+import { DUCK_FALSE_BUDGET, DUCK_RELEASE_MS, type CallerOnset } from '../voice/duck';
 
 import {
   ECHO_AFTER_TAIL_SHADOW_MS,
@@ -246,6 +247,13 @@ export interface SpeechOutput {
   cancel(reason: 'barge_in' | 'superseded' | 'call_ended'): void;
   /** Scheduler time the caller's voice rose over the speech in progress, if it did (telemetry). */
   callerOnsetAt(): number | undefined;
+  /** Lowers speech in progress under the caller's voice, cutting nothing (ADR-015 duck). */
+  duck?(): void;
+  /**
+   * Brings ducked speech back up to full volume. `falseOnset`: what ducked it was not the caller
+   * taking a turn (echo, noise, silence), so its level is echo to learn.
+   */
+  unduck?(falseOnset: boolean): void;
   /**
    * Plays the short "heard you" tone (ADR-028) on the outgoing audio. Twring's own audio like TTS,
    * but no generation: nothing to echo-match, nothing a barge-in has to cut.
@@ -530,6 +538,13 @@ export class ConversationController {
    */
   private pendingBargeIn: { startedAt: number; onsetAt: number | undefined } | undefined;
   private utterance: Utterance | undefined;
+  /**
+   * The agent's speech is ducked under the caller's rising voice (ADR-015, 2026-12-05): until STT's
+   * first word that is not echo cuts it, or it lifts (echo, noise, no word in DUCK_RELEASE_MS).
+   */
+  private duck: { generationId: string; startedAt: number; cancelTimer: () => void } | undefined;
+  /** Ducks no barge-in confirmed. At DUCK_FALSE_BUDGET the call stops ducking. */
+  private falseDucks = 0;
   private heldShort: HeldShortTurn | undefined;
   /**
    * A finished turn the caller talked over, still captioned with what they heard. If their speech
@@ -640,6 +655,84 @@ export class ConversationController {
   }
 
   /**
+   * The caller's voice rose clearly over the agent's echo (the runtime's duck detector), well
+   * before STT can name a word. Speech playing now ducks at once; it is cut only by the first
+   * partial that is not echo, exactly as before, and comes back up otherwise.
+   */
+  callerOnset(onset: CallerOnset): void {
+    if (this.closed || this.duck !== undefined || this.falseDucks >= DUCK_FALSE_BUDGET) return;
+    // STT already heard the start of a turn: the barge-in is being judged on its words now.
+    if (this.pendingBargeIn !== undefined || this.userSpeaking) return;
+    const { speech, scheduler } = this.options;
+    const generationId = this.turn?.generationId;
+    if (generationId === undefined || this.turn?.muted === true || speech.duck === undefined)
+      return;
+    // Only the turn's own speech, audible now: never an ended sentence's tail (the duck would
+    // land on the next sentence, which has not started).
+    const generation = this.generations.find((g) => g.id === generationId);
+    if (
+      generation === undefined ||
+      !generation.played ||
+      generation.endedAt !== undefined ||
+      generation.text.trim() === ''
+    ) {
+      return;
+    }
+    speech.duck();
+    this.duck = {
+      generationId,
+      startedAt: scheduler.now(),
+      cancelTimer: scheduler.setTimeout(() => this.duckTimedOut(), DUCK_RELEASE_MS),
+    };
+    this.log('barge_in_ducked', {
+      generation_id: generationId,
+      peak_dbfs: round1(onset.peakDbfs),
+      floor_dbfs: round1(onset.floorDbfs),
+    });
+  }
+
+  /**
+   * No barge-in within DUCK_RELEASE_MS. While STT is still judging a turn it heard start, the duck
+   * holds (its words will cut or release it); otherwise nothing came of it.
+   */
+  private duckTimedOut(): void {
+    const duck = this.duck;
+    if (duck === undefined) return;
+    if (this.pendingBargeIn !== undefined || this.userSpeaking) {
+      duck.cancelTimer = this.options.scheduler.setTimeout(
+        () => this.duckTimedOut(),
+        DUCK_RELEASE_MS,
+      );
+      return;
+    }
+    this.endDuck('timeout');
+  }
+
+  /**
+   * The duck is over. Only a barge-in (which cuts the speech) and the end of the call leave the
+   * volume down; the rest bring it back. Echo, noise and silence count against the call's budget.
+   */
+  private endDuck(
+    reason: 'barge_in' | 'echo' | 'discarded' | 'timeout' | 'speech_ended' | 'call_ended',
+  ): void {
+    const duck = this.duck;
+    if (duck === undefined) return;
+    this.duck = undefined;
+    duck.cancelTimer();
+    const unconfirmed = reason === 'echo' || reason === 'discarded' || reason === 'timeout';
+    if (reason !== 'barge_in' && reason !== 'call_ended') this.options.speech.unduck?.(unconfirmed);
+    if (unconfirmed) this.falseDucks += 1;
+    this.log('duck_released', {
+      generation_id: duck.generationId,
+      reason,
+      held_ms: Math.round(this.options.scheduler.now() - duck.startedAt),
+    });
+    if (unconfirmed && this.falseDucks === DUCK_FALSE_BUDGET) {
+      this.log('duck_disabled', { false_ducks: this.falseDucks });
+    }
+  }
+
+  /**
    * Live (uncommitted) words of the caller's speech. Only the words new since the previous partial
    * are judged; the first that are not echo of what the agent is audibly saying make the utterance
    * real and confirm a pending barge-in.
@@ -654,6 +747,7 @@ export class ConversationController {
     if (utterance.audibleStart) {
       const verdict = judgeTail(tail, this.extendSpans(utterance));
       if (verdict.echo) {
+        this.endDuck('echo');
         if (!utterance.echoLogged) {
           utterance.echoLogged = true;
           this.log('echo_rejected', {
@@ -689,6 +783,7 @@ export class ConversationController {
   }
 
   private discardSpeech(): void {
+    this.endDuck('discarded');
     this.speechStartedAt = undefined;
     this.utterance = undefined;
     this.pendingBargeIn = undefined;
@@ -726,6 +821,8 @@ export class ConversationController {
       cut = true;
       if (this.utterance !== undefined) this.utterance.cut = true;
     }
+    // Nothing left to cut (the ducked speech already ended): it must not stay quiet.
+    this.endDuck('speech_ended');
     this.updateFloor();
     return cut;
   }
@@ -773,6 +870,7 @@ export class ConversationController {
 
   /** The generation stopped being audible now: it keeps its tail window for a while. */
   private generationEnded(id: string | undefined, finished: boolean): void {
+    if (id !== undefined && this.duck?.generationId === id) this.endDuck('speech_ended');
     const generation = this.generations.find((g) => g.id === id);
     if (generation === undefined || generation.endedAt !== undefined) return;
     generation.endedAt = this.options.scheduler.now();
@@ -851,6 +949,8 @@ export class ConversationController {
     }
     if (this.turn?.approval !== undefined) {
       const spokenFrom = this.speechStartedAt;
+      // The caller answered the approval prompt: a real turn, not a false duck.
+      this.endDuck('speech_ended');
       this.pendingBargeIn = undefined;
       this.speechStartedAt = undefined;
       this.userSpeaking = false;
@@ -1413,6 +1513,7 @@ export class ConversationController {
 
   close(): void {
     if (this.closed) return;
+    this.endDuck('call_ended');
     this.closed = true;
     this.cutReply = undefined;
     this.clearHeldShort();
@@ -1907,11 +2008,17 @@ export class ConversationController {
    */
   private bargeIn(turn: Turn, pending: { startedAt: number; onsetAt: number | undefined }): void {
     const { startedAt, onsetAt } = pending;
+    const ducked = this.duck;
+    this.endDuck('barge_in');
     this.log('barge_in', {
       turn_id: turn.id,
       generation_id: turn.generationId,
       ...(onsetAt !== undefined && { detect_ms: Math.round(startedAt - onsetAt) }),
       confirm_ms: Math.round(this.options.scheduler.now() - startedAt),
+      // How long the caller had the agent ducked before the cut (ADR-015 duck).
+      ...(ducked !== undefined && {
+        ducked_ms: Math.round(this.options.scheduler.now() - ducked.startedAt),
+      }),
     });
     if (turn.inherited) {
       // The owner talked over the previous answer: only it stops. This turn's agent keeps working and
@@ -2480,6 +2587,10 @@ export class ConversationController {
   private log(event: string, fields: Record<string, unknown> = {}): void {
     this.options.logger.info({ event, call_id: this.options.callId, ...fields });
   }
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
 }
 
 /** Two pieces of text, with one space between them when both are there. */

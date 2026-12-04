@@ -43,6 +43,11 @@ These are internal starting targets, not contractual user promises. Tune with be
 - p50 < 200ms
 - p95 < 400ms
 
+### Caller voice onset → agent ducked (ADR-015, 2026-12-05)
+
+- 60ms of loud caller audio to `barge_in_ducked`, plus the LiveKit queue already cleared: the drop should be audible within about 100ms of the caller's first syllable.
+- `duck_released` with reason `timeout`, `echo` or `discarded` is a false duck; watch its rate per call (the cap is 2).
+
 Agent response latency itself is measured separately because the connected agent is external.
 
 ## 4. End-to-end perceived latency
