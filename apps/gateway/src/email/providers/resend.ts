@@ -1,9 +1,4 @@
-import {
-  outcomeForStatus,
-  outcomeForThrown,
-  type EmailSender,
-  type EmailSenderOptions,
-} from '../sender';
+import { outcomeForStatus, type EmailSender, type EmailSenderOptions } from '../sender';
 
 /** Sends one email through Resend. Resolves the outcome; never throws. */
 export function createResendSender(options: EmailSenderOptions): EmailSender {
@@ -29,11 +24,11 @@ export function createResendSender(options: EmailSenderOptions): EmailSender {
         signal,
         redirect: 'error',
       });
-    } catch (error) {
-      // With an idempotency key Resend drops a repeat it already delivered, so even a lost
-      // answer is safe to retry (ADR-053).
-      const outcome =
-        email.idempotencyKey !== undefined ? 'retry' : outcomeForThrown(error, signal);
+    } catch {
+      // Every thrown send is retry, as before ZeptoMail: with an idempotency key Resend drops a
+      // repeat it already delivered, and a keyless send (the feedback digest) accepts a rare
+      // duplicate rather than a lost email (ADR-053).
+      const outcome = 'retry';
       options.log.warn(
         { event: 'email_send_failed', provider: 'resend', outcome },
         'email not sent',

@@ -54,7 +54,7 @@ describe('createResendSender', () => {
     expect(headers[1]).not.toHaveProperty('Idempotency-Key');
   });
 
-  it('a busy service retries, a lost answer without a key is unknown, never throws', async () => {
+  it('a busy service retries, a lost answer without a key is still retry (as before ZeptoMail), never throws', async () => {
     const log = { info: vi.fn(), warn: vi.fn() };
     const refused = createResendSender({
       apiKey: 'key',
@@ -69,7 +69,7 @@ describe('createResendSender', () => {
       fetch: () => Promise.reject(new DOMException('timed out', 'TimeoutError')),
       log,
     });
-    expect(await timedOut({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('unknown');
+    expect(await timedOut({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('retry');
     expect(log.warn).toHaveBeenCalledTimes(2);
   });
 
@@ -88,6 +88,8 @@ describe('createResendSender', () => {
       fetch: () => Promise.reject(error),
       log: { info: vi.fn(), warn: vi.fn() },
     });
+    // Without a key it is retry too, so the keyless feedback digest is resent as on main.
+    expect(await send({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('retry');
     expect(await send({ to: 'a@example.com', subject: 'S', text: 'T', idempotencyKey: 'k' })).toBe(
       'retry',
     );

@@ -1795,9 +1795,10 @@ ZeptoMail has no such key.
   (TimeoutError) or a reset after the request was written (ECONNRESET, UND_ERR_SOCKET, "other
   side closed"); `retry` for errors before the request left (ENOTFOUND, EAI_AGAIN, ECONNREFUSED,
   ENETUNREACH, certificate and TLS errors, a refused redirect, anything else).
-- **Resend:** 2xx sent; 429 and 5xx retry; other statuses rejected. A thrown send that carries an
-  idempotency key is always `retry`, since Resend drops the repeat; without a key it uses the
-  helper.
+- **Resend:** 2xx sent; 429 and 5xx retry; other statuses rejected. Every thrown send is
+  `retry`, as before this decision: with an idempotency key Resend drops the repeat, and a keyless
+  send (the feedback digest) accepts a rare duplicate rather than a lost email. Resend never
+  returns `unknown` and does not use the helper.
 - **ZeptoMail** (no idempotency key): 2xx sent; 429 retry; 5xx `unknown`, since the email may
   have gone. Other 4xx: the error body (read up to 16 KB, schema-checked, ignored if unparsable)
   is `retry` for the quota, credit, review and auth sub-codes SMI_115, LE_101, LE_102, SM_133,
