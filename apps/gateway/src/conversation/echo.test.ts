@@ -361,3 +361,25 @@ describe('echo with a misheard word (issue 80)', () => {
     expect(judgeCommit(echoWords('in paris'), said).echo).toBe(false);
   });
 });
+
+describe('judgeCommit edge cases (verifier)', () => {
+  it('never calls an empty commit or an empty window echo', () => {
+    expect(judgeCommit([], window)).toEqual({ echo: false, words: 0, overlap: 0 });
+    expect(judgeCommit(echoWords('sunny in paris today'), echoWindow([])).echo).toBe(false);
+    expect(judgeCommit(echoWords('sunny in paris today'), echoWindow([''])).echo).toBe(false);
+  });
+
+  it('does not match a commit whose first word is not the agent’s', () => {
+    expect(judgeCommit(echoWords('yes sunny in paris today'), window).echo).toBe(false);
+  });
+
+  it('RISK: a caller correcting one word of a long read-back is judged echo', () => {
+    const said = echoWindow(['Your meeting is at three pm tomorrow.']);
+    expect(judgeCommit(echoWords('your meeting is at four pm tomorrow'), said).echo).toBe(true);
+  });
+
+  it('does not let three misheard words in a row through', () => {
+    const said = echoWindow(['one two three four five six seven eight nine ten']);
+    expect(judgeCommit(echoWords('one two x y z three'), said).echo).toBe(false);
+  });
+});
