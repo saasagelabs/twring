@@ -97,7 +97,7 @@ import {
 } from './ring/store';
 import { flushSentry, initSentry } from './sentry';
 import { JsonFileCollection } from './store/collection';
-import { createResendSender } from './email/resend';
+import { createEmailSender } from './email/sender';
 import { NoAgentReminder, noAgentReminderRecordSchema } from './email/no-agent-reminder';
 import { bootstrapPlaces } from './places/legacy-import';
 import { createPlaceService, placeRecordSchema } from './places/places';
@@ -198,12 +198,21 @@ const stores = keys && createFileStores(env.CORD_DATA_DIR, keys);
 // Created below the call registry so the history hook can refer to the finished service.
 // eslint-disable-next-line prefer-const
 let threadService: ThreadService | undefined;
-// Service alerts to the owner (wave 1): sent through Resend, once per subject a day.
-const ownerAlert =
-  env.OWNER_ALERT_TO && env.RESEND_API_KEY && env.EMAIL_FROM
-    ? createOwnerAlert({
-        apiKey: env.RESEND_API_KEY,
+// Every email goes through one sender for the configured provider (EMAIL_PROVIDER, ADR-053).
+const emailLog = pino(createLoggerOptions(env)).child({ component: 'email' });
+const sendEmail =
+  env.EMAIL_API_KEY && env.EMAIL_FROM
+    ? createEmailSender(env.EMAIL_PROVIDER, {
+        apiKey: env.EMAIL_API_KEY,
         from: env.EMAIL_FROM,
+        log: emailLog,
+      })
+    : undefined;
+// Service alerts to the owner (wave 1): once per subject a day.
+const ownerAlert =
+  env.OWNER_ALERT_TO && sendEmail
+    ? createOwnerAlert({
+        send: sendEmail,
         to: env.OWNER_ALERT_TO,
         log: pino(createLoggerOptions(env)).child({ component: 'alerts' }),
       })
@@ -629,7 +638,7 @@ const readinessChecks: ReadinessCheck[] = [];
 const ownRooms = calls?.rooms;
 if (ownRooms !== undefined) readinessChecks.push({ name: 'livekit', check: () => ownRooms.ping() });
 
-const notifyVars = ['RESEND_API_KEY', 'WAITLIST_NOTIFY_TO', 'EMAIL_FROM'] as const;
+const notifyVars = ['EMAIL_API_KEY', 'WAITLIST_NOTIFY_TO', 'EMAIL_FROM'] as const;
 const missingNotifyVars = notifyVars.filter((key) => env[key] === undefined);
 const notifyLog = pino(createLoggerOptions(env));
 if (missingNotifyVars.length > 0 && missingNotifyVars.length < notifyVars.length) {
@@ -659,7 +668,7 @@ const placesCollection = new JsonFileCollection(
 // (owner decision 2026-11-18). Hosted Twring only: it needs places and saved agents.
 const AGENT_REMINDER_EVERY_MS = 10 * 60_000;
 const agentReminder =
-  env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.EMAIL_FROM && placesEnabled && stores
+  sendEmail && env.WAITLIST_NOTIFY_TO && placesEnabled && stores
     ? new NoAgentReminder({
         records: new JsonFileCollection(
           join(env.CORD_DATA_DIR, 'no-agent-reminders.json'),
@@ -667,11 +676,7 @@ const agentReminder =
         ),
         hasAgent: async (userId) => (await stores.agents.list(userId)).length > 0,
         hasCalled: async (userId) => (await stores.history.list(userId, 1)).length > 0,
-        send: createResendSender({
-          apiKey: env.RESEND_API_KEY,
-          from: env.EMAIL_FROM,
-          log: notifyLog,
-        }),
+        send: sendEmail,
         replyTo: env.WAITLIST_NOTIFY_TO,
       })
     : undefined;
@@ -692,7 +697,7 @@ if (agentReminder !== undefined) {
   }, AGENT_REMINDER_EVERY_MS).unref();
 }
 // Post-call notes and ratings of 3 stars or fewer reach the owner every hour.
-if (env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.EMAIL_FROM) {
+if (sendEmail && env.WAITLIST_NOTIFY_TO) {
   const markFile = join(env.CORD_DATA_DIR, 'feedback-digest.json');
   const feedbackDigest = new FeedbackDigest({
     to: env.WAITLIST_NOTIFY_TO,
@@ -700,11 +705,7 @@ if (env.RESEND_API_KEY && env.WAITLIST_NOTIFY_TO && env.EMAIL_FROM) {
     readNotes: () => readNotesFile(join(env.CORD_DATA_DIR, 'app-notes.json')),
     loadMark: () => loadDigestMark(markFile),
     saveMark: (at) => saveDigestMark(markFile, at),
-    send: createResendSender({
-      apiKey: env.RESEND_API_KEY,
-      from: env.EMAIL_FROM,
-      log: notifyLog,
-    }),
+    send: sendEmail,
     agentName: async (userId, agentId) => (await stores?.agents.get(userId, agentId))?.name,
     onReadError: (source, error) =>
       notifyLog.warn(

@@ -29,7 +29,7 @@ function rating(at: string, extra: Partial<FeedbackRecord> = {}): FeedbackRecord
 
 function setup(rows: FeedbackRecord[], mark?: string, notes: AppNote[] = []) {
   const sent: { to: string; subject: string; text: string }[] = [];
-  const state = { mark, result: 'sent' as 'sent' | 'retry' };
+  const state = { mark, result: 'sent' as 'sent' | 'retry' | 'unknown' };
   const clock = { now: new Date('2026-10-23T10:00:00.000Z') };
   const digest = new FeedbackDigest({
     to: 'support@twring.com',
@@ -41,7 +41,7 @@ function setup(rows: FeedbackRecord[], mark?: string, notes: AppNote[] = []) {
       return Promise.resolve();
     },
     send: (email) => {
-      if (state.result === 'sent') sent.push(email);
+      if (state.result !== 'retry') sent.push(email);
       return Promise.resolve(state.result);
     },
     agentName: (_user, id) => Promise.resolve(id === 'agt_x' ? 'Hermes' : undefined),
@@ -168,6 +168,17 @@ describe('feedback digest', () => {
     await t.digest.run();
     expect(t.state.mark).toBe('2026-10-23T09:00:00.000Z');
     t.state.result = 'sent';
+    await t.digest.run();
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('a lost answer moves on, so the owner never gets the same digest twice', async () => {
+    const t = setup(
+      [rating('2026-10-23T09:20:00.000Z', { rating: 1 })],
+      '2026-10-23T09:00:00.000Z',
+    );
+    t.state.result = 'unknown';
+    await t.digest.run();
     await t.digest.run();
     expect(t.sent).toHaveLength(1);
   });

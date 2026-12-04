@@ -16,7 +16,7 @@ function setup(
   options: {
     agents?: Set<string>;
     callers?: Set<string>;
-    result?: 'sent' | 'retry' | 'rejected';
+    result?: 'sent' | 'retry' | 'rejected' | 'unknown';
     rows?: NoAgentReminderRecord[];
   } = {},
 ) {
@@ -165,6 +165,17 @@ describe('the reminder to connect an agent', () => {
     expect(sent).toHaveLength(2);
     expect((await records.read())[0]).toMatchObject({ outcome: 'expired' });
     expect((await records.read())[0]?.email).toBeUndefined();
+  });
+
+  it('a lost answer settles as sent: no second copy without an idempotency key (ADR-053)', async () => {
+    const { reminder, records, sent, advance } = setup({ result: 'unknown' });
+    await reminder.seen('u1', 'person@example.com');
+    advance(24 * HOUR);
+    await reminder.run();
+    advance(HOUR);
+    await reminder.run();
+    expect(sent).toHaveLength(1);
+    expect((await records.read())[0]).toMatchObject({ outcome: 'sent' });
   });
 
   it('never emails someone already settled (people from before the reminder existed)', async () => {

@@ -1,6 +1,8 @@
+import type { EmailSender } from '../email/sender';
+
 /**
- * Emails the owner about the service (wave 1: today's calling is running out). Sent through
- * Resend like the waitlist notice, at most once per subject per UTC day so a busy day sends one
+ * Emails the owner about the service (wave 1: today's calling is running out). Sent through the
+ * shared email sender (EMAIL_PROVIDER), at most once per subject per UTC day so a busy day sends one
  * email, not hundreds. Never throws: an alert must not affect what triggered it. Resolves true
  * when the email went out (or already went out within the repeat window), false when it failed.
  */
@@ -11,15 +13,11 @@ export type OwnerAlert = (
 ) => Promise<boolean>;
 
 export function createOwnerAlert(options: {
-  apiKey: string;
-  from: string;
+  send: EmailSender;
   to: string;
-  fetch?: typeof fetch;
-  timeoutMs?: number;
   now?: () => number;
   log: { info(obj: object, msg: string): void; warn(obj: object, msg: string): void };
 }): OwnerAlert {
-  const send = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const sentOn = new Map<string, { day: string; at: number }>();
 
@@ -33,8 +31,9 @@ export function createOwnerAlert(options: {
     if (last !== undefined && (repeat === undefined ? last.day === day : at - last.at < repeat)) {
       return true;
     }
-    // Claimed before sending so two triggers at once send one email; released if it fails, so
-    // the next trigger tries again.
+    // Claimed before sending so two triggers at once send one email; released on any failure,
+    // 'unknown' included, so the next trigger tries again: a rare duplicate service alert beats
+    // a missed one (ADR-053).
     const claim = { day, at };
     sentOn.set(subject, claim);
     const release = () => {
@@ -43,31 +42,14 @@ export function createOwnerAlert(options: {
         else sentOn.set(subject, last);
       }
     };
-    try {
-      const response = await send('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${options.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ from: options.from, to: [options.to], subject, text }),
-        signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
-        redirect: 'error',
-      });
-      if (!response.ok) {
-        release();
-        options.log.warn(
-          { event: 'owner_alert_failed', status: response.status },
-          'owner alert failed',
-        );
-        return false;
-      }
-      options.log.info({ event: 'owner_alert_sent', subject }, 'owner alert sent');
-      return true;
-    } catch {
+    // The sender never throws and logs its own failures.
+    const result = await options.send({ to: options.to, subject, text });
+    if (result !== 'sent') {
       release();
-      options.log.warn({ event: 'owner_alert_failed' }, 'owner alert failed');
+      options.log.warn({ event: 'owner_alert_failed', result }, 'owner alert failed');
       return false;
     }
+    options.log.info({ event: 'owner_alert_sent', subject }, 'owner alert sent');
+    return true;
   };
 }
