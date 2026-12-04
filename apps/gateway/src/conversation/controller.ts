@@ -15,12 +15,14 @@ import type { Scheduler } from '../calls/scheduler';
 import { toSafeError } from '../redact';
 
 import {
+  ECHO_AFTER_TAIL_JUDGE_MS,
   ECHO_FINISHED_TAIL_MS,
   ECHO_TAIL_MS,
   audibleSpan,
   echoPrefixLength,
   echoWindow,
   echoWords,
+  judgeCommit,
   judgeTail,
   newWords,
   spokenChars,
@@ -296,8 +298,8 @@ interface Utterance {
   /** It confirmed a barge-in that cut the agent's speech. */
   cut: boolean;
   /**
-   * It started shortly after an answer played out (not audible any more, so never judged as echo):
-   * that answer's text and how long ago it ended, logged at commit as evidence (issue 80).
+   * It started shortly after an answer played out (not audible any more): that answer's text and
+   * how long ago it ended, judged at commit within ECHO_AFTER_TAIL_JUDGE_MS, logged after (issue 80).
    */
   afterTail?: { text: string; sinceEndMs: number };
 }
@@ -775,31 +777,56 @@ export class ConversationController {
     }
   }
 
+  /** A commit judged echo: dropped as if it were noise, re-asking a pending approval it answered. */
+  private dropEchoCommit(text: string): void {
+    const approval = this.turn?.approval;
+    if (
+      approval !== undefined &&
+      approvalVoiceDecision(text, this.options.agentName, this.language) !== undefined &&
+      this.reaskApproval(approval)
+    ) {
+      this.log('approval_reask_after_echo', { turn_id: this.turn?.id });
+    }
+    this.userSpeechDiscarded();
+  }
+
   /** A committed user turn: sent to the agent exactly once, superseding any turn in progress. */
   userTurn(text: string): void {
     if (this.closed) return;
     const utterance = this.utterance;
     this.utterance = undefined;
-    if (utterance?.afterTail !== undefined) {
-      // Issue 80 evidence: speech that began just after an answer played out is never judged as
-      // echo. Log how much of it repeats that answer (counts only, never the words).
-      const words = echoWords(text);
-      const matched = echoPrefixLength(words, echoWindow([utterance.afterTail.text]));
-      this.log('echo_passed', {
+    const afterTail = utterance?.afterTail;
+    if (afterTail !== undefined) {
+      // Issue 80: speech that began just after an answer played out may be the phone's echo of it.
+      // Within ECHO_AFTER_TAIL_JUDGE_MS it is judged against that answer; later it is only logged
+      // (counts only, never the words).
+      const verdict = judgeCommit(echoWords(text), echoWindow([afterTail.text]));
+      const fields = {
         phase: 'after_tail',
-        since_end_ms: utterance.afterTail.sinceEndMs,
-        words: words.length,
-        overlap: words.length === 0 ? 0 : round2(matched / words.length),
-      });
+        since_end_ms: afterTail.sinceEndMs,
+        words: verdict.words,
+        overlap: round2(verdict.overlap),
+      };
+      if (verdict.echo && afterTail.sinceEndMs <= ECHO_AFTER_TAIL_JUDGE_MS) {
+        this.log('echo_rejected', fields);
+        this.dropEchoCommit(text);
+        return;
+      }
+      this.log('echo_passed', fields);
     }
     if (utterance?.audibleStart === true) {
-      // Only an utterance that started over the agent's voice and never proved itself can be echo:
-      // it is, if nothing is left once the leading run of the agent's audible words is stripped.
+      // An utterance that started over the agent's voice can be echo: it is, if nothing is left once
+      // the leading run of the agent's audible words is stripped (never proved real by a partial),
+      // or if it follows those words allowing for a misheard one (judgeCommit, even if proved real:
+      // one misheard word in a partial must not let the echo through, issue 80).
       const window = this.extendSpans(utterance);
       const words = echoWords(text);
       const matched = echoPrefixLength(words, window);
-      const overlap = words.length === 0 ? 1 : round2(matched / words.length);
-      if (utterance.real || matched !== words.length) {
+      const exact = !utterance.real && matched === words.length;
+      const verdict = judgeCommit(words, window);
+      const overlap =
+        words.length === 0 ? 1 : round2(Math.max(matched / words.length, verdict.overlap));
+      if (!exact && !verdict.echo) {
         this.log('echo_passed', { phase: 'commit', words: words.length, overlap });
       } else {
         // The agent's own voice, committed by STT: dropped as if it were noise.
@@ -808,15 +835,7 @@ export class ConversationController {
           words: words.length,
           overlap,
         });
-        const approval = this.turn?.approval;
-        if (
-          approval !== undefined &&
-          approvalVoiceDecision(text, this.options.agentName, this.language) !== undefined &&
-          this.reaskApproval(approval)
-        ) {
-          this.log('approval_reask_after_echo', { turn_id: this.turn?.id });
-        }
-        this.userSpeechDiscarded();
+        this.dropEchoCommit(text);
         return;
       }
     }

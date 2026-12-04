@@ -8,6 +8,7 @@ import {
   echoWindow,
   echoWords,
   isEcho,
+  judgeCommit,
   judgeTail,
   newWords,
 } from './echo';
@@ -217,11 +218,12 @@ describe('echo rejection limits (verifier)', () => {
     expect(echoPrefixLength(echoWords('option one is the red one stop'), w)).toBe(6); // of 7
   });
 
-  it('echo misheard by one word is not echo (a false barge-in; known limit)', () => {
+  it('echo misheard by one word: a false barge-in under four words (known limit), echo from four', () => {
     const w = echoWindow(['It’s sunny in Paris today, around twenty degrees.']);
     expect(isEcho('it is sonny', w)).toBe(false);
     expect(isEcho('sunny in parish', w)).toBe(false);
-    expect(isEcho('it is sunny in parish today around twenty', w)).toBe(false);
+    // Issue 80: one misheard word in four or more is still echo.
+    expect(isEcho('it is sunny in parish today around twenty', w)).toBe(true);
   });
 
   it('TTS text and STT text formats are normalised: numbers, OK/okay, contractions', () => {
@@ -255,14 +257,16 @@ describe('echo normalisation and window width, final pass (verifier)', () => {
   it('RISK: spoken forms the normaliser does not map (echo transcribed this way cuts the answer)', () => {
     const inWindow = (agent: string, stt: string) => isEcho(stt, echoWindow([agent]));
     expect(inWindow('It costs 150 dollars.', 'it costs one hundred fifty dollars')).toBe(false);
-    expect(inWindow('It is 3.5 miles away.', 'it is three point five miles away')).toBe(false);
+    // Issue 80: one unmapped word ("point") in four or more is tolerated.
+    expect(inWindow('It is 3.5 miles away.', 'it is three point five miles away')).toBe(true);
     expect(inWindow('That is $5.', 'that is five dollars')).toBe(false);
-    expect(inWindow('On the 1st of May.', 'on the first of may')).toBe(false);
+    expect(inWindow('On the 1st of May.', 'on the first of may')).toBe(true); // issue 80: one off
     // ":00" becomes a phantom "zero" that breaks the agent's word pairs ("ten zero tomorrow").
     expect(inWindow('At 10:00 tomorrow.', 'at 10 tomorrow')).toBe(false);
     expect(inWindow('In 2026.', 'in twenty twenty six')).toBe(false);
     expect(inWindow("It's ready.", 'its ready')).toBe(false);
-    expect(inWindow('Its lid is open.', "it's lid is open")).toBe(false);
+    // Issue 80: four or more words with one off ("it" of "it is") are echo.
+    expect(inWindow('Its lid is open.', "it's lid is open")).toBe(true);
     // Symmetric forms are fine.
     expect(inWindow('We\u2019ll call at 4:30.', "we'll call at four thirty")).toBe(true);
     expect(inWindow('Caf\u00e9 at 5 p.m.', 'caf\u00e9 at 5 PM')).toBe(true);
@@ -320,5 +324,40 @@ describe('echo matching for Japanese (no spaces between words)', () => {
     expect(isEcho('確認し', window)).toBe(true);
     expect(isEcho('確認しますね', window)).toBe(true);
     expect(isEcho('明日の予定は', window)).toBe(false);
+  });
+});
+
+describe('echo with a misheard word (issue 80)', () => {
+  const said = echoWindow(['It is sunny in Paris today, around twenty degrees.']);
+
+  it('a 6-word partial with one substituted word is echo', () => {
+    expect(judgeTail(echoWords('sunny in parish today around twenty'), said).echo).toBe(true);
+  });
+
+  it('a 2-word tail with an unknown word is not echo', () => {
+    expect(judgeTail(echoWords('paris stop'), said).echo).toBe(false);
+    expect(judgeTail(echoWords('sunny parish'), said).echo).toBe(false);
+  });
+
+  it('a partial ending on a word the agent is not saying is not echo', () => {
+    expect(judgeTail(echoWords('sunny in paris today stop'), said).echo).toBe(false);
+  });
+
+  it('commit coverage is high for one substitution plus one dropped word', () => {
+    // "parish" for "paris", and STT dropped "around".
+    const verdict = judgeCommit(echoWords('it is sunny in parish today twenty degrees'), said);
+    expect(verdict.overlap).toBeGreaterThanOrEqual(0.85);
+    expect(verdict.echo).toBe(true);
+  });
+
+  it('commit coverage is low for a caller sentence sharing a few agent words', () => {
+    const verdict = judgeCommit(echoWords('is it going to be sunny in London tomorrow'), said);
+    expect(verdict.overlap).toBeLessThan(0.5);
+    expect(verdict.echo).toBe(false);
+  });
+
+  it('a commit ending on the caller’s own word, or under three words, is not echo', () => {
+    expect(judgeCommit(echoWords('sunny in paris today around stop'), said).echo).toBe(false);
+    expect(judgeCommit(echoWords('in paris'), said).echo).toBe(false);
   });
 });
