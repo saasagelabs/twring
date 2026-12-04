@@ -2076,6 +2076,7 @@ describe('ConversationController echo rejection (ADR-015)', () => {
       since_end_ms: 900,
       words: 3,
       overlap: 1,
+      would_drop: true,
     });
   });
 
@@ -2511,8 +2512,9 @@ describe('ConversationController echo window v2, final pass (verifier)', () => {
     expect(adapter.channels).toHaveLength(2);
   });
 
-  // Once real, always real: a later echo-only partial or commit never un-confirms the utterance.
-  it('a real utterance stays real through later echo partials and an echo-like commit', async () => {
+  // A real utterance stays real through later echo partials, but its commit is judged again
+  // (issue 80): a commit of 3+ of the agent's words in order is echo even after a cut.
+  it('a real utterance stays real through later echo partials; an echo commit is still dropped', async () => {
     const { adapter, speech, conversation } = await answering('Part one of the story. ');
     conversation.userSpeechStarted();
     conversation.userPartial('hmm');
@@ -2520,7 +2522,7 @@ describe('ConversationController echo window v2, final pass (verifier)', () => {
     conversation.userPartial('part one of');
     conversation.userTurn('part one of');
     await flushMicrotasks();
-    expect(adapter.channels).toHaveLength(2);
+    expect(adapter.channels).toHaveLength(1);
   });
 
   // Per-utterance state does not leak: after an echo commit, the next utterance starts fresh.
@@ -2546,7 +2548,7 @@ describe('ConversationController echo window v2, final pass (verifier)', () => {
     conversation.userPartial('it is sunny in paris');
     conversation.userPartial('is sunny in paris today'); // revised (dropped first word): echo
     expect(speech.calls).not.toContain('cancel barge_in');
-    conversation.userPartial('it is funny in paris today'); // revised with a non-window word
+    conversation.userPartial('it is funny in rome today'); // revised with two non-window words
     expect(speech.calls.at(-1)).toBe('cancel barge_in');
   });
 
@@ -3917,6 +3919,26 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     scheduler.advance(AGENT_HANGUP_LINGER_MS * 3);
     expect(hangups.count).toBe(0);
     expect(adapter.channels.at(-1)!.turn.text).toContain('and a cab');
+  });
+
+  it('echo of the goodbye dropped at commit does not cancel the hang-up (issue 80)', async () => {
+    const { adapter, scheduler, hangups, conversation, logger } = hangupSetup();
+    conversation.userTurn('that is all');
+    await flushMicrotasks();
+    adapter.channels[0]!.text('Okay, talk to you later, goodbye. ⟪hangup⟫');
+    adapter.channels[0]!.done();
+    await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
+    conversation.speechState('gen_1', 'finished');
+    await flushMicrotasks();
+    scheduler.advance(100);
+    conversation.userSpeechStarted(); // the phone's echo of the goodbye, in the finished tail
+    conversation.userTurn('talk to you later goodbye');
+    await flushMicrotasks();
+    expect(logger.names()).toContain('echo_rejected');
+    expect(adapter.channels).toHaveLength(1);
+    scheduler.advance(AGENT_HANGUP_LINGER_MS);
+    expect(hangups.count).toBe(1);
   });
 
   it('an agent that ends every reply with the marker hangs up only after a reply with no queue', async () => {
@@ -5762,5 +5784,158 @@ describe('call transcript (ADR-050)', () => {
     conversation.close();
     expect(conversation.transcript()?.lines).toHaveLength(2);
     expect(JSON.stringify(logger.events)).not.toMatch(/secret|Hidden/);
+  });
+});
+
+// Issue 80: speakerphone echo with one word misheard by STT, and echo of a line that just played out.
+describe('ConversationController echo with misheard words and after playout (issue 80)', () => {
+  const ANSWER = 'It is sunny in Paris today, around twenty degrees with a light breeze. ';
+
+  async function playing() {
+    const ctx = await answering(ANSWER);
+    ctx.speech.totals.set('gen_1', (ANSWER.length / 14) * 1000);
+    ctx.speech.played.set('gen_1', 3000);
+    return ctx;
+  }
+
+  async function playedOut(text: string, sinceEndMs: number) {
+    const ctx = setup();
+    ctx.conversation.userTurn('hi');
+    await flushMicrotasks();
+    ctx.adapter.channels[0]!.text(text);
+    ctx.adapter.channels[0]!.done();
+    await flushMicrotasks();
+    ctx.conversation.speechState('gen_1', 'finished');
+    ctx.scheduler.advance(sinceEndMs);
+    return ctx;
+  }
+
+  it('a partial with one misheard word, then a commit of the agent’s words, is echo', async () => {
+    const { adapter, speech, conversation, logger } = await playing();
+    conversation.userSpeechStarted();
+    conversation.userPartial('it is sunny in parish today around');
+    conversation.userTurn('it is sunny in Paris today around');
+    await flushMicrotasks();
+    expect(speech.calls).not.toContain('cancel barge_in');
+    expect(adapter.channels).toHaveLength(1);
+    expect(logger.events.find((e) => e.fields.phase === 'commit')?.fields.event).toBe(
+      'echo_rejected',
+    );
+  });
+
+  it('a partial and a commit both with a misheard word are echo', async () => {
+    const { adapter, conversation, logger } = await playing();
+    conversation.userSpeechStarted();
+    conversation.userPartial('sunny in parish today around twenty');
+    conversation.userTurn('sunny in parish today around twenty degrees');
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(1);
+    expect(logger.names()).not.toContain('agent_turn_superseded');
+  });
+
+  it('a commit is judged again even after a short partial proved it real', async () => {
+    const { adapter, conversation, logger } = await playing();
+    conversation.userSpeechStarted();
+    conversation.userPartial('sunny in parish'); // three words: exact, so real
+    conversation.userTurn('sunny in parish today around twenty');
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(1);
+    expect(logger.events.find((e) => e.fields.phase === 'commit')?.fields.event).toBe(
+      'echo_rejected',
+    );
+  });
+
+  it('speech 900 ms after a line played out is never dropped, only shadow-judged', async () => {
+    const { adapter, conversation, logger } = await playedOut(
+      'Thanks for picking up. This is a reminder about your meeting at four.',
+      900,
+    );
+    conversation.userSpeechStarted();
+    conversation.userTurn('thanks for picking up this is a remainder about your meeting at four');
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(2);
+    expect(logger.names()).not.toContain('echo_rejected');
+    expect(logger.events.find((e) => e.fields.event === 'echo_passed')?.fields).toMatchObject({
+      phase: 'after_tail',
+      since_end_ms: 900,
+      words: 13,
+      would_drop: true,
+    });
+  });
+
+  it('a real answer 900 ms after the reply is the caller', async () => {
+    const { adapter, conversation, logger } = await playedOut(
+      'I can book that table for you now. Should I do that?',
+      900,
+    );
+    conversation.userSpeechStarted();
+    conversation.userTurn('yes please do that');
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(2);
+    expect(logger.names()).not.toContain('echo_rejected');
+  });
+
+  it('repeating the agent 2500 ms after it finished is the caller (logged only)', async () => {
+    const { adapter, conversation, logger } = await playedOut(
+      'Thanks for picking up. This is a reminder about your meeting at four.',
+      2500,
+    );
+    conversation.userSpeechStarted();
+    conversation.userTurn('a reminder about your meeting at four');
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(2);
+    expect(logger.events.find((e) => e.fields.event === 'echo_passed')?.fields).toMatchObject({
+      phase: 'after_tail',
+      since_end_ms: 2500,
+      would_drop: false,
+    });
+  });
+
+  it('"yes" after the agent asked "yes or no" is the caller', async () => {
+    const { adapter, conversation } = await playedOut('Shall I send it, yes or no?', 900);
+    conversation.userSpeechStarted();
+    conversation.userTurn('Yes.');
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(2);
+  });
+
+  it.each([
+    ['If you want, I can tell you more about it. ', 'tell me more about it'],
+    ['Should I send you the full details now? ', 'send me the full details'],
+    ['Your meeting is at three pm tomorrow. ', 'your meeting is at four pm tomorrow'],
+    ['I have set a timer for fifteen minutes. ', 'a timer for fifty minutes'],
+    ['Book the flight to Paris on Monday morning. ', 'to paris on tuesday morning'],
+  ])('agent "%s": a caller saying "%s" over it reaches the agent', async (agent, caller) => {
+    const { adapter, speech, conversation } = await answering(agent);
+    speech.totals.set('gen_1', (agent.length / 14) * 1000);
+    speech.played.set('gen_1', (agent.length / 14) * 1000);
+    conversation.userSpeechStarted();
+    conversation.userPartial(caller);
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    conversation.userTurn(caller);
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(2);
+    expect(adapter.channels[1]!.turn.text).toBe(caller);
+  });
+
+  it.each(['wait it is sunny', 'no it is sunny in paris'])(
+    'a first partial "%s" confirms the barge-in at once',
+    async (partial) => {
+      const { speech, conversation } = await playing();
+      conversation.userSpeechStarted();
+      conversation.userPartial(partial);
+      expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    },
+  );
+
+  it('barge-in timing is unchanged: a caller word cuts the answer on the first partial', async () => {
+    const { speech, conversation, scheduler, logger } = await playing();
+    conversation.userSpeechStarted();
+    scheduler.advance(80);
+    conversation.userPartial('wait');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
+      confirm_ms: 80,
+    });
   });
 });

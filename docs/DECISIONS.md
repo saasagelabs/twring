@@ -209,6 +209,13 @@ Decided 2026-10-07: `com.twring.app` (owner).
   - Confirmation adds the time to the first partial to barge-in latency (usually small: Flux tends to carry a partial with StartOfTurn).
   - A caller who starts speaking within ~200 ms after a preamble's last frame was handed to LiveKit only holds the agent's next words, not cuts them: the preamble has already reported finished.
 - **Revisit when:** device testing shows backchannels or echo cutting answers too often. Options: a minimum-words check, or a semantic backchannel check, before muting.
+- **Amendment (2026-12-05, issue 80: speakerphone echo committed as caller speech).** Production logs showed echo committed as the caller's turn because one word misheard by STT made a partial "real", and a real utterance's commit was never dropped. Changes:
+  - **Misheard words:** a caller word outside the agent's words is tolerated only as a near-miss of the agent word at that place: edit distance at most max(1, floor(longer length / 3)), never when either word is a number, am/pm, a weekday or a month. "parish" for "paris" passes; "me" for "you", "four" for "three", "am" for "pm", "Thursday" for "Tuesday" do not. A caller word inserted between agent words is never tolerated. Japanese and Chinese text stays exact.
+  - **Partials:** a tail of 4+ new words is echo with at most one near-miss in every four, when its first and last words are the agent's and 60% of the pairs between the agent's words are in the window. Tails of 1 to 3 words stay exact, so "wait it is sunny" confirms a barge-in at once.
+  - **Commits:** a commit of 3+ words is echo when at least 80% of it follows one window run in order from its first word (STT may drop agent words; a near-miss takes the place of the agent's next word; two unmatched words in a row end the match) and its last word matches. Checked for every audible-start utterance, even one a partial proved real. The exact rule for unproved utterances stays.
+  - **After playout:** nothing is dropped after `ECHO_FINISHED_TAIL_MS` (500 ms). 21 days of production showed no 3+ word echo past it, and echo starting that late can be only 1 or 2 words. Such speech is judged as a shadow check only: `echo_passed`, `phase: after_tail`, with `since_end_ms`, `words`, `overlap` and `would_drop` (echo within `ECHO_AFTER_TAIL_SHADOW_MS`, 1500 ms). **Revisit when** 14 days of production show 5 or more `would_drop` events with `words` >= 4 and `since_end_ms` <= 1000.
+  - **Hang-up:** echo of the agent's goodbye dropped at commit restores the hang-up its speech start cancelled.
+  - **Trade-off:** a caller who reads back 3+ of the agent's exact words in order while the agent is still audible is dropped and has to say it again.
 
 ---
 
