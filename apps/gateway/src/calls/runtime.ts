@@ -720,6 +720,7 @@ export class CallRuntime {
         callerOnsetAt: () => pipeline.callerOnsetAt(),
         duck: () => this.duckOutput(),
         unduck: (falseOnset) => this.unduckOutput(falseOnset),
+        duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
         // Queued like speech: a barge-in or the agent's first words drop it with the rest.

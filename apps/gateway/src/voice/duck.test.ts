@@ -105,6 +105,21 @@ describe('DuckDetector', () => {
     expect(play(detector, t, 10, -30).onsets).toEqual([]);
     expect(play(detector, t + 200, 3, -15).onsets).toHaveLength(1);
   });
+
+  it('snapshot: armed, floor, the loudest recent caller frame and the longest loud run', () => {
+    const detector = new DuckDetector();
+    let { t } = play(detector, 0, 60, -50);
+    ({ t } = play(detector, t, 2, -30));
+    ({ t } = play(detector, t, 1, -50));
+    expect(detector.snapshot(t)).toEqual({
+      armed: true,
+      frozen: false,
+      floorDbfs: -50,
+      callerPeakDbfs: -30,
+      longestLoudFrames: 2,
+    });
+    expect(new DuckDetector().snapshot(0).armed).toBe(false);
+  });
 });
 
 describe('applyGain', () => {
