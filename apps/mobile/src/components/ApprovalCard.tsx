@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { approvalCountdown, approvalPhrase } from '../call/approval';
 import type { CallView } from '../call/controller';
 import { playApprovalFeedback } from '../platform/haptics';
-import { callPalette as palette, radius, space, type } from '../theme/tokens';
+import { callPalette as palette, radius, space, type, glow } from '../theme/tokens';
 
 import { GhostButton } from './GhostButton';
 import { PrimaryButton } from './PrimaryButton';
@@ -141,8 +141,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.xl,
     borderWidth: 1,
     borderColor: palette.borderAccent,
-    backgroundColor: 'rgba(10,12,16,0.82)',
-    boxShadow: '0 0 32px rgba(25,214,242,0.2)',
+    backgroundColor: palette.glassStrong,
+    boxShadow: glow.accentSoft,
   },
   eyebrow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   eyebrowText: { color: palette.accent, letterSpacing: 1.6 },

@@ -65,13 +65,13 @@ describe('apiErrorCopy', () => {
         "That doesn't look like a key. Paste it again.",
       );
       expect(apiErrorCopy(http('speech_key_refused')).message).toBe(
-        'Your voice account key was refused. Update it in Settings.',
+        'Your voice service key was refused. Update it in Settings, under Advanced.',
       );
       expect(apiErrorCopy(http('speech_key_unreadable')).message).toBe(
-        "Couldn't read your saved voice account key. Add it again in Settings.",
+        "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.",
       );
       expect(apiErrorCopy(http('speech_key_check_failed')).message).toBe(
-        "Couldn't reach the voice account to check the key. Try again.",
+        "Couldn't reach the voice service to check the key. Try again.",
       );
     });
 
@@ -83,7 +83,7 @@ describe('apiErrorCopy', () => {
         "Couldn't reach Cartesia to check the key. Try again.",
       );
       expect(apiErrorCopy(http('speech_key_unreadable'), { provider: 'deepgram' }).message).toBe(
-        "Couldn't read your saved Deepgram key. Add it again in Settings.",
+        "Couldn't read your saved Deepgram key. Add it again in Settings, under Advanced.",
       );
       expect(
         apiErrorCopy(http('speech_key_refused', 'Server words.'), { provider: 'xai' }).message,

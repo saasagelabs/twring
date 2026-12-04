@@ -6,6 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { twringApi } from '@/api';
 import { useAuth } from '@/auth';
 import { Field } from '@/components/Field';
+import { NoticeLine } from '@/components/NoticeLine';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Screen } from '@/components/Screen';
 import { feedbackHint, sendFeedback } from '@/feedback/send';
@@ -18,7 +19,7 @@ export default function FeedbackScreen() {
   const auth = useAuth();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ kind: 'notice' | 'error'; message: string }>();
   const [sent, setSent] = useState(false);
   const email = auth.status === 'signed_in' ? auth.email : undefined;
 
@@ -33,8 +34,9 @@ export default function FeedbackScreen() {
       setSent(true);
       playCallFeedback('connected');
     } else {
-      setError(result.message);
-      playCallFeedback('error');
+      setError({ kind: result.kind, message: result.message });
+      // Only a real error buzzes: being asked to wait is not a failure.
+      if (result.kind === 'error') playCallFeedback('error');
     }
   }
 
@@ -79,13 +81,14 @@ export default function FeedbackScreen() {
             }}
             inputStyle={styles.input}
           />
-          {error !== undefined && (
+          {error?.kind === 'notice' && <NoticeLine text={error.message} />}
+          {error?.kind === 'error' && (
             <Text
               accessibilityRole="alert"
               accessibilityLiveRegion="polite"
               style={[type.body, { color: palette.danger }]}
             >
-              {error}
+              {error.message}
             </Text>
           )}
         </View>

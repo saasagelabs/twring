@@ -28,7 +28,9 @@ import { ringPlatform } from '@/platform/ring';
 import { secureStore } from '@/platform/secure-store';
 
 import { flushDeclines } from './declines';
+import { forgetMissedSeen } from './missed-seen';
 import { hostedSealCalls } from './hosted-seal';
+import { expiryOnPhone } from './invite-state';
 import { parsePush, type RegisterDeviceRequest, type RingPush } from './protocol';
 import { createRingWatch } from './ring-watch';
 import { loadDeviceId } from './device-id';
@@ -142,7 +144,14 @@ setServerRingHooks({
 });
 
 // Signing out first removes this phone's registration, while the session can still do it.
-addBeforeSignOut(() => pushRegistration.signedOut());
+addBeforeSignOut(async () => {
+  try {
+    await pushRegistration.signedOut();
+  } finally {
+    // The next account must not inherit this one's seen missed calls.
+    await forgetMissedSeen().catch(() => undefined);
+  }
+});
 
 /** Sends declines tapped on the notification. */
 export async function sendQueuedDeclines(): Promise<void> {
@@ -157,6 +166,35 @@ export async function sendQueuedDeclines(): Promise<void> {
   );
 }
 
+/**
+ * Ring screens opened before the root navigator has mounted (a ring or notification that started
+ * the app) wait here and open once it is ready: expo-router throws on an earlier push. Only the
+ * latest incoming ring waits; a newer invite replaces an older one.
+ */
+let navigatorReady = false;
+const queuedRoutes: Array<() => void> = [];
+let queuedIncoming: { inviteId: string; open: () => void } | undefined;
+
+function navigate(go: () => void): void {
+  if (navigatorReady) go();
+  else queuedRoutes.push(go);
+}
+
+/** The root layout's navigator has mounted (true) or gone (false). */
+export function setRingNavigatorReady(ready: boolean): void {
+  navigatorReady = ready;
+  if (!ready) return;
+  const incoming = queuedIncoming;
+  queuedIncoming = undefined;
+  incoming?.open();
+  queuedRoutes.splice(0).forEach((go) => go());
+}
+
+/** A ring screen is waiting for the navigator: the app opens on it, never on first run. */
+export function ringRouteQueued(): boolean {
+  return queuedIncoming !== undefined || queuedRoutes.length > 0;
+}
+
 /** The invite whose incoming-call screen is showing, so a repeat push does not stack another. */
 let showing: string | undefined;
 export function setShowingInvite(inviteId: string | undefined): void {
@@ -167,33 +205,59 @@ export function setShowingInvite(inviteId: string | undefined): void {
 const handledRings = new HandledRings();
 export function markRingHandled(inviteId: string): void {
   handledRings.mark(inviteId);
+  if (showing === inviteId) showing = undefined;
+  if (queuedIncoming?.inviteId === inviteId) queuedIncoming = undefined;
 }
 
 /** Opens the incoming-call screen (app in the foreground, or opened from the ring). */
-export function showIncoming(push: Pick<RingPush, 'invite_id'> & Partial<RingPush>): void {
+export function showIncoming(
+  push: Pick<RingPush, 'invite_id'> & Partial<RingPush>,
+  now: () => number = Date.now,
+): void {
   if (handledRings.has(push.invite_id)) return;
   const call = callController()?.getView().call;
+  const inviteId = push.invite_id;
   if (
     !showsInAppRing({
       systemRingScreen: ringPlatform.systemRingScreen === true,
-      showing,
-      inviteId: push.invite_id,
+      showing: showing ?? queuedIncoming?.inviteId,
+      inviteId,
       inCall: call !== undefined && isActive(call),
     })
   )
     return;
-  showing = push.invite_id;
-  router.push({
-    pathname: '/incoming/[inviteId]',
-    params: {
-      inviteId: push.invite_id,
-      ...(push.agent_id !== undefined && { agentId: push.agent_id }),
-      ...(push.agent_name !== undefined && { agentName: push.agent_name }),
-      ...(push.reason !== undefined && { reason: push.reason }),
-      ...(push.expires_at !== undefined && { expiresAt: push.expires_at }),
-      ...(push.server_time !== undefined && { serverTime: push.server_time }),
-    },
-  });
+  // The ring's clock starts now, not when a cold start finally opens the screen.
+  const receivedAt = now();
+  const expiresAt =
+    push.expires_at !== undefined && push.server_time !== undefined
+      ? expiryOnPhone(push.expires_at, push.server_time, receivedAt)
+      : undefined;
+  const open = () => {
+    // Answered, cancelled or over while it waited: it never opens.
+    if (handledRings.has(inviteId) || (expiresAt !== undefined && now() >= expiresAt)) {
+      if (showing === inviteId) showing = undefined;
+      return;
+    }
+    try {
+      router.push({
+        pathname: '/incoming/[inviteId]',
+        params: {
+          inviteId,
+          receivedAt: String(receivedAt),
+          ...(push.agent_id !== undefined && { agentId: push.agent_id }),
+          ...(push.agent_name !== undefined && { agentName: push.agent_name }),
+          ...(push.reason !== undefined && { reason: push.reason }),
+          ...(push.expires_at !== undefined && { expiresAt: push.expires_at }),
+          ...(push.server_time !== undefined && { serverTime: push.server_time }),
+        },
+      });
+      showing = inviteId;
+    } catch {
+      if (showing === inviteId) showing = undefined;
+    }
+  };
+  if (navigatorReady) open();
+  else queuedIncoming = { inviteId, open };
 }
 
 /** iOS: rings being answered from the system call screen, kept off the in-app ring screen. */
@@ -202,14 +266,14 @@ const systemAnswering = new Set<string>();
 let routeWhenActive: AnsweredRoute | undefined;
 
 function showWhenActive(route: AnsweredRoute): void {
-  if (AppState.currentState === 'active') router.push(route);
+  if (AppState.currentState === 'active') navigate(() => router.push(route));
   else routeWhenActive = route;
 }
 
 function showRouteWhenActive(): void {
   const route = routeWhenActive;
   routeWhenActive = undefined;
-  if (route !== undefined) router.push(route);
+  if (route !== undefined) navigate(() => router.push(route));
 }
 
 function systemAnswerDeps(): SystemAnswerDeps {
@@ -261,7 +325,7 @@ function takeOpenedNotification(): void {
       secrets: (serverId) => profileStore.secrets(serverId),
       now: () => Date.now(),
     }).then((route) => {
-      if (route !== undefined) router.push(route);
+      if (route !== undefined) navigate(() => router.push(route));
     });
     return;
   }
@@ -274,7 +338,7 @@ function takeOpenedNotification(): void {
         ? undefined
         : null;
   const route = openedNotificationRoute(data, account);
-  if (route !== undefined) router.push(route);
+  if (route !== undefined) navigate(() => router.push(route));
 }
 
 /** iOS: hang-up and mute on the system call screen drive the app's call, and back. */

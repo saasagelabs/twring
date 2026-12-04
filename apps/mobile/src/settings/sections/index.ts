@@ -1,0 +1,9 @@
+export { AboutSection } from './AboutSection';
+export { AdvancedSection } from './AdvancedSection';
+export { AiAppsSection } from './AiAppsSection';
+export { CallsSection } from './CallsSection';
+export { DeveloperSection } from './DeveloperSection';
+export { HelpSection } from './HelpSection';
+export { LanguageSection } from './LanguageSection';
+export { PrivacyDataSection } from './PrivacyDataSection';
+export { YouSection } from './YouSection';

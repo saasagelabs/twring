@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { font } from '@/theme/fonts';
-import { radius, space, type, usePalette } from '@/theme/tokens';
+import { radius, space, type, usePalette, callPalette } from '@/theme/tokens';
 
 import { Icon, type IconName } from './Icon';
 
@@ -26,6 +26,8 @@ interface SettingsRowProps {
   value?: string;
   onPress?: () => void;
   accessibilityHint?: string;
+  /** Overrides the spoken label (default: label, then value). */
+  accessibilityLabel?: string;
   divider?: boolean;
   icon?: IconName;
   danger?: boolean;
@@ -40,6 +42,7 @@ export function SettingsRow({
   value,
   onPress,
   accessibilityHint,
+  accessibilityLabel,
   divider = true,
   icon,
   danger = false,
@@ -57,7 +60,7 @@ export function SettingsRow({
     <>
       {icon !== undefined && (
         <View style={styles.iconBox} importantForAccessibility="no" accessibilityElementsHidden>
-          <Icon name={icon} size={14} color="rgba(255,255,255,0.7)" />
+          <Icon name={icon} size={14} color={palette.iconMuted} />
         </View>
       )}
       <View style={inline ? styles.inline : styles.text}>
@@ -100,7 +103,9 @@ export function SettingsRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={value !== undefined ? `${label}, ${value}` : label}
+      accessibilityLabel={
+        accessibilityLabel ?? (value !== undefined ? `${label}, ${value}` : label)
+      }
       accessibilityHint={accessibilityHint}
       onPress={onPress}
       style={({ pressed }) => [styles.row, line, { opacity: pressed ? 0.6 : 1 }]}
@@ -114,7 +119,7 @@ const styles = StyleSheet.create({
   group: { gap: space.sm },
   heading: { paddingLeft: space.xs, letterSpacing: 1 },
   card: {
-    backgroundColor: 'rgba(255,255,255,0.03)',
+    backgroundColor: callPalette.surfaceSunken,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.md,
     overflow: 'hidden',
@@ -131,7 +136,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: radius.xs,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: callPalette.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },

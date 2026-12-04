@@ -1,14 +1,16 @@
-import type { SpeakerLanguage } from '@twring/contracts';
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { SpeakerLanguage, VoiceListResponse } from '@twring/contracts';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
+import { NoticeLine } from '@/components/NoticeLine';
 import { Screen } from '@/components/Screen';
 import {
   ALL_LANGUAGES,
   LANGUAGE_EXPLANATION,
+  defaultVoiceGapNote,
   languageAccessibilityLabel,
   languageName,
 } from '@/language/language';
@@ -23,6 +25,23 @@ export default function LanguageScreen() {
   const [saving, setSaving] = useState<SpeakerLanguage | undefined>(undefined);
   const [error, setError] = useState<{ copy: ErrorCopy; language: SpeakerLanguage }>();
   const selected = current.status === 'loaded' ? current.language : undefined;
+  // The server's voices, read once: the note under the list needs the default voice.
+  const [voices, setVoices] = useState<VoiceListResponse>();
+  useEffect(() => {
+    const controller = new AbortController();
+    twringApi()
+      ?.listVoices(controller.signal)
+      .then(
+        (list) => setVoices(list),
+        () => undefined,
+      );
+    return () => controller.abort();
+  }, []);
+  const shown = saving ?? selected;
+  const voiceNote =
+    voices === undefined || shown === undefined
+      ? undefined
+      : defaultVoiceGapNote(voices.voices, voices.default_voice_id, shown);
 
   function choose(language: SpeakerLanguage) {
     const api = twringApi();
@@ -56,9 +75,10 @@ export default function LanguageScreen() {
       {error !== undefined && (
         <ErrorNotice error={error.copy} onRetry={() => choose(error.language)} />
       )}
+      {voiceNote !== undefined && <NoticeLine text={voiceNote} />}
       <View accessibilityRole="radiogroup" accessibilityLabel="Languages" style={styles.choices}>
         {ALL_LANGUAGES.map((language) => {
-          const chosen = (saving ?? selected) === language;
+          const chosen = shown === language;
           return (
             <Pressable
               key={language}
@@ -78,7 +98,14 @@ export default function LanguageScreen() {
               <Text style={[type.body, styles.label, { color: palette.textPrimary }]}>
                 {languageName(language)}
               </Text>
-              {chosen && <Icon name="check" size={18} color={palette.accent} />}
+              {saving === language ? (
+                <ActivityIndicator
+                  accessibilityLabel={`Saving ${languageName(language)}`}
+                  color={palette.textSecondary}
+                />
+              ) : (
+                chosen && <Icon name="check" size={18} color={palette.accent} />
+              )}
             </Pressable>
           );
         })}

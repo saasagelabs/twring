@@ -4,6 +4,7 @@ vi.mock('react-native', () => ({ StyleSheet: { create: (styles: unknown) => styl
 vi.mock('../platform/haptics', () => ({ playApprovalFeedback: () => undefined }));
 vi.mock('../theme/tokens', () => ({
   callPalette: {},
+  glow: new Proxy({}, { get: () => '' }),
   radius: { xl: 0 },
   space: { md: 0, lg: 0 },
   type: { microLabel: {}, title: {}, body: {}, mono: {}, caption: {} },

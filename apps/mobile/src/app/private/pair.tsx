@@ -9,6 +9,7 @@ import { GhostButton } from '@/components/GhostButton';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { QrScanner } from '@/components/QrScanner';
 import { Screen } from '@/components/Screen';
+import { SettingsGroup, SettingsRow } from '@/components/SettingsGroup';
 import {
   APPROVE_ASK,
   APPROVE_DONE,
@@ -41,6 +42,7 @@ import type { PairFailure, PairInput, TrustedDevice } from '@/e2e/pairing';
 import { RECOVERY_COPY, restoreOffer } from '@/e2e/recovery';
 import { shareHistory } from '@/e2e/share-history';
 import { playCallFeedback } from '@/platform/haptics';
+import { PRIVATE_CODE_EXAMPLE, PRIVATE_CODE_MAX_LENGTH, codeHint } from '@/pairing/code-copy';
 import { activeServerUrl } from '@/servers/active';
 import {
   chatController,
@@ -88,7 +90,7 @@ const SCAN_COPY = {
   needCamera: 'Twring needs the camera to scan the code on your computer.',
   cameraOff: 'Camera access is off for Twring. Turn it on in your phone settings, then try again.',
   viewfinder: 'Camera viewfinder. Point it at the code on your computer.',
-  typeInstead: 'Not now',
+  typeInstead: 'Type the code instead',
 };
 
 type Step =
@@ -491,10 +493,10 @@ export default function PrivatePairScreen() {
           {support('Type the 16 characters your computer shows under the square code.')}
           <Field
             label="Code from your computer"
-            hint="For example 7KQ2-M9XD-4HTP-W3RV"
+            hint={codeHint(PRIVATE_CODE_EXAMPLE)}
             value={typed}
             onChangeText={setTyped}
-            maxLength={24}
+            maxLength={PRIVATE_CODE_MAX_LENGTH}
             autoCapitalize="characters"
             autoCorrect={false}
             autoComplete="off"
@@ -508,6 +510,12 @@ export default function PrivatePairScreen() {
     );
   }
 
+  // The footer holds one primary and one ghost button; every other path is a row in the body.
+  const otherPaths =
+    others.length > 0
+      ? [{ label: 'Type the code instead', onPress: () => !busy && setStep({ kind: 'type' }) }]
+      : [{ label: APPROVE_PATH, onPress: () => !busy && void startApprove() }];
+
   return (
     <Screen
       title="Private chats"
@@ -515,44 +523,31 @@ export default function PrivatePairScreen() {
       footer={
         step.kind === 'start' ? (
           <View style={styles.actions}>
-            {others.length > 0 && (
-              <PrimaryButton
-                label={APPROVE_PATH}
-                disabled={busy}
-                onPress={() => void startApprove()}
-              />
-            )}
             {others.length > 0 ? (
-              <GhostButton
-                label="Scan the code on your computer"
-                accessibilityHint="Opens the camera"
-                onPress={() => setStep({ kind: 'scan' })}
-              />
+              <>
+                <PrimaryButton
+                  label={APPROVE_PATH}
+                  disabled={busy}
+                  onPress={() => void startApprove()}
+                />
+                <GhostButton
+                  label="Scan the code on your computer"
+                  accessibilityHint="Opens the camera"
+                  onPress={() => setStep({ kind: 'scan' })}
+                />
+              </>
             ) : (
-              <PrimaryButton
-                label="Scan the code on your computer"
-                accessibilityHint="Opens the camera"
-                onPress={() => setStep({ kind: 'scan' })}
-              />
-            )}
-            <GhostButton label="Type the code instead" onPress={() => setStep({ kind: 'type' })} />
-            {others.length === 0 && (
-              <GhostButton
-                label={APPROVE_PATH}
-                disabled={busy}
-                onPress={() => void startApprove()}
-              />
-            )}
-            {backup === 'found' && (
-              <GhostButton
-                label="Use my recovery key"
-                onPress={() =>
-                  router.push({
-                    pathname: '/private/recovery',
-                    params: { mode: 'restore', ...(agentId !== undefined && { agentId }) },
-                  })
-                }
-              />
+              <>
+                <PrimaryButton
+                  label="Scan the code on your computer"
+                  accessibilityHint="Opens the camera"
+                  onPress={() => setStep({ kind: 'scan' })}
+                />
+                <GhostButton
+                  label="Type the code instead"
+                  onPress={() => setStep({ kind: 'type' })}
+                />
+              </>
             )}
           </View>
         ) : undefined
@@ -567,6 +562,31 @@ export default function PrivatePairScreen() {
         {support(HELP)}
         {backup === 'removed' && support(RECOVERY_COPY.removed)}
         {notice !== undefined && <ErrorNotice error={{ message: notice, retryable: true }} />}
+        {step.kind === 'start' && (otherPaths.length > 0 || backup === 'found') && (
+          <SettingsGroup title="Other ways">
+            {otherPaths.map((path, index) => (
+              <SettingsRow
+                key={path.label}
+                label={path.label}
+                onPress={path.onPress}
+                divider={index < otherPaths.length - 1 || backup === 'found'}
+              />
+            ))}
+            {backup === 'found' && (
+              <SettingsRow
+                label="Use my recovery key"
+                divider={false}
+                onPress={() =>
+                  !busy &&
+                  router.push({
+                    pathname: '/private/recovery',
+                    params: { mode: 'restore', ...(agentId !== undefined && { agentId }) },
+                  })
+                }
+              />
+            )}
+          </SettingsGroup>
+        )}
         {step.kind === 'scan' && (
           <QrScanner
             copy={SCAN_COPY}
@@ -575,7 +595,7 @@ export default function PrivatePairScreen() {
             onScanned={(data) => void onScanned(data)}
             onTypeInstead={() => {
               setNotice(undefined);
-              setStep({ kind: 'start' });
+              setStep({ kind: 'type' });
             }}
           />
         )}
@@ -589,5 +609,5 @@ const styles = StyleSheet.create({
   actions: { gap: space.md },
   heading: { fontFamily: font.display, fontSize: type.screenTitle.fontSize, letterSpacing: -0.8 },
   support: { fontFamily: font.body, fontSize: type.body.fontSize },
-  code: { fontFamily: font.display, fontSize: 40, letterSpacing: 4, textAlign: 'center' },
+  code: { ...type.code, textAlign: 'center' },
 });

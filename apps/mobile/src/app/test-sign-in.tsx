@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { authController } from '@/auth';
+import { PASSWORD_SIGN_IN_COPY } from '@/auth/sign-in-options';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Field } from '@/components/Field';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Screen } from '@/components/Screen';
+import { REDESIGN } from '@/config/redesign';
 import { playCallFeedback } from '@/platform/haptics';
 import { space, type, usePalette } from '@/theme/tokens';
 
@@ -36,7 +38,7 @@ export default function TestSignInScreen() {
 
   return (
     <Screen
-      title="Test sign-in"
+      title={REDESIGN ? PASSWORD_SIGN_IN_COPY.title : 'Test sign-in'}
       back
       footer={
         <PrimaryButton
@@ -48,11 +50,12 @@ export default function TestSignInScreen() {
     >
       <View style={styles.step}>
         <Text style={[type.body, { color: palette.textSecondary }]}>
-          For app store and directory reviewers. Use the test email and password you were given.
-          Everyone else signs in with Google or Apple.
+          {REDESIGN
+            ? PASSWORD_SIGN_IN_COPY.body
+            : 'For app store and directory reviewers. Use the test email and password you were given. Everyone else signs in with Google or Apple.'}
         </Text>
         <Field
-          label="Test email"
+          label={REDESIGN ? PASSWORD_SIGN_IN_COPY.email : 'Test email'}
           value={email}
           onChangeText={setEmail}
           autoCapitalize="none"
@@ -63,7 +66,7 @@ export default function TestSignInScreen() {
           returnKeyType="next"
         />
         <Field
-          label="Password"
+          label={REDESIGN ? PASSWORD_SIGN_IN_COPY.password : 'Password'}
           value={password}
           onChangeText={setPassword}
           secureTextEntry

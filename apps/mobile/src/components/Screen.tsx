@@ -2,13 +2,15 @@ import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
+  Platform,
   RefreshControl,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useOnCall } from '@/call/on-call';
 import { type, usePalette } from '@/theme/tokens';
@@ -55,8 +57,21 @@ export function Screen({
   const onCall = useOnCall();
   const chip = onCall.active ? <OnCallChip startedAt={onCall.connectedAt} /> : undefined;
   const branded = brand && title !== undefined;
+  // The native SafeAreaView sometimes reported no top inset on Android, putting Back under the
+  // clock (#248), so the top comes from the provider plus the status bar height. The bottom and
+  // side edges stay native: the provider's full-screen bottom inset would double-pad tab screens.
+  const insets = useSafeAreaInsets();
+  const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: palette.background }]}>
+    <SafeAreaView
+      edges={['bottom', 'left', 'right']}
+      testID="screen"
+      style={[
+        styles.container,
+        { backgroundColor: palette.background },
+        { paddingTop: Math.max(insets.top, statusBarHeight) },
+      ]}
+    >
       {branded ? (
         <View style={styles.brandHeader}>
           <Text

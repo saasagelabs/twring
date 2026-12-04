@@ -16,4 +16,13 @@ export const microphonePermission: MicrophonePermissionService = {
     const result = await PermissionsAndroid.request(permission);
     return RESULT[result] ?? 'denied';
   },
+  async status() {
+    try {
+      return (await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO))
+        ? 'granted'
+        : 'undetermined';
+    } catch {
+      return 'undetermined';
+    }
+  },
 };

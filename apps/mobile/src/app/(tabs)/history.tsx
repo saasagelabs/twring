@@ -1,18 +1,19 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import type { Agent } from '@twring/contracts';
-import { isAiApp } from '@/agents/ai-app';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from 'react-native-gesture-handler/ReanimatedSwipeable';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import { twringApi } from '@/api';
 import { ApiError } from '@/api/client';
 import { apiErrorCopy, type ErrorCopy } from '@/api/errors';
 import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
-import { CallButton } from '@/components/CallButton';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { GhostButton } from '@/components/GhostButton';
-import { IconButton } from '@/components/IconButton';
 import { ListRow } from '@/components/ListRow';
 import { Screen } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
@@ -29,9 +30,13 @@ import {
   withoutRemoved,
 } from '@/ring/history';
 import type { HistoryEntry } from '@/ring/protocol';
+import { callBackRoute, recentsTap, RECENTS_EMPTY } from '@/ring/history-actions';
 import { parseCallBack } from '@/ring/missed';
-import { markMissedSeen } from '@/ring/missed-seen';
+import { canPublishShortcuts } from '@/shortcuts/recent-targets';
+import { publishRecentShortcuts } from '@/platform/shortcuts';
+import { markMissedSeen, setMissedEntries } from '@/ring/missed-seen';
 import { useFocusRefresh } from '@/hooks/foreground';
+import { useChatList } from '@/threads/chats';
 import { space, type, usePalette } from '@/theme/tokens';
 
 const DELETE_ACTION = 'delete';
@@ -52,6 +57,8 @@ function clearErrorCopy(error: unknown): ErrorCopy {
 /** Call history: calls and missed agent rings, with no transcript kept. */
 export default function HistoryScreen() {
   const palette = usePalette();
+  const reducedMotion = useReducedMotion();
+  const chats = useChatList();
   const now = useNow();
   const load = useCallback((signal: AbortSignal) => {
     const api = twringApi();
@@ -64,6 +71,12 @@ export default function HistoryScreen() {
       return api ? api.listAgents(signal) : Promise.resolve([]);
     }, []),
   );
+  useEffect(() => {
+    if (history.data) setMissedEntries(history.data);
+    // An empty list (no api yet) must not wipe the shortcuts that are already set.
+    if (history.data && agents.data && canPublishShortcuts(agents.data))
+      publishRecentShortcuts(history.data, agents.data);
+  }, [history.data, agents.data]);
   const avatarVersion = (agentId: string) =>
     agents.data?.find((agent) => agent.id === agentId)?.avatar_version;
   const params = useLocalSearchParams<{ call_back?: string; name?: string }>();
@@ -74,25 +87,33 @@ export default function HistoryScreen() {
     void markMissedSeen();
   });
 
-  // "Call back" on a missed-call notification: call that agent once, then forget the link.
+  // "Call back" on a missed-call notification opens the agent's chat (Call is ready there) and
+  // forgets the link; it never rings the agent by itself, and a deleted agent lands on Agents.
   const callBack = parseCallBack(params);
   const callBackId = callBack?.agentId;
   const callBackName = callBack?.name;
+  // The link waits until chats and the agents list are known, so it does not route too early.
+  const chatsKnown = chats.ready;
+  const agentsKnown = agents.data !== undefined || agents.error !== undefined;
   useEffect(() => {
-    // Wait for the agents to tell an AI app (opens its chat) from a callable agent; if they
-    // can't load, call as before.
-    if (callBackId === undefined || (!agents.data && !agents.error)) return;
+    if (callBackId === undefined || !chatsKnown || !agentsKnown) return;
     router.setParams({ call_back: undefined, name: undefined });
-    if (isAiApp(agents.data?.find((agent) => agent.id === callBackId)))
-      router.push({ pathname: '/chats/[agentId]', params: { agentId: callBackId } });
-    else
-      startCall({ agentId: callBackId, ...(callBackName !== undefined && { name: callBackName }) });
-  }, [callBackId, callBackName, agents.data, agents.error]);
+    router.push(
+      callBackRoute(
+        { agentId: callBackId, ...(callBackName !== undefined && { name: callBackName }) },
+        chats.available,
+        agents.data,
+      ),
+    );
+  }, [callBackId, callBackName, chats.available, chatsKnown, agentsKnown, agents.data]);
 
   // Deleted entries leave the list as soon as the server confirms, before the reload lands.
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const [confirm, setConfirm] = useState<{ kind: 'one'; id: string } | { kind: 'all' }>();
   const [busy, setBusy] = useState(false);
+  // The swipe rows, closed whenever the confirm sheet opens or goes away.
+  const swipeRows = useRef(new Map<string, SwipeableMethods>());
+  const closeRow = () => swipeRows.current.forEach((row) => row.close());
   const [deleteError, setDeleteError] = useState<ErrorCopy>();
   const entries = withoutRemoved(history.data ?? [], removed);
 
@@ -108,10 +129,12 @@ export default function HistoryScreen() {
         () => {
           setRemoved((current) => new Set([...current, ...ids]));
           setConfirm(undefined);
+          closeRow();
           history.reload({ silent: true });
         },
         (error: unknown) => {
           setConfirm(undefined);
+          closeRow();
           setDeleteError(confirm.kind === 'all' ? clearErrorCopy(error) : apiErrorCopy(error));
         },
       )
@@ -170,7 +193,7 @@ export default function HistoryScreen() {
             animated={false}
           />
           <Text style={[type.body, styles.emptyText, { color: palette.textSecondary }]}>
-            Your completed calls will appear here.
+            {RECENTS_EMPTY}
           </Text>
         </View>
       )}
@@ -192,55 +215,65 @@ export default function HistoryScreen() {
                       size={44}
                     />
                   );
-                  if (row.kind === 'missed') {
-                    const matchedAgent = agents.data?.find((agent) => agent.id === row.agentId);
-                    const aiApp = matchedAgent ? isAiApp(matchedAgent) : undefined;
-                    const reason = item.reason?.trim();
-                    return (
-                      <ListRow
-                        key={row.key}
-                        avatar={avatar}
-                        title={row.agentName}
-                        line={`Missed · ${row.when}`}
-                        lineTone="danger"
-                        {...(reason ? { line2: reason } : {})}
-                        accessibilityLabel={row.accessibilityLabel}
-                        {...rowActions(item.call_id)}
-                        right={
-                          aiApp === true ? (
-                            <IconButton
-                              icon="chat"
-                              size={40}
-                              accessibilityLabel={`Open chat with ${row.agentName}`}
-                              onPress={() =>
-                                router.push({
-                                  pathname: '/chats/[agentId]',
-                                  params: { agentId: row.agentId },
-                                })
-                              }
-                            />
-                          ) : aiApp === false ? (
-                            <CallButton
-                              name={row.agentName}
-                              onPress={() =>
-                                startCall({ agentId: row.agentId, name: row.agentName })
-                              }
-                            />
-                          ) : undefined
-                        }
-                      />
-                    );
-                  }
-                  return (
+                  const tap = recentsTap(item, agents.data);
+                  const missed = row.kind === 'missed';
+                  const reason = item.reason?.trim();
+                  const listRow = (
                     <ListRow
-                      key={row.key}
                       avatar={avatar}
                       title={row.agentName}
-                      line={`${row.outcome} · ${row.when} · ${row.duration}`}
-                      lineTone={row.failed ? 'danger' : 'secondary'}
+                      line={
+                        row.kind === 'missed'
+                          ? `Missed · ${row.when}`
+                          : `${row.outcome} · ${row.when} · ${row.duration}`
+                      }
+                      lineLines={2}
+                      lineTone={row.kind === 'missed' || row.failed ? 'danger' : 'secondary'}
+                      {...(missed && reason ? { line2: reason } : {})}
                       accessibilityLabel={row.accessibilityLabel}
+                      {...(tap.kind !== 'none' && {
+                        accessibilityHint: tap.kind === 'chat' ? 'Opens chat' : 'Calls back',
+                      })}
+                      onPress={() => {
+                        if (tap.kind === 'call')
+                          startCall({ agentId: tap.agentId, name: tap.name });
+                        else if (tap.kind === 'chat')
+                          router.push({
+                            pathname: '/chats/[agentId]',
+                            params: { agentId: tap.agentId },
+                          });
+                        // A removed agent has nothing to call: the Agents tab is where to go next.
+                        else router.navigate('/');
+                      }}
                       {...rowActions(item.call_id)}
                     />
+                  );
+                  // Swipe is a shortcut: long press and the screen-reader action reach Delete too.
+                  if (reducedMotion) return <View key={row.key}>{listRow}</View>;
+                  return (
+                    <ReanimatedSwipeable
+                      key={row.key}
+                      ref={(instance) => {
+                        if (instance) swipeRows.current.set(item.call_id, instance);
+                        else swipeRows.current.delete(item.call_id);
+                      }}
+                      friction={2}
+                      rightThreshold={40}
+                      renderRightActions={() => (
+                        <View style={styles.swipeAction}>
+                          <TextButton
+                            label="Delete"
+                            tone="danger"
+                            onPress={() => {
+                              setConfirm({ kind: 'one', id: item.call_id });
+                              closeRow();
+                            }}
+                          />
+                        </View>
+                      )}
+                    >
+                      {listRow}
+                    </ReanimatedSwipeable>
                   );
                 })}
               </View>
@@ -251,7 +284,10 @@ export default function HistoryScreen() {
         visible={confirm !== undefined}
         title={confirm?.kind === 'all' ? 'Clear Recents?' : 'Delete this call?'}
         onClose={() => {
-          if (!busy) setConfirm(undefined);
+          if (!busy) {
+            setConfirm(undefined);
+            closeRow();
+          }
         }}
       >
         <View style={styles.sheet}>
@@ -266,7 +302,14 @@ export default function HistoryScreen() {
             disabled={busy}
             onPress={runDelete}
           />
-          <GhostButton label="Cancel" disabled={busy} onPress={() => setConfirm(undefined)} />
+          <GhostButton
+            label="Cancel"
+            disabled={busy}
+            onPress={() => {
+              setConfirm(undefined);
+              closeRow();
+            }}
+          />
         </View>
       </Sheet>
     </Screen>
@@ -282,6 +325,12 @@ const styles = StyleSheet.create({
   },
   summary: { flex: 1, fontVariant: ['tabular-nums'] },
   sheet: { gap: 14 },
+  swipeAction: {
+    justifyContent: 'center',
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: space.md,
+  },
   loading: { gap: space.xs },
   empty: { alignItems: 'center', gap: space.lg, paddingTop: 72 },
   emptyText: { textAlign: 'center' },

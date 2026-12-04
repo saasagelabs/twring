@@ -20,6 +20,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
 /** JS bridge for CallForegroundService (ADR-019) and incoming agent calls (Ring.kt). */
 class CordCallServiceModule : Module() {
   @Volatile private var callScreenActive = false
+  @Volatile private var secureScreenOn = false
+  private var secureActivity: Activity? = null
   private var screenActivity: Activity? = null
   private var proximityLock: PowerManager.WakeLock? = null
 
@@ -60,10 +62,12 @@ class CordCallServiceModule : Module() {
 
     OnActivityEntersForeground {
       if (callScreenActive) appContext.currentActivity?.let { applyCallScreen(it) }
+      appContext.currentActivity?.let { applySecureScreen(it, secureScreenOn) }
     }
 
     OnActivityDestroys {
       screenActivity?.let { clearCallScreen(it) }
+      secureActivity = null
     }
 
     Function("setCallScreen") { active: Boolean ->
@@ -71,6 +75,13 @@ class CordCallServiceModule : Module() {
       (if (active) appContext.currentActivity else screenActivity ?: appContext.currentActivity)?.let { activity ->
         if (active) applyCallScreen(activity) else clearCallScreen(activity)
       }
+    }
+
+    /** Blocks screenshots and the recents thumbnail while secret words are on screen. */
+    Function("setSecureScreen") { on: Boolean ->
+      secureScreenOn = on
+      (if (on) appContext.currentActivity else secureActivity ?: appContext.currentActivity)
+        ?.let { applySecureScreen(it, on) }
     }
 
     /** Shows the ongoing call notification and keeps the process alive. Call while the app is visible. */
@@ -142,13 +153,42 @@ class CordCallServiceModule : Module() {
       val manager = context.getSystemService(NotificationManager::class.java)
       val fullScreen =
         if (Build.VERSION.SDK_INT >= 34) manager?.canUseFullScreenIntent() ?: false else true
+      val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        manager?.getNotificationChannel(Ring.CHANNEL_ID)
+      } else {
+        null
+      }
       val channelOn = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-        manager?.getNotificationChannel(Ring.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+        channel?.importance != NotificationManager.IMPORTANCE_NONE
+      val power = context.getSystemService(PowerManager::class.java)
       mapOf(
         "notifications" to NotificationManagerCompat.from(context).areNotificationsEnabled(),
         "fullScreen" to fullScreen,
         "channel" to channelOn,
+        "battery" to (power?.isIgnoringBatteryOptimizations(context.packageName) ?: false),
+        // The user's own "Override Do Not Disturb" on the ring channel: no policy permission needed.
+        "dndBypass" to (channel?.canBypassDnd() ?: false),
       )
+    }
+
+    /** The app's own settings page: Battery > Unrestricted lives there on every Android 12+ phone. */
+    Function("openAppSettings") {
+      context.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+      )
+    }
+
+    /** The "Incoming agent calls" channel page, where "Override Do Not Disturb" is. */
+    Function("openRingChannelSettings") {
+      val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+          .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+          .putExtra(Settings.EXTRA_CHANNEL_ID, Ring.CHANNEL_ID)
+      } else {
+        notificationSettingsIntent()
+      }
+      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** Android 14+: the "Full screen notifications" page for this app. */
@@ -209,6 +249,19 @@ class CordCallServiceModule : Module() {
   private fun notificationSettingsIntent(): Intent =
     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
       .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+
+  private fun applySecureScreen(activity: Activity, on: Boolean) {
+    activity.runOnUiThread {
+      if (on) {
+        secureActivity?.let { if (it !== activity) it.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        secureActivity = activity
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      } else {
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (secureActivity === activity) secureActivity = null
+      }
+    }
+  }
 
   private fun applyCallScreen(activity: Activity) {
     activity.runOnUiThread {

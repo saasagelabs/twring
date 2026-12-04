@@ -99,6 +99,9 @@ build_number() {
   local n
   n=$(ASC_APP_ID="$APP_ID" node apps/mobile/scripts/next-ios-build-number.mjs)
   echo "IOS_BUILD_NUMBER=$n" >>"${GITHUB_ENV:?}"
+  # The archive re-reads app.config.ts (expo-constants build phase) for the JS bundle, so it needs
+  # the same number too, or the app reports Sentry release "+1" while symbols upload under "+$n".
+  echo "CORD_IOS_BUILD_NUMBER=$n" >>"${GITHUB_ENV:?}"
   echo "Next build number: $n"
 }
 

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 
+import { AGENT_KIND_WAIT_MS } from './incoming-copy';
 import { RING_RECHECK_MS } from './invite-state';
 
 /**
@@ -18,6 +19,7 @@ const hooks = vi.hoisted(() => ({
   cursor: 0,
   effectCursor: 0,
   dirty: false,
+  cached: undefined as { id: string; protocol: string }[] | undefined,
   appListeners: [] as ((next: string) => void)[],
   api: undefined as Record<string, unknown> | undefined,
 }));
@@ -67,6 +69,7 @@ vi.mock('react', async (importOriginal) => {
   };
 });
 vi.mock('react-native', () => ({
+  AccessibilityInfo: { announceForAccessibility: () => undefined },
   ActivityIndicator: 'ActivityIndicator',
   AppState: {
     addEventListener: (_: string, fn: (next: string) => void) => {
@@ -97,7 +100,7 @@ vi.mock('react-native-reanimated', () => ({
   withRepeat: () => 0,
   withTiming: () => 0,
 }));
-vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
+vi.mock('@/components/call/CallScreenFrame', () => ({ CallScreenFrame: 'CallScreenFrame' }));
 vi.mock('expo-haptics', () => ({
   notificationAsync: () => Promise.resolve(),
   impactAsync: () => Promise.resolve(),
@@ -112,6 +115,12 @@ vi.mock('expo-router', () => ({
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('@/api', () => ({ twringApi: () => hooks.api }));
 vi.mock('@/call/start', () => ({ startCall: vi.fn() }));
+vi.mock('@/agents/ai-app', async () => import('../agents/ai-app'));
+vi.mock('@/agents/agent-cache', () => ({
+  agentCache: () => ({ load: () => Promise.resolve(hooks.cached) }),
+}));
+vi.mock('@/components/NoticeLine', () => ({ NoticeLine: 'NoticeLine' }));
+vi.mock('@/ring/incoming-copy', async () => import('./incoming-copy'));
 vi.mock('@/components/Avatar', () => ({ Avatar: 'Avatar' }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
@@ -119,7 +128,10 @@ vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' })
 vi.mock('@/components/Sheet', () => ({ Sheet: 'Sheet' }));
 vi.mock('@/components/Waveform', () => ({ Waveform: 'Waveform' }));
 vi.mock('@/platform/microphone', () => ({
-  microphonePermission: { request: () => Promise.resolve() },
+  microphonePermission: {
+    request: () => Promise.resolve(),
+    status: () => Promise.resolve('granted'),
+  },
 }));
 vi.mock('@/platform/ring', () => ({
   ringPlatform: {
@@ -145,10 +157,10 @@ vi.mock('@/theme/tokens', () => {
   const of = (value: unknown) =>
     new Proxy({}, { get: (_, key) => (typeof key === 'symbol' ? undefined : value) });
   const flat = of(0);
-  return { callPalette: flat, radius: flat, space: flat, type: of({}) };
+  return { callPalette: flat, glow: of(''), radius: flat, space: flat, type: of({}) };
 });
 
-const { default: IncomingCallScreen } = await import('../app/incoming/[inviteId]');
+const { default: IncomingCallScreen, receivedAtFrom } = await import('../app/incoming/[inviteId]');
 
 type Props = Record<string, unknown> & { children?: ReactNode };
 function elements(node: ReactNode): ReactElement<Props>[] {
@@ -214,6 +226,7 @@ function deferred<T>() {
 beforeEach(() => {
   vi.useFakeTimers();
   hooks.slots = [];
+  hooks.cached = undefined;
   hooks.effects = [];
   hooks.appListeners = [];
 });
@@ -259,7 +272,7 @@ describe('incoming ring screen re-checks', () => {
     hooks.api = { getInvite, answerInvite, getAgent: () => new Promise(() => undefined) };
     render();
     await flush();
-    const answer = tree.find((e) => e.props.accessibilityLabel === 'Answer call from Ada');
+    const answer = tree.find((e) => e.props.accessibilityLabel === 'Answer: Ada');
     (answer?.props.onPress as () => void)();
     await flush();
     await flush();
@@ -270,5 +283,78 @@ describe('incoming ring screen re-checks', () => {
     await flush();
     expect(getInvite.mock.calls.length).toBeGreaterThan(1);
     expect(tryAgain()).toBeDefined();
+  });
+
+  it('waits for the agent kind: disabled until known, then Open chat for an AI app', async () => {
+    const agent = deferred<unknown>();
+    hooks.api = {
+      getInvite: () => Promise.resolve(invite('pending')),
+      getAgent: () => agent.promise,
+    };
+    render();
+    await flush();
+    render();
+    await flush();
+    render();
+    const pending = tree.find((e) => e.props.accessibilityLabel === 'Answer: Ada');
+    expect(pending?.props.disabled).toBe(true);
+
+    agent.resolve({ id: 'agt_one', protocol: 'mcp-app' });
+    await flush();
+    render();
+    const ready = tree.find((e) => e.props.accessibilityLabel === 'Open chat: Ada');
+    expect(ready?.props.disabled).toBe(false);
+  });
+
+  it('shows a ring that ended without a second alert announcement', async () => {
+    hooks.api = {
+      getInvite: () => Promise.resolve(invite('cancelled')),
+      getAgent: () => new Promise(() => undefined),
+    };
+    render();
+    await flush();
+    render();
+    expect(texts()).toContain('Your agent hung up');
+    expect(tree.some((e) => e.props.accessibilityRole === 'alert')).toBe(false);
+  });
+
+  it('never makes Answer wait: a lookup that hangs falls back to a call after the wait', async () => {
+    hooks.api = {
+      getInvite: () => Promise.resolve(invite('pending')),
+      getAgent: () => new Promise(() => undefined),
+    };
+    render();
+    await flush();
+    render();
+    expect(tree.find((e) => e.props.accessibilityLabel === 'Answer: Ada')?.props.disabled).toBe(
+      true,
+    );
+    await vi.advanceTimersByTimeAsync(AGENT_KIND_WAIT_MS);
+    render();
+    expect(tree.find((e) => e.props.accessibilityLabel === 'Answer: Ada')?.props.disabled).toBe(
+      false,
+    );
+  });
+
+  it('shows Open chat when the saved agent list answers within the wait', async () => {
+    hooks.cached = [{ id: 'agt_one', protocol: 'mcp-app' }];
+    hooks.api = {
+      getInvite: () => Promise.resolve(invite('pending')),
+      getAgent: () => new Promise(() => undefined),
+    };
+    render();
+    await flush();
+    render();
+    await flush();
+    expect(tree.find((e) => e.props.accessibilityLabel === 'Open chat: Ada')).toBeDefined();
+  });
+});
+
+describe('the ring countdown starts when the phone got the ring', () => {
+  it('uses the receipt time from the route, else the mount time', () => {
+    expect(receivedAtFrom('1000', 5000)).toBe(1000);
+    expect(receivedAtFrom(undefined, 5000)).toBe(5000);
+    expect(receivedAtFrom('not a time', 5000)).toBe(5000);
+    expect(receivedAtFrom('9000', 5000)).toBe(5000);
   });
 });

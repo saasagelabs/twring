@@ -155,6 +155,26 @@ describe('filling older messages', () => {
     expect(await store.isComplete(agent)).toBe(true);
   });
 
+  it('a sign-out while the last page is saving does not mark the chat done afterwards', async () => {
+    // The wipe waits for that save, then deletes the file; marking the chat done after it would
+    // reopen the signed-out account's file and skip the chat on the next sign-in.
+    const store = memorySearchStore();
+    const abort = new AbortController();
+    const saving = store.upsert.bind(store);
+    store.upsert = (rows) => {
+      abort.abort();
+      return saving(rows);
+    };
+    const setComplete = vi.spyOn(store, 'setComplete');
+    const index = new SearchIndex(store);
+    const history = { [agent]: [text(1, 'only page')] };
+    await index.fill([agent], pages(history), abort.signal);
+    expect(setComplete).not.toHaveBeenCalled();
+    // Cut short: the chat is tried again next time.
+    await index.fill([agent], pages(history), new AbortController().signal);
+    expect(await store.isComplete(agent)).toBe(true);
+  });
+
   it('a failed chat is not retried until a reset', async () => {
     const index = new SearchIndex(memorySearchStore(), () => undefined);
     const page = vi.fn<HistoryPage>().mockRejectedValue(new Error('offline'));

@@ -20,6 +20,12 @@ export const callErrorCodeSchema = z.enum([
   'DAILY_LIMIT_REACHED',
   /** Today's calling for the whole service is used up (`service_busy`). */
   'SERVICE_BUSY',
+  /** The built-in demo line's calls for today are used up (`demo_limit_reached`). */
+  'DEMO_LIMIT_REACHED',
+  /** The built-in demo line is switched off (`demo_unavailable`). */
+  'DEMO_UNAVAILABLE',
+  /** Too many calls started in a short time (`rate_limited`). */
+  'CALL_RATE_LIMITED',
   'LIVEKIT_CONNECT_FAILED',
   'GATEWAY_UNAVAILABLE',
   'AGENT_CONNECT_FAILED',

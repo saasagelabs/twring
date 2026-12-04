@@ -11,7 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { font } from '@/theme/fonts';
-import { type } from '@/theme/tokens';
+import { type, callPalette } from '@/theme/tokens';
 
 export function ImageViewer({
   file,
@@ -110,7 +110,7 @@ function ZoomablePhoto({
   );
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#000', justifyContent: 'center' },
+  screen: { flex: 1, backgroundColor: callPalette.background, justifyContent: 'center' },
   controls: {
     position: 'absolute',
     top: 0,
@@ -122,7 +122,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   button: { minWidth: 48, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
-  buttonText: { color: '#fff', fontFamily: font.bodyEmphasis, fontSize: type.body.fontSize },
+  buttonText: {
+    color: callPalette.textPrimary,
+    fontFamily: font.bodyEmphasis,
+    fontSize: type.body.fontSize,
+  },
   photo: { width: '100%', height: '75%' },
-  note: { color: '#fff', fontFamily: font.body, fontSize: type.body.fontSize, textAlign: 'center' },
+  note: {
+    color: callPalette.textPrimary,
+    fontFamily: font.body,
+    fontSize: type.body.fontSize,
+    textAlign: 'center',
+  },
 });

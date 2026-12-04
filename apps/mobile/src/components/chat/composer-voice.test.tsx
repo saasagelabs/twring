@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
   state: [] as unknown[],
   cursor: 0,
   record: vi.fn(),
+  prepare: vi.fn(() => Promise.resolve()),
+  stop: vi.fn(() => Promise.resolve()),
   permission: vi.fn(() => Promise.resolve({ granted: true })),
+  focus: undefined as undefined | (() => undefined | (() => void)),
 }));
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactModule>();
@@ -36,7 +39,11 @@ vi.mock('react', async (importOriginal) => {
     },
   };
 });
-vi.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
+vi.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => undefined | (() => void)) => {
+    mocks.focus = effect;
+  },
+}));
 vi.mock('react-native', () => ({
   Animated: { Value: class {}, View: 'AnimatedView' },
   StyleSheet: { create: (styles: unknown) => styles },
@@ -50,9 +57,9 @@ vi.mock('expo-audio', () => ({
   RecordingPresets: { HIGH_QUALITY: {} },
   setAudioModeAsync: () => Promise.resolve(),
   useAudioRecorder: () => ({
-    prepareToRecordAsync: () => Promise.resolve(),
+    prepareToRecordAsync: () => mocks.prepare(),
     record: mocks.record,
-    stop: () => Promise.resolve(),
+    stop: () => mocks.stop(),
   }),
 }));
 vi.mock('expo-file-system', () => ({ File: class {} }));
@@ -64,6 +71,7 @@ vi.mock('@/theme/tokens', () => ({
   radius: {},
   type: new Proxy({}, { get: () => ({ fontSize: 0 }) }),
   usePalette: () => ({}),
+  callPalette: {},
 }));
 vi.mock('@/threads/presentation', () => ({ callDuration: () => '0:00' }));
 vi.mock('@/observability/sentry', () => ({ reportClientError: vi.fn() }));
@@ -84,7 +92,9 @@ beforeAll(async () => {
 const onVoiceConsent = vi.fn();
 beforeEach(() => {
   mocks.state = [];
-  mocks.record.mockClear();
+  mocks.record.mockReset();
+  mocks.prepare.mockReset().mockImplementation(() => Promise.resolve());
+  mocks.stop.mockReset().mockImplementation(() => Promise.resolve());
   onVoiceConsent.mockClear();
 });
 function render(askBeforeVoice: boolean) {
@@ -152,5 +162,101 @@ describe('the mic in a private chat', () => {
     await flush();
     expect(mocks.record).toHaveBeenCalledOnce();
     expect(card(render(false))).toHaveLength(0);
+  });
+});
+
+/** Like expo-audio: preparing twice without a stop is refused (TWRING-APP-8). */
+function realisticRecorder() {
+  let prepared = false;
+  mocks.prepare.mockImplementation(async () => {
+    await flush();
+    if (prepared) throw new Error('AudioRecorder has already been prepared.');
+    prepared = true;
+  });
+  mocks.stop.mockImplementation(() => {
+    prepared = false;
+    return Promise.resolve();
+  });
+}
+const noteOf = (all: ReactElement<Props>[]) =>
+  of(all, 'Text')
+    .map((t) => t.props.children)
+    .filter((c) => typeof c === 'string' && c.includes("Couldn't record"));
+
+describe('starting a voice note (TWRING-APP-8)', () => {
+  it('a second tap while the first is still starting is ignored', async () => {
+    realisticRecorder();
+    const all = render(false);
+    mic(all)();
+    mic(all)();
+    await flush();
+    await flush();
+    await flush();
+    expect(mocks.prepare).toHaveBeenCalledTimes(1);
+    expect(mocks.record).toHaveBeenCalledTimes(1);
+    expect(noteOf(render(false))).toEqual([]);
+  });
+
+  it('a start that fails after preparing releases the recorder, so the next tap works', async () => {
+    realisticRecorder();
+    mocks.record.mockImplementationOnce(() => {
+      throw new Error('record failed');
+    });
+    mic(render(false))();
+    await flush();
+    await flush();
+    await flush();
+    expect(noteOf(render(false))).toHaveLength(1);
+    mic(render(false))();
+    await flush();
+    await flush();
+    await flush();
+    expect(mocks.record).toHaveBeenCalledTimes(2);
+    expect(mocks.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaving the chat while a note is still starting records nothing', async () => {
+    realisticRecorder();
+    mic(render(false))();
+    // The screen loses focus before the permission and audio setup finish.
+    mocks.focus?.()?.();
+    await flush();
+    await flush();
+    await flush();
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(noteOf(render(false))).toEqual([]);
+    // Back on the chat, the next tap records as normal.
+    mic(render(false))();
+    await flush();
+    await flush();
+    await flush();
+    expect(mocks.record).toHaveBeenCalledOnce();
+  });
+
+  it('leaving while the recorder prepares releases it, and the next tap records', async () => {
+    let prepared = false;
+    mocks.prepare.mockImplementation(async () => {
+      await flush();
+      if (prepared) throw new Error('AudioRecorder has already been prepared.');
+      prepared = true;
+      if (mocks.record.mock.calls.length === 0 && mocks.stop.mock.calls.length === 0)
+        mocks.focus?.()?.();
+    });
+    mocks.stop.mockImplementation(() => {
+      prepared = false;
+      return Promise.resolve();
+    });
+    mic(render(false))();
+    await flush();
+    await flush();
+    await flush();
+    expect(mocks.record).not.toHaveBeenCalled();
+    expect(mocks.stop).toHaveBeenCalledOnce();
+    expect(noteOf(render(false))).toEqual([]);
+    mic(render(false))();
+    await flush();
+    await flush();
+    await flush();
+    expect(mocks.record).toHaveBeenCalledOnce();
   });
 });

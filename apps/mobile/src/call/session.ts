@@ -7,7 +7,12 @@ import { twringApi } from '@/api';
 import { mobileEnv } from '@/config/env';
 import { activeServerUrl, onActiveServerChanged, useActiveServer } from '@/servers/active';
 import { profileStore } from '../servers/profiles';
-import { callBreadcrumb, reportInterruptionUnrecovered } from '@/observability/sentry';
+import {
+  callBreadcrumb,
+  callStateBreadcrumb,
+  reportInterruptionReactivateFailed,
+  reportInterruptionUnrecovered,
+} from '@/observability/sentry';
 import { audioRoutePlatform, callInterruptionPlatform } from '@/platform/audio-route';
 import { deviceFacts } from '@/platform/device-facts';
 import {
@@ -17,6 +22,7 @@ import {
 } from '@/platform/call-service';
 import { playCallFeedback } from '@/platform/haptics';
 import { microphonePermission } from '@/platform/microphone';
+import { recordPerf } from '@/observability/perf';
 
 import { createCallApi } from './api';
 import { AudioRoutes, type AudioRouteState } from './audio-routes';
@@ -26,6 +32,7 @@ import { DeviceReporter } from './device-report';
 import { feedbackFor } from './feedback';
 import { LiveKitCallTransport } from './livekit-transport';
 import { systemTimers } from './timers';
+import { rememberLiveKitUrl } from './warmup';
 
 let controller: CallController | undefined;
 /** Unregisters what the current controller hooked into the app (listeners, sign-out hook). */
@@ -55,10 +62,14 @@ export function callController(): CallController | undefined {
     }),
     approvalApi: twringApi()!,
     createTransport: () => new LiveKitCallTransport(),
+    rememberMedia: (url) => rememberLiveKitUrl(activeServerUrl(), url),
     microphone: microphonePermission,
     background: callBackgroundService,
     timers: systemTimers,
     telemetry: (event) => {
+      if (event.event === 'media_connected' && event.t_ms !== undefined) {
+        recordPerf({ name: 'perf.call_connect_ms', ms: event.t_ms });
+      }
       callBreadcrumb(event);
       if (__DEV__) console.info('[call]', JSON.stringify(event));
     },
@@ -81,6 +92,8 @@ export function callController(): CallController | undefined {
   });
   const offStartRefused = onBackgroundStartRefused(() => created.backgroundStartRefused());
   // A phone call during the call: mute, show a notice, give route and mic back when it ends.
+  // iOS: a "began" that never ends while the app is in front reactivates the session (APP-A).
+  const reactivate = callInterruptionPlatform.reactivate;
   const interruption = new CallInterruption(
     {
       isMuted: () => created.getView().muted,
@@ -92,6 +105,17 @@ export function callController(): CallController | undefined {
     {
       onRecovered: (via) => callBreadcrumb({ event: 'interruption_recovered', via }),
       onUnrecovered: () => reportInterruptionUnrecovered(),
+      onReactivateFailed: (attempts, detail) =>
+        reportInterruptionReactivateFailed(attempts, detail),
+      ...(reactivate !== undefined && {
+        stuck: {
+          reactivate,
+          isForeground: () => AppState.currentState === 'active',
+          ...(callInterruptionPlatform.otherCallActive !== undefined && {
+            otherCallActive: callInterruptionPlatform.otherCallActive,
+          }),
+        },
+      }),
     },
   );
   currentInterruption = interruption;
@@ -133,6 +157,7 @@ export function callController(): CallController | undefined {
     const next = created.getView().call;
     report();
     if (next === previous) return;
+    if (next.status !== previous.status) callStateBreadcrumb(previous.status, next.status);
     const feedback = feedbackFor(previous, next);
     if (feedback !== undefined) playCallFeedback(feedback);
     if (isActive(previous) && !isActive(next)) audioRoutes.reset();

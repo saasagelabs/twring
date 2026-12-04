@@ -1,4 +1,10 @@
-import { isActive, type Agent, type AgentProtocol, type CallState } from '@twring/contracts';
+import {
+  DEMO_AGENT_ID,
+  isActive,
+  type Agent,
+  type AgentProtocol,
+  type CallState,
+} from '@twring/contracts';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -27,11 +33,12 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { aiCaption } from '@/call/ai-caption';
 import { routeFailureText, routeLabel, type AudioOutput } from '@/call/audio-routes';
 import { callAgentLocation } from '@/agents/labels';
 import { twringApi } from '@/api';
+import { useAuth } from '@/auth';
 import type { CallView } from '@/call/controller';
 import { CAPTION_TAIL_CHARS, captionTail, readableReply, REPLY_TAIL_CHARS } from '@/call/captions';
 import {
@@ -51,12 +58,17 @@ import {
   useCallView,
 } from '@/call/session';
 import { INTERRUPTION_NOTICE } from '@/call/call-interruption';
+import { callTitle, lostCall, RECONNECTING_DETAIL } from '@/call/live-copy';
+import { finishedActions, finishedCallExit, type FinishedAction } from '@/call/finished-actions';
+import { createFeedbackSender } from '@/call/feedback-draft';
 import { activeWave, hearingLabel, ringKey } from '@/call/portrait';
 import { callLook, waveIntensity } from '@/call/wave';
 import { ApprovalCard } from '@/components/ApprovalCard';
+import { statusLineCount, statusLineMinHeight } from '@/components/call/status-height';
 import { Avatar } from '@/components/Avatar';
 import { CallControl } from '@/components/CallControl';
 import { CallBackButton } from '@/components/call/CallBackButton';
+import { CallScreenFrame } from '@/components/call/CallScreenFrame';
 import { CallFeedback } from '@/components/call/CallFeedback';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
 import { TranscriptToChat } from '@/components/call/TranscriptToChat';
@@ -64,12 +76,24 @@ import { ConnectionPill } from '@/components/ConnectionPill';
 import { playCallFeedback } from '@/platform/haptics';
 import { GhostButton } from '@/components/GhostButton';
 import { Icon, type IconName } from '@/components/Icon';
+import { NoticeLine } from '@/components/NoticeLine';
 import { OfflineHelp } from '@/components/OfflineHelp';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { ReportSheet } from '@/components/ReportSheet';
 import { Sheet } from '@/components/Sheet';
+import { TextButton } from '@/components/TextButton';
+import { REPORT_COPY, type ReportTarget } from '@/report/note';
+import { useActiveServer } from '@/servers/active';
 import { Waveform } from '@/components/Waveform';
 import { showAudioRoutePicker } from '@/platform/audio-route';
+import {
+  clearDemoFromFirstRun,
+  connectParamsAfterDemo,
+  demoFromFirstRun,
+} from '@/onboarding/first-run';
+import { firstRunUser, rememberOnboardingSeen } from '@/onboarding/state';
 import { ringPlatform } from '@/platform/ring';
+import { publishRecentShortcuts, shortcutsGeneration } from '@/platform/shortcuts';
 import { connectionPill } from '@/theme/call-visuals';
 import { callPalette as palette, space, type } from '@/theme/tokens';
 import { useTimeLeftNotice } from '@/usage/useTimeLeftNotice';
@@ -85,7 +109,7 @@ function useNow(enabled: boolean, ms = 1000): number {
 }
 
 function detailText(state: CallState): string | undefined {
-  if (state.status === 'RECONNECTING') return 'Your call will pick up where it left off.';
+  if (state.status === 'RECONNECTING') return RECONNECTING_DETAIL;
   return activityText(state);
 }
 
@@ -94,6 +118,13 @@ function close() {
   ringPlatform.setShowWhenLocked(false);
   if (router.canGoBack()) router.back();
   else router.replace('/');
+}
+
+function closeToAgents() {
+  callController()?.reset();
+  ringPlatform.setShowWhenLocked(false);
+  clearDemoFromFirstRun();
+  router.replace('/');
 }
 
 function minimize() {
@@ -381,7 +412,7 @@ function ActiveCall({
                 borderColor: ringColor,
                 // Hex colours only: the working and connecting greys are rgba and never glow.
                 boxShadow:
-                  live && !reducedMotion && ringColor.startsWith('#')
+                  live && !reducedMotion && status !== 'RECONNECTING' && ringColor.startsWith('#')
                     ? `0 0 24px ${ringColor}55`
                     : undefined,
               },
@@ -398,23 +429,29 @@ function ActiveCall({
             {title}
           </Text>
           <Text numberOfLines={1} style={[type.caption, styles.serverLabel]}>
+            {aiCaption(agentId === DEMO_AGENT_ID)}
+          </Text>
+          <Text numberOfLines={1} style={[type.caption, styles.serverLabel]}>
             {location ?? ' '}
           </Text>
         </View>
 
         <View accessibilityLiveRegion="polite" style={styles.statusBlock}>
           <Text
-            numberOfLines={1}
+            numberOfLines={statusLineCount(fontScale)}
             style={[
               type.headline,
               styles.statusLabel,
-              { color: statusColor },
+              { color: statusColor, minHeight: statusLineMinHeight(19, fontScale) },
               status === 'AGENT_WORKING' && !showMuted && styles.italic,
             ]}
           >
             {statusText || ' '}
           </Text>
-          <Text numberOfLines={1} style={[type.caption, styles.detail]}>
+          <Text
+            numberOfLines={statusLineCount(fontScale)}
+            style={[type.caption, styles.detail, { minHeight: statusLineMinHeight(13, fontScale) }]}
+          >
             {detail ?? ' '}
           </Text>
           <View style={styles.clockRow}>
@@ -440,7 +477,14 @@ function ActiveCall({
               width={waveWidth}
               height={waveHeight}
               mode={wave.mode}
+              animated={status !== 'RECONNECTING'}
             />
+          )}
+        </View>
+
+        <View style={{ minHeight: 24 * fontScale, justifyContent: 'center' }}>
+          {view.notice !== undefined && (
+            <NoticeLine text={noticeText(view.notice)} tone="warning" />
           )}
         </View>
 
@@ -470,11 +514,6 @@ function ActiveCall({
                 >
                   {captionTail(view.reply.text, REPLY_TAIL_CHARS)}
                   {status === 'AGENT_SPEAKING' && !reducedMotion && <Caret />}
-                </Text>
-              )}
-              {view.notice !== undefined && (
-                <Text accessibilityRole="alert" style={[type.caption, styles.notice]}>
-                  {noticeText(view.notice)}
                 </Text>
               )}
             </View>
@@ -591,7 +630,7 @@ function ActiveCall({
           style={styles.approvalOverlay}
         >
           <LinearGradient
-            colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.85)']}
+            colors={[palette.fadeStart, palette.fadeEnd]}
             style={StyleSheet.absoluteFill}
           />
           <ApprovalCard
@@ -611,6 +650,9 @@ function FinishedCall({
   agent,
   retry,
   protocol,
+  demo,
+  leave,
+  onLeaveRef,
 }: {
   view: CallView;
   title: string;
@@ -618,8 +660,40 @@ function FinishedCall({
   retry: () => void;
   /** How the called agent reaches Twring, once loaded: picks the offline help. */
   protocol?: AgentProtocol;
+  /** The Twring demo line: leads on to connecting your own agent (redesign only). */
+  demo: boolean;
+  /** Leaves the finished call: back one step, or to Agents once the demo connected. */
+  leave: () => void;
+  /** Lets the screen's hardware Back send the rating before it leaves. */
+  onLeaveRef: { current: (() => void) | undefined };
 }) {
   const { call } = view;
+  const reducedMotion = useReducedMotion();
+  const callId = 'callId' in call ? call.callId : undefined;
+  const [sender] = useState(() =>
+    createFeedbackSender(async (body) => {
+      const api = twringApi();
+      if (api === undefined || callId === undefined) return;
+      await api.sendCallFeedback(callId, body);
+    }),
+  );
+  useEffect(() => {
+    onLeaveRef.current = () => sender.leave();
+    return () => {
+      onLeaveRef.current = undefined;
+      // Any other unmount (not Back, Close, Retry or Connect) keeps the chosen rating too.
+      sender.leave();
+    };
+  }, [onLeaveRef, sender]);
+  // Every way out sends the rating the person chose, once (nothing if they chose none).
+  const exit = () => {
+    sender.leave();
+    leave();
+  };
+  const again = () => {
+    sender.leave();
+    retry();
+  };
   const duration =
     view.connectedAt !== undefined && view.finishedAt !== undefined
       ? formatDuration(view.finishedAt - view.connectedAt)
@@ -627,107 +701,182 @@ function FinishedCall({
   const failed = call.status === 'FAILED' ? call.error : undefined;
   const needsSettings = failed?.code === 'MIC_PERMISSION_DENIED';
   const [waveWidth, setWaveWidth] = useState(0);
+  const [report, setReport] = useState<ReportTarget>();
+  // Reports go to Twring's service, like ratings; a person's own server has no one to send them to.
+  const selfhosted = useActiveServer().kind === 'selfhost';
+  const reportCallId = 'callId' in call ? call.callId : undefined;
+  const userId = firstRunUser(useAuth());
+  const finishedDemo = demo && view.connectedAt !== undefined;
+  useEffect(() => {
+    // Finishing the demo call finishes first run (spec 5.3).
+    if (finishedDemo && userId !== undefined) rememberOnboardingSeen(userId);
+  }, [finishedDemo, userId]);
+  // A call that connected is now the newest in the history: refresh the icon shortcuts once.
+  const endedCallId =
+    call.status === 'ENDED' && view.connectedAt !== undefined ? call.callId : undefined;
+  useEffect(() => {
+    if (endedCallId === undefined) return;
+    const api = twringApi();
+    if (api === undefined) return;
+    const controller = new AbortController();
+    // A sign-out while this loads clears the shortcuts; a late answer must not put them back.
+    const shortcutsFrom = shortcutsGeneration();
+    void Promise.all([api.history(controller.signal), api.listAgents(controller.signal)])
+      .then(([entries, agents]) => publishRecentShortcuts(entries, agents, shortcutsFrom))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [endedCallId]);
+  const actions = finishedActions({
+    needsSettings,
+    failed: failed !== undefined,
+    retryable: failed?.retryable === true,
+    demo,
+    demoRefused: failed?.code === 'DEMO_LIMIT_REACHED' || failed?.code === 'DEMO_UNAVAILABLE',
+    lost: lostCall(call, view.connectedAt),
+  });
+  const run = (does: FinishedAction['does']) => {
+    const fromFirstRun = demoFromFirstRun();
+    if (does === 'connect') sender.leave();
+    if (does === 'connect' || does === 'close') clearDemoFromFirstRun();
+    switch (does) {
+      case 'settings':
+        void Linking.openSettings();
+        return;
+      case 'retry':
+        again();
+        return;
+      case 'close':
+        exit();
+        return;
+      case 'connect':
+        callController()?.reset();
+        router.replace({
+          pathname: '/connect',
+          params: connectParamsAfterDemo(fromFirstRun),
+        });
+        return;
+    }
+  };
 
   return (
-    // The rating note opens the keyboard: keep Send and Done above it, as the chat screen does.
+    // The rating note opens the keyboard: keep Done above it, as the chat screen does.
     <KeyboardAvoidingView behavior="padding" style={styles.outcomeKeyboard}>
       <View style={styles.topBar}>
-        <CallBackButton onPress={close} />
+        <CallBackButton onPress={exit} />
       </View>
-      <ScrollView
-        contentContainerStyle={styles.outcomeScrollContent}
-        style={styles.outcomeScroll}
-        keyboardShouldPersistTaps="handled"
-        // The rating makes the page a little taller than the screen: no bar sliding at the side.
-        showsVerticalScrollIndicator={false}
+      {/* The whole page arrives at once: no part shows before its heading, and nothing slides. */}
+      <Animated.View
+        entering={reducedMotion ? undefined : FadeIn.duration(180)}
+        style={styles.outcomeBody}
       >
-        <Animated.View
-          entering={FadeIn.duration(220)}
-          accessibilityRole={failed !== undefined ? 'alert' : undefined}
-          style={styles.outcomeContent}
+        <ScrollView
+          contentContainerStyle={styles.outcomeScrollContent}
+          style={styles.outcomeScroll}
+          keyboardShouldPersistTaps="handled"
+          // The rating makes the page a little taller than the screen: no bar sliding at the side.
+          showsVerticalScrollIndicator={false}
         >
-          <Text style={[type.microLabel, styles.outcomeAgent]}>{title.toUpperCase()}</Text>
           <View
-            style={styles.outcomeWave}
-            onLayout={(event) => setWaveWidth(event.nativeEvent.layout.width)}
+            accessibilityRole={failed !== undefined ? 'alert' : undefined}
+            style={styles.outcomeContent}
           >
-            {waveWidth > 0 && (
-              <Waveform
-                color={palette.speaking}
-                intensity={0}
-                width={waveWidth}
-                height={40}
-                mode="flat"
-              />
-            )}
-          </View>
-          <Text accessibilityRole="header" style={[type.display, styles.outcomeTitle]}>
-            {statusLabel(call, view.connectedAt) || 'Call ended'}
-          </Text>
-          {duration !== undefined && (
-            <Text
-              accessibilityLabel={`Call lasted ${duration}`}
-              style={[type.mono, styles.outcomeDetail]}
-            >{`Call lasted ${duration}`}</Text>
-          )}
-          {failed !== undefined && (
-            <>
-              <Text style={[type.body, styles.outcomeDetail]}>{failed.message}</Text>
-              <Text
-                selectable
-                accessibilityLabel={`Reference code ${reference(failed)}`}
-                style={[type.caption, styles.outcomeCode]}
-              >{`Reference: ${reference(failed)}`}</Text>
-              {failed.code === 'AGENT_OFFLINE' && (
-                <OfflineHelp
-                  protocol={protocol ?? 'cord-connector'}
-                  color={palette.textSecondary}
-                  align="center"
+            <Text style={[type.microLabel, styles.outcomeAgent]}>{title.toUpperCase()}</Text>
+            <View
+              style={styles.outcomeWave}
+              onLayout={(event) => setWaveWidth(event.nativeEvent.layout.width)}
+            >
+              {waveWidth > 0 && (
+                <Waveform
+                  color={palette.speaking}
+                  intensity={0}
+                  width={waveWidth}
+                  height={40}
+                  mode="flat"
                 />
               )}
+            </View>
+            <Text accessibilityRole="header" style={[type.display, styles.outcomeTitle]}>
+              {lostCall(call, view.connectedAt)
+                ? 'Call lost'
+                : statusLabel(call, view.connectedAt) || 'Call ended'}
+            </Text>
+            {duration !== undefined && (
+              <Text
+                accessibilityLabel={`Call lasted ${duration}`}
+                style={[type.mono, styles.outcomeDetail]}
+              >{`Call lasted ${duration}`}</Text>
+            )}
+            {failed !== undefined && (
+              <>
+                <Text style={[type.body, styles.outcomeDetail]}>{failed.message}</Text>
+                {!NO_REFERENCE.has(failed.code) && (
+                  <Text
+                    selectable
+                    accessibilityLabel={`Reference code ${reference(failed)}`}
+                    style={[type.caption, styles.outcomeCode]}
+                  >{`Reference: ${reference(failed)}`}</Text>
+                )}
+                {failed.code === 'AGENT_OFFLINE' && (
+                  <OfflineHelp
+                    protocol={protocol ?? 'cord-connector'}
+                    color={palette.textSecondary}
+                    align="center"
+                  />
+                )}
+              </>
+            )}
+          </View>
+          {(call.status === 'ENDED' || call.status === 'FAILED') &&
+            call.callId !== undefined &&
+            view.connectedAt !== undefined &&
+            view.finishedAt !== undefined &&
+            view.finishedAt - view.connectedAt >= 5_000 && (
+              <CallFeedback key={call.callId} sender={sender} />
+            )}
+          {!selfhosted && reportCallId !== undefined && (
+            <TextButton
+              label={REPORT_COPY.callLink}
+              onPress={() => setReport({ kind: 'call', callId: reportCallId })}
+            />
+          )}
+          {!demo && (
+            <>
+              <View style={styles.switchRow}>
+                <RingMeWhenDone
+                  key={('callId' in call ? call.callId : undefined) ?? 'none'}
+                  call={call}
+                  connectedAt={view.connectedAt}
+                  agent={agent}
+                />
+                <TranscriptToChat
+                  key={`transcript-${('callId' in call ? call.callId : undefined) ?? 'none'}`}
+                  call={call}
+                  connectedAt={view.connectedAt}
+                  agent={agent}
+                />
+              </View>
             </>
           )}
-        </Animated.View>
-        <RingMeWhenDone
-          key={('callId' in call ? call.callId : undefined) ?? 'none'}
-          call={call}
-          connectedAt={view.connectedAt}
-          agent={agent}
-        />
-        <TranscriptToChat
-          key={`transcript-${('callId' in call ? call.callId : undefined) ?? 'none'}`}
-          call={call}
-          connectedAt={view.connectedAt}
-          agent={agent}
-        />
-        {(call.status === 'ENDED' || call.status === 'FAILED') &&
-          call.callId !== undefined &&
-          view.connectedAt !== undefined &&
-          view.finishedAt !== undefined &&
-          view.finishedAt - view.connectedAt >= 5_000 && (
-            <CallFeedback key={call.callId} callId={call.callId} />
+        </ScrollView>
+        <View style={styles.actions}>
+          {actions.map((action) =>
+            action.kind === 'primary' ? (
+              <PrimaryButton
+                key={action.does}
+                label={action.label}
+                onPress={() => run(action.does)}
+              />
+            ) : (
+              <GhostButton
+                key={action.does}
+                label={action.label}
+                onPress={() => run(action.does)}
+              />
+            ),
           )}
-      </ScrollView>
-      <View style={styles.actions}>
-        {needsSettings ? (
-          <>
-            <PrimaryButton label="Open Settings" onPress={() => void Linking.openSettings()} />
-            <GhostButton label="Done" onPress={close} />
-          </>
-        ) : failed !== undefined && failed.retryable ? (
-          <>
-            <PrimaryButton label="Try again" onPress={retry} />
-            <GhostButton label="Done" onPress={close} />
-          </>
-        ) : failed !== undefined ? (
-          <GhostButton label="Done" onPress={close} />
-        ) : (
-          <>
-            <PrimaryButton label="Call again" onPress={retry} />
-            <GhostButton label="Done" onPress={close} />
-          </>
-        )}
-      </View>
+        </View>
+      </Animated.View>
+      <ReportSheet target={report} onClose={() => setReport(undefined)} />
     </KeyboardAvoidingView>
   );
 }
@@ -751,10 +900,20 @@ export default function CallScreen() {
     );
     return () => controller.abort();
   }, [agentId]);
-  const title =
-    typeof params.name === 'string' && params.name !== '' ? params.name : 'Twring test line';
+  const title = callTitle({
+    agentId,
+    paramName: typeof params.name === 'string' ? params.name : undefined,
+    agentName: agent?.id === agentId ? agent?.name : undefined,
+  });
   const retry = () =>
     void callController()?.start(agentId !== undefined ? { agent_id: agentId } : {}, title);
+
+  const onLeaveRef = useRef<(() => void) | undefined>(undefined);
+  const demo = agentId === DEMO_AGENT_ID;
+  const leave =
+    finishedCallExit({ demo, connected: view.connectedAt !== undefined }) === 'agents'
+      ? closeToAgents
+      : close;
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -762,14 +921,15 @@ export default function CallScreen() {
         minimize();
         return true;
       }
-      close();
+      onLeaveRef.current?.();
+      leave();
       return true;
     });
     return () => subscription.remove();
-  }, [active]);
+  }, [active, leave]);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <CallScreenFrame style={styles.container} horizontalPadding={space.xl}>
       <StatusBar style="light" />
       {active ? (
         <ActiveCall
@@ -795,14 +955,17 @@ export default function CallScreen() {
           agent={agent?.id === agentId ? agent : undefined}
           retry={retry}
           protocol={agent?.id === agentId ? agent?.protocol : undefined}
+          demo={demo}
+          leave={leave}
+          onLeaveRef={onLeaveRef}
         />
       )}
-    </SafeAreaView>
+    </CallScreenFrame>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: palette.background, paddingHorizontal: space.xl },
+  container: { flex: 1, backgroundColor: palette.background },
   topBar: {
     minHeight: 52,
     flexDirection: 'row',
@@ -839,7 +1002,6 @@ const styles = StyleSheet.create({
     lineHeight: REPLY_LINE_HEIGHT,
     textAlign: 'center',
   },
-  notice: { color: palette.reconnecting, textAlign: 'center' },
   rollUp: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
   captionFrame: { alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden' },
   caption: {
@@ -880,13 +1042,17 @@ const styles = StyleSheet.create({
   outcomeCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   outcomeKeyboard: { flex: 1 },
   outcomeScroll: { flex: 1 },
+  outcomeBody: { flex: 1 },
   outcomeScrollContent: {
     flexGrow: 1,
     alignItems: 'center',
-    justifyContent: 'center',
+    // Anchored to the top: the switches load a moment later and must not push the rating around.
+    justifyContent: 'flex-start',
     gap: space.lg,
-    paddingVertical: space.lg,
+    paddingTop: space.xxxl,
+    paddingBottom: space.lg,
   },
+  switchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, justifyContent: 'center' },
   outcomeContent: { width: '100%', alignItems: 'center' },
   outcomeAgent: { color: palette.textTertiary, letterSpacing: 1.6 },
   outcomeWave: { width: '100%', height: 40, marginTop: 26, marginBottom: 22 },
@@ -904,6 +1070,13 @@ function replyLabel(reply: { text: string; final: boolean }, speaking: boolean):
   const readable = readableReply(reply.text, reply.final && !speaking);
   return readable === '' ? 'Agent' : `Agent: ${readable}`;
 }
+
+/** Refusals that are not faults: nothing for support to look up, so no Reference line. */
+const NO_REFERENCE: ReadonlySet<string> = new Set([
+  'DEMO_LIMIT_REACHED',
+  'DEMO_UNAVAILABLE',
+  'CALL_RATE_LIMITED',
+]);
 
 /** The failure's code and server reference, for support. */
 function reference(failed: { code: string; correlationId?: string }): string {

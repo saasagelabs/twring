@@ -7,6 +7,8 @@ import type {
   ConnectionTestSummary,
 } from '@twring/contracts';
 
+import { PHONE_OFFLINE_LABEL } from '../net/phone-offline-label';
+
 export type Tone = 'success' | 'warning' | 'neutral' | 'danger';
 
 /** The words carry the meaning; the tone only reinforces it (UX_UI_SPEC §21: non-color cues). */
@@ -164,6 +166,75 @@ export function formatWhen(iso: string, now: Date): string {
   if (sameDay(then, yesterday)) return `Yesterday ${clock(then)}`;
   const day = `${MONTHS[then.getMonth()]} ${then.getDate()}`;
   return then.getFullYear() === now.getFullYear() ? day : `${day}, ${then.getFullYear()}`;
+}
+
+function connectionKind(protocol: AgentProtocol): string {
+  switch (protocol) {
+    case 'cord-connector':
+      return 'On your computer';
+    case 'mcp-app':
+      return 'AI app';
+    case 'cord-native':
+    case 'cord-rest':
+    case 'openai-chat':
+      return 'Web service';
+  }
+}
+
+function testedWhen(iso: string, now: Date): string {
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) return '';
+  if (sameDay(then, now)) return 'tested today';
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(then, yesterday)) return 'tested yesterday';
+  return `tested ${formatWhen(iso, now)}`;
+}
+
+type ConnectionFacts = Pick<
+  Agent,
+  'protocol' | 'status' | 'connector_online' | 'connector_removed' | 'last_tested_at'
+>;
+
+export type ConnectionState =
+  'phone-offline' | 'removed' | 'offline' | 'failing' | 'untested' | 'ready';
+
+/** The one state both the summary line and the Connection page's sentence are read from. */
+export function connectionState(agent: ConnectionFacts, phoneOnline: boolean): ConnectionState {
+  if (!phoneOnline) return 'phone-offline';
+  if (agent.connector_removed === true) return 'removed';
+  if (agent.connector_online === false) return 'offline';
+  if (agent.status === 'failing') return 'failing';
+  if (agent.status === 'untested') return 'untested';
+  return 'ready';
+}
+
+/** The Connection row on the agent page: the kind, then the state ("On your computer · Ready, tested today"). */
+export function connectionSummary(agent: ConnectionFacts, now: Date, phoneOnline: boolean): string {
+  let state: string;
+  switch (connectionState(agent, phoneOnline)) {
+    case 'phone-offline':
+      state = PHONE_OFFLINE_LABEL;
+      break;
+    case 'removed':
+      state = 'Computer removed';
+      break;
+    case 'offline':
+      state = 'Computer offline';
+      break;
+    case 'failing':
+      state = 'Needs attention';
+      break;
+    case 'untested':
+      state = 'Not tested';
+      break;
+    case 'ready': {
+      const tested =
+        agent.last_tested_at !== undefined ? testedWhen(agent.last_tested_at, now) : '';
+      state = tested === '' ? 'Ready' : `Ready, ${tested}`;
+    }
+  }
+  return `${connectionKind(agent.protocol)} · ${state}`;
 }
 
 /** Whole seconds as m:ss or h:mm:ss. */

@@ -327,6 +327,17 @@ export const callHistoryItemSchema = z.object({
       xai: z.enum(['own', 'twring']).optional(),
     })
     .optional(),
+  /**
+   * Which provider listened (`stt`) and spoke (`tts`) when the call started. `tts_failed_over`:
+   * the voice moved to the backup provider for the rest of the call. Absent on older calls.
+   */
+  speech_providers: z
+    .object({
+      stt: z.enum(['deepgram', 'xai']).optional(),
+      tts: z.enum(['deepgram', 'cartesia', 'xai']).optional(),
+      tts_failed_over: z.literal(true).optional(),
+    })
+    .optional(),
 });
 export type CallHistoryItem = z.infer<typeof callHistoryItemSchema>;
 
@@ -387,5 +398,15 @@ export const meUsageResponseSchema = z.object({
   call_seconds_allowed: z.number().int().positive().nullable(),
   calls_used: z.number().int().nonnegative(),
   calls_allowed: z.number().int().positive().nullable(),
+  /** The built-in demo line's use today. Left out by servers that have no demo line. */
+  demo: z
+    .object({
+      enabled: z.boolean(),
+      calls_used: z.number().int().nonnegative(),
+      calls_allowed: z.number().int().positive(),
+      /** Next UTC midnight, when the demo counts start again. */
+      resets_at: z.iso.datetime(),
+    })
+    .optional(),
 });
 export type MeUsageResponse = z.infer<typeof meUsageResponseSchema>;

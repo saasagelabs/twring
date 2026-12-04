@@ -15,6 +15,20 @@ export const type = {
   caption: { fontFamily: font.caption, fontSize: 13 },
   mono: { fontFamily: font.mono, fontSize: 13, letterSpacing: 0.5 },
   microLabel: { fontFamily: font.microLabel, fontSize: 11, letterSpacing: 1.4 },
+  /** The one big name on the incoming ring and the welcome title. */
+  hero: { fontFamily: font.display, fontSize: 38, letterSpacing: -1.3 },
+  /** A pairing code, read digit by digit. */
+  code: { fontFamily: font.display, fontSize: 40, letterSpacing: 4 },
+} as const;
+
+/** Glows (box-shadow). Glow means live: only the call ring, speaking, online and ringing use these. */
+export const glow = {
+  accent: '0 0 24px rgba(25,214,242,0.6)',
+  accentSoft: '0 0 32px rgba(25,214,242,0.2)',
+  online: '0 0 12px rgba(25,214,242,0.27)',
+  danger: '0 0 18px rgba(255,77,94,0.33)',
+  scan: '0 0 10px #19D6F2',
+  accentFaint: '0 0 12px #19D6F222',
 } as const;
 
 export interface Palette {
@@ -59,6 +73,29 @@ export interface Palette {
   speaking: string;
   /** The agent is thinking or acting: quiet, never mistaken for speech. */
   working: string;
+  /** A faint red edge on an error notice. */
+  dangerBorder: string;
+  /** A stronger red edge on a destructive outline button. */
+  dangerBorderStrong: string;
+  /** A faint amber edge on the reconnecting pill. */
+  warningBorder: string;
+  scrim: string;
+  scrimSoft: string;
+  fadeStart: string;
+  fadeEnd: string;
+  glass: string;
+  glassStrong: string;
+  accentFade: string;
+  accentRing: string;
+  warningRing: string;
+  dangerTint: string;
+  surfaceSunken: string;
+  iconQuiet: string;
+  iconMuted: string;
+  textDisabled: string;
+  dotOffline: string;
+  ringOutline: string;
+  bubbleOwn: string;
 }
 
 const dark: Palette = {
@@ -89,6 +126,26 @@ const dark: Palette = {
   userSpeaking: '#19D6F2',
   speaking: '#E8EAEE',
   working: 'rgba(255,255,255,0.42)',
+  dangerBorder: '#FF4D5E55',
+  dangerBorderStrong: '#FF4D5E88',
+  warningBorder: '#FFB54755',
+  scrim: 'rgba(0,0,0,0.7)',
+  scrimSoft: 'rgba(0,0,0,0.4)',
+  fadeStart: 'rgba(0,0,0,0)',
+  fadeEnd: 'rgba(0,0,0,0.85)',
+  glass: 'rgba(10,12,16,0.6)',
+  glassStrong: 'rgba(10,12,16,0.82)',
+  accentFade: 'rgba(25,214,242,0.01)',
+  accentRing: 'rgba(25,214,242,0.2)',
+  warningRing: 'rgba(255,181,71,0.2)',
+  dangerTint: 'rgba(255,77,94,0.08)',
+  surfaceSunken: 'rgba(255,255,255,0.03)',
+  iconQuiet: 'rgba(255,255,255,0.85)',
+  iconMuted: 'rgba(255,255,255,0.7)',
+  textDisabled: '#6B7078',
+  dotOffline: '#3A3D42',
+  ringOutline: '#E8EAEE',
+  bubbleOwn: '#07303A',
 };
 
 /** The call screen shares the app's dark palette. */

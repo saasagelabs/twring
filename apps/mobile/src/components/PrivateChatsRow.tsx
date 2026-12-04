@@ -1,6 +1,6 @@
 import type { Agent } from '@twring/contracts';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { twringApi } from '@/api';
@@ -15,10 +15,9 @@ import {
   showPrivateRow,
   turnOnPrivate,
 } from '@/e2e/private-state';
-import { privateAvailability } from '@/e2e/private-availability';
+import { usePrivateAvailability } from '@/e2e/use-private-availability';
 import { playCallFeedback } from '@/platform/haptics';
-import { activeServerUrl } from '@/servers/active';
-import { currentScope, privateKeychain } from '@/threads/chats';
+import { privateKeychain } from '@/threads/chats';
 import { type, usePalette } from '@/theme/tokens';
 
 /**
@@ -29,19 +28,22 @@ export function PrivateChatsRow({
   agent,
   isPrivate,
   ask,
+  inGroup = false,
+  lastDivider = false,
   onTurnedOn,
 }: {
   agent: Pick<Agent, 'id' | 'name' | 'protocol' | 'endpoint_url'>;
   isPrivate: boolean;
   /** Back from pairing: open the confirmation at once. */
   ask: boolean;
+  /** Rows only, for a group the caller already draws (the agent page's Chat group). */
+  inGroup?: boolean;
+  /** With `inGroup`: whether a row follows these in the group, so the last one draws a divider. */
+  lastDivider?: boolean;
   onTurnedOn: () => void;
 }) {
   const palette = usePalette();
-  const availabilityKey = `${activeServerUrl()}|${currentScope() ?? ''}`;
-  const [available, setAvailable] = useState(
-    () => privateAvailability.peek(availabilityKey) === 'on',
-  );
+  const available = usePrivateAvailability(ask);
   const [trusted, setTrusted] = useState<TrustedDevice[]>([]);
   // Back from pairing: the question opens at once.
   const [visible, setVisible] = useState(ask && !isPrivate);
@@ -50,14 +52,6 @@ export function PrivateChatsRow({
 
   useEffect(() => {
     let current = true;
-    const api = twringApi();
-    if (api?.privateChatsStatus !== undefined)
-      void privateAvailability
-        .ask(availabilityKey, () => api.privateChatsStatus!())
-        .then((status) => {
-          // Unknown (offline, a server error) reads as off for now and is asked again later.
-          if (current) setAvailable(status === 'on');
-        });
     void loadTrusted(privateKeychain())
       .then((found) => {
         if (current) setTrusted(found);
@@ -66,7 +60,7 @@ export function PrivateChatsRow({
     return () => {
       current = false;
     };
-  }, [ask, availabilityKey]);
+  }, [ask]);
 
   if (!showPrivateRow({ available, agent })) return null;
   const copy = confirmPrivateCopy(agent.name);
@@ -97,8 +91,9 @@ export function PrivateChatsRow({
     }
   };
 
+  const Wrap = inGroup ? Fragment : PrivacyGroup;
   return (
-    <SettingsGroup title="Privacy">
+    <Wrap>
       {isPrivate ? (
         <SettingsRow label="Private chats" value="On" />
       ) : (
@@ -114,7 +109,7 @@ export function PrivateChatsRow({
       <SettingsRow
         label="Devices"
         accessibilityHint="Shows the phones and computers that can read private chats"
-        divider={false}
+        divider={inGroup && lastDivider}
         onPress={() => router.push('/private/devices')}
       />
       <Sheet
@@ -132,8 +127,12 @@ export function PrivateChatsRow({
           <GhostButton label="Cancel" disabled={busy} onPress={() => setVisible(false)} />
         </View>
       </Sheet>
-    </SettingsGroup>
+    </Wrap>
   );
+}
+
+function PrivacyGroup({ children }: { children: ReactNode }) {
+  return <SettingsGroup title="Privacy">{children}</SettingsGroup>;
 }
 
 const styles = StyleSheet.create({ sheet: { gap: 14 } });

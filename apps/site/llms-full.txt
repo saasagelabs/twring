@@ -350,7 +350,7 @@ To have Claude Code ring you by itself when it needs permission or is waiting fo
 
 ### What you need
 
-- A place: join with your email on the join page. It's [free while it launches](https://twring.com/pricing/).
+- A place. Join with your email on the join page. It's [free while it launches](https://twring.com/pricing/).
 
 - Your computer on and awake, with the Twring connector running. If the computer sleeps, Claude Code shows as offline in the app. The connector can be set up to run in the background and start with the computer.
 
@@ -399,9 +399,9 @@ Free while we launch. If that changes, you'll hear it from us first, and nothing
 
 Source: https://twring.com/codex/
 
-## Talk to Codex from your phone.
+## Codex on your phone: call it, talk to it, and let it ring you.
 
-Twring calls the Codex you already run on your computer. Press Call, say what you need, and hear its answer. When a job is done, it can ring your phone. It works on iPhone and Android.
+Twring is a phone app for controlling the Codex you already run on your computer, by voice. Press Call, say what you need, and hear its answer. When a job is done, it can ring your phone. It works on iPhone and Android.
 
 [Get Twring](https://twring.com/join/)
 
@@ -478,6 +478,9 @@ Yes. Ask it to in a Twring call or chat, and it rings you with a short reason wh
 
 **Does Twring work with Codex on Android?**
 Yes. Twring runs on iPhone and Android and calls the Codex CLI on your computer, so the phone you use doesn't matter.
+
+**Is there a Codex mobile app?**
+Yes: OpenAI's ChatGPT app for iOS lets you start Codex tasks, approve commands and review changes, in Codex Cloud or on a connected Mac or Windows PC. Twring is a separate phone app that calls the Codex CLI running on your own computer, on iPhone or Android, and lets Codex ring you. [Twring vs Codex in the ChatGPT app](https://twring.com/vs/codex-chatgpt-mobile/) compares them.
 
 **Are my calls recorded?**
 No. Twring listens only while a call is on, and never records or keeps your audio. The [privacy notice](https://twring.com/privacy) lists everything it does keep.
@@ -590,6 +593,8 @@ https://api.twring.com/mcp
 
 - Check whether a ring can get through right now, for example if you have Do Not Disturb or quiet hours on.
 
+- Learn words Twring mishears, such as your name, people, projects or product names, so your voice notes come out right. You can change the list in the Twring app.
+
 The ring goes over the internet to the Twring app, so no phone number or telephony account is involved.
 
 ### Add it
@@ -618,7 +623,7 @@ The AI reads your answer the next time it checks for replies, so it may not reac
 
 ### What it can and can't see
 
-A connected AI app gets only what you write or say in its own Twring chat. It can't read your other chats, your agents or your calls. You can remove it anytime in Twring: Settings, Connected AI apps.
+A connected AI app gets only what you write or say in its own Twring chat. It can't read your other chats, your agents or your calls. You can remove it anytime in Twring: Settings, Connected AI apps. What Twring keeps, and for how long, is in the [privacy notice](https://twring.com/privacy).
 
 ### What it doesn't do
 
@@ -681,7 +686,7 @@ Twring is free while we launch. There's no paid plan today, and nothing is ever 
 
 ### What's free today
 
-- The Twring app on iPhone and Android.
+- The Twring app on iPhone and Android, open to join with your email.
 
 - Live calls with your agents: Claude Code, Codex, Hermes, or an agent at its own web address.
 

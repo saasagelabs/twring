@@ -20,6 +20,11 @@ const mocks = vi.hoisted(() => {
     restore: vi.fn(),
     restoreOffer: vi.fn(),
     privateDevices: vi.fn(),
+    secure: vi.fn(),
+    guard: vi.fn(),
+    leaveNow: vi.fn((leave: () => void) => leave()),
+    allEffects: false,
+    cleanups: [] as (() => void)[],
   };
 });
 
@@ -29,7 +34,10 @@ vi.mock('react', async (importOriginal) => {
     ...actual,
     // Effects run once per screen, as on mount.
     useEffect: (effect: () => unknown) => {
-      if (mocks.effects++ === 0) void effect();
+      if (mocks.effects++ === 0 || mocks.allEffects) {
+        const cleanup = effect();
+        if (typeof cleanup === 'function') mocks.cleanups.push(cleanup as () => void);
+      }
     },
     useState: (initial: unknown) => {
       const slot = mocks.cursor++;
@@ -79,6 +87,14 @@ vi.mock('@/threads/chats', () => ({
   resetPrivateChats: vi.fn(),
 }));
 vi.mock('@/platform/haptics', () => ({ playCallFeedback: mocks.feedback }));
+vi.mock('@/platform/secure-screen', () => ({ setSecureScreen: mocks.secure }));
+vi.mock('@/hooks/useLeaveGuard', () => ({
+  useLeaveGuard: (active: boolean, onAttempt: () => void) => {
+    mocks.guard(active, onAttempt);
+    return mocks.leaveNow;
+  },
+}));
+vi.mock('@/components/ConfirmSheet', () => ({ ConfirmSheet: 'ConfirmSheet' }));
 vi.mock('@/components/ErrorNotice', () => ({ ErrorNotice: 'ErrorNotice' }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/Field', () => ({ Field: 'Field' }));
@@ -159,6 +175,11 @@ beforeEach(() => {
   mocks.save.mockReset().mockResolvedValue({ ok: true });
   mocks.restore.mockReset();
   mocks.restoreOffer.mockReset();
+  mocks.secure.mockReset();
+  mocks.guard.mockReset();
+  mocks.leaveNow.mockClear();
+  mocks.allEffects = false;
+  mocks.cleanups = [];
 });
 
 describe('recovery key screen: create', () => {
@@ -296,10 +317,136 @@ describe('recovery key screen: restore', () => {
     expect(mocks.replace).toHaveBeenCalledWith('/private/pair');
   });
 
-  it('goes straight to pairing when there is no backup', async () => {
+  it('explains when there is no backup and offers pairing, with no redirect', async () => {
     mocks.restoreOffer.mockResolvedValue({ kind: 'none' });
     render();
     await flush();
+    const tree = render();
+    expect(text(tree)).toContain('No recovery key found');
+    expect(text(tree)).toContain(
+      "No recovery key was saved for this account, so there's nothing to restore. Pair this phone with your computer instead.",
+    );
+    expect(mocks.replace).not.toHaveBeenCalled();
+    void labelled(tree, 'Pair this phone').props.onPress?.();
     expect(mocks.replace).toHaveBeenCalledWith('/private/pair');
+  });
+
+  it('says this phone is already set up when it has a key, not that no key was saved', async () => {
+    mocks.restoreOffer.mockResolvedValue({ kind: 'hasKey' });
+    render();
+    await flush();
+    const tree = render();
+    expect(text(tree)).toContain('This phone is already set up for private chats.');
+    expect(text(tree)).not.toContain('No recovery key found');
+    expect(mocks.replace).not.toHaveBeenCalled();
+  });
+
+  it('offers Try again and Pair this phone after a network error', async () => {
+    mocks.restoreOffer.mockResolvedValue({ kind: 'network' });
+    render();
+    await flush();
+    const tree = render();
+    expect(text(tree)).toContain('could not reach the server');
+    expect(labelled(tree, 'Try again')).toBeDefined();
+    void labelled(tree, 'Pair this phone').props.onPress?.();
+    expect(mocks.replace).toHaveBeenCalledWith('/private/pair');
+  });
+});
+
+describe('recovery key screen: words are protected', () => {
+  const toWords = () => {
+    void labelled(render(), 'Show my 12 words').props.onPress?.();
+    return render();
+  };
+
+  it('blocks screenshots on the words and check steps, and clears on unmount', () => {
+    mocks.allEffects = true;
+    render();
+    expect(mocks.secure).toHaveBeenLastCalledWith(false);
+    toWords();
+    expect(mocks.secure).toHaveBeenLastCalledWith(true);
+    void labelled(render(), 'I wrote them down').props.onPress?.();
+    render();
+    expect(mocks.secure).toHaveBeenLastCalledWith(true);
+    mocks.cleanups.forEach((cleanup) => cleanup());
+    expect(mocks.secure).toHaveBeenLastCalledWith(false);
+  });
+
+  it('guards Back only while the words or check step shows', () => {
+    render();
+    expect(mocks.guard).toHaveBeenLastCalledWith(false, expect.any(Function));
+    toWords();
+    render();
+    expect(mocks.guard).toHaveBeenLastCalledWith(true, expect.any(Function));
+  });
+
+  it('Back on the words opens the sheet and does not leave', () => {
+    const tree = toWords();
+    const screen = elements(tree).find((e) => e.type === 'Screen') as ReactElement<{
+      back: () => void;
+    }>;
+    screen.props.back();
+    expect(mocks.back).not.toHaveBeenCalled();
+    const sheet = elements(render()).find((e) => e.type === 'ConfirmSheet') as ReactElement<{
+      visible: boolean;
+      title: string;
+      message: string;
+      confirmLabel: string;
+      cancelLabel: string;
+      tone?: string;
+      onCancel: () => void;
+      onConfirm: () => void;
+    }>;
+    expect(sheet.props).toMatchObject({
+      visible: true,
+      title: 'Leave without saving?',
+      message: "You'll get new words next time. These won't work after you leave.",
+      confirmLabel: 'Leave',
+      cancelLabel: 'Stay',
+    });
+    expect(sheet.props.tone).toBeUndefined();
+  });
+
+  it('Stay keeps the words, Leave exits', () => {
+    const words = shownWords(toWords());
+    const open = () =>
+      (
+        elements(render()).find((e) => e.type === 'Screen') as ReactElement<{ back: () => void }>
+      ).props.back();
+    const sheet = () =>
+      elements(render()).find((e) => e.type === 'ConfirmSheet') as ReactElement<{
+        visible: boolean;
+        onCancel: () => void;
+        onConfirm: () => void;
+      }>;
+    open();
+    sheet().props.onCancel();
+    expect(sheet().props.visible).toBe(false);
+    expect(shownWords(render())).toEqual(words);
+    open();
+    sheet().props.onConfirm();
+    expect(mocks.leaveNow).toHaveBeenCalled();
+    expect(mocks.back).toHaveBeenCalled();
+  });
+
+  it('asks nothing on the intro, and not after saving', async () => {
+    const intro = elements(render()).find((e) => e.type === 'Screen') as ReactElement<{
+      back: unknown;
+    }>;
+    expect(intro.props.back).toBe(true);
+    const words = shownWords(toWords());
+    void labelled(render(), 'I wrote them down').props.onPress?.();
+    void fields(render())[0].props.onChangeText?.(words[2]);
+    void fields(render())[1].props.onChangeText?.(words[8]);
+    void labelled(render(), 'Save recovery key').props.onPress?.();
+    await flush();
+    render();
+    expect(mocks.guard).toHaveBeenLastCalledWith(false, expect.any(Function));
+    expect(elements(render()).some((e) => e.type === 'ConfirmSheet')).toBe(false);
+  });
+
+  it('spells cannot, not can not', () => {
+    expect(text(render())).toContain('cannot show them again');
+    expect(text(render())).not.toContain('can not');
   });
 });

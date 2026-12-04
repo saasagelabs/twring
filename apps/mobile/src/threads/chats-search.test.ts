@@ -143,4 +143,25 @@ describe('chat search sync', () => {
     expect(store.rows.size).toBe(2);
     expect(await store.isComplete(agent)).toBe(true);
   });
+
+  it('"Delete my data" stops a fill in progress, so nothing is saved after the wipe', async () => {
+    const store = memorySearchStore();
+    const { listMessages, listThreads, controller } = setup(store);
+    listThreads.mockResolvedValue({
+      threads: [
+        { agent_id: agent, last_message: null, unread: 0, last_message_at: null, read_seq: 0 },
+      ],
+      files: false,
+    });
+    await controller.refreshList();
+    let answer: (page: { messages: ThreadMessage[]; hasMore: boolean }) => void = () => undefined;
+    listMessages.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const filling = controller.fillSearch(new AbortController().signal);
+    await settle();
+    await controller.forgetSearch();
+    answer({ messages: [message(1), message(2)], hasMore: false });
+    await filling;
+    expect(store.rows.size).toBe(0);
+    expect(await store.isComplete(agent)).toBe(false);
+  });
 });

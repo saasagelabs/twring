@@ -12,7 +12,11 @@ interface CordRingModule {
   getPushToken(): Promise<string | null>;
   deletePushToken(): Promise<void>;
   setRingAccount(ref: string | null): void;
-  ringPermissions(): RingPermissions;
+  // An app built before the battery and Do Not Disturb checks reports only the first three.
+  ringPermissions(): Partial<RingPermissions> &
+    Pick<RingPermissions, 'notifications' | 'fullScreen' | 'channel'>;
+  openAppSettings?(): void;
+  openRingChannelSettings?(): void;
   openFullScreenIntentSettings(): void;
   openNotificationSettings(): void;
   clearRing(inviteId: string): void;
@@ -57,13 +61,15 @@ export const ringPlatform: RingPlatform = {
   },
   setRingAccount: (ref) => safely(() => native?.setRingAccount(ref), undefined),
   permissions() {
-    return (
-      safely(() => native?.ringPermissions(), undefined) ?? {
-        notifications: false,
-        fullScreen: false,
-        channel: false,
-      }
-    );
+    const read = safely(() => native?.ringPermissions(), undefined);
+    return {
+      notifications: read?.notifications ?? false,
+      fullScreen: read?.fullScreen ?? false,
+      channel: read?.channel ?? false,
+      // An app built before these checks existed reports neither: shown as something to fix.
+      battery: read?.battery ?? false,
+      dndBypass: read?.dndBypass ?? false,
+    };
   },
   async requestNotifications() {
     // POST_NOTIFICATIONS is a runtime permission from Android 13 (API 33).
@@ -80,6 +86,8 @@ export const ringPlatform: RingPlatform = {
   openNotificationSettings: () => safely(() => native?.openNotificationSettings(), undefined),
   openFullScreenIntentSettings: () =>
     safely(() => native?.openFullScreenIntentSettings(), undefined),
+  openAppSettings: () => safely(() => native?.openAppSettings?.(), undefined),
+  openRingChannelSettings: () => safely(() => native?.openRingChannelSettings?.(), undefined),
   clearRing: (inviteId) => safely(() => native?.clearRing(inviteId), undefined),
   takePendingDeclines: () => safely(() => native?.takePendingDeclines(), undefined) ?? [],
   queueDecline: (inviteId) => safely(() => native?.queueDecline(inviteId), undefined),

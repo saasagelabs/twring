@@ -13,7 +13,7 @@ function toneColor(tone: Tone, palette: Palette): string {
     case 'danger':
       return palette.danger;
     case 'neutral':
-      return '#6B7078';
+      return palette.textDisabled;
   }
 }
 

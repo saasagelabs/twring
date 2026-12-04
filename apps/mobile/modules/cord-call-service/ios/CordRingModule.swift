@@ -49,6 +49,10 @@ public class CordRingModule: Module {
       }
     }
 
+    Function("setSecureScreen") { (on: Bool) in
+      CordSecureScreen.shared.setOn(on)
+    }
+
     Function("clearRing") { (inviteId: String) in
       CordRing.shared.ringEnded(inviteId: inviteId)
     }

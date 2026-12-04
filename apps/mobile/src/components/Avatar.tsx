@@ -14,7 +14,7 @@ import { avatarInitial } from '@/theme/call-visuals';
 import { cachedAgentAvatar } from '@/agents/avatar-cache';
 import { twringApi } from '@/api';
 import { font } from '@/theme/fonts';
-import { usePalette } from '@/theme/tokens';
+import { usePalette, glow, callPalette } from '@/theme/tokens';
 
 function PulseRing({
   size,
@@ -104,7 +104,7 @@ export function Avatar({
             backgroundColor: palette.surfaceRaised,
             borderColor: online ? palette.accent : palette.border,
             borderWidth: online ? 1.5 : 1,
-            boxShadow: online ? '0 0 12px rgba(25,214,242,0.27)' : undefined,
+            boxShadow: online ? glow.online : undefined,
           },
         ]}
       >
@@ -133,7 +133,7 @@ export function Avatar({
               borderRadius: dotSize / 2,
               right: size * 0.02,
               bottom: size * 0.02,
-              backgroundColor: online ? palette.accent : '#3A3D42',
+              backgroundColor: online ? palette.accent : palette.dotOffline,
               boxShadow: online ? `0 0 8px ${palette.accent}` : undefined,
             },
           ]}
@@ -145,10 +145,16 @@ export function Avatar({
 
 const styles = StyleSheet.create({
   avatar: { alignItems: 'center', justifyContent: 'center' },
-  ring: { position: 'absolute', top: -8, left: -8, borderWidth: 2, borderColor: '#E8EAEE' },
+  ring: {
+    position: 'absolute',
+    top: -8,
+    left: -8,
+    borderWidth: 2,
+    borderColor: callPalette.ringOutline,
+  },
   dot: {
     position: 'absolute',
     borderWidth: 2,
-    borderColor: '#000000',
+    borderColor: callPalette.background,
   },
 });

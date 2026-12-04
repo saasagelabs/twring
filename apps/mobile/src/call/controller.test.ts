@@ -10,7 +10,9 @@ import {
   MIC_STALL_REPORTS,
   type CallTelemetryEvent,
 } from './controller';
+import { demoExhausted, demoLine, demoOff } from '../demo/demo-line';
 import { feedbackFor } from './feedback';
+import { statusLabel } from './labels';
 import { CALL_TIMEOUTS, type Timers } from './timers';
 import {
   MicrophoneError,
@@ -168,7 +170,10 @@ function setup(
     api,
     approvalApi: { decideApproval: options.decideApproval ?? (() => Promise.resolve()) },
     createTransport: () => transport,
-    microphone: { request: () => Promise.resolve(options.permission ?? 'granted') },
+    microphone: {
+      request: () => Promise.resolve(options.permission ?? 'granted'),
+      status: () => Promise.resolve(options.permission ?? 'granted'),
+    },
     ...(options.background !== undefined && { background: options.background }),
     timers,
     telemetry: (event) => telemetry.push(event),
@@ -728,7 +733,8 @@ describe('CallController failures', () => {
     expect(ctx.controller.getView().call).toMatchObject({
       error: {
         code: 'SPEECH_KEY_REFUSED',
-        message: "Couldn't read your saved voice account key. Add it again in Settings.",
+        message:
+          "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.",
       },
     });
   });
@@ -749,6 +755,56 @@ describe('CallController failures', () => {
     expect(call.status === 'FAILED' && call.error.message).toMatch(
       /^You've used today's calling time\. It resets (tomorrow )?at /,
     );
+  });
+
+  it.each([
+    [
+      'demo_limit_reached',
+      'DEMO_LIMIT_REACHED',
+      false,
+      /^You've used today's 3 Twring guide calls\. They're back /,
+    ],
+    [
+      'demo_unavailable',
+      'DEMO_UNAVAILABLE',
+      false,
+      /^The Twring guide isn't available right now\. Connect your own agent to keep talking\.$/,
+    ],
+    [
+      'rate_limited',
+      'CALL_RATE_LIMITED',
+      true,
+      /^Too many calls started\. Wait a minute, then try again\.$/,
+    ],
+  ] as const)('maps the server code %s to %s', async (serverCode, appCode, retryable, message) => {
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.reject(new CallApiError('http', serverCode, 'req-5'));
+    await settle();
+    const call = ctx.controller.getView().call;
+    expect(call).toMatchObject({ status: 'FAILED', error: { code: appCode, retryable } });
+    expect(call.status === 'FAILED' && call.error.message).toMatch(message);
+    expect(statusLabel(call, undefined)).toBe("Call didn't connect");
+  });
+
+  it('updates the demo store when the demo line refuses a call', async () => {
+    demoLine.reset();
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.reject(
+      new CallApiError('http', 'demo_limit_reached', 'r', new Date(Date.now() + 3_600_000)),
+    );
+    await settle();
+    expect(demoExhausted(demoLine.state)).toBe(true);
+    const again = setup();
+    void again.controller.start();
+    await settle();
+    again.create.reject(new CallApiError('http', 'demo_unavailable', 'r'));
+    await settle();
+    expect(demoOff(demoLine.state)).toBe(true);
+    demoLine.reset();
   });
 
   it("says Twring is busy, not the person's connection, when the whole service's day is used", async () => {
@@ -906,7 +962,7 @@ describe('CallController failures', () => {
       error: {
         code: 'SPEECH_KEY_REFUSED',
         retryable: false,
-        message: `Your ${provider} key was refused, so the call ended. Update it in Settings, Your own voice accounts.`,
+        message: `Your ${provider} key was refused, so the call ended. Update it in Settings, under Advanced.`,
       },
     });
   });
@@ -1449,6 +1505,7 @@ function m8(
         log.push('mic');
         return Promise.resolve(options.permission ?? 'granted');
       },
+      status: () => Promise.resolve(options.permission ?? 'granted'),
     },
     background,
     timers,
@@ -1469,16 +1526,38 @@ function m8(
     await settle();
   };
   const status = () => controller.getView().call.status;
-  return { controller, timers, log, transports, telemetry, joinCall, connectCall, status };
+  return { controller, timers, log, transports, creates, telemetry, joinCall, connectCall, status };
 }
 
 const count = (log: string[], entry: string) => log.filter((e) => e === entry).length;
+
+function heldPrompt() {
+  const prompt = deferred<void>();
+  const log: string[] = [];
+  const background: CallBackgroundService = {
+    setCallScreen: () => undefined,
+    prepare: () => {
+      log.push('prepare');
+      return prompt.promise;
+    },
+    start: () => {
+      log.push('start');
+      return Promise.resolve();
+    },
+    stop: () => {
+      log.push('stop');
+      return Promise.resolve();
+    },
+  };
+  return { prompt, log, background };
+}
 
 describe('background service end paths (milestone 8 verifier)', () => {
   it('asks mic first, then notifications, then creates the session', async () => {
     const ctx = m8();
     void ctx.controller.start();
     await settle();
+    // Task 11: create no longer waits for the notification prompt, so it follows prepare at once.
     expect(ctx.log).toEqual(['mic', 'prepare', 'create']);
   });
 
@@ -1490,34 +1569,99 @@ describe('background service end paths (milestone 8 verifier)', () => {
     expect(ctx.log).toEqual(['mic', 'stop']);
   });
 
-  it('hang-up while the notification prompt is open never creates a session or starts', async () => {
-    const prompt = deferred<void>();
-    const log: string[] = [];
+  it('creates the call while the notification prompt is still open', async () => {
+    const { background, prompt } = heldPrompt();
+    const ctx = m8({ background });
+    void ctx.controller.start();
+    await settle();
+    expect(ctx.log).toEqual(['mic', 'create']);
+    prompt.resolve();
+    await settle();
+  });
+
+  it('still waits for the prompt before connecting media', async () => {
+    const { background, prompt } = heldPrompt();
+    const ctx = m8({ background });
+    void ctx.controller.start();
+    await settle();
+    ctx.creates[0].resolve(SESSION);
+    await settle();
+    expect(ctx.transports).toHaveLength(0);
+    prompt.resolve();
+    await settle();
+    expect(ctx.transports).toHaveLength(1);
+  });
+
+  it('a prompt that throws does not fail the call', async () => {
+    const ctx = m8({
+      background: {
+        setCallScreen: () => undefined,
+        prepare: () => Promise.reject(new Error('activity gone')),
+        start: () => Promise.resolve(),
+        stop: () => Promise.resolve(),
+      },
+    });
+    await ctx.joinCall();
+    expect(ctx.transports).toHaveLength(1);
+    expect(ctx.status()).not.toBe('FAILED');
+  });
+
+  it('a prepare that throws synchronously does not fail the call', async () => {
     const ctx = m8({
       background: {
         setCallScreen: () => undefined,
         prepare: () => {
-          log.push('prepare');
-          return prompt.promise;
+          throw new Error('sync boom');
         },
-        start: () => {
-          log.push('start');
-          return Promise.resolve();
-        },
-        stop: () => {
-          log.push('stop');
-          return Promise.resolve();
-        },
+        start: () => Promise.resolve(),
+        stop: () => Promise.resolve(),
       },
     });
+    await ctx.joinCall();
+    expect(ctx.transports).toHaveLength(1);
+  });
+
+  it('hang-up while the prompt is open ends a created call and never connects media', async () => {
+    const { background, prompt } = heldPrompt();
+    const ctx = m8({ background });
     void ctx.controller.start();
+    await settle();
+    ctx.creates[0].resolve(SESSION);
     await settle();
     await ctx.controller.hangUp();
     prompt.resolve();
     await settle();
     expect(ctx.status()).toBe('ENDED');
-    expect(ctx.log).toEqual(['mic']); // no session was created
-    expect(log).toEqual(['prepare', 'stop']);
+    expect(ctx.transports).toHaveLength(0);
+    expect(count(ctx.log, `end:${CALL_ID}`)).toBe(1);
+  });
+
+  it('hang-up while create and the prompt are both pending ends the call once create lands', async () => {
+    const { background, prompt } = heldPrompt();
+    const ctx = m8({ background });
+    void ctx.controller.start();
+    await settle();
+    await ctx.controller.hangUp();
+    ctx.creates[0].resolve(SESSION);
+    await settle();
+    prompt.resolve();
+    await settle();
+    expect(ctx.transports).toHaveLength(0);
+    expect(count(ctx.log, `end:${CALL_ID}`)).toBe(1);
+  });
+
+  it('create failing while the prompt is open fails the call; a later answer changes nothing', async () => {
+    const { background, prompt } = heldPrompt();
+    const ctx = m8({ background });
+    void ctx.controller.start();
+    await settle();
+    ctx.creates[0].reject(new Error('network down'));
+    await settle();
+    expect(ctx.status()).toBe('FAILED');
+    prompt.resolve();
+    await settle();
+    expect(ctx.status()).toBe('FAILED');
+    expect(ctx.transports).toHaveLength(0);
   });
 
   it.each([

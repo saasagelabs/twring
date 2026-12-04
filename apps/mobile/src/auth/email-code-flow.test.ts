@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { cleanCode, createEmailCodeFlow, RESEND_AFTER_MS } from './email-code-flow';
+import {
+  cleanCode,
+  createEmailCodeFlow,
+  EMAIL_FORMAT_COPY,
+  emailCodeActions,
+  isEmailLike,
+  NOT_READY_COPY,
+  RESEND_AFTER_MS,
+} from './email-code-flow';
 
 describe('email code flow', () => {
   it('moves to the code step after the email is sent, with a 60 s resend wait', async () => {
@@ -25,7 +33,7 @@ describe('email code flow', () => {
       verify: vi.fn(),
       now: () => 0,
     });
-    await flow.submitEmail('nope');
+    await flow.submitEmail('nope@x.co');
     expect(flow.state()).toMatchObject({ step: 'email', error: 'Enter a valid email address.' });
   });
   it('resend is refused before 60 s and allowed after', async () => {
@@ -95,6 +103,70 @@ describe('cleanCode', () => {
   it('keeps the first 6 digits of a pasted code', () => {
     expect(cleanCode('123 456')).toBe('123456');
     expect(cleanCode('12-34-56')).toBe('123456');
+    expect(cleanCode('1234567')).toBe('123456');
+  });
+});
+
+describe('emailCodeActions', () => {
+  it('passes a successful send and sign-in through as success, not as "not ready"', async () => {
+    const controller = {
+      sendEmailCode: vi.fn().mockResolvedValue(undefined),
+      verifyEmailCode: vi.fn().mockResolvedValue(undefined),
+    };
+    const actions = emailCodeActions(() => controller);
+    await expect(actions.send('a@x.co')).resolves.toBeUndefined();
+    await expect(actions.verify('a@x.co', '123456')).resolves.toBeUndefined();
+    expect(controller.sendEmailCode).toHaveBeenCalledWith('a@x.co');
+    expect(controller.verifyEmailCode).toHaveBeenCalledWith('a@x.co', '123456');
+  });
+
+  it('passes a failure message through', async () => {
+    const controller = {
+      sendEmailCode: vi.fn().mockResolvedValue('Too many tries.'),
+      verifyEmailCode: vi.fn().mockResolvedValue('That code did not work.'),
+    };
+    const actions = emailCodeActions(() => controller);
+    await expect(actions.send('a@x.co')).resolves.toBe('Too many tries.');
+    await expect(actions.verify('a@x.co', '1')).resolves.toBe('That code did not work.');
+  });
+
+  it('says sign-in is not ready only when there is no sign-in', async () => {
+    const actions = emailCodeActions(() => undefined);
+    await expect(actions.send('a@x.co')).resolves.toBe(NOT_READY_COPY);
+    await expect(actions.verify('a@x.co', '123456')).resolves.toBe(NOT_READY_COPY);
+  });
+
+  it('moves the flow to the code step after a real send', async () => {
+    const controller = {
+      sendEmailCode: vi.fn().mockResolvedValue(undefined),
+      verifyEmailCode: vi.fn().mockResolvedValue(undefined),
+    };
+    const flow = createEmailCodeFlow({ ...emailCodeActions(() => controller), now: () => 0 });
+    await flow.submitEmail('a@x.co');
+    expect(flow.state()).toMatchObject({ step: 'code', email: 'a@x.co' });
+    expect(flow.state().error).toBeUndefined();
+  });
+});
+
+describe('email format', () => {
+  it('checks the address before sending', async () => {
+    const send = vi.fn(() => Promise.resolve(undefined));
+    const flow = createEmailCodeFlow({ send, verify: vi.fn(), now: () => 0 });
+    await flow.submitEmail('name@example');
+    expect(send).not.toHaveBeenCalled();
+    expect(flow.state()).toMatchObject({ step: 'email', error: EMAIL_FORMAT_COPY });
+    await flow.submitEmail(' Name@Example.com ');
+    expect(send).toHaveBeenCalledWith(' Name@Example.com ');
+  });
+  it('reads common addresses as email', () => {
+    expect(isEmailLike('a@b.co')).toBe(true);
+    expect(isEmailLike('first.last+tag@mail.example.org')).toBe(true);
+    expect(isEmailLike('a b@c.co')).toBe(false);
+    expect(isEmailLike('@c.co')).toBe(false);
+    expect(isEmailLike('')).toBe(false);
+  });
+  it('keeps exactly 6 digits from a pasted code', () => {
+    expect(cleanCode('123 456')).toBe('123456');
     expect(cleanCode('1234567')).toBe('123456');
   });
 });

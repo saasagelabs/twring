@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon, type IconName } from './Icon';
 import { font } from '@/theme/fonts';
-import { usePalette, radius, type } from '@/theme/tokens';
+import { usePalette, radius, type, glow } from '@/theme/tokens';
 
 export function CallControl({
   icon,
@@ -43,7 +43,7 @@ export function CallControl({
                   : palette.surface,
             borderWidth: variant === 'default' ? 1 : 0,
             borderColor: palette.border,
-            boxShadow: variant === 'danger' ? '0 0 18px #FF4D5E55' : undefined,
+            boxShadow: variant === 'danger' ? glow.danger : undefined,
           },
         ]}
       >
@@ -53,10 +53,10 @@ export function CallControl({
           strokeWidth={1.7}
           color={
             variant === 'active'
-              ? '#000000'
+              ? palette.background
               : variant === 'danger'
                 ? palette.textPrimary
-                : 'rgba(255,255,255,0.8)'
+                : palette.iconQuiet
           }
         />
       </View>

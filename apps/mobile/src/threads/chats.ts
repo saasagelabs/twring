@@ -65,6 +65,8 @@ const OFF_RETRY_MIN_MS = 20_000;
 const OFF_RETRY_MAX_MS = 5 * 60_000;
 /** How long the server's echo of this phone's own Clear chat is recognised as that echo. */
 const OWN_CLEAR_ECHO_MS = 60_000;
+/** A search hit opens by loading at most this many older pages of 100 before giving up. */
+const SEARCH_JUMP_PAGES = 10;
 
 /** Every message of `before` is still in `after`: nothing was cleared or deleted between them. */
 function keepsAll(before: readonly ThreadMessage[], after: readonly ThreadMessage[]): boolean {
@@ -531,6 +533,9 @@ export class ChatController {
   forgetSearch(): Promise<void> {
     // Private chats hand search only what is new, so a wiped search starts again from scratch.
     this.opened.clear();
+    // A fill still running would save its page after the wipe: stop it, as a sign-out does.
+    this.filling.abort();
+    this.filling = new AbortController();
     return this.search.wipe();
   }
 
@@ -730,6 +735,39 @@ export class ChatController {
     });
     if (epoch !== this.epoch) return;
     this.put(agentId, { ...upsert(this.getChat(agentId), page.messages), hasOlder: page.hasMore });
+  }
+
+  /**
+   * Loads older pages (100 each, at most `maxPages`) until the message is in the chat or its
+   * place is passed. 'too_far' when it is not there to show; 'error' when a page failed or the
+   * caller gave up (`signal`).
+   */
+  async loadUntil(
+    agentId: string,
+    target: { id: string; seq: number },
+    signal?: AbortSignal,
+    maxPages = SEARCH_JUMP_PAGES,
+  ): Promise<'found' | 'too_far' | 'error'> {
+    const epoch = this.epoch;
+    for (let page = 0; page <= maxPages; page++) {
+      if (signal?.aborted) return 'error';
+      const state = this.getChat(agentId);
+      if (state.messages.some((message) => message.id === target.id)) return 'found';
+      const oldest = state.messages[0]?.seq;
+      if (page === maxPages || !state.hasOlder || oldest === undefined || oldest <= target.seq)
+        return 'too_far';
+      try {
+        const older = await this.api.listMessages(agentId, { beforeSeq: oldest, limit: 100 });
+        if (epoch !== this.epoch || signal?.aborted) return 'error';
+        this.put(agentId, {
+          ...upsert(this.getChat(agentId), older.messages),
+          hasOlder: older.hasMore,
+        });
+      } catch {
+        return 'error';
+      }
+    }
+    return 'too_far';
   }
 
   send(agentId: string, text: string, replyTo?: string): string {
@@ -1124,6 +1162,9 @@ export function useChat(agentId: string) {
     decideSealedApproval: (messageId: string, approvalId: string, decision: 'approve' | 'deny') =>
       active?.decideSealedApproval(agentId, messageId, approvalId, decision),
     loadOlder: () => active?.loadOlder(agentId),
+    loadUntil: (target: { id: string; seq: number }, signal?: AbortSignal) =>
+      active?.loadUntil(agentId, target, signal) ??
+      Promise.resolve<'found' | 'too_far' | 'error'>('error'),
     /** Private chats: the opened messages (memory only) and whether to pair again. */
     private: active?.isPrivate(agentId) ?? false,
     readableMessages: active?.hasReadableMessages(agentId) ?? false,

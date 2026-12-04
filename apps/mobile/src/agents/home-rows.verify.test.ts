@@ -15,12 +15,12 @@ describe('homeRow edge cases', () => {
     const r = homeRow(base, undefined, new Set(), false);
     expect(r.unread).toBe(0);
     expect(r.line.length).toBeGreaterThan(0);
-    expect(r.call).toBe('enabled');
+    expect(r.action).toBe('call');
   });
   it('connector_removed is offline and call disabled', () => {
     const r = homeRow({ ...base, connector_removed: true }, undefined, new Set(), false);
     expect(r.offline).toBe(true);
-    expect(r.call).toBe('disabled');
+    expect(r.action).toBe('help');
   });
   it('chats off keeps the unread count from the thread', () => {
     const r = homeRow(base, { unread: 150 } as unknown as ThreadSummary, new Set(), true);

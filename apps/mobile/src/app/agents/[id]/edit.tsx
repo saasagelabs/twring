@@ -3,19 +3,24 @@ import { File } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, AppState, Image, Linking, StyleSheet, Text, View } from 'react-native';
 
 import { canEditAgent, VIEW_ONLY_AGENT_NOTE } from '@/agents/shared';
 import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
 import { Avatar } from '@/components/Avatar';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Field } from '@/components/Field';
 import { GhostButton } from '@/components/GhostButton';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { goBack, Screen } from '@/components/Screen';
+import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { useResource } from '@/hooks/useResource';
+import { photosBlocked } from '@/platform/photo-library';
 import { space, type, usePalette, radius } from '@/theme/tokens';
+
+export const PHOTOS_DENIED_COPY = "Twring can't open your photos. Allow photo access in Settings.";
 
 type PhotoChange = { kind: 'upload'; uri: string } | { kind: 'remove' } | undefined;
 
@@ -26,6 +31,8 @@ export default function EditAgentScreen() {
   const [name, setName] = useState<string | undefined>();
   const [photo, setPhoto] = useState<PhotoChange>();
   const [saving, setSaving] = useState(false);
+  const [photosDenied, setPhotosDenied] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [error, setError] = useState<ErrorCopy | undefined>();
   const load = useCallback(
     async (signal: AbortSignal): Promise<Agent> => {
@@ -42,8 +49,30 @@ export default function EditAgentScreen() {
   const changed =
     current !== undefined && (editedName.trim() !== current.name || photo !== undefined);
 
+  const leaveNow = useLeaveGuard(changed && !saving, () => setDiscarding(true));
+  const back = () => {
+    if (changed && !saving) setDiscarding(true);
+    else goBack();
+  };
+
+  // Back from Settings: the person may have allowed photos, so look again or drop the notice.
+  useEffect(() => {
+    if (!photosDenied) return;
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') return;
+      void photosBlocked().then(setPhotosDenied, () => setPhotosDenied(false));
+    });
+    return () => subscription.remove();
+  }, [photosDenied]);
+
   async function choosePhoto() {
     try {
+      // Android's picker needs no permission; iOS only blocks once it will not ask again.
+      if (await photosBlocked()) {
+        setPhotosDenied(true);
+        return;
+      }
+      setPhotosDenied(false);
       const choice = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
@@ -92,7 +121,7 @@ export default function EditAgentScreen() {
       if (validName.data !== current.name) await api.updateAgent(id, { name: validName.data });
       if (photo?.kind === 'upload') await api.setAgentAvatar(id, photo.uri);
       if (photo?.kind === 'remove') await api.removeAgentAvatar(id);
-      goBack();
+      leaveNow(goBack);
     } catch (reason) {
       setError(apiErrorCopy(reason));
     } finally {
@@ -110,7 +139,7 @@ export default function EditAgentScreen() {
 
   return (
     <Screen
-      back
+      back={back}
       title="Edit agent"
       footer={
         <PrimaryButton
@@ -153,6 +182,14 @@ export default function EditAgentScreen() {
                 onPress={() => setPhoto(current?.avatar_version ? { kind: 'remove' } : undefined)}
               />
             )}
+            {photosDenied && (
+              <View accessibilityLiveRegion="polite" style={styles.denied}>
+                <Text style={[type.body, { color: palette.textSecondary }]}>
+                  {PHOTOS_DENIED_COPY}
+                </Text>
+                <GhostButton label="Open settings" onPress={() => void Linking.openSettings()} />
+              </View>
+            )}
           </View>
           <Field
             label="Name"
@@ -166,12 +203,25 @@ export default function EditAgentScreen() {
           {error && <ErrorNotice error={error} />}
         </View>
       )}
+      <ConfirmSheet
+        visible={discarding}
+        title="Discard changes?"
+        message="Your changes to this agent have not been saved."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          setDiscarding(false);
+          leaveNow(goBack);
+        }}
+        onCancel={() => setDiscarding(false)}
+      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   content: { gap: space.lg },
+  denied: { gap: space.sm },
   photo: { alignItems: 'center', gap: space.sm },
   preview: { width: 112, height: 112, borderRadius: radius.pill },
 });

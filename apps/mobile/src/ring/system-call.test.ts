@@ -31,6 +31,25 @@ describe('iOS system call', () => {
     expect(openedNotificationRoute(undefined)).toBeUndefined();
   });
 
+  it('opens a missed call in the agent chat when it names the agent, never a call', () => {
+    const route = openedNotificationRoute({
+      type: 'cord.ring_cancel',
+      status: 'missed',
+      agent_id: 'agt_1',
+    });
+    expect(route).toEqual({ pathname: '/chats/[agentId]', params: { agentId: 'agt_1' } });
+    expect(JSON.stringify(route)).not.toMatch(/call|listen/i);
+  });
+
+  it('opens Recents for a missed call that names no agent, and for other cancels', () => {
+    expect(openedNotificationRoute({ type: 'cord.ring_cancel', status: 'missed' })).toEqual({
+      pathname: '/history',
+    });
+    expect(
+      openedNotificationRoute({ type: 'cord.ring_cancel', status: 'cancelled', agent_id: 'agt_1' }),
+    ).toEqual({ pathname: '/history' });
+  });
+
   it('ignores a tapped message alert for another account', () => {
     const tap = { type: 'cord.message', agent_id: 'agt_1', user_ref: 'ref_a' };
     expect(openedNotificationRoute(tap, 'ref_a')).toEqual({

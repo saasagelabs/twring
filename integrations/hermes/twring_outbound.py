@@ -19,10 +19,10 @@ import httpx
 
 try:  # loaded by Hermes as a package
     from .twring_core import DEFAULT_SERVER, PLUGIN_VERSION
-    from .twring_link import LinkError, check_server, post_message, post_ring
+    from .twring_link import LinkError, check_server, post_message, post_message_delivery, post_ring
 except ImportError:  # loaded directly (tests)
     from twring_core import DEFAULT_SERVER, PLUGIN_VERSION  # type: ignore[no-redef]
-    from twring_link import LinkError, check_server, post_message, post_ring  # type: ignore[no-redef]
+    from twring_link import LinkError, check_server, post_message, post_message_delivery, post_ring  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -38,15 +38,20 @@ _MD_MARKS = re.compile(r"[*_`#>~|]")
 
 
 def setting(name: str) -> str:
-    """One Twring setting from the active Hermes profile's secret scope (the process env outside
-    Hermes). Never logged."""
-    value: Any = None
+    """One Twring setting from the active Hermes profile's secret scope. Never logged.
+
+    Only outside Hermes (the import fails: tests, a bare Python) is the process env read. Inside
+    Hermes one gateway process serves every profile and its env holds the launch profile's values,
+    so a scoped read that fails means "not linked", never another profile's token."""
     try:
         from gateway.platforms._shared import get_scoped_secret
-
-        value = get_scoped_secret(name)
-    except Exception:
-        value = os.environ.get(name)
+    except ImportError:
+        return str(os.environ.get(name) or "").strip()
+    try:
+        value: Any = get_scoped_secret(name)
+    except Exception as error:  # noqa: BLE001: any failure reads as not linked
+        logger.warning("twring: %s could not be read from this profile (%s); acting as not linked", name, type(error).__name__)
+        return ""
     return str(value or "").strip()
 
 
@@ -109,7 +114,9 @@ def _why(error: Exception) -> str:
 
 
 def send_message(text: str) -> dict[str, Any]:
-    """Posts `text` to the owner's Hermes chat in Twring (a push, no ring). Never raises."""
+    """Posts `text` to the owner's Hermes chat in Twring (a push, no ring). Never raises.
+    `push` `none` with `why` `on_call` or `chat_open` means no notification was needed: the owner is
+    on a call with Hermes or reading its chat, and the message is there."""
     body = str(text or "").strip()
     if not body:
         return {"delivered": "none", "why": "empty"}
@@ -118,10 +125,12 @@ def send_message(text: str) -> dict[str, Any]:
         return {"delivered": "none", "why": "not_linked"}
     server, token = found
     try:
-        delivery = _run(lambda http: post_message(http, server, token, body))
+        delivery, why = _run(lambda http: post_message_delivery(http, server, token, body))
     except Exception as error:
         logger.debug("Twring: message not delivered (%s)", _why(error))
         return {"delivered": "none", "why": _why(error)}
+    if why is not None:
+        return {"delivered": "chat", "push": delivery, "why": why}
     return {"delivered": "chat", "push": delivery}
 
 

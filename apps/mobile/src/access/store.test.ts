@@ -106,6 +106,33 @@ describe('access store', () => {
     markNotInvited();
     expect(getAccessState()).toEqual({ status: 'full', email: alice.email });
   });
+
+  it('lets the place check decide when another request is turned away during it', async () => {
+    // Right after sign-in, another request can reach the server a moment before this check
+    // gives the person a place. Its "no place" must not override the check's answer.
+    let answer: (value: { member: boolean }) => void = () => undefined;
+    getAccess.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const pending = checkAccess(alice);
+    markNotInvited();
+    await vi.waitFor(() => expect(getAccess).toHaveBeenCalledOnce());
+    answer({ member: true });
+    await pending;
+    expect(getAccessState()).toEqual({ status: 'member' });
+  });
+
+  it('ignores a turned-away request before the place check starts, then checks', async () => {
+    resetAccess(alice);
+    markNotInvited();
+    expect(getAccessState()).toEqual({ status: 'unknown' });
+    getAccess.mockResolvedValue({ member: true });
+    await checkAccess();
+    expect(getAccessState()).toEqual({ status: 'member' });
+  });
 });
 
 describe('checking again from the waiting screen', () => {

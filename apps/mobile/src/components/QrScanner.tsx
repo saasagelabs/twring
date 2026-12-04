@@ -13,7 +13,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { TextButton } from '@/components/TextButton';
 import { font } from '@/theme/fonts';
-import { radius, space, usePalette, type } from '@/theme/tokens';
+import { radius, space, usePalette, type, glow } from '@/theme/tokens';
 
 export interface ScannerCopy {
   needCamera: string;
@@ -146,7 +146,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderWidth: 0,
-    boxShadow: '0 0 10px #19D6F2',
+    boxShadow: glow.scan,
   },
   topLeft: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3 },
   topRight: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3 },
@@ -158,6 +158,6 @@ const styles = StyleSheet.create({
     right: 4,
     top: 0,
     height: 2,
-    boxShadow: '0 0 10px #19D6F2',
+    boxShadow: glow.scan,
   },
 });

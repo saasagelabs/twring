@@ -32,7 +32,7 @@ export function GhostButton({
           backgroundColor: palette.surface,
           borderColor:
             tone === 'danger'
-              ? '#FF4D5E88'
+              ? palette.dangerBorderStrong
               : tone === 'accent'
                 ? palette.borderAccent
                 : palette.borderStrong,
@@ -61,7 +61,7 @@ export function GhostButton({
 
 const styles = StyleSheet.create({
   button: {
-    height: 50,
+    minHeight: 50,
     borderRadius: radius.pill,
     borderWidth: 1,
     paddingHorizontal: 22,

@@ -101,6 +101,7 @@ export const ringCancelPushSchema = z.object({
   type: z.literal('cord.ring_cancel'),
   invite_id: id,
   status: z.string().max(32),
+  agent_id: z.string().max(64).optional(),
 });
 export type RingCancelPush = z.infer<typeof ringCancelPushSchema>;
 

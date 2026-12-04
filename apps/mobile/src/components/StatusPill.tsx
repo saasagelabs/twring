@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { font } from '@/theme/fonts';
-import { usePalette, radius, type } from '@/theme/tokens';
+import { usePalette, radius, type, callPalette } from '@/theme/tokens';
 
 type Tone = 'you' | 'agent' | 'warning' | 'neutral' | 'muted';
 
@@ -77,9 +77,9 @@ export function StatusPill({ label, tone, active, detail, reserveDetail }: Props
             : palette.textSecondary;
   const glow =
     tone === 'you'
-      ? 'rgba(25,214,242,0.2)'
+      ? palette.accentRing
       : tone === 'warning'
-        ? 'rgba(255,181,71,0.2)'
+        ? palette.warningRing
         : palette.inactive;
   return (
     <View
@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(10,12,16,0.6)',
+    backgroundColor: callPalette.glass,
   },
   label: { fontFamily: font.headline, fontSize: type.body.fontSize, fontStyle: 'italic' },
   detail: { fontFamily: font.caption, fontSize: type.caption.fontSize, marginTop: 4 },

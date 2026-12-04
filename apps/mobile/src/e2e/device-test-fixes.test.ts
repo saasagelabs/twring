@@ -226,15 +226,15 @@ describe('restoring on a wiped phone (bug 2)', () => {
     await c.context(AGENT);
     const mine = (await loadDeviceKey(listedStore))!.deviceId;
     const devices = { list: () => Promise.resolve({ devices: [listedPhone(mine)] }) };
-    expect((await restoreOffer({ api, store: listedStore, devices })).kind).toBe('none');
+    expect((await restoreOffer({ api, store: listedStore, devices })).kind).toBe('hasKey');
 
     const trustingStore = memoryStore();
     await chats(trustingStore, () => ({ devices: [] })).context(AGENT);
     await saveTrusted(trustingStore, [trustedComputer()]);
     const none = { list: () => Promise.resolve({ devices: [] }) };
-    expect((await restoreOffer({ api, store: trustingStore, devices: none })).kind).toBe('none');
+    expect((await restoreOffer({ api, store: trustingStore, devices: none })).kind).toBe('hasKey');
     // Without the server's list the key counts as used.
-    expect((await restoreOffer({ api, store: listedStore })).kind).toBe('none');
+    expect((await restoreOffer({ api, store: listedStore })).kind).toBe('hasKey');
   });
 });
 

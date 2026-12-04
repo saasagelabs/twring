@@ -22,7 +22,7 @@ export function MessageText({ text, onLink }: { text: string; onLink: (url: stri
           <View
             key={index}
             style={{
-              backgroundColor: 'rgba(0,0,0,0.4)',
+              backgroundColor: palette.scrimSoft,
               borderRadius: radius.xs,
               marginVertical: 4,
             }}

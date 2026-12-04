@@ -85,6 +85,11 @@ describe('ring push account reference', () => {
     expect(ringPushSchema.safeParse(ring).success).toBe(true);
     expect(ringPushSchema.safeParse({ ...ring, user_ref: userRef('alice') }).success).toBe(true);
     expect(ringCancelPushSchema.safeParse(cancel).success).toBe(true);
+    const agent_id = `agt_${'b'.repeat(20)}`;
+    expect(ringCancelPushSchema.parse({ ...cancel, agent_id }).agent_id).toBe(agent_id);
+    expect(ringCancelPushSchema.safeParse({ ...cancel, agent_id: 'nope' }).success).toBe(false);
+    // An unknown extra field (a newer server) is ignored, not refused.
+    expect(ringCancelPushSchema.safeParse({ ...cancel, later: 1 }).success).toBe(true);
     expect(ringCancelPushSchema.safeParse({ ...cancel, user_ref: userRef('alice') }).success).toBe(
       true,
     );

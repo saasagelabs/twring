@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/react-native';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import type { ErrorEvent } from '@sentry/react-native';
+import { AppState, Platform } from 'react-native';
 
 import type { CallTelemetryEvent } from '@/call/controller';
 import type { MobileEnvResult } from '@/config/env';
@@ -10,6 +11,9 @@ import { hashUserId, scrubBreadcrumb, scrubEvent } from './scrub';
 
 let enabled = false;
 
+/** True from the moment a call starts closing (ENDING or ENDED) until the next call starts. */
+let callClosing = false;
+
 /**
  * Crash reporting. Off without EXPO_PUBLIC_SENTRY_DSN. Never sends PII, audio, or transcript
  * content: every event and breadcrumb passes `scrubEvent` (no tokens, no emails), and the user is
@@ -17,18 +21,56 @@ let enabled = false;
  */
 export function initSentry(result: MobileEnvResult): boolean {
   if (!result.ok || result.env.SENTRY_DSN === undefined) return false;
-  const version = Constants.expoConfig?.version ?? '0.0.0';
+  const { release, dist } = appRelease();
   Sentry.init({
     dsn: result.env.SENTRY_DSN,
     environment: result.env.CORD_ENV,
-    release: `cord-mobile@${version}`,
+    release,
+    ...(dist !== undefined && { dist }),
     sendDefaultPii: false,
     tracesSampleRate: 0,
-    beforeSend: (event) => scrubEvent(event),
+    beforeSend: (event) => dropLateNegotiation(scrubEvent(event)),
     beforeBreadcrumb: (breadcrumb) => scrubBreadcrumb(breadcrumb),
   });
   enabled = true;
   return true;
+}
+
+/**
+ * The same release and dist the build uploads source maps and debug files under:
+ * `<applicationId>@<version>+<build>` with dist `<build>` (sentry-cli's default for Android and
+ * iOS). The id is per variant (`com.twring.app`, `com.twring.app.staging`), read from the config
+ * embedded at build time, as are the version and build number (CI sets CORD_VERSION_CODE and
+ * CORD_IOS_BUILD_NUMBER).
+ */
+export function appRelease(): { release: string; dist: string | undefined } {
+  const config = Constants.expoConfig;
+  const version = config?.version ?? '0.0.0';
+  const android = Platform.OS === 'android';
+  const id =
+    (android ? config?.android?.package : config?.ios?.bundleIdentifier) ?? 'twring-mobile';
+  const dist = android ? config?.android?.versionCode?.toString() : config?.ios?.buildNumber;
+  return { release: dist ? `${id}@${version}+${dist}` : `${id}@${version}`, dist };
+}
+
+/**
+ * TWRING-APP-C: livekit-client rejects a pending negotiation when the room closes under it, which
+ * surfaces as an unhandled NegotiationError after the user hung up. Only that exact event, while a
+ * call is closing or over, is dropped (left as a breadcrumb); everything else is still reported.
+ */
+export function dropLateNegotiation<T extends ErrorEvent>(event: T | null): T | null {
+  if (event === null || !callClosing) return event;
+  const late = event.exception?.values?.some(
+    (value) =>
+      value.type === 'NegotiationError' && value.mechanism?.type === 'onunhandledrejection',
+  );
+  if (late !== true) return event;
+  Sentry.addBreadcrumb({
+    category: 'call',
+    level: 'info',
+    message: 'livekit_negotiation_after_close',
+  });
+  return null;
 }
 
 /** Tags reports with a hash of the signed-in user (never the id itself); undefined clears it. */
@@ -43,6 +85,29 @@ export function callBreadcrumb(event: CallTelemetryEvent): void {
     level: 'info',
     message: event.event,
     data: { ...event },
+  });
+}
+
+/** The screen the user moved to (route path only: no query, so no ids or text from links). */
+export function routeBreadcrumb(pathname: string): void {
+  if (!enabled) return;
+  Sentry.addBreadcrumb({
+    category: 'navigation',
+    level: 'info',
+    message: pathname.split('?')[0].slice(0, 80),
+  });
+}
+
+/** A call status change (a state name only), so a native crash shows whether a call was on. */
+export function callStateBreadcrumb(from: string, to: string): void {
+  if (to === 'ENDING' || to === 'ENDED') callClosing = true;
+  else if (from === 'IDLE' || to === 'PREPARING') callClosing = false;
+  if (!enabled) return;
+  Sentry.addBreadcrumb({
+    category: 'call',
+    level: 'info',
+    message: 'call_state',
+    data: { from, to },
   });
 }
 
@@ -70,15 +135,24 @@ export function reportAudioEvent(event: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(event)) {
     if (typeof value === 'string') data[key] = value.slice(0, 60);
   }
+  // Background events after a call (the session handed back) can then be told from live ones.
+  data.appState = AppState.currentState;
   Sentry.addBreadcrumb({ category: 'call', level: 'info', message: 'audio_event', data });
   const silencing =
     (data.reason === 'category_change' &&
       (data.category !== CALL_AUDIO_CATEGORY || data.output === 'none')) ||
     data.reason === 'no_route';
   if (silencing) {
-    Sentry.captureMessage(`call_audio_${data.kind ?? 'event'}_${data.reason ?? 'unknown'}`, {
+    const message = `call_audio_${data.kind ?? 'event'}_${data.reason ?? 'unknown'}`;
+    // One issue per kind of message (TWRING-APP-7), not one for every audio warning.
+    Sentry.captureMessage(message, {
       level: 'warning',
-      tags: { platform: Platform.OS, ...(data.output !== undefined && { output: data.output }) },
+      fingerprint: ['{{ default }}', message],
+      tags: {
+        platform: Platform.OS,
+        appState: data.appState,
+        ...(data.output !== undefined && { output: data.output }),
+      },
     });
   }
 }
@@ -88,6 +162,22 @@ export function reportInterruptionUnrecovered(): void {
   if (!enabled) return;
   Sentry.addBreadcrumb({ category: 'call', level: 'warning', message: 'interruption_unrecovered' });
   Sentry.captureMessage('call_audio_interruption_unrecovered', {
+    level: 'warning',
+    fingerprint: ['{{ default }}', 'call_audio_interruption_unrecovered'],
+    tags: { platform: Platform.OS, appState: AppState.currentState },
+  });
+}
+
+/** A stuck interruption could not be recovered by reactivating the audio session. No values. */
+export function reportInterruptionReactivateFailed(attempts: number, detail: string): void {
+  if (!enabled) return;
+  Sentry.addBreadcrumb({
+    category: 'call',
+    level: 'warning',
+    message: 'interruption_reactivate_failed',
+    data: { attempts, detail: detail.slice(0, 60) },
+  });
+  Sentry.captureMessage('call_audio_interruption_reactivate_failed', {
     level: 'warning',
     tags: { platform: Platform.OS },
   });

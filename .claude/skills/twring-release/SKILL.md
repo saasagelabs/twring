@@ -11,7 +11,7 @@ A change is done only when users can get it. Staging comes before production, an
 | --- | --- |
 | Gateway | Deploy to the server. |
 | Connector | `pnpm --filter @twring/connector bundle`, publish the bundle to `/downloads` on the server, then run the site deploy script with `DEPLOY_SITE_CONNECTOR` so the self-host versions file records the bundle's digest. Commit that file. |
-| App | New Android and iOS builds. |
+| App | New Android and iOS builds. Publish the Android APK to `/downloads` under its build name and also as `twring.apk`, the fixed link the join page gives Android users. |
 | Plugins and integrations (Hermes) | They ship separately from the app. When a shared behaviour changes, check them too, and bump their version only if their own code changed. |
 
 Find scripts and files by what they contain, not by a remembered path:
@@ -36,3 +36,4 @@ Every new version gets a GitHub release.
 
 - **Reloading Caddy drops every connected computer at once.** It closes all proxied WebSockets. On 2026-11-18 a site change dropped 38 computers, all back within 5 seconds, and the "computers dropping" alert fired. Reload Caddy only at 0 live calls (a reload also cuts a call), and expect that alert.
 - **Restarting the gateway (or the server it runs on) also cuts every live call and drops every connected computer.** Check for 0 live calls first, and expect the same alert while computers reconnect.
+- **`sudo caddy validate` can break the next reload.** Validating as root opens every `output file` log as root and creates any missing one owned by root, and Caddy (running as `caddy`) then refuses the reload with "permission denied". Run `sudo chown -R caddy:caddy /var/log/caddy` after a validate and before `systemctl reload caddy`. On 2026-11-30 this rolled back the first production server switch.

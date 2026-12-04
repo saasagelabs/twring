@@ -14,10 +14,14 @@ import { radius, space, type, usePalette } from '@/theme/tokens';
 interface Props {
   avatar: ReactNode;
   title: string;
+  /** Lines the title may use; a name stays on one, an action label may take two. */
+  titleLines?: 1 | 2;
   titleTone?: 'primary' | 'secondary';
   meta?: string;
   metaTone?: 'tertiary' | 'accent';
   line?: string;
+  /** Lines the status line may use; a chat preview stays on one, a status or next step takes two. */
+  lineLines?: 1 | 2;
   lineTone?: 'secondary' | 'accent' | 'danger' | 'working';
   line2?: string;
   badge?: number;
@@ -28,16 +32,19 @@ interface Props {
   accessibilityActions?: readonly AccessibilityActionInfo[];
   onAccessibilityAction?: (event: AccessibilityActionEvent) => void;
   accessibilityLabel: string;
+  accessibilityHint?: string;
 }
 
 /** The one list row: avatar, title and time, a status line, and a fixed right column. */
 export function ListRow({
   avatar,
   title,
+  titleLines = 1,
   titleTone = 'primary',
   meta,
   metaTone = 'tertiary',
   line,
+  lineLines = 1,
   lineTone = 'secondary',
   line2,
   badge,
@@ -47,6 +54,7 @@ export function ListRow({
   accessibilityActions,
   onAccessibilityAction,
   accessibilityLabel,
+  accessibilityHint,
 }: Props) {
   const palette = usePalette();
   const lineColor = {
@@ -62,7 +70,7 @@ export function ListRow({
       <View style={styles.text}>
         <View style={styles.line}>
           <Text
-            numberOfLines={1}
+            numberOfLines={titleLines}
             style={[
               styles.title,
               { color: titleTone === 'primary' ? palette.textPrimary : palette.textSecondary },
@@ -85,7 +93,7 @@ export function ListRow({
         {(line !== undefined || showBadge) && (
           <View style={styles.line}>
             <Text
-              numberOfLines={1}
+              numberOfLines={lineLines}
               style={[styles.sub, { color: lineColor }, lineTone === 'working' && styles.italic]}
             >
               {line ?? ''}
@@ -100,7 +108,7 @@ export function ListRow({
           </View>
         )}
         {line2 !== undefined && (
-          <Text numberOfLines={1} style={[type.caption, { color: palette.textTertiary }]}>
+          <Text numberOfLines={2} style={[type.caption, { color: palette.textTertiary }]}>
             {line2}
           </Text>
         )}
@@ -113,6 +121,7 @@ export function ListRow({
         <Pressable
           {...(onPress !== undefined && { accessibilityRole: 'button' as const })}
           accessibilityLabel={accessibilityLabel}
+          accessibilityHint={accessibilityHint}
           accessibilityActions={accessibilityActions}
           onAccessibilityAction={onAccessibilityAction}
           onPress={onPress}
@@ -125,6 +134,7 @@ export function ListRow({
         <View
           accessible
           accessibilityLabel={accessibilityLabel}
+          accessibilityHint={accessibilityHint}
           accessibilityActions={accessibilityActions}
           onAccessibilityAction={onAccessibilityAction}
           style={styles.main}
@@ -168,6 +178,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { fontFamily: font.bodyEmphasis, fontSize: 11 },
+  badgeText: { fontFamily: font.bodyEmphasis, fontSize: type.microLabel.fontSize },
   right: { width: 48, alignItems: 'center', justifyContent: 'center' },
 });

@@ -180,6 +180,12 @@ export class SearchIndex {
             }
             pages++;
             await this.record(result.messages);
+            if (signal.aborted) {
+              // A sign-out may have wiped the file during that save: marking the chat done now
+              // would reopen it for the signed-out account.
+              this.tried.delete(agentId);
+              return;
+            }
             const oldest = Math.min(...result.messages.map((message) => message.seq));
             // The server keeps at most 2,000 messages per agent: never page past that.
             if (

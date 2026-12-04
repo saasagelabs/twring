@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   defaultVoiceFor,
+  defaultVoiceGapNote,
   languageAccessibilityLabel,
   languageName,
   voiceLanguageNote,
@@ -63,5 +64,22 @@ describe('voicesForLanguage', () => {
     expect(defaultVoiceFor(VOICES, 'aura-thalia-en', 'en')).toBe('aura-thalia-en');
     expect(defaultVoiceFor(VOICES, 'aura-thalia-en', 'hi')).toBe('cartesia-a');
     expect(defaultVoiceFor(VOICES, 'aura-thalia-en', 'ja')).toBe('aura-thalia-en');
+  });
+});
+
+describe('defaultVoiceGapNote', () => {
+  const voices = [
+    { id: 'aura', label: 'Aura', languages: ['en'] },
+    { id: 'estrella', label: 'Estrella', languages: ['es', 'en'] },
+  ];
+  it('names the voice calls will use when the default cannot speak the language', () => {
+    expect(defaultVoiceGapNote(voices, 'aura', 'es')).toBe(
+      "Your agent's voice doesn't speak Spanish yet. Calls will use Estrella.",
+    );
+  });
+  it('says nothing when the default voice speaks it, or nothing can', () => {
+    expect(defaultVoiceGapNote(voices, 'aura', 'en')).toBeUndefined();
+    expect(defaultVoiceGapNote(voices, 'aura', 'ja')).toBeUndefined();
+    expect(defaultVoiceGapNote(voices, 'missing', 'es')).toBeUndefined();
   });
 });

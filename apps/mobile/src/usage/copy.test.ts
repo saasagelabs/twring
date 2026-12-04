@@ -7,6 +7,10 @@ import { callError } from '../call/controller';
 
 import {
   dailyLimitMessage,
+  DEMO_UNAVAILABLE_MESSAGE,
+  demoExhaustedA11yLabel,
+  demoBackPhrase,
+  demoLimitMessage,
   nextUtcMidnight,
   resetPhrase,
   usageResetLine,
@@ -76,6 +80,43 @@ describe('usage summary', () => {
     expect(usageResetLine(USAGE, now, hhmm)).toMatch(/^It resets /);
     expect(usageResetLine({ ...USAGE, calls_used: 50 }, now, hhmm)).toMatch(
       /^You've used today's calling time\./,
+    );
+  });
+});
+
+describe('demo line copy', () => {
+  const now = new Date(2026, 8, 30, 10, 0);
+  const lower = (date: Date) =>
+    `${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')} AM`;
+
+  it('says when the demo is back, today or tomorrow, in lower case', () => {
+    expect(demoBackPhrase(new Date(2026, 8, 30, 17, 30), now, lower)).toBe('at 17:30 am');
+    expect(demoBackPhrase(new Date(2026, 9, 1, 5, 30), now, lower)).toBe('tomorrow at 5:30 am');
+    expect(demoBackPhrase(undefined, now, lower)).toBe('tomorrow');
+    expect(demoBackPhrase(new Date('nope'), now, lower)).toBe('tomorrow');
+  });
+
+  it('matches the demo limit copy exactly', () => {
+    expect(demoLimitMessage(new Date(2026, 8, 30, 17, 30), now, lower)).toBe(
+      "You've used today's 3 Twring guide calls. They're back at 17:30 am.",
+    );
+    expect(demoLimitMessage(new Date(2026, 9, 1, 5, 30), now, lower)).toBe(
+      "You've used today's 3 Twring guide calls. They're back tomorrow at 5:30 am.",
+    );
+    expect(demoLimitMessage(undefined, now, lower)).toBe(
+      "You've used today's 3 Twring guide calls. They're back tomorrow.",
+    );
+    expect(DEMO_UNAVAILABLE_MESSAGE).toBe(
+      "The Twring guide isn't available right now. Connect your own agent to keep talking.",
+    );
+  });
+
+  it('labels the exhausted row for a screen reader', () => {
+    expect(demoExhaustedA11yLabel('tomorrow at 5:30 am')).toBe(
+      'Twring guide. Guide calls are back tomorrow at 5:30 am. Connect your own agent.',
+    );
+    expect(demoLimitMessage(undefined, now, lower, 5)).toBe(
+      "You've used today's 5 Twring guide calls. They're back tomorrow.",
     );
   });
 });

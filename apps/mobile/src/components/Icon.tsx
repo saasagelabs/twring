@@ -1,4 +1,5 @@
 import Svg, { Circle, Line, Path, Polyline, Rect } from 'react-native-svg';
+import { callPalette } from '@/theme/tokens';
 
 export const iconNames = [
   'back',
@@ -28,8 +29,17 @@ export const iconNames = [
   'stop',
   'send',
   'info',
+  'help',
   'pencil',
   'search',
+  'trash',
+  'warning',
+  'refresh',
+  'more',
+  'bell',
+  'battery',
+  'lock',
+  'moon',
 ] as const;
 
 export type IconName = (typeof iconNames)[number];
@@ -41,7 +51,12 @@ interface Props {
   strokeWidth?: number;
 }
 
-export function Icon({ name, size = 24, color = '#FFFFFF', strokeWidth = 1.6 }: Props) {
+export function Icon({
+  name,
+  size = 24,
+  color = callPalette.textPrimary,
+  strokeWidth = 1.6,
+}: Props) {
   return (
     <Svg
       width={size}
@@ -85,8 +100,8 @@ export function Icon({ name, size = 24, color = '#FFFFFF', strokeWidth = 1.6 }: 
         <>
           <Line x1="4" y1="7" x2="20" y2="7" />
           <Line x1="4" y1="17" x2="20" y2="17" />
-          <Circle cx="9" cy="7" r="2" fill="#000000" />
-          <Circle cx="16" cy="17" r="2" fill="#000000" />
+          <Circle cx="9" cy="7" r="2" fill={callPalette.background} />
+          <Circle cx="16" cy="17" r="2" fill={callPalette.background} />
         </>
       )}
       {name === 'mic' && (
@@ -150,6 +165,12 @@ export function Icon({ name, size = 24, color = '#FFFFFF', strokeWidth = 1.6 }: 
           <Path d="M12 11v5m0-8h.01" />
         </>
       )}
+      {name === 'help' && (
+        <>
+          <Circle cx="12" cy="12" r="9" />
+          <Path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7m0 3h.01" />
+        </>
+      )}
       {name === 'pencil' && <Path d="m15 5 4 4M4 20l4.5-1 11-11a2.1 2.1 0 0 0-3-3l-11 11L4 20Z" />}
       {name === 'search' && (
         <>
@@ -157,6 +178,53 @@ export function Icon({ name, size = 24, color = '#FFFFFF', strokeWidth = 1.6 }: 
           <Path d="m20 20-4-4" />
         </>
       )}
+      {name === 'trash' && (
+        <>
+          <Path d="M3 6h18" />
+          <Path d="M8 6V4h8v2" />
+          <Path d="M19 6l-1 14H6L5 6" />
+          <Path d="M10 11v6M14 11v6" />
+        </>
+      )}
+      {name === 'warning' && (
+        <>
+          <Path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+          <Path d="M12 9v4M12 17h.01" />
+        </>
+      )}
+      {name === 'refresh' && (
+        <>
+          <Path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
+          <Path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" />
+          <Path d="M21 3v5h-5M3 21v-5h5" />
+        </>
+      )}
+      {name === 'more' && (
+        <>
+          <Circle cx="5" cy="12" r="1" />
+          <Circle cx="12" cy="12" r="1" />
+          <Circle cx="19" cy="12" r="1" />
+        </>
+      )}
+      {name === 'bell' && (
+        <>
+          <Path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+          <Path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" />
+        </>
+      )}
+      {name === 'battery' && (
+        <>
+          <Rect x="2" y="7" width="17" height="10" rx="2" />
+          <Path d="M22 11v2M6 10v4M10 10v4" />
+        </>
+      )}
+      {name === 'lock' && (
+        <>
+          <Rect x="4" y="11" width="16" height="10" rx="2" />
+          <Path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </>
+      )}
+      {name === 'moon' && <Path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />}
     </Svg>
   );
 }

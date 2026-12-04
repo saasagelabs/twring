@@ -126,7 +126,12 @@ vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/Field', () => ({ Field: 'Field' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
 vi.mock('@/components/QrScanner', () => ({ QrScanner: 'QrScanner' }));
+vi.mock('@/pairing/code-copy', () => import('../pairing/code-copy'));
 vi.mock('@/components/Screen', () => ({ Screen: 'Screen' }));
+vi.mock('@/components/SettingsGroup', () => ({
+  SettingsGroup: 'SettingsGroup',
+  SettingsRow: 'SettingsRow',
+}));
 vi.mock('@/theme/fonts', () => ({ font: { display: 'd', body: 'b' } }));
 vi.mock('@/theme/tokens', () => ({
   type: new Proxy({}, { get: () => ({ fontSize: 0 }) }),
@@ -266,7 +271,8 @@ describe('another phone with private chats', () => {
       'You already have private chats on iPhone. Approve this phone from there, so both phones can read the same chats.',
     );
     expect(labelled(tree, 'Scan the code on your computer').type).toBe('GhostButton');
-    expect(labelled(tree, 'Type the code instead').type).toBe('GhostButton');
+    // The third path is a row in the body, not a third button.
+    expect(labelled(tree, 'Type the code instead').type).toBe('SettingsRow');
   });
 
   it('does not offer approve when every other phone is already connected', async () => {
@@ -558,5 +564,76 @@ describe('approve from my other phone (C3 #11, Task 27)', () => {
     const tree = render();
     expect(text(tree)).toContain('You already have 5 devices.');
     expect(labelled(tree, 'Try again')).toBeDefined();
+  });
+});
+
+describe('pairing start screen buttons', () => {
+  const buttons = (tree: ReactElement) =>
+    elements(tree).filter((e) => e.type === 'PrimaryButton' || e.type === 'GhostButton');
+
+  it.each([
+    ['other phones', { others: true, backup: undefined }],
+    ['no other phones', { others: false, backup: undefined }],
+    ['a backup found', { others: false, backup: { kind: 'found', backup: {} } }],
+    ['a backup removed', { others: true, backup: { kind: 'removed' } }],
+  ])('has one primary and at most one ghost button with %s', async (_name, setup) => {
+    if (setup.others) mocks.otherPhones.mockResolvedValue([{ id: 'dev_p', name: 'iPhone' }]);
+    if (setup.backup) mocks.restoreOffer.mockResolvedValue(setup.backup);
+    render();
+    await flush();
+    const tree = render();
+    const all = buttons(tree);
+    expect(all.length).toBeLessThanOrEqual(2);
+    expect(all.filter((e) => e.type === 'PrimaryButton')).toHaveLength(1);
+    expect(all.filter((e) => e.type === 'GhostButton').length).toBeLessThanOrEqual(1);
+    // Every path is still reachable.
+    const reachable = elements(tree).map((e) => e.props.label);
+    expect(reachable).toContain('Type the code instead');
+    expect(reachable).toContain('Scan the code on your computer');
+    expect(reachable).toContain('Approve from my other phone');
+  });
+
+  it('puts the recovery key in a row when a backup is found', async () => {
+    mocks.restoreOffer.mockResolvedValue({ kind: 'found', backup: {} });
+    render();
+    await flush();
+    expect(labelled(render(), 'Use my recovery key').type).toBe('SettingsRow');
+  });
+});
+
+describe('scan step', () => {
+  it('offers Type the code instead and opens the code field', () => {
+    void labelled(render(), 'Scan the code on your computer').props.onPress?.();
+    const scanner = elements(render()).find((e) => e.type === 'QrScanner') as ReactElement<{
+      copy: { typeInstead: string };
+      onTypeInstead: () => void;
+    }>;
+    expect(scanner.props.copy.typeInstead).toBe('Type the code instead');
+    expect(text(render())).not.toContain('Not now');
+    scanner.props.onTypeInstead();
+    const tree = render();
+    expect(elements(tree).some((e) => e.props.label === 'Code from your computer')).toBe(true);
+  });
+
+  it('the typed-code hint shows an example the field accepts', () => {
+    void labelled(render(), 'Type the code instead').props.onPress?.();
+    const field = elements(render()).find(
+      (e) => e.props.label === 'Code from your computer',
+    ) as ReactElement<{ hint: string; maxLength: number }>;
+    expect(field.props.hint).toBe('For example 7KQ2-M9XD-4HTP-W3RV');
+    expect(field.props.maxLength).toBe(19);
+  });
+});
+
+describe('rows ignore taps while busy', () => {
+  it('Type the code instead does nothing while a request runs', async () => {
+    mocks.otherPhones.mockResolvedValue([{ id: 'dev_p', name: 'iPhone' }]);
+    mocks.requestApproval.mockReturnValue(new Promise(() => undefined));
+    render();
+    await flush();
+    void labelled(render(), 'Approve from my other phone').props.onPress?.();
+    const row = labelled(render(), 'Type the code instead');
+    void row.props.onPress?.();
+    expect(elements(render()).some((e) => e.props.label === 'Code from your computer')).toBe(false);
   });
 });

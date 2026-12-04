@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => {
     sendVoice: vi.fn(),
     send: vi.fn(),
   };
+  const agent: Record<string, unknown> = { id: 'agt_a', name: 'Hermes', messages: [] };
   const consent = {
     given: undefined as boolean | undefined,
     latest: { current: undefined as boolean | undefined },
@@ -26,6 +27,8 @@ const mocks = vi.hoisted(() => {
     chat,
     consent,
     phoneOnline: true,
+    params: { agentId: 'agt_a' },
+    agent,
   };
 });
 
@@ -59,7 +62,11 @@ vi.mock('react', async (importOriginal) => {
 });
 vi.mock('react-native', () => ({
   StyleSheet: { create: (styles: unknown) => styles },
-  AccessibilityInfo: { announceForAccessibilityWithOptions: vi.fn() },
+  AccessibilityInfo: {
+    announceForAccessibilityWithOptions: vi.fn(),
+    announceForAccessibility: vi.fn(),
+  },
+  BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   Alert: { alert: vi.fn() },
   FlatList: 'FlatList',
   Share: { share: vi.fn() },
@@ -73,8 +80,14 @@ vi.mock('react-native-keyboard-controller', () => ({
 }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
 vi.mock('expo-router', () => ({
-  router: { push: vi.fn(), back: vi.fn(), setParams: vi.fn() },
-  useLocalSearchParams: () => ({ agentId: 'agt_a' }),
+  router: {
+    push: vi.fn(),
+    back: vi.fn(),
+    replace: vi.fn(),
+    canGoBack: vi.fn(() => true),
+    setParams: vi.fn(),
+  },
+  useLocalSearchParams: () => mocks.params,
   useFocusEffect: () => undefined,
 }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
@@ -92,6 +105,9 @@ vi.mock('@/agents/labels', () => ({
   callRefusal: () => undefined,
 }));
 vi.mock('@/net/load-notices', () => import('../net/load-notices'));
+vi.mock('@/hooks/useTopInset', () => ({ useTopInset: () => 0 }));
+vi.mock('@/threads/chat-nav', () => import('./chat-nav'));
+vi.mock('@/threads/notices', () => import('./notices'));
 vi.mock('@/net/usePhoneOnline', () => ({
   PHONE_OFFLINE_LABEL: 'Waiting for network',
   usePhoneOnline: () => mocks.phoneOnline,
@@ -135,6 +151,7 @@ for (const [path, name] of [
   ['OnCallChip', 'OnCallChip'],
   ['ErrorNotice', 'ErrorNotice'],
   ['GhostButton', 'GhostButton'],
+  ['HelpButton', 'HelpButton'],
   ['IconButton', 'IconButton'],
   ['Skeleton', 'Skeleton'],
 ] as const)
@@ -143,6 +160,7 @@ vi.mock('@/components/chat/NewReplyPill', () => ({
   NewReplyPill: 'NewReplyPill',
   UnreadDivider: 'UnreadDivider',
 }));
+vi.mock('@/components/ReportSheet', () => ({ ReportSheet: () => null }));
 vi.mock('@/components/chat/MessageActions', () => ({
   MessageActionSheet: 'MessageActionSheet',
   ReplyBar: 'ReplyBar',
@@ -167,7 +185,7 @@ vi.mock('@/platform/ring', () => ({ ringPlatform: { clearMessages: vi.fn() } }))
 vi.mock('@/hooks/useResource', () => ({
   STATUS_POLL_MS: 1,
   useResource: () => ({
-    data: { id: 'agt_a', name: 'Hermes', messages: [] },
+    data: mocks.agent,
     loading: false,
     error: undefined,
     reload: () => undefined,
@@ -246,6 +264,7 @@ function setChat(input: { private: boolean; messages: ThreadMessage[]; opened?: 
     discard: vi.fn(),
     stop: vi.fn(),
     loadOlder: vi.fn(),
+    loadUntil: vi.fn(() => Promise.resolve('found')),
     deleteMessage: vi.fn(),
     decideApproval: vi.fn(),
   };
@@ -276,6 +295,8 @@ beforeEach(() => {
   mocks.state = [];
   mocks.deleted = [];
   mocks.phoneOnline = true;
+  mocks.params = { agentId: 'agt_a' };
+  mocks.agent = { id: 'agt_a', name: 'Hermes', messages: [] };
   setConsent(undefined);
   gave.mockClear();
 });
@@ -290,6 +311,22 @@ describe("the header follows the phone's own network", () => {
     expect(subtitle(all)).toBe('Online');
     expect(of(all, 'Avatar')[0].props.online).toBe(true);
     expect(of(all, 'CallButton')[0].props.disabled).toBe(false);
+  });
+
+  it('an offline computer shows the Agents row words and a Help button where Call was', () => {
+    mocks.agent = { ...mocks.agent, protocol: 'cord-connector', connector_online: false };
+    const { all } = render();
+    expect(subtitle(all)).toBe('Offline: check your computer is on');
+    expect(of(all, 'CallButton')).toHaveLength(0);
+    expect(of(all, 'HelpButton')[0].props).toMatchObject({ name: 'Hermes' });
+  });
+
+  it('keeps the top inset in the screen, and the status may take two lines', () => {
+    const { all } = render();
+    expect(of(all, 'SafeAreaView')[0].props.edges).toEqual(['bottom', 'left', 'right']);
+    expect(of(all, 'Text').find((t) => t.props.ellipsizeMode === 'tail')?.props.numberOfLines).toBe(
+      2,
+    );
   });
 
   it('shows "Waiting for network" and no presence dot while the phone is offline', () => {
@@ -698,5 +735,26 @@ describe('a failed send', () => {
       .map((row) => row.key)
       .reverse();
     expect(keys).toEqual(['m1', 'late', 'm2', 'now']);
+  });
+});
+
+describe('search hits and notices', () => {
+  beforeEach(() =>
+    setChat({
+      private: false,
+      messages: [userText('m1', 1, 'hello'), agentText('m2', 2, 'hi there')],
+    }),
+  );
+
+  it('tints no message until a search hit has been found', () => {
+    mocks.params = { agentId: 'agt_a', messageId: 'm1', seq: '1' } as typeof mocks.params;
+    const { items } = render();
+    for (const bubble of of(items, 'Bubble')) expect(bubble.props.highlighted).toBe(false);
+  });
+
+  it('shows at most one notice, in the slot above the message box', () => {
+    expect(of(render().all, 'ErrorNotice')).toHaveLength(0);
+    mocks.chat.privateNotice = 'Your computer was set up again, scan to continue';
+    expect(of(render().all, 'ErrorNotice')).toHaveLength(1);
   });
 });

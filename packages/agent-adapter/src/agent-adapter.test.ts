@@ -7,7 +7,15 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import type { Sleep } from './adapter';
-import { DEMO_FALLBACKS, FakeAgentAdapter, fakeReply, toDeltas } from './fake-agent';
+import {
+  DEMO_FALLBACKS,
+  DEMO_LINE,
+  DEMO_MS_PER_WORD,
+  FakeAgentAdapter,
+  fakeReply,
+  TEST_RING_TURN,
+  toDeltas,
+} from './fake-agent';
 import { RepeatAgentAdapter } from './repeat-agent';
 import {
   AgentStreamGuard,
@@ -211,5 +219,113 @@ describe('AgentStreamGuard', () => {
     expect(guard.accept({ type: 'nope', event_id: 'd', turn_id: 'turn_1' } as never)).toEqual(
       malformed,
     );
+  });
+});
+
+describe('test ring and public demo scripts', () => {
+  it('answers the test ring with a short line', () => {
+    expect(fakeReply(TEST_RING_TURN, 1).text).toBe(
+      "Your phone rings fine. That's the test done, so you can hang up.",
+    );
+  });
+
+  it('the public demo ignores the simulate phrases', () => {
+    expect(fakeReply('simulate silence', 1, { publicDemo: true }).silent).toBeUndefined();
+    expect(fakeReply('simulate a failure', 1, { publicDemo: true }).fail).toBeUndefined();
+    expect(fakeReply('simulate silence', 1).silent).toBe(true);
+  });
+});
+
+describe('public demo line', () => {
+  const T0 = Date.parse('2026-11-30T10:00:00.000Z');
+  const at = (ms: number, text: string, turnId: string): UserTurn => ({
+    ...turn(text, turnId),
+    startedAt: new Date(ms).toISOString(),
+  });
+  const words = (line: string) => line.split(/\s+/).length;
+
+  function demoAgent() {
+    let clock = T0;
+    const agent = new FakeAgentAdapter({ sleep: instant, publicDemo: true, now: () => clock });
+    const say = async (startedAt: number, heard: string, turnId: string) => {
+      const events = await collect(
+        agent.sendTurn(at(startedAt, heard, turnId), new AbortController().signal),
+      );
+      return { events, text: text(events) };
+    };
+    return { agent, say, setClock: (ms: number) => (clock = ms) };
+  }
+
+  it('speaks the Twring script in order, then repeats the close, with no tools', async () => {
+    const { say, setClock } = demoAgent();
+    const replies: string[] = [];
+    let t = T0;
+    for (const [i, heard] of ['hello', 'what is this', 'cool', 'and then?'].entries()) {
+      const { events, text: said } = await say(t, heard, `turn_${i}`);
+      expect(events.some((e) => e.type === 'tool.start')).toBe(false);
+      expect(events.at(-1)).toMatchObject({ type: 'done', status: 'completed' });
+      replies.push(said);
+      // The caller waits until well after the line has played.
+      t += words(said) * DEMO_MS_PER_WORD + 2000;
+      setClock(t - 1000);
+    }
+    expect(replies).toEqual([
+      DEMO_LINE.greeting,
+      DEMO_LINE.explain,
+      DEMO_LINE.close,
+      DEMO_LINE.close,
+    ]);
+  });
+
+  it('says it stopped when the caller talked over the line, once per call', async () => {
+    const { say } = demoAgent();
+    await say(T0, 'hello', 'turn_0');
+    // The greeting streamed at T0; the caller cuts in two seconds later, mid-greeting.
+    const cut = await say(T0 + 2000, 'wait', 'turn_1');
+    expect(cut.text).toBe(`${DEMO_LINE.interrupted} ${DEMO_LINE.explain}`);
+    const again = await say(T0 + 3000, 'stop', 'turn_2');
+    expect(again.text).toBe(DEMO_LINE.close);
+  });
+
+  it('counts a stream the caller cut off as talked over', async () => {
+    const { agent, say, setClock } = demoAgent();
+    setClock(T0 - 60_000);
+    await say(T0 - 60_000, 'hello', 'turn_0');
+    setClock(T0);
+    const controller = new AbortController();
+    const stream = agent.sendTurn(at(T0, 'tell me more', 'turn_1'), controller.signal);
+    const iterator = stream[Symbol.asyncIterator]();
+    await iterator.next();
+    controller.abort(new Error('barge_in'));
+    await expect(collect({ [Symbol.asyncIterator]: () => iterator })).rejects.toThrow('barge_in');
+    const next = await say(T0 + 1000, 'sorry', 'turn_2');
+    expect(next.text).toBe(`${DEMO_LINE.interrupted} ${DEMO_LINE.close}`);
+  });
+
+  it('keeps a line that was cut off before any words went out', async () => {
+    const { agent, say } = demoAgent();
+    const controller = new AbortController();
+    controller.abort(new Error('superseded'));
+    await expect(
+      collect(agent.sendTurn(at(T0, 'hello', 'turn_0'), controller.signal)),
+    ).rejects.toThrow('superseded');
+    expect((await say(T0 + 500, 'hello again', 'turn_1')).text).toBe(DEMO_LINE.greeting);
+  });
+
+  it('ignores a bad start time instead of guessing', async () => {
+    const { agent, say } = demoAgent();
+    await say(T0, 'hello', 'turn_0');
+    const bad = { ...turn('hi', 'turn_1'), startedAt: 'not a time' };
+    const events = await collect(agent.sendTurn(bad, new AbortController().signal));
+    expect(text(events)).toBe(DEMO_LINE.explain);
+  });
+
+  it('keeps the test ring line and the test phrases off the demo script', async () => {
+    const { say } = demoAgent();
+    expect((await say(T0, TEST_RING_TURN, 'turn_0')).text).toBe(
+      "Your phone rings fine. That's the test done, so you can hang up.",
+    );
+    const silence = await say(T0 + 60_000, 'simulate silence', 'turn_1');
+    expect(silence.text).toBe(DEMO_LINE.greeting);
   });
 });

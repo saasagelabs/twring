@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet } from 'react-native';
 
+import { warmCall } from '@/call/warmup';
 import { usePalette } from '@/theme/tokens';
 
 import { Icon } from './Icon';
@@ -26,6 +27,7 @@ export function CallButton({ name, onPress, disabled = false, variant = 'outline
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
+      onPressIn={disabled ? undefined : warmCall}
       style={({ pressed }) => [
         styles.button,
         { backgroundColor: background, borderColor: border, opacity: pressed ? 0.7 : 1 },

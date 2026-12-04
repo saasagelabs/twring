@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
     createMemberCode: vi.fn(),
     removePerson: vi.fn(),
   },
-  alert: vi.fn(),
   share: vi.fn(),
   leaveServer: vi.fn(),
   switchToHosted: vi.fn(),
@@ -47,13 +46,13 @@ vi.mock('react-native', () => ({
   Text: 'Text',
   View: 'View',
   ActivityIndicator: 'ActivityIndicator',
-  Alert: { alert: mocks.alert },
   Share: { share: mocks.share },
 }));
 vi.mock('@/api', () => ({
   twringApi: () => mocks.api,
   apiErrorCopy: (reason: unknown) => (reason instanceof ApiError ? { message: reason.code } : {}),
 }));
+vi.mock('@/components/ConfirmSheet', () => ({ ConfirmSheet: 'ConfirmSheet' }));
 vi.mock('@/components/ErrorNotice', () => ({ ErrorNotice: 'ErrorNotice' }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/SettingsGroup', () => ({
@@ -92,6 +91,11 @@ type Props = {
   onPress?: () => void;
   children?: ReactNode;
   error?: unknown;
+  visible?: boolean;
+  title?: string;
+  message?: string;
+  onConfirm?: () => void;
+  onCancel?: () => void;
 };
 function elements(node: ReactNode): ReactElement<Props>[] {
   if (!isValidElement(node)) return [];
@@ -108,6 +112,8 @@ const labels = (tree: ReactElement<Props>) =>
     .filter((l): l is string => l !== undefined);
 const row = (tree: ReactElement<Props>, label: string) =>
   elements(tree).find((e) => e.props.label === label);
+const sheet = (tree: ReactElement<Props>, visible = true) =>
+  elements(tree).find((e) => e.type === 'ConfirmSheet' && e.props.visible === visible);
 const text = (tree: ReactElement<Props>) => JSON.stringify(tree);
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -127,7 +133,6 @@ beforeEach(() => {
     mocks.api.listPeople,
     mocks.api.createMemberCode,
     mocks.api.removePerson,
-    mocks.alert,
     mocks.share,
     mocks.leaveServer,
     mocks.switchToHosted,
@@ -250,22 +255,27 @@ describe('People', () => {
 
   it('Remove asks first, naming the person, then removes them', async () => {
     row(await adminTree(), 'Ravi')?.props.onPress?.();
-    expect(mocks.alert).toHaveBeenCalledTimes(1);
-    expect(mocks.alert.mock.calls[0]?.[0]).toBe('Remove Ravi?');
+    const open = sheet(render(profile('admin')));
+    expect(open?.props.title).toBe('Remove Ravi?');
     expect(mocks.api.removePerson).not.toHaveBeenCalled();
     mocks.api.removePerson.mockResolvedValue(undefined);
-    const buttons = mocks.alert.mock.calls[0]?.[2] as { text: string; onPress?: () => void }[];
-    buttons.find((b) => b.text === 'Remove')?.onPress?.();
+    open?.props.onConfirm?.();
     await flush();
     expect(mocks.api.removePerson).toHaveBeenCalledWith('p2');
     expect(labels(render(profile('admin')))).not.toContain('Ravi');
   });
 
+  it('Cancel on the remove sheet makes no call', async () => {
+    row(await adminTree(), 'Ravi')?.props.onPress?.();
+    sheet(render(profile('admin')))?.props.onCancel?.();
+    expect(mocks.api.removePerson).not.toHaveBeenCalled();
+    expect(sheet(render(profile('admin')))).toBeUndefined();
+  });
+
   it('the last admin refusal shows the server copy', async () => {
     row(await adminTree(), 'Ravi')?.props.onPress?.();
     mocks.api.removePerson.mockRejectedValue(new ApiError('http', 'last_admin'));
-    const buttons = mocks.alert.mock.calls[0]?.[2] as { text: string; onPress?: () => void }[];
-    buttons.find((b) => b.text === 'Remove')?.onPress?.();
+    sheet(render(profile('admin')))?.props.onConfirm?.();
     await flush();
     expect(text(render(profile('admin')))).toContain('last_admin');
     expect(labels(render(profile('admin')))).toContain('Ravi');
@@ -279,15 +289,21 @@ describe('People', () => {
 describe('leaving', () => {
   it('Leave this server confirms, then leaves', async () => {
     row(render(profile('member')), 'Leave this server')?.props.onPress?.();
-    expect(mocks.alert.mock.calls[0]?.slice(0, 2)).toEqual([
-      'Leave Home server?',
+    const open = sheet(render(profile('member')));
+    expect(open?.props.title).toBe('Leave Home server?');
+    expect(open?.props.message).toBe(
       'This phone stops ringing for it. Your chats stay on the server.',
-    ]);
+    );
     expect(mocks.leaveServer).not.toHaveBeenCalled();
-    const buttons = mocks.alert.mock.calls[0]?.[2] as { text: string; onPress?: () => void }[];
-    buttons.find((b) => b.text === 'Leave')?.onPress?.();
+    open?.props.onConfirm?.();
     await flush();
     expect(mocks.leaveServer).toHaveBeenCalledTimes(1);
+  });
+
+  it('Cancel on the leave sheet does not leave', () => {
+    row(render(profile('member')), 'Leave this server')?.props.onPress?.();
+    sheet(render(profile('member')))?.props.onCancel?.();
+    expect(mocks.leaveServer).not.toHaveBeenCalled();
   });
 
   it("Use Twring's service instead switches to hosted", async () => {

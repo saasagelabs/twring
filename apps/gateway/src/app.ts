@@ -46,7 +46,9 @@ import { registerPublicPages, type PublicPagesConfig } from './pages/public-page
 import { toSafeError } from './redact';
 import { registerLanguageRoutes } from './language/routes';
 import type { LanguageRepository } from './language/store';
+import type { DailyLimits } from './calls/daily-limits';
 import { registerRingRoutes } from './ring/routes';
+import { registerTestRingRoute } from './ring/test-ring';
 import { connectorReplacedNotifier } from './selfhost/connector-replaced';
 import { registerSelfhostRoutes, type SelfhostRoutesOptions } from './selfhost/routes';
 import { registerThreadRoutes } from './threads/routes';
@@ -56,6 +58,11 @@ import { registerSealedKeyRoutes } from './e2e/rewrap-routes';
 import { registerFileRoutes, type FileRoutesOptions } from './files/routes';
 import type { ThreadRoutesOptions } from './threads/routes';
 import { registerMessageSpeechRoute, type MessageSpeechOptions } from './threads/speech';
+import {
+  SpeechUsageStore,
+  speechUsageRecorder,
+  speechUsageRowSchema,
+} from './threads/speech-usage';
 import type { ThreadService } from './threads/service';
 import type { SqliteThreadStore } from './threads/store';
 import { PHONE_SOCKET_PATH, PhoneSocketHub } from './threads/socket';
@@ -122,6 +129,11 @@ export interface BuildAppOptions {
   speechKeys?: { enabled: boolean; writeRatePerMinute: number; check?: typeof checkSpeechKey };
   /** Mounts GET /v1/me/usage when provided. */
   usage?: Omit<UsageRoutesOptions, 'userFor'>;
+  /**
+   * Daily voice note and Listen counters (pricing). Tests pass their own; the server keeps them in
+   * speech-usage.json in CORD_DATA_DIR.
+   */
+  speechUsage?: SpeechUsageStore;
   /** Mounts the public GET /privacy and GET /account-deletion pages when provided. */
   publicPages?: PublicPagesConfig;
   /**
@@ -172,6 +184,8 @@ export interface BuildAppOptions {
     service: RingService;
     connectorRatePerMinute: number;
     writeRatePerMinute: number;
+    /** `POST /v1/ring/test` (redesign spec 5.5); off when absent. */
+    testRings?: Pick<DailyLimits, 'admit'>;
   };
   /** Mounts `GET/PUT /v1/me/language`, the language each person speaks (ADR-036). */
   language?: { store: LanguageRepository; writeRatePerMinute: number };
@@ -234,6 +248,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     me,
     speechKeys,
     usage,
+    speechUsage = new SpeechUsageStore(
+      new JsonFileCollection(join(env.CORD_DATA_DIR, 'speech-usage.json'), speechUsageRowSchema),
+    ),
     publicPages,
     places,
     auth,
@@ -374,6 +391,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   });
 
   const liveCalls = calls?.registry;
+  const recordUsage = speechUsageRecorder(speechUsage, app.log);
   const notes = new NoteStore(
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'app-notes.json'), appNoteSchema),
   );
@@ -464,6 +482,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         }),
         feedback,
         notes,
+        speechUsage,
         ...(profileFor !== undefined && { profileFor }),
         ...(mcpContacts && { connectedApps: mcpContacts }),
         ...(liveCalls !== undefined && { liveCalls }),
@@ -506,6 +525,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         });
       registerThreadRoutes(app, {
         onError,
+        recordUsage,
         ...threads,
         filesEnabled: env.FILES_ENABLED,
         agents: visibleAgents(stores.agents, sharedAgents),
@@ -526,6 +546,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
           onError,
           store: threads.store,
           agents: visibleAgents(stores.agents, sharedAgents),
+          recordUsage,
           ...messageSpeech,
           ...(userFor !== undefined && { userFor }),
         });
@@ -643,6 +664,13 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       }),
       ...(userFor !== undefined && { userFor }),
     });
+    if (ring.testRings !== undefined) {
+      registerTestRingRoute(app, {
+        ring: ring.service,
+        limits: ring.testRings,
+        ...(userFor !== undefined && { userFor }),
+      });
+    }
   }
   if (language !== undefined) {
     registerLanguageRoutes(app, {

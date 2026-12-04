@@ -1,3 +1,4 @@
+import type { MediaItem } from '@twring/contracts';
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import type * as ReactModule from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +19,15 @@ vi.mock('react', async (importOriginal) => {
     useState: (initial: unknown) => {
       const slot = mocks.cursor++;
       if (!(slot in mocks.state)) mocks.state[slot] = initial;
-      return [mocks.state[slot], () => undefined];
+      return [
+        mocks.state[slot],
+        (next: unknown) => {
+          mocks.state[slot] =
+            typeof next === 'function'
+              ? (next as (p: unknown) => unknown)(mocks.state[slot])
+              : next;
+        },
+      ];
     },
   };
 });
@@ -28,6 +37,7 @@ vi.mock('react-native', () => ({
   View: 'View',
   Pressable: 'Pressable',
   ActivityIndicator: 'ActivityIndicator',
+  useWindowDimensions: () => ({ width: 390 }),
 }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
 vi.mock('expo-router', () => ({
@@ -47,7 +57,10 @@ vi.mock('@/theme/tokens', () => ({
   type: new Proxy({}, { get: () => ({}) }),
 }));
 vi.mock('@/threads/files', () => ({ humanSize: (bytes: number) => `${bytes} B` }));
-vi.mock('@/threads/media', () => ({ useMedia: () => mocks.media }));
+vi.mock('@/threads/media', () => ({
+  useMedia: () => mocks.media,
+  mediaGrid: (width: number) => ({ columns: 3, size: Math.floor(width / 3) }),
+}));
 vi.mock('@/threads/chats', () => ({ useChatList: () => ({ threads: mocks.threads }) }));
 
 import { goBack } from '@/components/Screen';
@@ -56,6 +69,11 @@ import MediaScreen, {
   MEDIA_GONE_COPY,
   MEDIA_NOT_YET_COPY,
   MEDIA_PRIVATE_COPY,
+  FILE_OPEN_FAILED_COPY,
+  PHOTO_FAILED_COPY,
+  requestSources,
+  retryPhoto,
+  tileLabel,
 } from '../app/agents/[id]/media';
 
 type Props = { label?: string; accessibilityLabel?: string; children?: ReactNode };
@@ -194,5 +212,92 @@ describe('Photos and files screen', () => {
     expect(out.indexOf(MEDIA_PRIVATE_COPY)).toBeGreaterThan(-1);
     expect(out.indexOf(MEDIA_PRIVATE_COPY)).toBeLessThan(out.indexOf('notes.pdf'));
     expect(out).not.toContain(MEDIA_EMPTY_COPY);
+  });
+  it('a failed photo says so, and a tap retries it instead of opening the viewer', () => {
+    mocks.media = {
+      ...base,
+      items: [
+        {
+          id: 'p1',
+          name: 'a.jpg',
+          mime_type: 'image/jpeg',
+          size_bytes: 5,
+          direction: 'received',
+          created_at: '2026-11-20T10:00:00.000Z',
+        },
+      ],
+    };
+    // useState slots: sources, failed, viewer, note.
+    mocks.state = [{}, { p1: true }];
+    const tree = render();
+    expect(text(tree)).toContain(PHOTO_FAILED_COPY);
+    expect(PHOTO_FAILED_COPY).toBe("Couldn't load. Tap to try again.");
+    const tile = elements(tree).find((e) => e.props.accessibilityLabel?.startsWith('Photo from'));
+    (tile?.props as { onPress?: () => void }).onPress?.();
+    expect(mocks.state[1]).toEqual({});
+    expect(mocks.state[2]).toBeUndefined();
+  });
+
+  it('retrying forgets the request so the source is asked for again', () => {
+    const requested = new Set(['p1', 'p2']);
+    retryPhoto(requested, 'p1');
+    expect([...requested]).toEqual(['p2']);
+  });
+  const photo: MediaItem = {
+    id: 'p1',
+    message_id: 'm1',
+    name: 'a.jpg',
+    mime_type: 'image/jpeg',
+    size_bytes: 5,
+    direction: 'received',
+    created_at: '2026-11-20T10:00:00.000Z',
+  };
+
+  it('says in the label when a photo is loading or could not load', () => {
+    expect(tileLabel(photo, 'Home agent', undefined, true)).toMatch(/, couldn't load$/);
+    expect(tileLabel(photo, 'Home agent', undefined, false)).toMatch(/, loading$/);
+    expect(tileLabel(photo, 'Home agent', { uri: 'u' }, false)).not.toMatch(/loading|load$/);
+  });
+
+  it('a loading tile ignores taps, a failed one hints to try again', () => {
+    mocks.media = { ...base, items: [photo] };
+    mocks.state = [{}, {}];
+    let tile = elements(render()).find((e) => e.props.accessibilityLabel?.startsWith('Photo from'));
+    (tile?.props as { onPress?: () => void }).onPress?.();
+    expect(mocks.state[2]).toBeUndefined();
+    expect(tile?.props).toMatchObject({ accessibilityState: { busy: true } });
+    mocks.state = [{}, { p1: true }];
+    tile = elements(render()).find((e) => e.props.accessibilityLabel?.startsWith('Photo from'));
+    expect(tile?.props).toMatchObject({ accessibilityHint: 'Double tap to try again' });
+  });
+
+  it('words the file-open note', () => {
+    expect(FILE_OPEN_FAILED_COPY).toBe("Couldn't open that file. Tap the file to try again.");
+  });
+
+  it('a failed source is asked for once more after a tap, and nothing lands after unmount', async () => {
+    const requested = new Set<string>();
+    const alive = { current: true };
+    const fileSource = vi
+      .fn<(id: string) => Promise<{ uri: string }>>()
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValue({ uri: 'ok' });
+    const onSource = vi.fn();
+    const onFail = vi.fn();
+    const run = () =>
+      requestSources({ ids: ['p1'], requested, alive, fileSource, onSource, onFail });
+    run();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onFail).toHaveBeenCalledWith('p1');
+    run();
+    expect(fileSource).toHaveBeenCalledTimes(1);
+    retryPhoto(requested, 'p1');
+    run();
+    expect(fileSource).toHaveBeenCalledTimes(2);
+    alive.current = false;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onSource).not.toHaveBeenCalled();
   });
 });

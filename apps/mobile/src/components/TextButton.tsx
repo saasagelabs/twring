@@ -13,6 +13,8 @@ interface Props {
   accessibilityLabel?: string;
   /** For a button that shows or hides more: whether that is shown now. */
   expanded?: boolean;
+  /** `link` for a button that opens a website. */
+  accessibilityRole?: 'button' | 'link';
 }
 
 /** A quiet secondary action with a full 44pt hit target. */
@@ -24,11 +26,12 @@ export function TextButton({
   accessibilityHint,
   accessibilityLabel,
   expanded,
+  accessibilityRole = 'button',
 }: Props) {
   const palette = usePalette();
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={accessibilityRole}
       accessibilityState={{ disabled: !!disabled, ...(expanded !== undefined && { expanded }) }}
       accessibilityHint={accessibilityHint}
       accessibilityLabel={accessibilityLabel}

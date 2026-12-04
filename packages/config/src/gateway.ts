@@ -282,6 +282,12 @@ export const gatewayEnvSchema = z
 
     /** Kill switch: false makes POST /v1/calls refuse new calls. Active calls are unaffected. */
     CALLS_ENABLED: envBoolean.default(true),
+    /** The built-in demo line. Off refuses demo calls (404 demo_unavailable); the test ring still works. */
+    DEMO_LINE_ENABLED: envBoolean.default(true),
+    /** Set: the demo line is the Twring guide (ADR-052), on this server-side key. Never logged. */
+    ANTHROPIC_API_KEY: z.string().min(1).optional(),
+    /** The guide's model. */
+    TWRING_GUIDE_MODEL: z.string().min(1).default('claude-haiku-5-5'),
     CALL_MAX_CONCURRENT: z.coerce.number().int().min(1).max(1000).default(4),
     CALL_MAX_DURATION_S: z.coerce
       .number()
@@ -396,6 +402,12 @@ export const gatewayEnvSchema = z
      * are refused with `service_busy`; calls in progress finish. 80% sends the owner an alert.
      */
     SERVICE_DAILY_CALL_SECONDS: z.coerce.number().int().min(0).max(10_000_000).default(0),
+    /**
+     * The LiveKit plan's participant minutes a UTC month (0 = off). Calls are never refused for it
+     * (LiveKit's free plan does that itself at the cap); the owner hears at 70%, 90% and 100%.
+     * Counted as twice each call's gateway-connected time (the phone and the gateway).
+     */
+    LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: z.coerce.number().int().min(0).max(10_000_000).default(0),
     /** Where service alerts go (needs RESEND_API_KEY and EMAIL_FROM). */
     OWNER_ALERT_TO: z.email().optional(),
 

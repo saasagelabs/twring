@@ -33,12 +33,14 @@ export function savedVoiceMissing(
   return saved !== undefined && !voices.some((voice) => voice.id === saved);
 }
 
+export const DEFAULT_VOICE_LABEL = 'Default voice';
+
 /** The saved voice's name; one that is no longer offered speaks Twring's default voice. */
 export function savedVoiceLabel(
   saved: string,
   voices: readonly { id: string; label: string }[],
 ): string {
-  return voices.find((voice) => voice.id === saved)?.label ?? 'Default voice';
+  return voices.find((voice) => voice.id === saved)?.label ?? DEFAULT_VOICE_LABEL;
 }
 
 /**

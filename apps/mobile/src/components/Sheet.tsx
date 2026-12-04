@@ -9,7 +9,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { font } from '@/theme/fonts';
-import { usePalette, type } from '@/theme/tokens';
+import { usePalette, type, callPalette } from '@/theme/tokens';
 
 export function Sheet({
   visible,
@@ -74,7 +74,7 @@ export function Sheet({
 
 const styles = StyleSheet.create({
   modal: { flex: 1, justifyContent: 'flex-end' },
-  overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.7)' },
+  overlay: { ...StyleSheet.absoluteFill, backgroundColor: callPalette.scrim },
   sheet: {
     maxHeight: '80%',
     paddingTop: 12,
@@ -88,7 +88,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: callPalette.inactive,
     marginBottom: 16,
   },
   title: {

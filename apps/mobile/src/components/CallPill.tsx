@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { font } from '@/theme/fonts';
-import { usePalette, type } from '@/theme/tokens';
+import { usePalette, type, glow } from '@/theme/tokens';
 
 import { Icon } from './Icon';
 
@@ -31,7 +31,7 @@ export function CallPill({
           {
             borderColor: disabled ? palette.border : palette.borderAccent,
             backgroundColor: disabled ? 'transparent' : palette.accentTint,
-            boxShadow: disabled ? undefined : '0 0 12px #19D6F222',
+            boxShadow: disabled ? undefined : glow.accentFaint,
           },
         ]}
       >

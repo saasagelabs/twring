@@ -43,7 +43,7 @@ export function IconButton({
         name={icon}
         size={size * 0.5}
         strokeWidth={1.7}
-        color={active ? palette.accent : 'rgba(255,255,255,0.85)'}
+        color={active ? palette.accent : palette.iconQuiet}
       />
     </Pressable>
   );

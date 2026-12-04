@@ -9,6 +9,7 @@ import {
   type ThreadSocketFrame,
   type UserTurn,
   CALL_TRANSCRIPT_HOLD_MS,
+  DEMO_AGENT_ID,
 } from '@twring/contracts';
 import { apnsRequestFor, redactMessagePush } from '@twring/push';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -463,6 +464,19 @@ describe('call transcripts in threads (ADR-050)', () => {
     expect(await t.service.sendCallTranscript('owner', callId)).toBe('sent');
   });
 
+  it('a Twring guide call never gets one, and nothing is held for it', async () => {
+    const t = setup(undefined, { ring: ringWith(true) });
+    const guideCall = { ...finished, agent_id: DEMO_AGENT_ID, agent_name: 'Twring guide' };
+    await t.service.recordCall('owner', guideCall, transcript);
+    const message = (
+      await t.store.listMessages('owner', DEMO_AGENT_ID, { limit: 10 })
+    ).messages.find((row) => row.kind === 'call');
+    expect(message).toBeDefined();
+    expect(message?.kind === 'call' && message.transcript).toBeFalsy();
+    expect(await t.service.sendCallTranscript('owner', callId)).toBe('not_found');
+    expect(JSON.stringify(t.frames)).not.toContain('green');
+  });
+
   it('a private chat never gets one, and nothing is held for it', async () => {
     const t = setup(undefined, { ring: ringWith(true) });
     await t.store.setPrivate('owner', agent);
@@ -582,12 +596,17 @@ describe('detached results', () => {
     });
     expect((await f.deliver('message')).delivery).toBe('push');
     expect((await f.deliver('typed', 'text_turn')).delivery).toBe('push');
-    expect((await f.deliver('agent', 'agent')).delivery).toBe('push');
+    const pushed = await f.deliver('agent', 'agent');
+    expect(pushed.delivery).toBe('push');
+    expect(pushed.why).toBeUndefined();
     expect((await f.stores.invites.list('owner')).length).toBe(0);
     f.setFocused(true);
-    expect((await f.deliver('focused', 'agent')).delivery).toBe('none');
+    expect(await f.deliver('focused', 'agent')).toMatchObject({
+      delivery: 'none',
+      why: 'chat_open',
+    });
     f.setCall(true);
-    expect((await f.deliver('live')).delivery).toBe('none');
+    expect(await f.deliver('live')).toMatchObject({ delivery: 'none', why: 'on_call' });
   });
 
   it('pushes a saved after-call result when no phone can ring', async () => {

@@ -9,6 +9,7 @@ import {
   useAccess,
   useRecheckOnReturn,
 } from '@/access/store';
+import { fullCopy } from '@/access/full-copy';
 import { authController, useAuth } from '@/auth';
 import { TwringLockup } from '@/components/Brand';
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -27,6 +28,7 @@ export default function FullScreen() {
   const opensAt = access.status === 'full' ? access.opensAt : undefined;
   const opensTime = opensAt !== undefined ? formatOpensAt(opensAt) : '';
   const accountEmail = email ?? (auth.status === 'signed_in' ? auth.email : undefined);
+  const copy = fullCopy({ failed, opensTime });
 
   async function checkAgain() {
     if (busy) return;
@@ -58,18 +60,14 @@ export default function FullScreen() {
           <TwringLockup size={24} />
         </View>
         <Text accessibilityRole="header" style={[type.display, { color: palette.textPrimary }]}>
-          Twring is full for today
+          {copy.title}
         </Text>
         <Text
           accessibilityRole={failed ? 'alert' : undefined}
           accessibilityLiveRegion={failed ? 'polite' : undefined}
           style={[type.body, { color: palette.textSecondary }]}
         >
-          {failed
-            ? "Couldn't check your access. Check your connection and try again."
-            : `We let a set number of new people in each day so every call stays fast. New places open ${
-                opensTime !== '' ? `at ${opensTime} your time` : 'tomorrow'
-              }, and Twring checks for you when you come back.`}
+          {copy.body}
         </Text>
         {accountEmail !== undefined && (
           <Text style={[type.body, { color: palette.textSecondary }]}>

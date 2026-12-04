@@ -85,10 +85,12 @@ const schemas = {
 export const mcpTools = [
   {
     name: 'ring_me',
+    title: 'Ring my phone',
     description:
       "Use when something needs the owner's attention now. Rings their phone and opens this chat when answered.",
     inputSchema: schemas.ring_me,
     annotations: {
+      title: 'Ring my phone',
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
@@ -97,9 +99,11 @@ export const mcpTools = [
   },
   {
     name: 'message_me',
+    title: 'Message my phone',
     description: 'Use to send an update or files when a live ring is unnecessary or unavailable.',
     inputSchema: schemas.message_me,
     annotations: {
+      title: 'Message my phone',
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: false,
@@ -108,22 +112,26 @@ export const mcpTools = [
   },
   {
     name: 'check_replies',
+    title: 'Check replies',
     description: 'Use after a ring or message to read what the owner replied in this chat.',
     inputSchema: schemas.check_replies,
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { title: 'Check replies', readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'twring_status',
+    title: 'Check Twring status',
     description: 'Use before ringing to check availability and unread replies.',
     inputSchema: schemas.twring_status,
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { title: 'Check Twring status', readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'add_words',
+    title: 'Teach Twring words',
     description:
       'Use when Twring mishears a word the owner says in a voice note or call: their name, people, projects, places or product names. Applies from the next one. Up to 40; the owner can change them in the Twring app.',
     inputSchema: schemas.add_words,
     annotations: {
+      title: 'Teach Twring words',
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,

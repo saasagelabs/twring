@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import {
+  DEMO_AGENT_ID,
   RING_INVITE_TTL_MS,
   RING_RATE_PER_AGENT_PER_HOUR,
   userRef,
@@ -87,6 +88,8 @@ export interface RingTarget {
   reason: string;
   sessionRef?: string;
   messageId?: string;
+  /** Set only by `POST /v1/ring/test`: the one caller allowed to ring as the demo line. */
+  testRing?: true;
 }
 
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
@@ -189,25 +192,51 @@ export class RingService {
     }
   }
 
-  /** Places a ring, or says why not. Owner availability comes first, then limits. */
-  async ring(target: RingTarget): Promise<{ invite: InviteRecord } | { refused: RingRefusal }> {
-    const { stores } = this.options;
+  /**
+   * Why a ring for this person would be refused right now, without creating anything. The same
+   * checks, in the same order, as the start of `ring()` (the hourly limit is per agent, so not
+   * here). A ring placed later can still be refused if things change in between.
+   */
+  async preflight(userId: string): Promise<RingRefusal | undefined> {
     const now = this.now();
-    if (ownerUnavailable(await stores.settings.get(target.userId), now)) {
-      return { refused: 'owner_unavailable' };
+    const unavailable = await this.unavailability(userId, now);
+    if (unavailable !== undefined) return unavailable;
+    const pending = (await this.options.stores.invites.list(userId, 'pending')).some(
+      (row) => Date.parse(row.expires_at) > now.getTime(),
+    );
+    return pending ? 'ring_pending' : undefined;
+  }
+
+  /** Shared by `ring()` and `preflight()` so they cannot drift. */
+  private async unavailability(userId: string, now: Date): Promise<RingRefusal | undefined> {
+    if (ownerUnavailable(await this.options.stores.settings.get(userId), now)) {
+      return 'owner_unavailable';
     }
-    if (this.options.inCall(target.userId)) return { refused: 'owner_busy' };
+    if (this.options.inCall(userId)) return 'owner_busy';
     if (
       this.options.requireRingPhone === true &&
       this.options.push !== undefined &&
-      !(await this.phones(target.userId)).some(
+      !(await this.phones(userId)).some(
         ({ target: phone }) =>
           phone.platform !== undefined &&
           (this.options.ringPlatforms ?? ['android']).includes(phone.platform),
       )
     ) {
-      return { refused: 'no_ring_phone' };
+      return 'no_ring_phone';
     }
+    return undefined;
+  }
+
+  /** Places a ring, or says why not. Owner availability comes first, then limits. */
+  async ring(target: RingTarget): Promise<{ invite: InviteRecord } | { refused: RingRefusal }> {
+    const { stores } = this.options;
+    const now = this.now();
+    // The demo line is not a saved agent: only the test-ring route may ring as it.
+    if (target.agentId === DEMO_AGENT_ID && target.testRing !== true) {
+      return { refused: 'agent_not_saved' };
+    }
+    const unavailable = await this.unavailability(target.userId, now);
+    if (unavailable !== undefined) return { refused: unavailable };
     const invite: InviteRecord = {
       id: (this.options.newInviteId ?? newInviteId)(),
       user_id: target.userId,
@@ -592,6 +621,7 @@ export class RingService {
       invite_id: id,
       status,
       agent_name: settled.agent_name,
+      agent_id: settled.agent_id,
     });
     if (this.options.onSettled) {
       try {

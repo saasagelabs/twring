@@ -206,6 +206,16 @@ describe('MCP transport and contacts', () => {
     expect((await agents.list(USER)).length).toBe(2);
   });
 
+  it('gives every tool a title and a read-only or destructive hint for the Claude directory', () => {
+    for (const tool of mcpTools) {
+      expect(tool.title).toMatch(/\S/);
+      expect(tool.annotations.title).toBe(tool.title);
+      expect('readOnlyHint' in tool.annotations || 'destructiveHint' in tool.annotations).toBe(
+        true,
+      );
+    }
+  });
+
   it('lists annotated tools and handles protocol errors', async () => {
     const { app, post } = setup();
     expect((await post('tools/list')).json().result.tools).toEqual(mcpTools);

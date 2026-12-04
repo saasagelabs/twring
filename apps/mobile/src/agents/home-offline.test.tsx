@@ -2,10 +2,18 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import type * as ReactModule from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+type DemoState =
+  'unknown' | { enabled: boolean; callsUsed?: number; callsAllowed?: number; resetsAt?: Date };
+
 const mocks = vi.hoisted(() => ({
   resource: {},
   replace: vi.fn(),
+  remember: vi.fn(),
   chatsReady: true,
+  push: vi.fn(),
+  startCall: vi.fn(),
+  action: 'call',
+  demo: ((): DemoState => 'unknown')(),
 }));
 
 vi.mock('react', async (importOriginal) => {
@@ -23,7 +31,7 @@ vi.mock('react-native', () => ({
   View: 'View',
 }));
 vi.mock('expo-router', () => ({
-  router: { push: vi.fn(), replace: mocks.replace },
+  router: { push: mocks.push, replace: mocks.replace },
   useFocusEffect: () => undefined,
 }));
 vi.mock('@/agents/agent-cache', () => ({
@@ -31,22 +39,53 @@ vi.mock('@/agents/agent-cache', () => ({
   OFFLINE_SAVED_AGENTS: 'No connection. Showing your agents from last time.',
 }));
 vi.mock('@/agents/home-rows', () => ({
-  homeRow: () => ({ aiApp: false, offline: false, call: 'enabled', accessibilityLabel: 'row' }),
+  BROKEN_BUILD: 'broken',
+  CONNECT_ANOTHER: 'Connect another agent',
+  CONNECT_FIRST: 'Connect an agent',
+  homeRow: () => ({
+    aiApp: false,
+    offline: mocks.action === 'help',
+    action: mocks.action,
+    accessibilityLabel: 'row',
+  }),
 }));
 vi.mock('@/api', () => ({ twringApi: () => undefined }));
-vi.mock('@/call/start', () => ({ startCall: vi.fn() }));
+vi.mock('@/usage/copy', () => import('../usage/copy'));
+vi.mock('@/call/start', () => ({ startCall: mocks.startCall }));
+vi.mock('@/demo/demo-line', () => ({
+  demoLine: { load: vi.fn() },
+  demoOff: (state: { enabled?: boolean } | string) =>
+    typeof state !== 'string' && state.enabled === false,
+  demoExhausted: (state: { enabled?: boolean; callsUsed?: number } | string) =>
+    typeof state !== 'string' && state.enabled === true && state.callsUsed === 3,
+  useDemoLine: () => mocks.demo,
+}));
 vi.mock('@/config/env', () => ({ mobileEnv: { ok: true } }));
+vi.mock('@/platform/shortcuts', () => ({
+  publishRecentShortcuts: vi.fn(),
+  shortcutsGeneration: () => 0,
+}));
 vi.mock('@/hooks/foreground', () => ({ useFocusRefresh: () => undefined }));
 vi.mock('@/hooks/useResource', () => ({
   STATUS_POLL_MS: 1,
   useResource: () => ({ ...mocks.resource, reload: () => undefined }),
 }));
+vi.mock('@/auth', () => ({ useAuth: () => ({ status: 'signed_in', userId: 'u1' }) }));
 vi.mock('@/onboarding/state', () => ({
-  onboardingSeen: () => false,
-  shouldShowOnboarding: () => true,
+  firstRunUser: () => 'u1',
+  rememberOnboardingSeen: mocks.remember,
 }));
-vi.mock('@/ring/missed', () => ({ unseenMissed: () => [] }));
-vi.mock('@/ring/missed-seen', () => ({ markMissedSeen: vi.fn(), missedLastSeen: vi.fn() }));
+vi.mock('@/onboarding/first-run', () => ({
+  DEMO_TARGET: { agentId: 'demo', name: 'Twring guide' },
+}));
+vi.mock('@/ring/missed-seen', () => ({
+  markAgentMissedSeen: vi.fn(),
+  missedGeneration: () => 0,
+  setMissedEntries: vi.fn(),
+}));
+vi.mock('@/ring/use-missed', () => ({
+  useUnseenMissed: () => ({ agents: new Set<string>(), count: 0 }),
+}));
 vi.mock('@/theme/tokens', () => ({
   usePalette: () => ({}),
   space: { sm: 1, md: 1 },
@@ -68,6 +107,7 @@ vi.mock('@/components/Brand', () => ({ TwringLockup: 'TwringLockup' }));
 for (const name of [
   'Avatar',
   'CallButton',
+  'HelpButton',
   'ErrorNotice',
   'Icon',
   'IconButton',
@@ -75,11 +115,24 @@ for (const name of [
   'PrimaryButton',
   'Screen',
   'Skeleton',
+  'TextButton',
 ]) {
   vi.doMock(`@/components/${name}`, () => ({ [name]: name }));
 }
 
-type Props = { children?: ReactNode; avatar?: ReactNode; online?: boolean; title?: string };
+type Props = {
+  label?: string;
+  children?: ReactNode;
+  avatar?: ReactNode;
+  right?: ReactNode;
+  online?: boolean;
+  title?: string;
+  line?: string;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  name?: string;
+  onPress?: () => void;
+};
 function elements(node: ReactNode): ReactElement<Props>[] {
   if (!isValidElement(node)) return [];
   const element = node as ReactElement<Props>;
@@ -87,6 +140,7 @@ function elements(node: ReactNode): ReactElement<Props>[] {
     element,
     ...Children.toArray(element.props.children).flatMap(elements),
     ...elements(element.props.avatar),
+    ...elements(element.props.right),
   ];
 }
 const agent = { id: 'a1', name: 'Home agent' };
@@ -99,6 +153,10 @@ async function render(): Promise<ReactElement<Props>[]> {
 beforeEach(() => {
   mocks.replace.mockClear();
   mocks.chatsReady = true;
+  mocks.action = 'call';
+  mocks.demo = 'unknown';
+  mocks.push.mockClear();
+  mocks.startCall.mockClear();
 });
 
 describe('agents home offline', () => {
@@ -115,10 +173,18 @@ describe('agents home offline', () => {
     expect(avatar?.props.online).toBeUndefined();
   });
 
-  it('a fresh empty list still goes to onboarding', async () => {
+  it('a fresh empty list stays on Agents: first run is decided at the root', async () => {
     mocks.resource = { data: [], stale: false, error: undefined, loading: false };
     await render();
-    expect(mocks.replace).toHaveBeenCalledWith('/onboarding');
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.remember).not.toHaveBeenCalled();
+  });
+
+  it('a fresh list with agents marks first run done', async () => {
+    mocks.remember.mockClear();
+    mocks.resource = { data: [agent], stale: false, error: undefined, loading: false };
+    await render();
+    expect(mocks.remember).toHaveBeenCalledWith('u1');
   });
 
   it('shows the skeleton, not agent-only rows, until the chat list or its saved copy is ready', async () => {
@@ -132,5 +198,85 @@ describe('agents home offline', () => {
     tree = await render();
     expect(tree.find((e) => e.type === 'ListRow')?.props.title).toBe('Home agent');
     expect(tree.some((e) => e.type === 'Skeleton')).toBe(false);
+  });
+});
+
+describe('agents home help and demo rows', () => {
+  it('an offline agent has a Help icon button and no Help text', async () => {
+    mocks.action = 'help';
+    mocks.resource = { data: [agent], stale: false, error: undefined, loading: false };
+    const tree = await render();
+    const help = tree.find((e) => e.type === 'HelpButton');
+    expect(help?.props.name).toBe('Home agent');
+    expect(tree.some((e) => e.type === 'TextButton')).toBe(false);
+    expect(tree.some((e) => e.props.children === 'Help' || e.props.label === 'Help')).toBe(false);
+    help?.props.onPress?.();
+    expect(mocks.push).toHaveBeenCalledWith({ pathname: '/agents/[id]', params: { id: 'a1' } });
+  });
+
+  const empty = { data: [], stale: false, error: undefined, loading: false };
+  const demoRow = (tree: ReactElement<Props>[]) =>
+    tree.find((e) => e.type === 'ListRow' && e.props.title === 'Twring guide');
+
+  it('shows the demo row with a Call button when enabled or unknown', async () => {
+    mocks.resource = empty;
+    const states: DemoState[] = ['unknown', { enabled: true }, { enabled: true, callsUsed: 1 }];
+    for (const demo of states) {
+      mocks.demo = demo;
+      const tree = await render();
+      expect(demoRow(tree)?.props.line).toBe(
+        'Ask how Twring works, or get help connecting your agent.',
+      );
+      expect(tree.some((e) => e.type === 'CallButton')).toBe(true);
+      demoRow(tree)?.props.onPress?.();
+    }
+    expect(mocks.startCall).toHaveBeenCalledTimes(3);
+  });
+
+  it('an exhausted demo row says when it is back, has no Call button and goes to Connect', async () => {
+    mocks.resource = empty;
+    mocks.demo = { enabled: true, callsUsed: 3, callsAllowed: 3, resetsAt: undefined };
+    const tree = await render();
+    const row = demoRow(tree);
+    expect(row?.props.line).toBe('Guide calls are back tomorrow');
+    expect(row?.props.accessibilityLabel).toBe(
+      'Twring guide. Guide calls are back tomorrow. Connect your own agent.',
+    );
+    expect(row?.props.accessibilityHint).toBe('Opens Connect an agent');
+    expect(tree.some((e) => e.type === 'Icon' && e.props.name === 'chev')).toBe(true);
+    expect(tree.some((e) => e.type === 'CallButton')).toBe(false);
+    row?.props.onPress?.();
+    expect(mocks.push).toHaveBeenCalledWith('/connect');
+    expect(mocks.startCall).not.toHaveBeenCalled();
+  });
+
+  it('shows the guide row after their own agents for someone with agents', async () => {
+    mocks.resource = { data: [agent], stale: false, error: undefined, loading: false };
+    mocks.demo = 'unknown';
+    const tree = await render();
+    const rows = tree.filter((e) => e.type === 'ListRow').map((e) => e.props.title);
+    expect(rows.indexOf('Twring guide')).toBeGreaterThan(rows.indexOf('Home agent'));
+    demoRow(tree)?.props.onPress?.();
+    expect(mocks.startCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('a used-up guide row for someone with agents only says when it is back', async () => {
+    mocks.resource = { data: [agent], stale: false, error: undefined, loading: false };
+    mocks.demo = { enabled: true, callsUsed: 3, callsAllowed: 3, resetsAt: undefined };
+    const tree = await render();
+    const row = demoRow(tree);
+    expect(row?.props.accessibilityLabel).toBe('Twring guide. Guide calls are back tomorrow.');
+    expect(row?.props.accessibilityHint).toBeUndefined();
+    row?.props.onPress?.();
+    expect(mocks.push).not.toHaveBeenCalledWith('/connect');
+    expect(mocks.startCall).not.toHaveBeenCalled();
+  });
+
+  it('hides the demo row when the demo line is off', async () => {
+    mocks.resource = empty;
+    mocks.demo = { enabled: false };
+    const tree = await render();
+    expect(demoRow(tree)).toBeUndefined();
+    expect(tree.some((e) => e.type === 'ListRow')).toBe(false);
   });
 });

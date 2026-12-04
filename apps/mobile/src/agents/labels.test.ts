@@ -5,6 +5,7 @@ import {
   agentStatusFor,
   callAgentLocation,
   computerOffline,
+  connectionSummary,
   agentStatusLabel,
   checkLabel,
   formatSeconds,
@@ -146,5 +147,68 @@ describe('agentStatusFor (agents on my computer)', () => {
     expect(computerOffline({ connector_online: false })).toBe(true);
     // Agents at a web address carry no computer status.
     expect(computerOffline({})).toBe(false);
+  });
+});
+
+describe('connectionSummary', () => {
+  const now = new Date(2026, 10, 30, 15, 0);
+  const today = new Date(2026, 10, 30, 9, 0).toISOString();
+  const old = new Date(2026, 10, 20, 9, 0).toISOString();
+
+  it('says the kind, then the state', () => {
+    expect(
+      connectionSummary(
+        {
+          protocol: 'cord-connector',
+          status: 'ready',
+          connector_online: true,
+          last_tested_at: today,
+        },
+        now,
+        true,
+      ),
+    ).toBe('On your computer · Ready, tested today');
+    expect(connectionSummary({ protocol: 'openai-chat', status: 'ready' }, now, true)).toBe(
+      'Web service · Ready',
+    );
+    expect(
+      connectionSummary({ protocol: 'cord-rest', status: 'ready', last_tested_at: old }, now, true),
+    ).toBe('Web service · Ready, tested Nov 20');
+  });
+
+  it('says removed, not offline, for a removed computer', () => {
+    expect(
+      connectionSummary(
+        { protocol: 'cord-connector', status: 'ready', connector_removed: true },
+        now,
+        true,
+      ),
+    ).toBe('On your computer · Computer removed');
+  });
+
+  it('covers offline, attention, untested and the AI app kind', () => {
+    expect(
+      connectionSummary(
+        { protocol: 'cord-connector', status: 'ready', connector_online: false },
+        now,
+        true,
+      ),
+    ).toBe('On your computer · Computer offline');
+    expect(connectionSummary({ protocol: 'cord-rest', status: 'failing' }, now, true)).toBe(
+      'Web service · Needs attention',
+    );
+    expect(connectionSummary({ protocol: 'mcp-app', status: 'untested' }, now, true)).toBe(
+      'AI app · Not tested',
+    );
+  });
+
+  it('uses the phone-offline label when this phone has no network', () => {
+    expect(
+      connectionSummary(
+        { protocol: 'cord-connector', status: 'ready', connector_online: true },
+        now,
+        false,
+      ),
+    ).toBe('On your computer · Waiting for network');
   });
 });

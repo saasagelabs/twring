@@ -9,6 +9,8 @@ import {
   type GatewayEnv,
 } from '@twring/config/gateway';
 import {
+  DEMO_CALLS_PER_DAY,
+  TEST_RINGS_PER_DAY,
   SEALED_CHAT_FEATURE,
   SEALED_FILES_FEATURE,
   SEALED_WORKING_FEATURE,
@@ -36,6 +38,7 @@ import { PairingBook } from './connectors/pairing';
 import { connectorCallStatus } from './connectors/routes';
 import { agentFactoryFor } from './calls/agents';
 import { DailyLimits, dailyUsageRowSchema, utcDay } from './calls/daily-limits';
+import { LivekitMonth, livekitMonthRowSchema } from './calls/livekit-month';
 import { systemScheduler } from './calls/scheduler';
 import {
   createLiveKitCalls,
@@ -231,6 +234,11 @@ JsonFileCollection.onRowsSkipped = (file, count) => {
 };
 // Per-user daily allowance, counted in its own file (needs no credentials key), and the
 // service-wide daily cap that guards cost (SERVICE_DAILY_CALL_SECONDS).
+// The built-in demo line's own per-day count (redesign spec 5.4), shared by calls and usage.
+const demoLimits = new DailyLimits(
+  new JsonFileCollection(join(env.CORD_DATA_DIR, 'demo-usage.json'), dailyUsageRowSchema),
+  { callSeconds: 0, calls: DEMO_CALLS_PER_DAY },
+);
 const dailyLimits = new DailyLimits(
   new JsonFileCollection(join(env.CORD_DATA_DIR, 'daily-usage.json'), dailyUsageRowSchema),
   {
@@ -250,6 +258,27 @@ const dailyLimits = new DailyLimits(
       ),
   },
 );
+// LiveKit participant minutes this UTC month against the plan (LIVEKIT_MONTHLY_PARTICIPANT_MINUTES).
+// The free plan refuses new connections at its cap, so the owner hears at 70%, 90% and 100%.
+const livekitMonth = new LivekitMonth({
+  rows: new JsonFileCollection(
+    join(env.CORD_DATA_DIR, 'livekit-month.json'),
+    livekitMonthRowSchema,
+  ),
+  limitMinutes: env.LIVEKIT_MONTHLY_PARTICIPANT_MINUTES,
+  onThreshold:
+    ownerAlert &&
+    ((share, used, limit) =>
+      ownerAlert(
+        `Twring: ${share}% of this month's LiveKit minutes used`,
+        `On ${new Date().toISOString().slice(0, 10)}, calls have used about ${used} of ${limit} ` +
+          'LiveKit participant minutes this month (LIVEKIT_MONTHLY_PARTICIPANT_MINUTES; each call ' +
+          'minute counts as 2, the phone and the server). At 100% on the free plan, new calls fail ' +
+          'until the 1st of next month (UTC). To keep calls working, upgrade the LiveKit plan to ' +
+          'Ship, then raise the setting (or set it to 0 to turn this alert off) in ' +
+          '/etc/cord/gateway.env and restart.',
+      )),
+});
 // Computers paired with `cord-connect` dial in here (ADR-023); only with saved agents configured.
 const connectorLogger = pino(createLoggerOptions(env)).child({ component: 'connectors' });
 const connectorHub = new ConnectorHub({
@@ -376,6 +405,7 @@ const calls: LiveKitCalls | undefined =
     }),
     onCallFinished: ({ ownerId, startedAt, durationS }) =>
       dailyLimits.addCallSeconds(ownerId, utcDay(startedAt), durationS),
+    onRoomUsage: (gatewayConnectedS) => livekitMonth.addCall(gatewayConnectedS),
   });
 // The owner hears when live calls near CALL_MAX_CONCURRENT: time to plan a bigger server.
 if (calls !== undefined && ownerAlert !== undefined) {
@@ -760,6 +790,19 @@ const app = buildApp({
     // Production calls always go to a saved agent; the test line is for development and staging.
     allowTestLine: env.CORD_ENV !== 'production',
     dailyLimits,
+    // The built-in demo line every account can call (redesign spec 5.4), counted in its own file.
+    demoLine: {
+      enabled: env.DEMO_LINE_ENABLED,
+      limits: demoLimits,
+      // With an Anthropic key the line is the Twring guide (ADR-052). The key stays here.
+      ...(env.ANTHROPIC_API_KEY !== undefined && {
+        guide: {
+          apiKey: env.ANTHROPIC_API_KEY,
+          model: env.TWRING_GUIDE_MODEL,
+          cartesia: cartesia !== undefined,
+        },
+      }),
+    },
     refusals: new RefusalCounter(
       new JsonFileCollection(join(env.CORD_DATA_DIR, 'call-refusals.json'), refusalRowSchema),
     ),
@@ -846,7 +889,11 @@ const app = buildApp({
     enabled: env.SPEECH_KEYS_ENABLED,
     writeRatePerMinute: env.SPEECH_KEY_WRITE_RATE_PER_MINUTE,
   },
-  usage: { dailyLimits, readRatePerMinute: env.API_READ_RATE_PER_MINUTE },
+  usage: {
+    dailyLimits,
+    demoLine: { enabled: env.DEMO_LINE_ENABLED, limits: demoLimits },
+    readRatePerMinute: env.API_READ_RATE_PER_MINUTE,
+  },
   publicPages: {
     operatorName: env.CORD_OPERATOR_NAME,
     ...(env.CORD_OPERATOR_URL !== undefined && { operatorUrl: env.CORD_OPERATOR_URL }),
@@ -868,6 +915,10 @@ const app = buildApp({
     service: ringService,
     connectorRatePerMinute: env.CONNECTOR_SOCKET_RATE_PER_MINUTE,
     writeRatePerMinute: env.AGENT_WRITE_RATE_PER_MINUTE,
+    testRings: new DailyLimits(
+      new JsonFileCollection(join(env.CORD_DATA_DIR, 'test-rings.json'), dailyUsageRowSchema),
+      { callSeconds: 0, calls: TEST_RINGS_PER_DAY },
+    ),
   },
   ...((tts ?? xaiSamples) && {
     voiceSamples: {

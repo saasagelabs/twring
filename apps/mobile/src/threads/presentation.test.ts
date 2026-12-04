@@ -1,7 +1,6 @@
 import type { Agent, ThreadMessage, ThreadSummary } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 import {
-  agentRowLine,
   dateLabel,
   failedSendText,
   callCardLine,
@@ -151,10 +150,6 @@ describe('chat presentation', () => {
     expect(rowSecondLine({ ...user('answered'), text: 'caption', attachments: [doc] })).toBe(
       'You: caption',
     );
-  });
-  it('offers a call, never a chat, when the server has chats off', () => {
-    expect(agentRowLine(false)).toBe('Ready to call');
-    expect(agentRowLine(true)).toBe('Offline · check your computer is on');
   });
   it('sorts by thread activity, then agent update', () => {
     const a = { id: 'a', name: 'A', updated_at: '2026-10-10T00:00:00Z' } as Agent;

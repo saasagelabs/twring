@@ -51,6 +51,8 @@ vi.mock('@/auth', () => ({
   useAuth: () => ({ status: 'signed_in', email: 'alice@example.com' }),
   authController: () => ({ signOut: vi.fn() }),
 }));
+// The real module: the `@/` path only resolves inside the app bundle, so vitest maps it by this id.
+vi.mock('@/access/full-copy', async () => import('./full-copy'));
 vi.mock('@/components/Brand', () => ({ TwringLockup: 'TwringLockup' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
 vi.mock('@/components/Screen', () => ({ Screen: 'Screen' }));

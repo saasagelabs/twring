@@ -92,7 +92,7 @@ describe('provider fallbacks', () => {
     );
     const err = await api.saveSpeechKey('xai', 'k'.repeat(24)).catch((e: unknown) => e);
     expect(apiErrorCopy(err).message).toBe(
-      'Your voice account key was refused. Update it in Settings.',
+      'Your voice service key was refused. Update it in Settings, under Advanced.',
     );
     expect(apiErrorCopy(err, { provider: 'xai' }).message).toBe(
       'xAI refused this key. Check it in your xAI account.',

@@ -10,7 +10,7 @@
     "build": "node scripts/build.mjs",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run src/ scripts/lib/",
+    "test": "vitest run src/ scripts/lib/ scripts/load-test-report.test.ts",
     "test:integration": "vitest run --dir test",
     "gen:privacy": "tsx scripts/gen-privacy-page.ts",
     "livekit:smoke": "tsx --env-file-if-exists=.env scripts/livekit-smoke.ts",
@@ -20,6 +20,7 @@
     "call:proof": "tsx --env-file-if-exists=.env scripts/call-proof.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@livekit/rtc-node": "^1.1.0",
     "@sentry/node": "^11.0.0",
     "@twring/agent-adapter": "workspace:*",
@@ -31,7 +32,7 @@
     "livekit-server-sdk": "^2.19.1",
     "pino": "^10.3.1",
     "qrcode": "1.5.4",
-    "ws": "^8.21.3",
+    "ws": "^8.23.0",
     "zod": "^4.6.6"
   },
   "devDependencies": {

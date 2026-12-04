@@ -3,11 +3,20 @@ import type * as ReactModule from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 // `expanded` turns every false state on, which opens More options (and marks it busy).
-const mocks = vi.hoisted(() => ({ push: vi.fn(), expanded: false }));
+const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  expanded: false,
+  setters: [] as ReturnType<typeof vi.fn>[],
+  openLegal: vi.fn(),
+}));
 
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactModule>()),
-  useState: (initial: unknown) => [mocks.expanded && initial === false ? true : initial, vi.fn()],
+  useState: (initial: unknown) => {
+    const setter = vi.fn();
+    mocks.setters.push(setter);
+    return [mocks.expanded && initial === false ? true : initial, setter];
+  },
 }));
 vi.mock('react-native', () => ({
   StyleSheet: { create: (styles: unknown) => styles },
@@ -25,6 +34,8 @@ vi.mock('@/auth', () => ({
   useAuth: () => ({ status: 'signed_out' }),
   authController: () => ({ appleAvailable: true }),
 }));
+vi.mock('@/auth/sign-in-options', async () => import('../auth/sign-in-options'));
+vi.mock('@/config/redesign', () => ({ REDESIGN: false }));
 vi.mock('@/components/Brand', () => ({ TwringLockup: 'TwringLockup' }));
 vi.mock('@/components/ErrorNotice', () => ({ ErrorNotice: 'ErrorNotice' }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
@@ -32,6 +43,8 @@ vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' })
 vi.mock('@/components/Screen', () => ({ Screen: 'Screen' }));
 vi.mock('@/components/TextButton', () => ({ TextButton: 'TextButton' }));
 vi.mock('@/components/Waveform', () => ({ Waveform: 'Waveform' }));
+vi.mock('@/settings/open-legal', () => ({ openLegal: mocks.openLegal }));
+vi.mock('@/privacy/policy-sections', () => ({ TERMS_URL: 'https://twring.com/terms/' }));
 vi.mock('@/servers/saved-servers', () => ({ SavedServers: 'SavedServers' }));
 vi.mock('@/platform/haptics', () => ({ playCallFeedback: vi.fn() }));
 vi.mock('@/theme/tokens', () => ({
@@ -78,5 +91,21 @@ describe('sign-in screen', () => {
     const google = all.findIndex((e) => e.props.label === 'Continue with Google');
     const saved = all.findIndex((e) => e.type === 'SavedServers');
     expect(saved).toBeGreaterThan(google);
+  });
+
+  it('opening Terms leaves an existing sign-in error alone, and shows a failure to open', async () => {
+    mocks.openLegal.mockResolvedValueOnce(undefined);
+    mocks.setters.length = 0;
+    const terms = () => elements(SignInScreen()).find((e) => e.props.label === 'Terms');
+    terms()?.props.onPress?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Second useState in the screen is the error.
+    const setError = mocks.setters[1];
+    expect(setError).not.toHaveBeenCalled();
+    mocks.openLegal.mockResolvedValueOnce('Could not open');
+    mocks.setters.length = 0;
+    terms()?.props.onPress?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.setters[1]).toHaveBeenCalledWith('Could not open');
   });
 });

@@ -330,7 +330,14 @@ object Ring {
       .setPriority(NotificationCompat.PRIORITY_DEFAULT)
       .setDefaults(NotificationCompat.DEFAULT_SOUND)
       .setAutoCancel(true)
-      .setContentIntent(linkIntent(context, "history", inviteId.hashCode() * 4 + 2))
+      // The chat with the agent, its Call button ready; Recents when the ring names no agent.
+      .setContentIntent(
+        linkIntent(
+          context,
+          if (AGENT_ID.matches(agentId)) "chats/$agentId" else "history",
+          inviteId.hashCode() * 4 + 2,
+        ),
+      )
     if (AGENT_ID.matches(agentId)) {
       val query = "call_back=${Uri.encode(agentId)}&name=${Uri.encode(agentName)}"
       builder.addAction(0, "Call back", linkIntent(context, "history?$query", inviteId.hashCode() * 4 + 3))

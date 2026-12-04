@@ -29,6 +29,7 @@ import {
 import { appleSignIn } from './apple-sign-in';
 import { googleBrowserSignIn } from './google-browser';
 import { installRandomValues } from './random-values';
+import { createSignOutHooks } from './sign-out-hooks';
 import { chunkedSecureStorage } from './storage';
 import { supabaseBackend } from './supabase-backend';
 
@@ -39,26 +40,22 @@ export { SESSION_ENDED_NOTICE, type AuthState } from './controller';
 
 let controller: AuthController | undefined;
 let deleteOwnAccount: (() => Promise<void>) | undefined;
-let beforeSignOut: (() => Promise<void>) | undefined;
+const signOutHooks = createSignOutHooks();
 
 /**
  * Registers what must happen before signing out (ending a live call). Set by the call module, so
  * auth does not import the call stack.
  */
 export function setBeforeSignOut(hook: () => Promise<void>): void {
-  beforeSignOut = hook;
+  signOutHooks.setMain(hook);
 }
 
 /** More work before signing out (removing this phone's push registration), after `beforeSignOut`. */
-const alsoBeforeSignOut: (() => Promise<void>)[] = [];
 export function addBeforeSignOut(hook: () => Promise<void>): void {
-  alsoBeforeSignOut.push(hook);
+  signOutHooks.add(hook);
 }
 
-async function runBeforeSignOut(): Promise<void> {
-  await beforeSignOut?.();
-  for (const hook of alsoBeforeSignOut) await hook().catch(() => undefined);
-}
+const runBeforeSignOut = () => signOutHooks.run();
 
 // Switching servers ends calls and clears chats the same way, and signs out of hosted.
 configureSwitching({

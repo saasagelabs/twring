@@ -77,6 +77,38 @@ describe('app config permissions Play would ask about', () => {
   );
 });
 
+describe('app config store privacy answers', () => {
+  // Chat text sits in a local SQLite copy for search: no Android backup carries it off the phone,
+  // so the Play Data safety answers stay true.
+  it.each(['development', 'staging', 'production'])(
+    '%s turns Android backup off',
+    async (variant) => {
+      expect((await configFor(variant)).android?.allowBackup).toBe(false);
+    },
+  );
+
+  // The App Store privacy label and the app's privacy manifest must say the same thing.
+  it('declares the data the iPhone app collects, none of it for tracking', async () => {
+    const manifest = (await configFor('production')).ios?.privacyManifests;
+    const collected = manifest?.NSPrivacyCollectedDataTypes ?? [];
+    expect(collected.map((entry) => entry.NSPrivacyCollectedDataType)).toEqual(
+      expect.arrayContaining([
+        'NSPrivacyCollectedDataTypeEmailAddress',
+        'NSPrivacyCollectedDataTypeUserID',
+        'NSPrivacyCollectedDataTypeDeviceID',
+        'NSPrivacyCollectedDataTypeAudioData',
+        'NSPrivacyCollectedDataTypePhotosorVideos',
+        'NSPrivacyCollectedDataTypeOtherUserContent',
+        'NSPrivacyCollectedDataTypeCrashData',
+      ]),
+    );
+    for (const entry of collected) {
+      expect(entry.NSPrivacyCollectedDataTypeTracking).toBe(false);
+      expect(entry.NSPrivacyCollectedDataTypePurposes.length).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('app config notification service (iPhone)', () => {
   const iosMods = (config: ExpoConfig) =>
     (config as { mods?: { ios?: Record<string, unknown> } }).mods?.ios ?? {};
@@ -110,5 +142,43 @@ describe('app config push environment', () => {
   ])('%s uses the %s APNs environment', async (variant, environment) => {
     const config = await configFor(variant);
     expect(config.ios?.entitlements?.['aps-environment']).toBe(environment);
+  });
+});
+
+describe('app config purpose strings', () => {
+  /** A reason that is only a placeholder would be rejected by App Review and says nothing to people. */
+  const PLACEHOLDER =
+    /^(todo|tbd|fixme|lorem|placeholder|test|\.\.\.|x+)\b|allow \$\(PRODUCT_NAME\)/i;
+
+  /** The iOS reasons: every NS*UsageDescription in infoPlist, and every *Permission text a plugin sets. */
+  function purposeStrings(config: ExpoConfig): [string, unknown][] {
+    const found: [string, unknown][] = [];
+    const infoPlist = config.ios?.infoPlist ?? {};
+    for (const [key, value] of Object.entries(infoPlist)) {
+      if (/^NS.*UsageDescription$/.test(key)) found.push([key, value]);
+    }
+    for (const plugin of config.plugins ?? []) {
+      if (!Array.isArray(plugin) || typeof plugin[1] !== 'object' || plugin[1] === null) continue;
+      for (const [key, value] of Object.entries(plugin[1] as Record<string, unknown>)) {
+        if (/Permission$/.test(key) && typeof value !== 'boolean') {
+          found.push([`${String(plugin[0])}.${key}`, value]);
+        }
+      }
+    }
+    return found;
+  }
+
+  it('gives every permission a real, non-placeholder reason, in every build', async () => {
+    for (const variant of ['development', 'staging', 'production']) {
+      const strings = purposeStrings(await configFor(variant));
+      // The microphone and the camera are the minimum this app asks for.
+      expect(strings.map(([key]) => key)).toContain('NSMicrophoneUsageDescription');
+      for (const [key, value] of strings) {
+        expect(typeof value, key).toBe('string');
+        const text = String(value).trim();
+        expect(text.length, key).toBeGreaterThan(20);
+        expect(PLACEHOLDER.test(text), key).toBe(false);
+      }
+    }
   });
 });

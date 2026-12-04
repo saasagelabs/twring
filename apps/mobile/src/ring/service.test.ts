@@ -131,7 +131,8 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
 }));
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: {} } } }));
-vi.mock('expo-router', () => ({ router: { push: () => undefined } }));
+const nav = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock('expo-router', () => ({ router: { push: nav.push } }));
 vi.mock('@twring/config/mobile', () => ({ relayUrl: () => '' }));
 vi.mock('@/api', () => ({ twringApi: () => undefined }));
 vi.mock('@/api/client', () => ({ ApiError: class extends Error {}, createTwringApi: () => ({}) }));
@@ -263,5 +264,73 @@ describe('the stored ring account across sign-in, access and sign-out', () => {
     expect(t.account).toEqual([userRef('user-1')]);
     expect(t.unregistered).toEqual([]);
     expect(t.tokensDeleted).toBe(0);
+  });
+});
+
+describe('a ring screen opened before the navigator has mounted', () => {
+  beforeEach(() => nav.push.mockReset());
+
+  it('waits for the navigator, opens once, and counts as the opening screen', async () => {
+    vi.resetModules();
+    const ring = await import('./service');
+    ring.showIncoming({ invite_id: 'inv1' });
+    ring.showIncoming({ invite_id: 'inv1' });
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(ring.ringRouteQueued()).toBe(true);
+    ring.setRingNavigatorReady(true);
+    expect(nav.push).toHaveBeenCalledTimes(1);
+    expect(ring.ringRouteQueued()).toBe(false);
+  });
+
+  it('a push that throws frees the invite, so the next ring can show', async () => {
+    vi.resetModules();
+    const ring = await import('./service');
+    ring.setRingNavigatorReady(true);
+    nav.push.mockImplementationOnce(() => {
+      throw new Error('not mounted');
+    });
+    ring.showIncoming({ invite_id: 'inv1' });
+    ring.showIncoming({ invite_id: 'inv1' });
+    expect(nav.push).toHaveBeenCalledTimes(2);
+  });
+
+  it('a ring answered or cancelled while it waited never opens', async () => {
+    vi.resetModules();
+    const ring = await import('./service');
+    ring.showIncoming({ invite_id: 'inv1' });
+    ring.markRingHandled('inv1');
+    ring.setRingNavigatorReady(true);
+    expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it('a ring that expired while it waited never opens, and frees the invite', async () => {
+    vi.resetModules();
+    const ring = await import('./service');
+    let clock = 1_000;
+    ring.showIncoming(
+      {
+        invite_id: 'inv1',
+        expires_at: '2026-01-01T00:00:30Z',
+        server_time: '2026-01-01T00:00:00Z',
+      },
+      () => clock,
+    );
+    clock += 31_000;
+    ring.setRingNavigatorReady(true);
+    expect(nav.push).not.toHaveBeenCalled();
+    ring.showIncoming({ invite_id: 'inv1' });
+    expect(nav.push).toHaveBeenCalledTimes(1);
+  });
+
+  it('a newer ring replaces an older one waiting, and carries its receipt time', async () => {
+    vi.resetModules();
+    const ring = await import('./service');
+    ring.showIncoming({ invite_id: 'old' }, () => 10);
+    ring.showIncoming({ invite_id: 'new' }, () => 20);
+    ring.setRingNavigatorReady(true);
+    expect(nav.push).toHaveBeenCalledTimes(1);
+    expect(nav.push.mock.calls[0]?.[0]).toMatchObject({
+      params: { inviteId: 'new', receivedAt: '20' },
+    });
   });
 });

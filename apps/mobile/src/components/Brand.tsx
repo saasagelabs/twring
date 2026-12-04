@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import Svg, { Defs, FeGaussianBlur, Filter, G, Path } from 'react-native-svg';
 
 import { font } from '@/theme/fonts';
-import { usePalette } from '@/theme/tokens';
+import { usePalette, callPalette } from '@/theme/tokens';
 
 const MARK_PATH = 'M 50 33 L 68 15 L 86 33 L 68 51 L 50 33 L 32 15 L 14 33 L 32 51 Z';
 
@@ -123,7 +123,7 @@ export function TwringMark({
  */
 export function TwringWordmark({
   size = 28,
-  color = '#fff',
+  color = callPalette.textPrimary,
   glow = false,
 }: {
   size?: number;

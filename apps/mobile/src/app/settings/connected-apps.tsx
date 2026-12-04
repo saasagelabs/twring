@@ -1,4 +1,5 @@
 import type { ConnectedApp } from '@twring/contracts';
+import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native';
 
@@ -53,6 +54,15 @@ export default function ConnectedAppsScreen() {
   }
 
   const loaded = !apps.loading && !apps.error;
+  // The same Connect steps as everywhere else: choose how, then copy the address.
+  const addApp = (
+    <GhostButton
+      label="Add an AI app"
+      tone="accent"
+      accessibilityHint="Opens the steps to connect an AI app"
+      onPress={() => router.push('/connect')}
+    />
+  );
   return (
     <Screen
       back
@@ -77,7 +87,8 @@ export default function ConnectedAppsScreen() {
               ? 'No AI apps yet. Add Twring in Claude, ChatGPT or another AI app.'
               : 'No AI apps connected right now. Add Twring in Claude, ChatGPT or another AI app, or allow a removed one again below.'}
           </Text>
-          <GhostButton
+          {addApp}
+          <TextButton
             label="See how"
             onPress={() =>
               void Linking.openURL('https://twring.com/connector').catch((reason: unknown) =>
@@ -107,6 +118,7 @@ export default function ConnectedAppsScreen() {
           ))}
         </SettingsGroup>
       )}
+      {loaded && state.connected.length > 0 && addApp}
       {loaded && state.removed.length > 0 && (
         <SettingsGroup title="Removed">
           {state.removed.map((app, index) => (

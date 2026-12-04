@@ -25,7 +25,13 @@ import {
 } from '@twring/contracts';
 import { ApiError, type TwringApi } from '../api/client';
 import { keyRefusedCallMessage } from '../settings/voice-accounts';
-import { dailyLimitMessage, serviceBusyMessage } from '../usage/copy';
+import { demoLine } from '../demo/demo-line';
+import {
+  dailyLimitMessage,
+  DEMO_UNAVAILABLE_MESSAGE,
+  demoLimitMessage,
+  serviceBusyMessage,
+} from '../usage/copy';
 
 import { CallApiError, type CallApi } from './api';
 import type { DownlinkWindow } from './downlink';
@@ -81,7 +87,9 @@ export interface CallTelemetryEvent {
   /** Gateway → phone audio received in one sampling window. */
   downlink?: DownlinkWindow;
   /** How a paused call came back from an interruption ('interruption_recovered'). */
-  via?: 'ended' | 'foreground';
+  via?: 'ended' | 'foreground' | 'reactivated';
+  /** Session reactivation attempts after a stuck interruption ('interruption_reactivate_failed'). */
+  attempts?: number;
 }
 
 export interface CallControllerDeps {
@@ -96,6 +104,8 @@ export interface CallControllerDeps {
   /** Development builds surface illegal transitions loudly (§13). */
   onInvalidTransition?: (state: CallState, event: CallEvent) => void;
   timeouts?: Partial<typeof CALL_TIMEOUTS>;
+  /** Told the media URL of each created (or answered) call, so the next press-in can warm it. */
+  rememberMedia?: (url: string) => void;
 }
 
 /**
@@ -125,6 +135,16 @@ const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
   SERVICE_BUSY: {
     message: 'Twring is very busy today. Try again after midnight UTC.',
     retryable: false,
+  },
+  // Replaced with the local reset time where it is known (`demoLimitMessage`).
+  DEMO_LIMIT_REACHED: {
+    message: "You've used today's 3 Twring guide calls. They're back tomorrow.",
+    retryable: false,
+  },
+  DEMO_UNAVAILABLE: { message: DEMO_UNAVAILABLE_MESSAGE, retryable: false },
+  CALL_RATE_LIMITED: {
+    message: 'Too many calls started. Wait a minute, then try again.',
+    retryable: true,
   },
   LIVEKIT_CONNECT_FAILED: {
     message: "We couldn't connect the call. Check your connection and try again.",
@@ -181,7 +201,7 @@ const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
   },
   SPEECH_KEY_REFUSED: {
     message:
-      'Your voice account key was refused, so the call ended. Update it in Settings, Your own voice accounts.',
+      'Your voice service key was refused, so the call ended. Update it in Settings, under Advanced.',
     retryable: false,
   },
   AUDIO_UNAVAILABLE: { message: AUDIO_UNAVAILABLE_MESSAGE, retryable: true },
@@ -281,6 +301,9 @@ function sessionErrorCode(error: unknown): CallErrorCode {
     if (error.code === 'capacity_exceeded') return 'CALL_CAPACITY_EXCEEDED';
     if (error.code === 'daily_limit_reached') return 'DAILY_LIMIT_REACHED';
     if (error.code === 'service_busy') return 'SERVICE_BUSY';
+    if (error.code === 'demo_limit_reached') return 'DEMO_LIMIT_REACHED';
+    if (error.code === 'demo_unavailable') return 'DEMO_UNAVAILABLE';
+    if (error.code === 'rate_limited') return 'CALL_RATE_LIMITED';
     if (error.code === 'call_in_progress') return 'CALL_IN_PROGRESS';
     if (error.code === 'agent_offline') return 'AGENT_OFFLINE';
     if (error.code === 'agent_not_on_computer') return 'AGENT_NOT_ON_COMPUTER';
@@ -403,9 +426,9 @@ export class CallController {
       this.fail('MIC_PERMISSION_DENIED');
       return abandon();
     }
-    // Ask for the ongoing-call notification now, while the caller is looking; denial is fine.
-    await this.deps.background?.prepare();
-    if (!this.current(attempt)) return abandon();
+    // Ask for the ongoing-call notification now, while the caller is looking; denial is fine. The
+    // call is created meanwhile (the slow part); media waits for the answer further down.
+    const backgroundReady = this.askNotificationPermission();
 
     let session;
     const prepare = deadline(attempt.signal, this.timeouts.prepareMs, this.deps.timers);
@@ -414,6 +437,10 @@ export class CallController {
     } catch (error) {
       if (this.current(attempt)) {
         const code = sessionErrorCode(error);
+        // The Agents row must be right on return: the demo line is used up, or switched off.
+        if (code === 'DEMO_UNAVAILABLE') demoLine.markUnavailable();
+        if (code === 'DEMO_LIMIT_REACHED')
+          demoLine.markExhausted(error instanceof CallApiError ? error.resetsAt : undefined);
         this.fail(
           code,
           error instanceof CallApiError ? error.requestId : undefined,
@@ -423,10 +450,12 @@ export class CallController {
               ? dailyLimitMessage(error.resetsAt)
               : code === 'SERVICE_BUSY'
                 ? serviceBusyMessage(error.resetsAt)
-                : code === 'SPEECH_KEY_REFUSED'
-                  ? (error.serverMessage ??
-                    "Couldn't read your saved voice account key. Add it again in Settings.")
-                  : undefined,
+                : code === 'DEMO_LIMIT_REACHED'
+                  ? demoLimitMessage(error.resetsAt, new Date(), undefined, demoLine.callsAllowed)
+                  : code === 'SPEECH_KEY_REFUSED'
+                    ? (error.serverMessage ??
+                      "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.")
+                    : undefined,
         );
       }
       return;
@@ -439,7 +468,13 @@ export class CallController {
       void this.endOnServer(session.call_id);
       return;
     }
+    // Media waits for the prompt. A hang-up or failure during it is already handled: if the call id
+    // was known before the abort, release() ended the server call; if the abort came before create
+    // resolved, the not-current check right after create ended it. Nothing more to end here.
+    await backgroundReady;
+    if (!this.current(attempt)) return;
     this.dispatch({ type: 'SESSION_CREATED', callId: session.call_id });
+    this.deps.rememberMedia?.(session.livekit.url);
     this.track('session_created');
     // Start the microphone|phoneCall foreground service now, while the app is still visible:
     // Android 14+ grants while-in-use mic access only to a service started in the foreground, so
@@ -934,6 +969,15 @@ export class CallController {
       ]);
     })();
     return this.cleanup;
+  }
+
+  /** Resolves once the notification prompt is answered; never rejects (a failed prompt is a denial). */
+  private async askNotificationPermission(): Promise<void> {
+    try {
+      await this.deps.background?.prepare();
+    } catch {
+      this.track('background_prepare_failed');
+    }
   }
 
   private startBackground(): void {

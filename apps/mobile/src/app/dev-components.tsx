@@ -1,3 +1,4 @@
+import { Redirect } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -19,12 +20,18 @@ import { StatusPill } from '@/components/StatusPill';
 import { Toggle } from '@/components/Toggle';
 import { Waveform } from '@/components/Waveform';
 import { font } from '@/theme/fonts';
-import { usePalette, type } from '@/theme/tokens';
+import { usePalette, type, callPalette } from '@/theme/tokens';
 
 const levels = [0.18, 0.6, 1] as const;
 const tones = ['you', 'agent', 'warning', 'neutral'] as const;
 
-export default function ComponentsGallery() {
+/** The gallery is for development builds: a production build sends anyone who finds it home. */
+export default function DevComponentsRoute() {
+  if (!__DEV__) return <Redirect href="/" />;
+  return <ComponentsGallery />;
+}
+
+function ComponentsGallery() {
   const palette = usePalette();
   const [levelIndex, setLevelIndex] = useState(0);
   const [toggle, setToggle] = useState(false);
@@ -189,13 +196,13 @@ const styles = StyleSheet.create({
   heading: {
     fontFamily: font.headline,
     fontSize: type.headline.fontSize,
-    color: '#FFFFFF',
+    color: callPalette.textPrimary,
     marginTop: 12,
   },
   caption: {
     fontFamily: font.caption,
     fontSize: type.caption.fontSize,
-    color: 'rgba(255,255,255,0.62)',
+    color: callPalette.textSecondary,
   },
   iconGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   iconCell: { width: 70, minHeight: 58, alignItems: 'center', justifyContent: 'center', gap: 5 },

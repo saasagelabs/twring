@@ -62,6 +62,8 @@ import {
   type DeleteMyDataResponse,
   type ErrorCode,
   type MeUsageResponse,
+  type TestRingResponse,
+  testRingResponseSchema,
   type ServerInfo,
   type UpdateAgentRequest,
   type VoiceListResponse,
@@ -245,6 +247,8 @@ export interface TwringApi {
   revokeAppleSignIn?(authorizationCode: string, signal?: AbortSignal): Promise<void>;
   /** Today's calling (UTC day) against the daily allowance. */
   usage(signal?: AbortSignal): Promise<MeUsageResponse>;
+  /** Rings this phone in 5 seconds as "Twring test" (5 a day). */
+  requestTestRing(signal?: AbortSignal): Promise<TestRingResponse>;
   /** Self-hosted: this server's name, audio and ring service state. */
   serverInfo(signal?: AbortSignal): Promise<ServerInfo>;
   /** Self-hosted: everyone on the server for an admin, only the caller for a member. */
@@ -983,6 +987,13 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
     },
     async usage(signal) {
       return parse(meUsageResponseSchema, await request('GET', '/v1/me/usage', { signal }));
+    },
+
+    async requestTestRing(signal) {
+      return parse(
+        testRingResponseSchema,
+        await request('POST', '/v1/ring/test', { body: {}, signal }),
+      );
     },
     async serverInfo(signal) {
       return parse(serverInfoSchema, await request('GET', '/v1/server', { signal }));

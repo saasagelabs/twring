@@ -74,13 +74,15 @@ export const ringPlatform: RingPlatform = {
   setRingAccount: (ref) => safely(() => native?.setRingAccount?.(ref), undefined),
   permissions(): RingPermissions {
     const notifications = safely(() => native?.alertsAllowed() ?? false, false);
-    return { notifications, fullScreen: true, channel: true };
+    return { notifications, fullScreen: true, channel: true, battery: true, dndBypass: true };
   },
   async requestNotifications() {
     return (await native?.requestAlerts().catch(() => false)) ?? false;
   },
   openNotificationSettings: () => safely(() => native?.openSettings(), undefined),
   openFullScreenIntentSettings: () => safely(() => native?.openSettings(), undefined),
+  openAppSettings: () => safely(() => native?.openSettings(), undefined),
+  openRingChannelSettings: () => safely(() => native?.openSettings(), undefined),
   clearRing: (inviteId) => safely(() => native?.clearRing(inviteId), undefined),
   takePendingDeclines: () => safely(() => native?.takePendingDeclines(), undefined) ?? [],
   queueDecline: (inviteId) => safely(() => native?.queueDecline(inviteId), undefined),

@@ -4,11 +4,7 @@
  *
  *   node dist/daily-report.js --data-dir /var/lib/cord --cap-seconds 180000 [--days 7]
  */
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-
-import type { z } from 'zod';
 
 import { feedbackRecordSchema } from '../calls/feedback-store';
 import { refusalRowSchema } from '../calls/refusal-counter';
@@ -16,32 +12,7 @@ import { placeRecordSchema } from '../places/places';
 import { inviteRecordSchema } from '../ring/store';
 import { historyRecordSchema } from '../store/repositories';
 import { dailyReport, formatReport } from './daily';
-
-/** Good rows of a store file; a missing file is empty. Never writes. */
-async function readRows<T>(
-  dir: string,
-  name: string,
-  schema: z.ZodType<T>,
-): Promise<{ rows: T[]; skipped: number }> {
-  let text: string;
-  try {
-    text = await readFile(join(dir, name), 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { rows: [], skipped: 0 };
-    throw error;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    // Never echo the parser's message: it can quote file contents.
-    throw new Error(`${name} is not valid JSON`);
-  }
-  if (!Array.isArray(parsed)) throw new Error(`${name} is not a list`);
-  const results = parsed.map((row) => schema.safeParse(row));
-  const rows = results.flatMap((result) => (result.success ? [result.data] : []));
-  return { rows, skipped: parsed.length - rows.length };
-}
+import { readRows } from './read-rows';
 
 async function main(): Promise<void> {
   const { values } = parseArgs({

@@ -735,6 +735,8 @@ describe('api error copy', () => {
     ['agent_tests_disabled', 'test it again later'],
     ['voice_samples_disabled', 'still choose a voice'],
     ['daily_limit_reached', "today's calling time"],
+    ['demo_limit_reached', 'Twring guide calls'],
+    ['demo_unavailable', 'Connect your own agent'],
     ['service_busy', 'very busy today'],
     ['pairing_invalid', 'Get a new code'],
     ['connector_invalid', 'Pair it again'],
@@ -1002,5 +1004,20 @@ describe("requests to a person's own server", () => {
     const hosted = createTwringApi({ baseUrl: 'https://api.cord.invalid', fetch });
     await hosted.listAgents();
     expect(inits[1]?.redirect).toBeUndefined();
+  });
+
+  it('asks for a test ring and reads when it rings', async () => {
+    const ringAt = '2026-11-30T10:00:05.000Z';
+    const { api, calls } = client(() => Promise.resolve(json(202, { ring_at: ringAt })));
+    await expect(api.requestTestRing()).resolves.toEqual({ ring_at: ringAt });
+    expect(calls[0]?.url).toBe('https://api.cord.invalid/v1/ring/test');
+    expect(calls[0]?.init.method).toBe('POST');
+    const refused = client(() =>
+      Promise.resolve(json(429, { error: { code: 'rate_limited', message: 'Too many.' } })),
+    );
+    await expect(refused.api.requestTestRing()).rejects.toMatchObject({
+      kind: 'http',
+      code: 'rate_limited',
+    });
   });
 });

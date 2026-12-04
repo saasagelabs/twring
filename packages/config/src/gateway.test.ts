@@ -196,6 +196,18 @@ describe('loadGatewayEnv', () => {
     expect(() => loadGatewayEnv({ OWNER_ALERT_TO: 'not an email' })).toThrow(/OWNER_ALERT_TO/);
   });
 
+  it('takes the LiveKit monthly participant minutes and refuses bad ones', () => {
+    expect(
+      loadGatewayEnv({ LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: '5000' })
+        .LIVEKIT_MONTHLY_PARTICIPANT_MINUTES,
+    ).toBe(5000);
+    for (const bad of ['-1', '1.5', '10000001', 'lots']) {
+      expect(() => loadGatewayEnv({ LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: bad }), bad).toThrow(
+        /LIVEKIT_MONTHLY_PARTICIPANT_MINUTES/,
+      );
+    }
+  });
+
   it('takes per-person calling seconds as id=seconds pairs and refuses bad ones', () => {
     const env = loadGatewayEnv({
       DAILY_CALL_SECONDS_OVERRIDES: ' f72c8694-47fa-4aa4-b340-3a0eb3437171=10800, u_2=0 ',
@@ -261,6 +273,8 @@ describe('loadGatewayEnv', () => {
       WAITLIST_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       AUTH_MODE: 'dev',
       CALLS_ENABLED: true,
+      DEMO_LINE_ENABLED: true,
+      TWRING_GUIDE_MODEL: 'claude-haiku-5-5',
       CALL_MAX_CONCURRENT: 4,
       CALL_MAX_DURATION_S: 1800,
       CALL_TOKEN_TTL_S: 600,
@@ -309,6 +323,7 @@ describe('loadGatewayEnv', () => {
       APNS_ENV: 'production',
       APPLE_SIGNIN_CLIENT_ID: 'com.twring.app',
       SERVICE_DAILY_CALL_SECONDS: 0,
+      LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: 0,
       CORD_DATA_DIR: './data',
       CORD_CREDENTIALS_KEY_VERSION: 1,
     });
@@ -478,6 +493,13 @@ describe('loadGatewayEnv', () => {
     expect(loadGatewayEnv(gatewayEnvFixture({ CALLS_ENABLED: 'false' })).CALLS_ENABLED).toBe(false);
     expect(loadGatewayEnv(gatewayEnvFixture({ CALLS_ENABLED: '1' })).CALLS_ENABLED).toBe(true);
     expect(() => loadGatewayEnv(gatewayEnvFixture({ CALLS_ENABLED: 'yes' }))).toThrow(ConfigError);
+  });
+
+  it('keeps the demo line on by default and switches it off with false', () => {
+    expect(loadGatewayEnv(gatewayEnvFixture()).DEMO_LINE_ENABLED).toBe(true);
+    expect(
+      loadGatewayEnv(gatewayEnvFixture({ DEMO_LINE_ENABLED: 'false' })).DEMO_LINE_ENABLED,
+    ).toBe(false);
   });
 
   it('turns presence cues on by default and off only on request (ADR-028)', () => {

@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { font } from '@/theme/fonts';
-import { usePalette, type } from '@/theme/tokens';
+import { usePalette, type, callPalette } from '@/theme/tokens';
 
 import { StatusDot } from './StatusDot';
 
@@ -66,7 +66,7 @@ export function ConnectionPill({
             tone === 'connected'
               ? palette.borderAccent
               : tone === 'reconnecting'
-                ? '#FFB54755'
+                ? palette.warningBorder
                 : palette.border,
         },
       ]}
@@ -87,7 +87,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
-    backgroundColor: 'rgba(10,12,16,0.6)',
+    backgroundColor: callPalette.glass,
   },
   label: { fontFamily: font.interMedium, fontSize: type.caption.fontSize, letterSpacing: 0.2 },
   spinner: { width: 10, height: 10, borderRadius: 5, borderWidth: 1.5 },

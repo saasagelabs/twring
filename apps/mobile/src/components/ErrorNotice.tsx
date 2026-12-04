@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { ErrorCopy } from '@/api/errors';
 import { font } from '@/theme/fonts';
-import { radius, space, type, usePalette } from '@/theme/tokens';
+import { radius, space, type, usePalette, callPalette } from '@/theme/tokens';
 
 import { GhostButton } from './GhostButton';
 
@@ -40,9 +40,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: space.lg,
     gap: space.sm,
-    backgroundColor: 'rgba(255,77,94,0.08)',
+    backgroundColor: callPalette.dangerTint,
     borderWidth: 1,
-    borderColor: '#FF4D5E55',
+    borderColor: callPalette.dangerBorder,
   },
   message: { fontFamily: font.body, fontSize: type.body.fontSize },
   actions: { flexDirection: 'row' },

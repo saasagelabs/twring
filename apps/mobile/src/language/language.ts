@@ -93,3 +93,23 @@ export function defaultVoiceFor<V extends LanguageVoice>(
   if (fallback === undefined || voiceSpeaks(fallback, language)) return defaultId;
   return voices.find((voice) => voiceSpeaks(voice, language))?.id ?? defaultId;
 }
+
+interface NamedVoice extends LanguageVoice {
+  label: string;
+}
+
+/**
+ * Said under the language choice when the server's default voice cannot speak it: calls then use
+ * the first voice that can. Undefined when the default voice speaks it (or the list is unknown).
+ */
+export function defaultVoiceGapNote(
+  voices: readonly NamedVoice[],
+  defaultId: string,
+  language: SpeakerLanguage,
+): string | undefined {
+  const current = voices.find((voice) => voice.id === defaultId);
+  if (current === undefined || voiceSpeaks(current, language)) return undefined;
+  const fallback = voices.find((voice) => voiceSpeaks(voice, language));
+  if (fallback === undefined) return undefined;
+  return `Your agent's voice doesn't speak ${ENGLISH_NAMES[language]} yet. Calls will use ${fallback.label}.`;
+}

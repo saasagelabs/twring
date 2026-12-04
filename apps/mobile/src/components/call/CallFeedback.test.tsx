@@ -4,7 +4,8 @@ import type * as ReactModule from 'react';
 
 const harness = vi.hoisted(() => {
   const active: { kind: string } = { kind: 'hosted' };
-  return { values: [] as unknown[], cursor: 0, send: vi.fn(), active };
+  const effects: (() => void)[] = [];
+  return { values: [] as unknown[], cursor: 0, active, effects, announce: vi.fn(), os: 'ios' };
 });
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactModule>();
@@ -24,20 +25,24 @@ vi.mock('react', async (importOriginal) => {
       ];
     },
     useRef: (initial: unknown) => ({ current: initial }),
-    useEffect: () => undefined,
+    useEffect: (effect: () => void) => {
+      harness.effects.push(effect);
+    },
   };
 });
 vi.mock('react-native', () => ({
+  AccessibilityInfo: { announceForAccessibility: harness.announce },
+  Platform: {
+    get OS() {
+      return harness.os;
+    },
+  },
   Pressable: 'Pressable',
   View: 'View',
   Text: 'Text',
   StyleSheet: { create: (value: unknown) => value },
 }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
-vi.mock('@/api', () => ({ twringApi: () => ({ sendCallFeedback: harness.send }) }));
-vi.mock('@/api/errors', () => ({
-  apiErrorCopy: () => ({ message: 'Could not send', retryable: true }),
-}));
 vi.mock('@/servers/active', () => ({ useActiveServer: () => harness.active }));
 vi.mock('@/theme/tokens', () => ({
   radius: new Proxy({}, { get: () => 0 }),
@@ -48,19 +53,24 @@ vi.mock('@/theme/tokens', () => ({
     border: 'gray',
     surface: 'black',
     surfaceRaised: 'gray',
+    textSecondary: 'silver',
+    danger: 'red',
   }),
   space: { xs: 4, sm: 8, md: 12 },
 }));
-vi.mock('@/components/ErrorNotice', () => ({ ErrorNotice: 'ErrorNotice' }));
 vi.mock('@/components/Field', () => ({ Field: 'Field' }));
-vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
-vi.mock('@/components/TextButton', () => ({ TextButton: 'TextButton' }));
+vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 
 import { CallFeedback } from './CallFeedback';
 
-const render = () => {
+type Sender = Parameters<typeof CallFeedback>[0]['sender'];
+const render = (
+  props: { sender: Sender } = {
+    sender: { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() },
+  },
+) => {
   harness.cursor = 0;
-  return CallFeedback({ callId: 'call_abcdefghij0123456789' });
+  return CallFeedback(props);
 };
 type ElementProps = Record<string, unknown> & { onPress?: () => void };
 function find(
@@ -83,59 +93,90 @@ const byLabel = (node: unknown, label: string) =>
 beforeEach(() => {
   harness.values = [];
   harness.cursor = 0;
-  harness.send.mockReset();
   harness.active = { kind: 'hosted' };
+  harness.effects = [];
+  harness.announce.mockClear();
+  harness.os = 'ios';
 });
 
 describe('CallFeedback', () => {
-  it('shows the issue chips before any star is tapped, with Send disabled', () => {
-    const tree = render();
+  it('shows the issues only after a low rating and feeds the sender', () => {
+    const update = vi.fn();
+    const sender = { update, send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
+    let tree = render({ sender });
+    expect(byLabel(tree, 'Cut me off')).toBeUndefined();
+    byLabel(tree, '2 stars')?.props.onPress?.();
+    tree = render({ sender });
     expect(byLabel(tree, 'Cut me off')).toBeDefined();
-    expect(byLabel(tree, 'Misheard me')).toBeDefined();
-    expect(byLabel(tree, 'Send')?.props.disabled).toBe(true);
-    expect(find(tree, (props) => props.children === 'Tap a star to send')).toBeUndefined();
+    expect(update).toHaveBeenLastCalledWith({ rating: 2, issues: [], note: '' });
   });
 
-  it('asks for a star when a reason is picked first, and drops the hint once rated', () => {
-    byLabel(render(), 'Cut me off')?.props.onPress?.();
-    const tree = render();
-    expect(find(tree, (props) => props.children === 'Tap a star to send')).toBeDefined();
-    expect(byLabel(tree, 'Send')?.props.disabled).toBe(true);
-    byLabel(render(), '3 stars')?.props.onPress?.();
-    const rated = render();
-    expect(find(rated, (props) => props.children === 'Tap a star to send')).toBeUndefined();
-    expect(byLabel(rated, 'Send')?.props.disabled).toBe(false);
+  it('hides the issues again after four or five stars', () => {
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
+    byLabel(render({ sender }), '2 stars')?.props.onPress?.();
+    byLabel(render({ sender }), 'Slow replies')?.props.onPress?.();
+    expect(sender.update).toHaveBeenLastCalledWith({ rating: 2, issues: ['slow'], note: '' });
+    byLabel(render({ sender }), '5 stars')?.props.onPress?.();
+    expect(byLabel(render({ sender }), 'Slow replies')).toBeUndefined();
+    expect(sender.update).toHaveBeenLastCalledWith({ rating: 5, issues: [], note: '' });
   });
 
-  it('sends the selected rating and issues; skip sends nothing', async () => {
-    harness.send.mockResolvedValue(undefined);
-    byLabel(render(), '2 stars')?.props.onPress?.();
-    byLabel(render(), 'Slow replies')?.props.onPress?.();
-    byLabel(render(), 'Send')?.props.onPress?.();
+  it('shows Send rating only once a star is picked, and no Skip', () => {
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
+    expect(byLabel(render({ sender }), 'Send rating')).toBeUndefined();
+    byLabel(render({ sender }), '4 stars')?.props.onPress?.();
+    expect(byLabel(render({ sender }), 'Send rating')).toBeDefined();
+    expect(byLabel(render({ sender }), 'Skip')).toBeUndefined();
+  });
+
+  it('Send rating sends now, then thanks and locks the stars', async () => {
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
+    byLabel(render({ sender }), '5 stars')?.props.onPress?.();
+    byLabel(render({ sender }), 'Send rating')?.props.onPress?.();
+    expect(sender.send).toHaveBeenCalledTimes(1);
     await Promise.resolve();
-    expect(harness.send).toHaveBeenCalledWith(
-      'call_abcdefghij0123456789',
-      { rating: 2, issues: ['slow'] },
-      expect.any(AbortSignal),
-    );
+    const tree = render({ sender });
+    expect(byLabel(tree, 'Send rating')).toBeUndefined();
+    expect(find(tree, (props) => props.children === 'Thanks, your rating was sent.')).toBeDefined();
+    expect(byLabel(tree, '5 stars')?.props.disabled).toBe(true);
+    byLabel(tree, '1 star')?.props.onPress?.();
+    expect(sender.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed Send says so and can be pressed again', async () => {
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(false)), leave: vi.fn() };
+    byLabel(render({ sender }), '3 stars')?.props.onPress?.();
+    byLabel(render({ sender }), 'Send rating')?.props.onPress?.();
+    await Promise.resolve();
+    const tree = render({ sender });
     expect(
-      find(render(), (props) => props.children === 'Thanks. This helps us improve Twring.'),
+      find(tree, (props) => String(props.children).startsWith("Couldn't send your rating")),
     ).toBeDefined();
-    harness.values = [];
-    harness.cursor = 0;
-    harness.send.mockClear();
-    byLabel(render(), 'Skip')?.props.onPress?.();
-    expect(render()).toBeNull();
-    expect(harness.send).not.toHaveBeenCalled();
+    byLabel(tree, 'Send rating')?.props.onPress?.();
+    expect(sender.send).toHaveBeenCalledTimes(2);
   });
 
-  it('shows the standard notice and keeps retry available on failure', async () => {
-    harness.send.mockRejectedValue(new Error('offline'));
-    byLabel(render(), '1 star')?.props.onPress?.();
-    byLabel(render(), 'Send')?.props.onPress?.();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(find(render(), (props) => 'error' in props && 'onRetry' in props)).toBeDefined();
+  it('announces the reveal on iOS and uses a live region for it', () => {
+    const sender = { update: vi.fn(), send: vi.fn(() => Promise.resolve(true)), leave: vi.fn() };
+    byLabel(render({ sender }), '2 stars')?.props.onPress?.();
+    harness.effects = [];
+    const tree = render({ sender });
+    harness.effects.forEach((effect) => effect());
+    expect(harness.announce).toHaveBeenCalledTimes(1);
+    expect(find(tree, (props) => props.accessibilityLiveRegion === 'polite')).toBeDefined();
+  });
+
+  it('does not announce before a low rating or on Android', () => {
+    harness.effects = [];
+    render();
+    harness.effects.forEach((effect) => effect());
+    expect(harness.announce).not.toHaveBeenCalled();
+    byLabel(render(), '2 stars')?.props.onPress?.();
+    harness.os = 'android';
+    harness.effects = [];
+    render();
+    harness.effects.forEach((effect) => effect());
+    expect(harness.announce).not.toHaveBeenCalled();
   });
 
   it('shows no rating prompt on your own server', () => {

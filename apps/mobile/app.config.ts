@@ -3,6 +3,7 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 import withIncomingCalls from './plugins/withIncomingCalls.ts';
 import withNotificationService from './plugins/withNotificationService.ts';
 import withReleaseSigning from './plugins/withReleaseSigning.ts';
+import withoutScreenShare from './plugins/withoutScreenShare.ts';
 
 /**
  * The user-visible app name: Twring. CORD was the project codename; live IDs below (schemes, slug) still use it.
@@ -128,6 +129,29 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // reason still missing (https://docs.expo.dev/guides/apple-privacy/).
       privacyManifests: {
         NSPrivacyTracking: false,
+        // Must match the App Store privacy label and docs/PRIVACY.md. All linked to the account,
+        // none used for tracking. Crash reports carry only a hash of the user id.
+        NSPrivacyCollectedDataTypes: (
+          [
+            ['EmailAddress', ['AppFunctionality']],
+            ['Name', ['AppFunctionality']],
+            ['UserID', ['AppFunctionality']],
+            ['DeviceID', ['AppFunctionality']],
+            ['AudioData', ['AppFunctionality']],
+            ['PhotosorVideos', ['AppFunctionality']],
+            ['OtherUserContent', ['AppFunctionality']],
+            ['ProductInteraction', ['AppFunctionality', 'Analytics']],
+            ['CrashData', ['AppFunctionality']],
+            ['OtherDiagnosticData', ['AppFunctionality']],
+          ] as const
+        ).map(([type, purposes]) => ({
+          NSPrivacyCollectedDataType: `NSPrivacyCollectedDataType${type}`,
+          NSPrivacyCollectedDataTypeLinked: true,
+          NSPrivacyCollectedDataTypeTracking: false,
+          NSPrivacyCollectedDataTypePurposes: purposes.map(
+            (purpose) => `NSPrivacyCollectedDataTypePurpose${purpose}`,
+          ),
+        })),
         NSPrivacyAccessedAPITypes: [
           {
             NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryUserDefaults',
@@ -175,6 +199,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       // Android back during a call must not silently destroy the session (MOBILE_PLATFORM_SPEC §10);
       // keep predictive back off until call screens handle it explicitly.
       predictiveBackGestureEnabled: false,
+      // Chat text sits in a local copy for search: Android backups must not carry it off the phone
+      // (Play Data safety). The sign-in session lives in the Keystore and never restores anyway.
+      allowBackup: false,
       // Unused permissions would each be a Play Console question. SYSTEM_ALERT_WINDOW: the WebRTC
       // plugin asks for it for video calling, and Twring is audio-only. Storage (Android 12 and
       // older): the photo and file pickers declare it, but they use the system picker and need
@@ -191,6 +218,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     plugins: [
       'expo-router',
+      // Long-press shortcuts on the app icon (spec 5.6); dynamic ones need no static icons.
+      'expo-quick-actions',
       'expo-dev-client',
       'expo-font',
       // Sign-in session storage (Keychain / Android Keystore). ADR-021.
@@ -251,7 +280,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
   };
   // iPhone: opens sealed message pushes so notifications show the agent's name and first line.
-  const withRing = withNotificationService(withIncomingCalls(expoConfig, { scheme }));
+  const withRing = withoutScreenShare(
+    withNotificationService(withIncomingCalls(expoConfig, { scheme })),
+  );
   // Upload-key signing for production releases only; fails closed without the key.
   return variant === 'production' ? withReleaseSigning(withRing) : withRing;
 };

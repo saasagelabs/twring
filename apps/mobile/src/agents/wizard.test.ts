@@ -1,6 +1,8 @@
 import type { Agent, ConnectionTestResponse } from '@twring/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('../platform/secure-store', () => ({ secureStore: {} }));
+
 import type { TwringApi } from '../api/client';
 import { shouldShowOnboarding } from '../onboarding/state';
 
@@ -86,6 +88,7 @@ function fakeApi() {
     sendAppFeedback: vi.fn(() => Promise.resolve()),
     deleteMyData: vi.fn<TwringApi['deleteMyData']>(),
     usage: vi.fn<TwringApi['usage']>(),
+    requestTestRing: vi.fn<TwringApi['requestTestRing']>(),
     createPairing: vi.fn<TwringApi['createPairing']>(),
     getPairing: vi.fn<TwringApi['getPairing']>(),
     getLinkRequest: vi.fn<TwringApi['getLinkRequest']>(),

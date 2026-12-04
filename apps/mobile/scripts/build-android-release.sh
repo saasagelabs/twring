@@ -63,6 +63,8 @@ esac
 # Exported explicitly so they win over apps/mobile/.env.local (a local dev gateway).
 export APP_VARIANT="$VARIANT"
 export EXPO_PUBLIC_CORD_ENV="$VARIANT"
+# The redesigned screens: on in every build since slice 1 shipped (owner, 2026-11-30).
+export EXPO_PUBLIC_REDESIGN=1
 export EXPO_PUBLIC_API_BASE_URL="$API_BASE_URL"
 export EXPO_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
 export EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"

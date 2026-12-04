@@ -2,9 +2,9 @@ import type { Agent, CallHistoryItem } from '@twring/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { savedVoiceLabel } from '@/agents/voice-groups';
+import { DEFAULT_VOICE_LABEL, savedVoiceLabel } from '@/agents/voice-groups';
 import { keytermSummary } from '@/agents/keyterms';
 import { canEditAgent, SHARED_AGENT_NOTE } from '@/agents/shared';
 import {
@@ -14,7 +14,8 @@ import {
   removeAiAppCopy,
   showComputerCallHint,
 } from '@/agents/ai-app';
-import { agentStatusFor, formatWhen, historyRow } from '@/agents/labels';
+import { connectionRepair } from './connection';
+import { agentStatusFor, connectionSummary, historyRow } from '@/agents/labels';
 import { PHONE_OFFLINE_LABEL, usePhoneOnline } from '@/net/usePhoneOnline';
 import { loadNotice, useReloadWhenOnline } from '@/net/load-notices';
 import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
@@ -22,10 +23,9 @@ import { callAgent } from '@/call/call-agent';
 import { Avatar } from '@/components/Avatar';
 import { CallPill } from '@/components/CallPill';
 import { ComputerCallHint } from '@/components/ComputerCallHint';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
+import { Icon } from '@/components/Icon';
 import { ErrorNotice } from '@/components/ErrorNotice';
-import { GhostButton } from '@/components/GhostButton';
-import { IconButton } from '@/components/IconButton';
-import { Sheet } from '@/components/Sheet';
 import { OfflineHelp } from '@/components/OfflineHelp';
 import { PrivateChatsRow } from '@/components/PrivateChatsRow';
 import { goBack, Screen } from '@/components/Screen';
@@ -49,6 +49,7 @@ export default function AgentDetailScreen() {
   const now = useNow();
   const params = useLocalSearchParams<{ id: string; private?: string }>();
   const id = typeof params.id === 'string' ? params.id : '';
+  const [deleteVisible, setDeleteVisible] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<ErrorCopy | undefined>(undefined);
   const chats = useChatList();
@@ -84,35 +85,25 @@ export default function AgentDetailScreen() {
   const failedLoad = loadNotice([detail], phoneOnline);
   useReloadWhenOnline(phoneOnline, [detail]);
 
-  function confirmDelete(agent: Agent) {
-    const aiApp = isAiApp(agent);
-    Alert.alert(
-      aiApp ? `Remove ${agent.name}?` : `Delete ${agent.name}?`,
-      aiApp
-        ? removeAiAppCopy(agent.name)
-        : 'Twring removes its connection settings and saved key. Your agent itself is not changed.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: aiApp ? 'Remove' : 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            setDeleting(true);
-            setDeleteError(undefined);
-            twringApi()
-              ?.deleteAgent(agent.id)
-              .then(
-                () => {
-                  void chatController()?.forgetAgent(agent.id);
-                  goBack();
-                },
-                (reason: unknown) => setDeleteError(apiErrorCopy(reason)),
-              )
-              .finally(() => setDeleting(false));
-          },
+  function runDelete(agent: Agent) {
+    setDeleteError(undefined);
+    const api = twringApi();
+    if (api === undefined) {
+      setDeleteError(apiErrorCopy(new Error('not configured')));
+      return;
+    }
+    setDeleting(true);
+    api
+      .deleteAgent(agent.id)
+      .then(
+        () => {
+          setDeleteVisible(false);
+          void chatController()?.forgetAgent(agent.id);
+          goBack();
         },
-      ],
-    );
+        (reason: unknown) => setDeleteError(apiErrorCopy(reason)),
+      )
+      .finally(() => setDeleting(false));
   }
 
   if (detail.data === undefined) {
@@ -133,62 +124,64 @@ export default function AgentDetailScreen() {
   const status = phoneOnline
     ? agentStatusFor(agent)
     : { label: PHONE_OFFLINE_LABEL, tone: 'warning' as const };
-  const lastCall = calls[0];
   const editable = canEditAgent(agent);
   const offline = agent.connector_online === false || agent.connector_removed === true;
+  const callDisabled = offline || !phoneOnline;
   const canStartNew = agent.protocol === 'cord-connector' || agent.protocol === 'openai-chat';
 
+  const identity = (
+    <>
+      <Avatar
+        id={agent.id}
+        name={agent.name}
+        avatarVersion={agent.avatar_version}
+        size={56}
+        online={phoneOnline ? agent.connector_online : undefined}
+      />
+      <View style={styles.identityText}>
+        <Text
+          accessibilityRole="header"
+          numberOfLines={1}
+          style={[type.title, { color: palette.textPrimary }]}
+        >
+          {agent.name}
+        </Text>
+        <StatusLabel label={status.label} tone={status.tone} />
+      </View>
+    </>
+  );
+
   return (
-    <Screen
-      back
-      headerRight={
-        editable ? (
-          <IconButton
-            icon="pencil"
-            accessibilityLabel="Edit agent"
-            onPress={() => router.push({ pathname: '/agents/[id]/edit', params: { id: agent.id } })}
-          />
-        ) : undefined
-      }
-      refreshing={detail.refreshing}
-      onRefresh={() => detail.reload({ refresh: true })}
-    >
+    <Screen back refreshing={detail.refreshing} onRefresh={() => detail.reload({ refresh: true })}>
       {failedLoad !== undefined && (
         <ErrorNotice error={failedLoad.error} onRetry={failedLoad.retry} />
       )}
-      {deleteError !== undefined && <ErrorNotice error={deleteError} />}
-      {clearError !== undefined && <ErrorNotice error={clearError} />}
-      {exporter.error !== undefined && (
-        <ErrorNotice error={exporter.error} onRetry={exporter.start} />
-      )}
-      {exporter.note !== undefined && (
-        <Text style={[type.caption, { color: palette.textSecondary }]}>{exporter.note}</Text>
-      )}
 
-      <View style={styles.identity}>
-        <Avatar
-          id={agent.id}
-          name={agent.name}
-          avatarVersion={agent.avatar_version}
-          size={56}
-          online={phoneOnline ? agent.connector_online : undefined}
-        />
-        <View style={styles.identityText}>
-          <Text
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={[type.title, { color: palette.textPrimary }]}
+      <View style={styles.identityRow}>
+        {editable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${agent.name}, ${status.label}`}
+            accessibilityHint="Change the name or photo"
+            onPress={() => router.push({ pathname: '/agents/[id]/edit', params: { id: agent.id } })}
+            style={({ pressed }) => [
+              styles.identity,
+              styles.identityTap,
+              { opacity: pressed ? 0.6 : 1 },
+            ]}
           >
-            {agent.name}
-          </Text>
-          <StatusLabel label={status.label} tone={status.tone} />
-        </View>
+            {identity}
+            <View importantForAccessibility="no" accessibilityElementsHidden>
+              <Icon name="pencil" size={16} color={palette.textTertiary} />
+            </View>
+          </Pressable>
+        ) : (
+          <View style={styles.identity}>{identity}</View>
+        )}
         {canCall(agent) && (
           <CallPill
-            accessibilityLabel={
-              offline || !phoneOnline ? `Call ${agent.name}, offline` : `Call ${agent.name}`
-            }
-            disabled={offline || !phoneOnline}
+            accessibilityLabel={callDisabled ? `Call ${agent.name}, offline` : `Call ${agent.name}`}
+            disabled={callDisabled}
             onPress={() => callAgent(agent)}
           />
         )}
@@ -214,10 +207,10 @@ export default function AgentDetailScreen() {
       )}
 
       {!aiApp && editable && (
-        <SettingsGroup title="Settings">
+        <SettingsGroup title="Voice and words">
           <SettingsRow
             label="Voice"
-            value={voiceLabel ?? agent.voice_id}
+            value={voiceLabel ?? DEFAULT_VOICE_LABEL}
             accessibilityHint="Choose how this agent sounds"
             onPress={() =>
               router.push({ pathname: '/agents/[id]/voice', params: { id: agent.id } })
@@ -227,53 +220,61 @@ export default function AgentDetailScreen() {
             label="Words to recognise"
             value={keytermSummary(agent.keyterms)}
             accessibilityHint="Add or remove names and places"
-            divider={agent.protocol !== 'mcp-app'}
+            divider={false}
             onPress={() =>
               router.push({ pathname: '/agents/[id]/words', params: { id: agent.id } })
             }
           />
-          {agent.protocol !== 'mcp-app' && (
-            <SettingsRow
-              label="Connection"
-              value={`${status.label}${agent.last_tested_at !== undefined ? ` · tested ${formatWhen(agent.last_tested_at, now)}` : ''}`}
-              divider={false}
-            />
-          )}
         </SettingsGroup>
       )}
 
       {!aiApp && (
         <SettingsGroup title="Calls">
-          <SettingsRow
-            label="Call history"
-            value={
-              lastCall !== undefined
-                ? `Last call · ${formatWhen(lastCall.started_at, now)}`
-                : 'No calls yet'
-            }
-            divider={calls.length > 0}
-          />
-          {calls.slice(0, 5).map((call) => {
+          {calls.length === 0 && (
+            <View accessible style={styles.history}>
+              <Text style={[type.body, { color: palette.textTertiary }]}>{'No calls yet'}</Text>
+            </View>
+          )}
+          {calls.slice(0, 5).map((call, index, shown) => {
             const row = historyRow(call, now);
             return (
-              <View
+              <Pressable
                 key={row.key}
-                accessible
-                accessibilityLabel={row.accessibilityLabel}
-                style={styles.history}
+                accessibilityRole="button"
+                accessibilityLabel={`Call ${agent.name} again, ${row.accessibilityLabel}`}
+                accessibilityHint={
+                  callDisabled
+                    ? phoneOnline
+                      ? 'Not available while the computer is offline'
+                      : 'Not available without a network connection'
+                    : 'Starts a call'
+                }
+                accessibilityState={{ disabled: callDisabled }}
+                disabled={callDisabled}
+                onPress={() => callAgent(agent)}
+                style={({ pressed }) => [
+                  styles.history,
+                  {
+                    borderColor: palette.border,
+                    borderBottomWidth: index < shown.length - 1 ? StyleSheet.hairlineWidth : 0,
+                    opacity: callDisabled ? 0.5 : pressed ? 0.6 : 1,
+                  },
+                ]}
               >
-                <Text style={[type.caption, { color: palette.textSecondary }]}>{row.when}</Text>
+                <Text style={[type.caption, styles.historyText, { color: palette.textSecondary }]}>
+                  {row.when}
+                </Text>
                 <Text
-                  style={[type.caption, { color: palette.textTertiary }]}
+                  style={[type.caption, styles.historyText, { color: palette.textTertiary }]}
                 >{`${row.duration} · ${row.outcome}`}</Text>
-              </View>
+              </Pressable>
             );
           })}
         </SettingsGroup>
       )}
 
       {!aiApp && (chats.available || canStartNew) && (
-        <SettingsGroup title="Conversation">
+        <SettingsGroup title="Chat">
           {chats.available && (
             <SettingsRow
               label="Photos and files"
@@ -284,14 +285,6 @@ export default function AgentDetailScreen() {
                   params: { id: agent.id, name: agent.name },
                 })
               }
-            />
-          )}
-          {canStartNew && (
-            <SettingsRow
-              label="Start a new conversation"
-              accessibilityHint="Asks before starting fresh"
-              divider={chats.available}
-              onPress={() => setNewVisible(true)}
             />
           )}
           {chats.available &&
@@ -309,152 +302,186 @@ export default function AgentDetailScreen() {
                 onPress={exporter.cancel}
               />
             ))}
+          {chats.available && exporter.error !== undefined && (
+            <ErrorNotice error={exporter.error} onRetry={exporter.start} />
+          )}
+          {chats.available && exporter.note !== undefined && (
+            <Text style={[type.caption, styles.note, { color: palette.textSecondary }]}>
+              {exporter.note}
+            </Text>
+          )}
+          {canStartNew && (
+            <SettingsRow
+              label="Start new conversation"
+              accessibilityHint="Asks before starting fresh"
+              divider={chats.available || (editable && agent.protocol === 'cord-connector')}
+              onPress={() => {
+                setNewError(undefined);
+                setNewVisible(true);
+              }}
+            />
+          )}
+          {editable && (
+            <PrivateChatsRow
+              inGroup
+              lastDivider={chats.available}
+              agent={agent}
+              isPrivate={chats.threads.some((t) => t.agent_id === agent.id && t.private === true)}
+              ask={params.private === 'ask'}
+              onTurnedOn={() => chats.refresh()}
+            />
+          )}
           {chats.available && (
             <SettingsRow
               label="Clear chat"
               danger
               accessibilityHint="Asks before deleting your messages"
               divider={false}
-              onPress={() => setClearVisible(true)}
+              onPress={() => {
+                setClearError(undefined);
+                setClearVisible(true);
+              }}
             />
           )}
         </SettingsGroup>
       )}
 
-      {!aiApp && editable && (
-        <PrivateChatsRow
-          agent={agent}
-          isPrivate={chats.threads.some((t) => t.agent_id === agent.id && t.private === true)}
-          ask={params.private === 'ask'}
-          onTurnedOn={() => chats.refresh()}
+      <SettingsGroup title="Connection">
+        <SettingsRow
+          label="Connection"
+          value={connectionSummary(agent, now, phoneOnline)}
+          accessibilityLabel={`Connection, ${connectionSummary(agent, now, phoneOnline).replace(' · ', ', ')}`}
+          accessibilityHint={
+            connectionRepair(agent) !== undefined
+              ? 'Opens the fix for this agent'
+              : 'Shows how Twring reaches this agent'
+          }
+          layout="stacked"
+          divider={editable}
+          onPress={() =>
+            router.push({ pathname: '/agents/[id]/connection', params: { id: agent.id } })
+          }
         />
-      )}
+        {editable && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={aiApp ? `Remove ${agent.name}` : 'Delete agent'}
+            accessibilityHint="Asks before removing this agent from Twring"
+            accessibilityState={{ disabled: deleting }}
+            disabled={deleting}
+            onPress={() => {
+              setDeleteError(undefined);
+              setDeleteVisible(true);
+            }}
+            style={({ pressed }) => [
+              styles.dangerRow,
+              { opacity: deleting ? 0.5 : pressed ? 0.6 : 1 },
+            ]}
+          >
+            <Text style={[type.body, { color: palette.danger }]}>
+              {aiApp ? `Remove ${agent.name}` : 'Delete agent'}
+            </Text>
+          </Pressable>
+        )}
+      </SettingsGroup>
 
-      {(!aiApp || editable) && (
-        <SettingsGroup title="Advanced">
-          {!aiApp && (
-            <SettingsRow
-              label="Connection details"
-              accessibilityHint="Shows how Twring reaches this agent"
-              divider={editable}
-              onPress={() =>
-                router.push({ pathname: '/agents/[id]/connection', params: { id: agent.id } })
-              }
-            />
-          )}
-          {editable && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={aiApp ? `Remove ${agent.name}` : 'Delete agent'}
-              accessibilityHint="Asks before removing this agent from Twring"
-              accessibilityState={{ disabled: deleting }}
-              disabled={deleting}
-              onPress={() => confirmDelete(agent)}
-              style={({ pressed }) => [
-                styles.dangerRow,
-                { opacity: deleting ? 0.5 : pressed ? 0.6 : 1 },
-              ]}
-            >
-              <Text style={[type.body, { color: palette.danger }]}>
-                {aiApp ? `Remove ${agent.name}` : 'Delete agent'}
-              </Text>
-            </Pressable>
-          )}
-        </SettingsGroup>
-      )}
-      <Sheet
+      <ConfirmSheet
         visible={clearVisible}
         title={`Clear chat with ${agent.name}?`}
-        onClose={() => setClearVisible(false)}
-      >
-        <View style={styles.clearSheet}>
-          <Text
-            style={[type.body, { color: palette.textSecondary }]}
-          >{`This deletes your messages with ${agent.name} from Twring. ${agent.name} keeps its own memory.`}</Text>
-          <GhostButton
-            label="Clear chat"
-            tone="danger"
-            disabled={clearing}
-            onPress={() => {
-              setClearing(true);
-              void twringApi()
-                ?.clearChat(agent.id)
-                .then(
-                  () => {
-                    setClearVisible(false);
-                    chatController()?.forgetChat(agent.id);
-                    chats.refresh();
-                  },
-                  (error: unknown) => setClearError(apiErrorCopy(error)),
-                )
-                .finally(() => setClearing(false));
-            }}
-          />
-          <GhostButton label="Cancel" onPress={() => setClearVisible(false)} />
-        </View>
-      </Sheet>
-      <Sheet
+        message={`This deletes your messages with ${agent.name} from Twring. ${agent.name} keeps its own memory.`}
+        confirmLabel="Clear chat"
+        busy={clearing}
+        error={clearError}
+        onCancel={() => setClearVisible(false)}
+        onConfirm={() => {
+          setClearError(undefined);
+          const api = twringApi();
+          if (api === undefined) {
+            setClearError(apiErrorCopy(new Error('not configured')));
+            return;
+          }
+          setClearing(true);
+          void api
+            .clearChat(agent.id)
+            .then(
+              () => {
+                setClearVisible(false);
+                chatController()?.forgetChat(agent.id);
+                chats.refresh();
+              },
+              (error: unknown) => setClearError(apiErrorCopy(error)),
+            )
+            .finally(() => setClearing(false));
+        }}
+      />
+      <ConfirmSheet
+        visible={deleteVisible}
+        title={aiApp ? `Remove ${agent.name}?` : `Delete ${agent.name}?`}
+        message={
+          aiApp
+            ? removeAiAppCopy(agent.name)
+            : 'Twring removes its connection settings and saved key. Your agent itself is not changed.'
+        }
+        confirmLabel={aiApp ? 'Remove' : 'Delete'}
+        busy={deleting}
+        error={deleteError}
+        onCancel={() => setDeleteVisible(false)}
+        onConfirm={() => runDelete(agent)}
+      />
+      <ConfirmSheet
         visible={newVisible}
         title={`Start a new conversation with ${agent.name}?`}
-        onClose={() => {
-          if (!startingNew) setNewVisible(false);
-        }}
-      >
-        <View style={styles.clearSheet}>
-          {newError !== undefined && <ErrorNotice error={newError} />}
-          <Text
-            style={[type.body, { color: palette.textSecondary }]}
-          >{`${agent.name} starts fresh in Twring: it won't carry over what you said in earlier calls and chats here. Your messages stay. Use this if ${agent.name} seems stuck, or after you change its model or settings.`}</Text>
-          <GhostButton
-            label="Start new conversation"
-            disabled={startingNew}
-            onPress={() => {
-              setStartingNew(true);
-              setNewError(undefined);
-              const api = twringApi();
-              if (api === undefined) {
-                setNewError(apiErrorCopy(new Error('not configured')));
-                setStartingNew(false);
+        message={`${agent.name} starts fresh in Twring: it won't carry over what you said in earlier calls and chats here. Your messages stay. Use this if ${agent.name} seems stuck, or after you change its model or settings.`}
+        confirmLabel="Start new conversation"
+        tone="accent"
+        busy={startingNew}
+        error={newError}
+        onCancel={() => setNewVisible(false)}
+        onConfirm={() => {
+          setStartingNew(true);
+          setNewError(undefined);
+          const api = twringApi();
+          if (api === undefined) {
+            setNewError(apiErrorCopy(new Error('not configured')));
+            setStartingNew(false);
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+              () => undefined,
+            );
+            return;
+          }
+          void api
+            .newConversation(agent.id)
+            .then(
+              () => setNewVisible(false),
+              (error: unknown) => {
+                setNewError(apiErrorCopy(error));
                 void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
                   () => undefined,
                 );
-                return;
-              }
-              void api
-                .newConversation(agent.id)
-                .then(
-                  () => setNewVisible(false),
-                  (error: unknown) => {
-                    setNewError(apiErrorCopy(error));
-                    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
-                      () => undefined,
-                    );
-                  },
-                )
-                .finally(() => setStartingNew(false));
-            }}
-          />
-          {startingNew && (
-            <ActivityIndicator
-              accessibilityLabel="Starting new conversation"
-              color={palette.textSecondary}
-            />
-          )}
-          <GhostButton label="Cancel" disabled={startingNew} onPress={() => setNewVisible(false)} />
-        </View>
-      </Sheet>
+              },
+            )
+            .finally(() => setStartingNew(false));
+        }}
+      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  identity: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  identityRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  identity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md },
+  identityTap: { minHeight: 56 },
   identityText: { flex: 1, gap: space.xs },
   reach: { gap: space.sm },
   note: { paddingHorizontal: 14, paddingVertical: space.sm },
+  historyText: { flexShrink: 1 },
   history: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
     justifyContent: 'space-between',
+    alignItems: 'center',
+    minHeight: 48,
     paddingHorizontal: 14,
     paddingVertical: space.sm,
   },
@@ -464,5 +491,4 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     justifyContent: 'center',
   },
-  clearSheet: { gap: 14 },
 });

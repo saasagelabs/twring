@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  DEMO_AGENT_ID,
   callFeedbackRequestSchema,
   createCallRequestSchema,
   createCallResponseSchema,
@@ -46,6 +47,10 @@ describe('call contracts', () => {
     expect(createCallResponseSchema.safeParse({ ...response, call_id: 'call_1' }).success).toBe(
       false,
     );
+  });
+
+  it('accepts the demo line id as an agent_id', () => {
+    expect(createCallRequestSchema.safeParse({ agent_id: DEMO_AGENT_ID }).success).toBe(true);
   });
 
   it('rejects unexpected request fields such as a client-supplied user ID', () => {

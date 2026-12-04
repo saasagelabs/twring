@@ -78,7 +78,11 @@ export default function ChatSearchScreen() {
               onPress={() =>
                 router.push({
                   pathname: '/chats/[agentId]',
-                  params: { agentId: result.agentId },
+                  params: {
+                    agentId: result.agentId,
+                    messageId: result.id,
+                    seq: String(result.seq),
+                  },
                 })
               }
               style={({ pressed }) => [

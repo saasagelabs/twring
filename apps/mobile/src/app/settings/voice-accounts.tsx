@@ -1,19 +1,30 @@
 import type { ListeningProvider, SpeechProvider } from '@twring/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Linking,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import { twringApi } from '@/api';
 import { ApiError } from '@/api/client';
 import { apiErrorCopy, type ErrorCopy } from '@/api/errors';
 import { Choice } from '@/components/Choice';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Field } from '@/components/Field';
 import { GhostButton } from '@/components/GhostButton';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Screen } from '@/components/Screen';
+import { TextButton } from '@/components/TextButton';
 import { useResource } from '@/hooks/useResource';
 import { playCallFeedback } from '@/platform/haptics';
 import {
+  KEY_HELP_URL,
+  keyHelpFailedCopy,
   LISTENING_PROVIDERS,
   SPEECH_PROVIDERS,
   addedLine,
@@ -48,7 +59,7 @@ function listeningErrorCopy(
   };
 }
 
-/** Settings, Your own voice accounts: use a person's own Deepgram, Cartesia or xAI key. */
+/** Settings, Use your own voice service: use a person's own Deepgram, Cartesia or xAI key. */
 export default function VoiceAccountsScreen() {
   const palette = usePalette();
   const load = useCallback(async (signal: AbortSignal) => {
@@ -67,7 +78,11 @@ export default function VoiceAccountsScreen() {
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<ErrorCopy>();
+  // The key being removed, asked about in a sheet; an error stays in the sheet for another try.
+  const [removing, setRemoving] = useState<SpeechProvider>();
+  const [removeBusy, setRemoveBusy] = useState(false);
   const [removeError, setRemoveError] = useState<ErrorCopy>();
+  const [linkError, setLinkError] = useState<{ provider: SpeechProvider; message: string }>();
   // Shown at once on tap; cleared when the server answers (kept on success, rolled back on failure).
   const [pendingListening, setPendingListening] = useState<ListeningProvider>();
   const [listeningError, setListeningError] = useState<ErrorCopy>();
@@ -122,6 +137,7 @@ export default function VoiceAccountsScreen() {
         setSaving(false);
         stopEditing();
         playCallFeedback('connected');
+        AccessibilityInfo.announceForAccessibility(`${providerLabel(provider)} key saved`);
         keys.reload({ silent: true });
       },
       (reason: unknown) => {
@@ -132,40 +148,49 @@ export default function VoiceAccountsScreen() {
     );
   }
 
-  function confirmRemove(provider: SpeechProvider) {
-    Alert.alert(removeConfirmMessage(provider), undefined, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => {
-          setRemoveError(undefined);
-          setListeningError(undefined);
-          twringApi()
-            ?.removeSpeechKey(provider)
-            .then(
-              () => keys.reload({ silent: true }),
-              (reason: unknown) => {
-                setRemoveError(apiErrorCopy(reason, { provider }));
-                keys.reload({ silent: true });
-              },
-            );
-        },
+  function askRemove(provider: SpeechProvider) {
+    setRemoveError(undefined);
+    setListeningError(undefined);
+    setRemoving(provider);
+  }
+
+  function remove(provider: SpeechProvider) {
+    const api = twringApi();
+    if (api === undefined || removeBusy) return;
+    setRemoveBusy(true);
+    setRemoveError(undefined);
+    api.removeSpeechKey(provider).then(
+      () => {
+        setRemoveBusy(false);
+        setRemoving(undefined);
+        AccessibilityInfo.announceForAccessibility(`${providerLabel(provider)} key removed`);
+        keys.reload({ silent: true });
       },
-    ]);
+      (reason: unknown) => {
+        setRemoveBusy(false);
+        setRemoveError(apiErrorCopy(reason, { provider }));
+        keys.reload({ silent: true });
+      },
+    );
+  }
+
+  function openKeyHelp(provider: SpeechProvider) {
+    setLinkError(undefined);
+    Linking.openURL(KEY_HELP_URL[provider]).catch(() =>
+      setLinkError({ provider, message: keyHelpFailedCopy(provider) }),
+    );
   }
 
   return (
-    <Screen title="Your own voice accounts" back>
+    <Screen title="Use your own voice service" back>
       <Text style={[type.body, { color: palette.textSecondary }]}>
         Use your own Deepgram, Cartesia or xAI account for listening and voice. Without a key,
-        Twring's own voice account is used.
+        Twring's own voice service is used.
       </Text>
       {keys.loading && (
         <ActivityIndicator accessibilityLabel="Loading" color={palette.textSecondary} />
       )}
       {keys.error !== undefined && <ErrorNotice error={keys.error} onRetry={() => keys.reload()} />}
-      {removeError !== undefined && <ErrorNotice error={removeError} />}
       {keys.data !== undefined &&
         SPEECH_PROVIDERS.map((provider) => {
           const added =
@@ -218,10 +243,22 @@ export default function VoiceAccountsScreen() {
                       label="Remove"
                       accessibilityHint={`Remove ${providerLabel(provider)} key`}
                       tone="danger"
-                      onPress={() => confirmRemove(provider)}
+                      onPress={() => askRemove(provider)}
                     />
                   )}
                 </View>
+              )}
+              <TextButton
+                label="Where do I get a key?"
+                accessibilityLabel={`Where do I get a ${providerLabel(provider)} key?`}
+                accessibilityRole="link"
+                accessibilityHint={`Opens ${providerLabel(provider)}'s website in your browser`}
+                onPress={() => openKeyHelp(provider)}
+              />
+              {linkError?.provider === provider && (
+                <Text style={[type.caption, { color: palette.textSecondary }]}>
+                  {linkError.message}
+                </Text>
               )}
             </View>
           );
@@ -251,6 +288,16 @@ export default function VoiceAccountsScreen() {
           {listeningError !== undefined && <ErrorNotice error={listeningError} />}
         </View>
       )}
+      <ConfirmSheet
+        visible={removing !== undefined}
+        title={removing === undefined ? 'Remove key' : `Remove ${providerLabel(removing)} key`}
+        message={removing === undefined ? '' : removeConfirmMessage(removing)}
+        confirmLabel="Remove"
+        busy={removeBusy}
+        {...(removeError !== undefined && { error: removeError })}
+        onConfirm={() => removing !== undefined && remove(removing)}
+        onCancel={() => setRemoving(undefined)}
+      />
     </Screen>
   );
 }

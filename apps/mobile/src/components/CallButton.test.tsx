@@ -58,3 +58,18 @@ it('calls an online agent', () => {
   button.props.onPress();
   expect(onPress).toHaveBeenCalledOnce();
 });
+
+const warm = vi.hoisted(() => ({ warmCall: vi.fn() }));
+vi.mock('@/call/warmup', () => warm);
+
+it('warms the call on press-in, not when offline', () => {
+  const button = CallButton({ name: 'Hermes', onPress: vi.fn() }) as ReactElement<{
+    onPressIn?: () => void;
+  }>;
+  button.props.onPressIn?.();
+  expect(warm.warmCall).toHaveBeenCalledOnce();
+  const offline = CallButton({ name: 'Hermes', onPress: vi.fn(), disabled: true }) as ReactElement<{
+    onPressIn?: () => void;
+  }>;
+  expect(offline.props.onPressIn).toBeUndefined();
+});

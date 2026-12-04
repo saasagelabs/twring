@@ -37,6 +37,10 @@ export const errorCodeSchema = z.enum([
   'invites_ended',
   /** The user's calling allowance for this UTC day is used up; `resets_at` says when it renews. */
   'daily_limit_reached',
+  /** The built-in demo line's calls for this UTC day are used up (429). */
+  'demo_limit_reached',
+  /** The built-in demo line is switched off (404); the test ring still works. */
+  'demo_unavailable',
   /** A connector pairing code is wrong, used, or expired (ADR-023). */
   'pairing_invalid',
   /** A pairing code from one account was claimed by a computer linked to another (403, ADR-027). */

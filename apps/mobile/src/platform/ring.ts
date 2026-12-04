@@ -11,6 +11,10 @@ export interface RingPermissions {
   fullScreen: boolean;
   /** The "Incoming agent calls" channel is not switched off. */
   channel: boolean;
+  /** Android: Twring is exempt from battery optimisation. iOS: always true. */
+  battery: boolean;
+  /** Android: the ring channel may override Do Not Disturb. iOS: always true. */
+  dndBypass: boolean;
 }
 
 export interface RingPlatform {
@@ -24,6 +28,10 @@ export interface RingPlatform {
   requestNotifications(): Promise<boolean>;
   openNotificationSettings(): void;
   openFullScreenIntentSettings(): void;
+  /** Android: the app details page; iOS: the app's settings. */
+  openAppSettings(): void;
+  /** Android: the "Incoming agent calls" channel page; iOS: the app's settings. */
+  openRingChannelSettings(): void;
   clearRing(inviteId: string): void;
   takePendingDeclines(): string[];
   queueDecline(inviteId: string): void;
@@ -76,10 +84,18 @@ export const ringPlatform: RingPlatform = {
   getPushToken: () => Promise.resolve(null),
   deletePushToken: () => Promise.resolve(),
   setRingAccount: () => undefined,
-  permissions: () => ({ notifications: false, fullScreen: false, channel: false }),
+  permissions: () => ({
+    notifications: false,
+    fullScreen: false,
+    channel: false,
+    battery: false,
+    dndBypass: false,
+  }),
   requestNotifications: () => Promise.resolve(false),
   openNotificationSettings: () => undefined,
   openFullScreenIntentSettings: () => undefined,
+  openAppSettings: () => undefined,
+  openRingChannelSettings: () => undefined,
   clearRing: () => undefined,
   takePendingDeclines: () => [],
   queueDecline: () => undefined,

@@ -274,3 +274,87 @@ describe('admin-cli register refusal', () => {
     expect(text).toContain('This email cannot register.');
   });
 });
+
+describe('usage', () => {
+  function dataDir() {
+    const dir = mkdtempSync(join(tmpdir(), 'admin-usage-'));
+    const today = new Date().toISOString();
+    writeFileSync(
+      join(dir, 'call-history.json'),
+      JSON.stringify([
+        {
+          user_id: 'person-secret-id',
+          call_id: `call_${'a'.repeat(20)}`,
+          agent_id: `agt_${'a'.repeat(20)}`,
+          agent_name: 'Private name',
+          started_at: today,
+          duration_s: 120,
+          outcome: 'completed',
+          speech_providers: { stt: 'deepgram', tts: 'deepgram' },
+          speech_source: { deepgram: 'twring' },
+        },
+      ]),
+    );
+    writeFileSync(
+      join(dir, 'speech-usage.json'),
+      JSON.stringify([
+        {
+          user_id: 'person-secret-id',
+          day: today.slice(0, 10),
+          kind: 'listen',
+          provider: 'deepgram',
+          source: 'twring',
+          count: 2,
+          audio_s: 0,
+          chars: 80,
+        },
+      ]),
+    );
+    return dir;
+  }
+
+  it('prints aggregates from the data folder, with no ids or names, without a token', async () => {
+    const lines: string[] = [];
+    const code = await runAdminCli(['usage', '7'], {
+      token: undefined,
+      env: { CORD_DATA_DIR: dataDir() },
+      out: (text) => lines.push(text),
+    });
+    expect(code).toBe(0);
+    const report = JSON.parse(lines.join('\n')) as Record<string, unknown>;
+    expect(report).toMatchObject({ days: 7, calls: 1, call_minutes: 2, callers: 1 });
+    expect(report.listen).toEqual({
+      count: 2,
+      chars: 80,
+      by: { 'deepgram/twring': { count: 2, chars: 80 } },
+    });
+    expect(lines.join('\n')).not.toContain('person-secret-id');
+    expect(lines.join('\n')).not.toContain('Private name');
+  });
+
+  it('defaults to 30 days and refuses a bad day count or a missing folder', async () => {
+    const lines: string[] = [];
+    const out = (text: string) => lines.push(text);
+    const env = { CORD_DATA_DIR: dataDir() };
+    expect(await runAdminCli(['usage'], { token: undefined, env, out })).toBe(0);
+    expect((JSON.parse(lines.pop()!) as { days: number }).days).toBe(30);
+    expect(await runAdminCli(['usage', '0'], { token: undefined, env, out })).toBe(2);
+    expect(await runAdminCli(['usage', 'x'], { token: undefined, env, out })).toBe(2);
+    expect(await runAdminCli(['usage'], { token: undefined, env: {}, out })).toBe(2);
+  });
+
+  it('adds this month LiveKit minutes only when livekit-month.json exists', async () => {
+    const lines: string[] = [];
+    const out = (text: string) => lines.push(text);
+    const dir = dataDir();
+    await runAdminCli(['usage'], { token: undefined, env: { CORD_DATA_DIR: dir }, out });
+    expect(JSON.parse(lines.pop()!)).not.toHaveProperty('livekit_participant_minutes_this_month');
+    const month = new Date().toISOString().slice(0, 7);
+    writeFileSync(
+      join(dir, 'livekit-month.json'),
+      JSON.stringify([{ month, participant_s: 1200, alerted: [] }]),
+    );
+    await runAdminCli(['usage'], { token: undefined, env: { CORD_DATA_DIR: dir }, out });
+    expect(JSON.parse(lines.pop()!)).toMatchObject({ livekit_participant_minutes_this_month: 20 });
+  });
+});

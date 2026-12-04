@@ -212,6 +212,25 @@ describe('computer-first linking', () => {
     const fine = await g.send('GET', `/v1/link-requests/${link.code}`, { user: 'alice' });
     expect(fine.statusCode).toBe(200);
   });
+
+  it('answers a refused code once and stops there (no second reply, no 500 behind it)', async () => {
+    const lines: string[] = [];
+    const g = await gateway({
+      linkGuessesPerHour: 2,
+      logger: { level: 'warn', stream: { write: (line: string) => lines.push(line) } },
+    });
+    const wrong = await g.send('GET', '/v1/link-requests/AAAA-AAAA', { user: 'mallory' });
+    expect(wrong.statusCode).toBe(400);
+    const wrongApprove = await g.send('POST', '/v1/link-requests/AAAA-AAAA/approve', {
+      user: 'mallory',
+    });
+    expect(wrongApprove.statusCode).toBe(400);
+    const blocked = await g.send('POST', '/v1/link-requests/AAAA-AAAA/approve', {
+      user: 'mallory',
+    });
+    expect(blocked.statusCode).toBe(429);
+    expect(lines).toEqual([]);
+  });
 });
 
 describe('LinkBook', () => {

@@ -4,6 +4,7 @@ import { isAdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import {
   APPROVAL_HOLD_MS,
   CONNECTOR_APPROVALS_MAX_PENDING,
+  DEMO_AGENT_ID,
   MAX_ACTIVITY_LABEL_CHARS,
   MAX_STORED_AGENT_MESSAGE_CHARS,
   parseConnectorEndpoint,
@@ -14,6 +15,7 @@ import {
   truncateRingText,
   userRef,
   type ConnectorApproval,
+  type ConnectorDeliveryWhy,
   type SealedEnvelopeV1,
   type ThreadMessage,
   type ThreadSocketFrame,
@@ -34,6 +36,14 @@ import { withQuote } from './quote';
 import { PRIVATE_PUSH_TEXT, PRIVATE_RING_REASON } from '../e2e/guard';
 import { PrivateIdle } from './private-idle';
 import { CallTranscriptHold } from './call-transcripts';
+
+/** How a computer's message reached the owner; `why` says why it made no ring or notification. */
+export interface DeliveredResult {
+  messageId: string;
+  delivery: 'ring' | 'push' | 'none';
+  why?: ConnectorDeliveryWhy;
+  created: boolean;
+}
 
 export interface ThreadTurnTimeouts {
   connectMs: number;
@@ -240,7 +250,7 @@ export class ThreadService {
       fileIds?: string[];
       target: { connectorId?: string; localAgent?: string; agentName: string };
     },
-  ): Promise<{ messageId: string; delivery: 'ring' | 'push' | 'none'; created: boolean }> {
+  ): Promise<DeliveredResult> {
     const saved = await this.options.store.appendMessage(userId, agentId, {
       kind: 'agent_text',
       text: input.text,
@@ -265,7 +275,7 @@ export class ThreadService {
         if (answered) this.upsert(userId, answered);
       }
     }
-    const delivery = await this.announceResult(userId, agentId, {
+    const { delivery, why } = await this.announceResult(userId, agentId, {
       messageId,
       text: input.text,
       ring: input.origin === 'call_turn' && input.text.trim() !== '',
@@ -279,11 +289,12 @@ export class ThreadService {
         message_id: messageId,
         origin: input.origin,
         delivery,
+        ...(why !== undefined && { why }),
         length: input.text.length,
       },
       'result_delivered',
     );
-    return { messageId, delivery, created: true };
+    return { messageId, delivery, ...(why !== undefined && { why }), created: true };
   }
 
   /** True when this person's chat with the agent is private. */
@@ -306,9 +317,10 @@ export class ThreadService {
       sessionRef?: string;
       target: { connectorId?: string; localAgent?: string; agentName: string };
     },
-  ): Promise<'ring' | 'push' | 'none'> {
+  ): Promise<{ delivery: 'ring' | 'push' | 'none'; why?: ConnectorDeliveryWhy }> {
     let delivery: 'ring' | 'push' | 'none' = 'none';
-    if (this.options.hasLiveCallToAgent(userId, agentId) || !this.options.ring) return delivery;
+    if (this.options.hasLiveCallToAgent(userId, agentId)) return { delivery, why: 'on_call' };
+    if (!this.options.ring) return { delivery };
     const settings = await this.options.ring.settings(userId);
     const sealedChat =
       input.text === undefined || (await this.options.store.isPrivate(userId, agentId));
@@ -334,7 +346,8 @@ export class ThreadService {
       });
       if ('invite' in result) delivery = 'ring';
     }
-    if (delivery === 'none' && !(await this.focused(userId, agentId))) {
+    if (delivery === 'none') {
+      if (await this.focused(userId, agentId)) return { delivery, why: 'chat_open' };
       const attempted = await this.options.ring.pushMessage(userId, {
         type: 'cord.message',
         user_ref: userRef(userId),
@@ -348,7 +361,7 @@ export class ThreadService {
       });
       if (attempted > 0) delivery = 'push';
     }
-    return delivery;
+    return { delivery };
   }
 
   /**
@@ -369,7 +382,7 @@ export class ThreadService {
       ring?: boolean;
       target: { connectorId?: string; localAgent?: string; agentName: string };
     },
-  ): Promise<{ messageId: string; delivery: 'ring' | 'push' | 'none'; created: boolean }> {
+  ): Promise<DeliveredResult> {
     const saved = await this.options.store.appendSealedMessage(userId, agentId, {
       author: 'agent',
       sealed: input.sealed,
@@ -379,7 +392,7 @@ export class ThreadService {
     const messageId = saved.message.id;
     if (!saved.created) return { messageId, delivery: 'none', created: false };
     this.upsert(userId, saved.message);
-    const delivery = await this.announceResult(userId, agentId, {
+    const { delivery, why } = await this.announceResult(userId, agentId, {
       messageId,
       text: undefined,
       ring: input.ring === true,
@@ -393,12 +406,13 @@ export class ThreadService {
         message_id: messageId,
         origin: input.origin,
         delivery,
+        ...(why !== undefined && { why }),
         chunks: input.sealed.length,
         files: input.fileIds?.length ?? 0,
       },
       'sealed_result_delivered',
     );
-    return { messageId, delivery, created: true };
+    return { messageId, delivery, ...(why !== undefined && { why }), created: true };
   }
 
   async recordRing(invite: {
@@ -433,8 +447,11 @@ export class ThreadService {
     if (item.kind === 'missed_invite') return;
     try {
       let attach: CallTranscript | undefined;
+      // The Twring guide (demo line) never keeps or holds a transcript: the privacy notice
+      // says Twring does not keep that call's words (ADR-052).
       if (
         transcript !== undefined &&
+        item.agent_id !== DEMO_AGENT_ID &&
         !(await this.options.store.isPrivate(userId, item.agent_id))
       ) {
         // A settings read failing must not lose the call card: hold the transcript instead.

@@ -26,7 +26,19 @@ describe('iOS ring platform', () => {
       notifications: true,
       fullScreen: true,
       channel: true,
+      battery: true,
+      dndBypass: true,
     });
+  });
+
+  it('has no battery or DND rows to fix on iPhone, and opens app settings', async () => {
+    const opened: string[] = [];
+    native.module = { alertsAllowed: () => false, openSettings: () => opened.push('s') };
+    const { ringPlatform } = await import('./ring.ios');
+    expect(ringPlatform.permissions()).toMatchObject({ battery: true, dndBypass: true });
+    ringPlatform.openAppSettings();
+    ringPlatform.openRingChannelSettings();
+    expect(opened).toEqual(['s', 's']);
   });
 
   it('passes the answered ring and system call controls through to native', async () => {

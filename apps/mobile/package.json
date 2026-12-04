@@ -13,6 +13,7 @@
     "export:android": "expo export --platform android --output-dir dist/android",
     "export:ios": "expo export --platform ios --output-dir dist/ios",
     "typecheck": "tsc --noEmit",
+    "licences": "node scripts/generate-licences.mjs",
     "test": "vitest run src plugins scripts",
     "android:usb-reverse": "adb reverse tcp:8080 tcp:8080"
   },
@@ -47,6 +48,7 @@
     "expo-image-picker": "~57.0.22",
     "expo-linear-gradient": "~57.0.2",
     "expo-linking": "~57.0.14",
+    "expo-quick-actions": "^6.0.2",
     "expo-router": "~57.0.32",
     "expo-secure-store": "~57.0.4",
     "expo-sharing": "~57.0.27",

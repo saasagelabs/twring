@@ -502,7 +502,9 @@ export function registerConnectorRoutes(app: FastifyInstance, options: Connector
     }
     return found;
   };
-  const isLink = (value: LinkRequest | FastifyReply): value is LinkRequest => 'code' in value;
+  // A reply has a `code` too (the status setter), so tell them apart by what only a link carries.
+  const isLink = (value: LinkRequest | FastifyReply): value is LinkRequest =>
+    'computerName' in value && 'pollTokenHash' in value;
 
   app.get<{ Params: { code: string } }>(
     '/v1/link-requests/:code',

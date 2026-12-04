@@ -4,10 +4,13 @@ const native = vi.hoisted(() => ({
   present: true,
   clear: undefined as undefined | ((id: string) => void),
   visible: undefined as undefined | ((id: string | null) => void),
+  extra: {},
 }));
 vi.mock('expo', () => ({
   requireOptionalNativeModule: () =>
-    native.present ? { clearMessages: native.clear, setVisibleChat: native.visible } : null,
+    native.present
+      ? { clearMessages: native.clear, setVisibleChat: native.visible, ...native.extra }
+      : null,
 }));
 vi.mock('react-native', () => ({ PermissionsAndroid: {}, Platform: { Version: 34 } }));
 
@@ -15,6 +18,7 @@ beforeEach(() => {
   native.present = true;
   native.clear = undefined;
   native.visible = undefined;
+  native.extra = {};
 });
 
 describe('message notification clearing', () => {
@@ -58,5 +62,57 @@ describe('visible chat', () => {
     vi.resetModules();
     const missing = await import('./ring.android');
     expect(() => missing.ringPlatform.setVisibleChat(null)).not.toThrow();
+  });
+});
+
+describe('ring readiness', () => {
+  it('fills battery and DND from an old native build as not done', async () => {
+    native.extra = {
+      ringPermissions: () => ({ notifications: true, fullScreen: true, channel: true }),
+    };
+    vi.resetModules();
+    const { ringPlatform } = await import('./ring.android');
+    expect(ringPlatform.permissions()).toEqual({
+      notifications: true,
+      fullScreen: true,
+      channel: true,
+      battery: false,
+      dndBypass: false,
+    });
+  });
+
+  it('passes battery and DND through from the native module', async () => {
+    native.extra = {
+      ringPermissions: () => ({
+        notifications: true,
+        fullScreen: false,
+        channel: true,
+        battery: true,
+        dndBypass: true,
+      }),
+    };
+    vi.resetModules();
+    const { ringPlatform } = await import('./ring.android');
+    expect(ringPlatform.permissions()).toMatchObject({ battery: true, dndBypass: true });
+  });
+
+  it('opens the app and ring channel settings, and survives a refused intent or old build', async () => {
+    const openApp = vi.fn();
+    native.extra = {
+      openAppSettings: openApp,
+      openRingChannelSettings: vi.fn(() => {
+        throw new Error('no activity');
+      }),
+    };
+    vi.resetModules();
+    const { ringPlatform } = await import('./ring.android');
+    ringPlatform.openAppSettings();
+    expect(openApp).toHaveBeenCalledOnce();
+    expect(() => ringPlatform.openRingChannelSettings()).not.toThrow();
+    native.extra = {};
+    vi.resetModules();
+    const old = (await import('./ring.android')).ringPlatform;
+    expect(() => old.openAppSettings()).not.toThrow();
+    expect(() => old.openRingChannelSettings()).not.toThrow();
   });
 });

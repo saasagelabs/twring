@@ -9,6 +9,8 @@ import {
   alreadyAddedFor,
   linkedFromConnector,
 } from '@/agents/agent-message';
+import { ConnectStepHeader, useConnectFlow, useHardwareBack } from '@/agents/connect-flow';
+import { REDESIGN } from '@/config/redesign';
 import { onPhoneClock, pairingTimedOut, timeLeft, waitForClaim } from '@/agents/computer';
 import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -62,6 +64,8 @@ export function AgentMessage({
   onOtherWays: () => void;
 }) {
   const palette = usePalette();
+  const flow = useConnectFlow();
+  useHardwareBack(flow.back);
   const reduceMotion = useReducedMotion();
   const api = twringApi();
   const server = activeServerUrl();
@@ -71,6 +75,7 @@ export function AgentMessage({
   >(undefined);
   const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
+  const [full, setFull] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2_000);
@@ -188,8 +193,9 @@ export function AgentMessage({
   }
 
   return (
-    <Screen back footer={footer()}>
+    <Screen back={flow.back ?? true} footer={footer()}>
       <View style={styles.step}>
+        <ConnectStepHeader />
         <Text accessibilityRole="header" style={[styles.heading, { color: palette.textPrimary }]}>
           {AGENT_MESSAGE_COPY.title}
         </Text>
@@ -213,6 +219,7 @@ export function AgentMessage({
           <>
             <Text
               selectable
+              {...(REDESIGN && !full && { numberOfLines: 2 })}
               style={[
                 styles.message,
                 {
@@ -224,6 +231,13 @@ export function AgentMessage({
             >
               {message}
             </Text>
+            {REDESIGN && (
+              <TextButton
+                label={full ? 'Hide the full message' : 'Show the full message'}
+                expanded={full}
+                onPress={() => setFull(!full)}
+              />
+            )}
             <View accessibilityLiveRegion="polite" style={styles.waiting}>
               {!reduceMotion && <ActivityIndicator color={palette.textSecondary} />}
               <Text style={[type.body, { color: palette.textSecondary }]}>

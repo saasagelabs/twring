@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { twringApi } from '@/api';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Field } from '@/components/Field';
 import { GhostButton } from '@/components/GhostButton';
@@ -21,7 +22,9 @@ import {
   type SaveFailure,
 } from '@/e2e/recovery';
 import type { RecoveryBackupResponse } from '@twring/contracts';
+import { useLeaveGuard } from '@/hooks/useLeaveGuard';
 import { playCallFeedback } from '@/platform/haptics';
+import { setSecureScreen } from '@/platform/secure-screen';
 import { currentScope, privateKeychain, resetPrivateChats } from '@/threads/chats';
 import { font } from '@/theme/fonts';
 import { space, type, usePalette } from '@/theme/tokens';
@@ -34,6 +37,8 @@ type Step =
   | { kind: 'loading' }
   | { kind: 'enter'; backup: RecoveryBackupResponse }
   | { kind: 'removed' }
+  | { kind: 'none' }
+  | { kind: 'hasKey' }
   | { kind: 'restored' };
 
 const SAVE_COPY: Record<SaveFailure, string> = {
@@ -87,6 +92,9 @@ export default function PrivateRecoveryScreen() {
   const [error, setError] = useState<string | undefined>();
   const [checks, setChecks] = useState<string[]>(['', '']);
   const [typed, setTyped] = useState('');
+  const [leaving, setLeaving] = useState(false);
+  // Bumped to look for the backup again after a network failure.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!restoring) return;
@@ -97,14 +105,28 @@ export default function PrivateRecoveryScreen() {
         if (offer.kind === 'found') setStep({ kind: 'enter', backup: offer.backup });
         else if (offer.kind === 'removed') setStep({ kind: 'removed' });
         else if (offer.kind === 'network') setError(RECOVERY_COPY.network);
-        else router.replace('/private/pair');
+        else if (offer.kind === 'hasKey') setStep({ kind: 'hasKey' });
+        else setStep({ kind: 'none' });
       },
       () => live && setError(RECOVERY_COPY.network),
     );
     return () => {
       live = false;
     };
-  }, [restoring]);
+  }, [restoring, attempt]);
+
+  const tryAgain = () => {
+    setError(undefined);
+    setAttempt((n) => n + 1);
+  };
+
+  // The words are secret and shown once: no screenshots, no app-switcher card, and Back asks first.
+  const showingWords = step.kind === 'words' || step.kind === 'check';
+  useEffect(() => {
+    setSecureScreen(showingWords);
+    return () => setSecureScreen(false);
+  }, [showingWords]);
+  const leaveNow = useLeaveGuard(showingWords, () => setLeaving(true));
 
   const account = currentScope();
   const pairInstead = () => router.replace('/private/pair');
@@ -167,6 +189,21 @@ export default function PrivateRecoveryScreen() {
   const notice = error !== undefined && <ErrorNotice error={{ message: error, retryable: true }} />;
   const done = <PrimaryButton label="Done" onPress={finish} />;
 
+  const leaveSheet = (
+    <ConfirmSheet
+      visible={leaving}
+      title="Leave without saving?"
+      message="You'll get new words next time. These won't work after you leave."
+      confirmLabel="Leave"
+      cancelLabel="Stay"
+      onConfirm={() => {
+        setLeaving(false);
+        leaveNow(finish);
+      }}
+      onCancel={() => setLeaving(false)}
+    />
+  );
+
   switch (step.kind) {
     case 'intro':
       return (
@@ -187,7 +224,7 @@ export default function PrivateRecoveryScreen() {
             {heading('Save a recovery key')}
             {support(RECOVERY_COPY.offer)}
             {support(
-              'You get 12 words. Write them on paper and keep them safe. Twring never sees them and can not show them again.',
+              'You get 12 words. Write them on paper and keep them safe. Twring never sees them and cannot show them again.',
             )}
             {support(RECOVERY_COPY.replaces)}
           </View>
@@ -197,7 +234,7 @@ export default function PrivateRecoveryScreen() {
       return (
         <Screen
           title="Recovery key"
-          back
+          back={() => setLeaving(true)}
           footer={
             <PrimaryButton
               label="I wrote them down"
@@ -224,13 +261,14 @@ export default function PrivateRecoveryScreen() {
               ))}
             </View>
           </View>
+          {leaveSheet}
         </Screen>
       );
     case 'check':
       return (
         <Screen
           title="Recovery key"
-          back
+          back={() => setLeaving(true)}
           footer={
             <View style={styles.actions}>
               <PrimaryButton
@@ -263,6 +301,7 @@ export default function PrivateRecoveryScreen() {
             {notice}
             {busy && <ActivityIndicator accessibilityLabel="Saving" />}
           </View>
+          {leaveSheet}
         </Screen>
       );
     case 'saved':
@@ -281,7 +320,10 @@ export default function PrivateRecoveryScreen() {
           back
           footer={
             error !== undefined ? (
-              <GhostButton label="Pair this phone instead" onPress={pairInstead} />
+              <View style={styles.actions}>
+                <PrimaryButton label="Try again" onPress={tryAgain} />
+                <GhostButton label="Pair this phone" onPress={pairInstead} />
+              </View>
             ) : undefined
           }
         >
@@ -333,6 +375,28 @@ export default function PrivateRecoveryScreen() {
           <View style={styles.step}>
             {heading('Recovery key not usable')}
             {support(RECOVERY_COPY.removed)}
+          </View>
+        </Screen>
+      );
+    case 'none':
+      return (
+        <Screen
+          title="Recovery key"
+          back
+          footer={<PrimaryButton label="Pair this phone" onPress={pairInstead} />}
+        >
+          <View style={styles.step}>
+            {heading(RECOVERY_COPY.noneTitle)}
+            {support(RECOVERY_COPY.none)}
+          </View>
+        </Screen>
+      );
+    case 'hasKey':
+      return (
+        <Screen title="Recovery key" back footer={<PrimaryButton label="Done" onPress={finish} />}>
+          <View style={styles.step}>
+            {heading('Already set up')}
+            {support(RECOVERY_COPY.hasKey)}
           </View>
         </Screen>
       );

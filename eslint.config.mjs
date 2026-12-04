@@ -55,4 +55,27 @@ export default defineConfig(
       ],
     },
   },
+  {
+    // Tokens only (redesign spec section 4.2): colours and type sizes come from theme/tokens.ts.
+    files: ['apps/mobile/src/app/**/*.tsx', 'apps/mobile/src/components/**/*.tsx'],
+    ignores: ['**/*.test.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: String.raw`Literal[value=/^#[0-9a-fA-F]{3,8}$/]`,
+          message:
+            'Use a colour from usePalette() or callPalette in theme/tokens, not a raw hex value.',
+        },
+        {
+          selector: String.raw`Literal[value=/rgba?\(|\s#[0-9a-fA-F]{6}/]`,
+          message: 'Use a colour or glow token from theme/tokens, not a raw rgba() or hex value.',
+        },
+        {
+          selector: 'Property[key.name="fontSize"][value.type="Literal"]',
+          message: 'Use a size from type in theme/tokens, not a literal fontSize.',
+        },
+      ],
+    },
+  },
 );

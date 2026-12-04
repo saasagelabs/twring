@@ -1,9 +1,10 @@
 import { buildPairLink, type ServerInfo } from '@twring/contracts';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Share, StyleSheet, Text, View } from 'react-native';
 
 import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
 import type { MemberCode, PeopleList } from '@/api/client';
+import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { GhostButton } from '@/components/GhostButton';
 import { SettingsGroup, SettingsRow } from '@/components/SettingsGroup';
@@ -42,7 +43,9 @@ export function ringServiceLines(
   }
 }
 
-type Busy = 'leaving' | 'switching' | 'code' | undefined;
+type Asking = { kind: 'remove'; id: string; name: string } | { kind: 'leave' } | undefined;
+
+type Busy = 'leaving' | 'switching' | 'code' | 'removing' | undefined;
 
 /** Settings for a self-hosted server: its address, audio, ring service, people and leaving it. */
 export function YourServer({ profile }: { profile: SelfhostProfile }) {
@@ -53,6 +56,7 @@ export function YourServer({ profile }: { profile: SelfhostProfile }) {
   const [code, setCode] = useState<MemberCode | undefined>();
   const [busy, setBusy] = useState<Busy>();
   const [error, setError] = useState<ErrorCopy | undefined>();
+  const [asking, setAsking] = useState<Asking>();
 
   useEffect(() => {
     const api = twringApi();
@@ -96,35 +100,27 @@ export function YourServer({ profile }: { profile: SelfhostProfile }) {
     const api = twringApi();
     if (api === undefined) return;
     setError(undefined);
+    setBusy('removing');
     api.removePerson(id).then(
-      () => setPeople((current) => current?.filter((person) => person.id !== id)),
-      (reason: unknown) => setError(apiErrorCopy(reason)),
+      () => {
+        setPeople((current) => current?.filter((person) => person.id !== id));
+        setAsking(undefined);
+        setBusy(undefined);
+      },
+      (reason: unknown) => {
+        setAsking(undefined);
+        setBusy(undefined);
+        setError(apiErrorCopy(reason));
+      },
     );
   }
 
-  function confirmRemove(id: string, name: string) {
-    Alert.alert(`Remove ${name}?`, `${name} will no longer be able to use this server.`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => remove(id) },
-    ]);
-  }
-
-  function confirmLeave() {
-    Alert.alert(
-      `Leave ${profile.name}?`,
-      'This phone stops ringing for it. Your chats stay on the server.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Leave',
-          style: 'destructive',
-          onPress: () => {
-            setBusy('leaving');
-            void leaveServer().finally(() => setBusy(undefined));
-          },
-        },
-      ],
-    );
+  function leave() {
+    setBusy('leaving');
+    void leaveServer().finally(() => {
+      setBusy(undefined);
+      setAsking(undefined);
+    });
   }
 
   function useTwring() {
@@ -154,7 +150,8 @@ export function YourServer({ profile }: { profile: SelfhostProfile }) {
                 value={you ? `${role}, you` : `${role}. Tap to remove.`}
                 {...(!you && {
                   accessibilityHint: 'Asks before removing this person',
-                  onPress: () => confirmRemove(person.id, person.display_name),
+                  onPress: () =>
+                    setAsking({ kind: 'remove', id: person.id, name: person.display_name }),
                 })}
               />
             );
@@ -183,13 +180,31 @@ export function YourServer({ profile }: { profile: SelfhostProfile }) {
       <SettingsRow
         label="Leave this server"
         accessibilityHint="Asks before leaving"
-        onPress={busy === undefined ? confirmLeave : undefined}
+        onPress={busy === undefined ? () => setAsking({ kind: 'leave' }) : undefined}
         danger
       />
       <SettingsRow
         label="Use Twring's service instead"
         onPress={busy === undefined ? useTwring : undefined}
         divider={false}
+      />
+      <ConfirmSheet
+        visible={asking?.kind === 'remove'}
+        title={`Remove ${asking?.kind === 'remove' ? asking.name : ''}?`}
+        message={`${asking?.kind === 'remove' ? asking.name : ''} will no longer be able to use this server.`}
+        confirmLabel="Remove"
+        busy={busy === 'removing'}
+        onConfirm={() => asking?.kind === 'remove' && remove(asking.id)}
+        onCancel={() => setAsking(undefined)}
+      />
+      <ConfirmSheet
+        visible={asking?.kind === 'leave'}
+        title={`Leave ${profile.name}?`}
+        message="This phone stops ringing for it. Your chats stay on the server."
+        confirmLabel="Leave"
+        busy={busy === 'leaving'}
+        onConfirm={leave}
+        onCancel={() => setAsking(undefined)}
       />
     </SettingsGroup>
   );

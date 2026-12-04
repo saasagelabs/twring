@@ -8,6 +8,10 @@ import { gatewayEnvFixture } from '@twring/test-fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApp, type BuildAppOptions } from './app';
+import { ManualScheduler, recordingLogger } from './calls/testing';
+import { RingService } from './ring/service';
+import { DeviceRepository, InviteRepository, RingSettingsRepository } from './ring/store';
+import { MemoryCollection } from './store/collection';
 
 const env = loadGatewayEnv(gatewayEnvFixture());
 const apps: ReturnType<typeof buildApp>[] = [];
@@ -140,5 +144,39 @@ describe('errors', () => {
     expect(res.statusCode).toBe(400);
     expect(errorResponseSchema.parse(res.json()).error.code).toBe('bad_request');
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /v1/ring/test wiring', () => {
+  const ringOptions = () => {
+    const stores = {
+      devices: new DeviceRepository(new MemoryCollection()),
+      settings: new RingSettingsRepository(new MemoryCollection()),
+      invites: new InviteRepository(new MemoryCollection()),
+    };
+    return {
+      stores,
+      service: new RingService({
+        stores,
+        inCall: () => false,
+        scheduler: new ManualScheduler(),
+        logger: recordingLogger(),
+      }),
+      connectorRatePerMinute: 100,
+      writeRatePerMinute: 100,
+    };
+  };
+
+  it('is not mounted without testRings', async () => {
+    const app = makeApp({ ring: ringOptions() });
+    expect((await app.inject({ method: 'POST', url: '/v1/ring/test' })).statusCode).toBe(404);
+  });
+
+  it('is mounted with testRings', async () => {
+    const admit = vi.fn(() => Promise.resolve({ admitted: true as const, day: '2026-11-29' }));
+    const app = makeApp({ ring: { ...ringOptions(), testRings: { admit } } });
+    expect((await app.inject({ method: 'POST', url: '/v1/ring/test' })).statusCode).toBe(202);
+    expect(admit).toHaveBeenCalledTimes(1);
+    await app.close();
   });
 });

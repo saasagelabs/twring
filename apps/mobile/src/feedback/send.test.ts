@@ -14,6 +14,7 @@ describe('sendFeedback', () => {
     const api = { sendAppFeedback: vi.fn(() => Promise.resolve()) };
     await expect(sendFeedback(api, '   ')).resolves.toEqual({
       ok: false,
+      kind: 'error',
       message: 'Write a few words first.',
     });
     await expect(sendFeedback(api, 'x'.repeat(1001))).resolves.toMatchObject({ ok: false });
@@ -24,11 +25,13 @@ describe('sendFeedback', () => {
     const busy = { sendAppFeedback: () => Promise.reject(new ApiError('http', 'rate_limited')) };
     await expect(sendFeedback(busy, 'hi')).resolves.toEqual({
       ok: false,
+      kind: 'notice',
       message: 'Thanks! You can send more in a little while.',
     });
     const down = { sendAppFeedback: () => Promise.reject(new ApiError('network')) };
     await expect(sendFeedback(down, 'hi')).resolves.toEqual({
       ok: false,
+      kind: 'error',
       message: "Couldn't send it. Check your connection and try again.",
     });
   });

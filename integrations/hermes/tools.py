@@ -41,7 +41,9 @@ RING_DESCRIPTION = (
 MESSAGE_DESCRIPTION = (
     "Send your owner a message in their Twring chat with you (a notification, no ring). Use it for "
     "results, progress and anything that can wait; use twring_ring_owner only when they must act now "
-    "or asked to be rung. Send one message per thing, not one per step. " + _NO_SHELL
+    "or asked to be rung. Send one message per thing, not one per step. A result with push none and why "
+    "on_call or chat_open is a success: the owner is on a call with you or reading your chat, so no "
+    "notification was needed. " + _NO_SHELL
 )
 
 Result = dict[str, Any]

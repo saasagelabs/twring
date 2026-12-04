@@ -6,10 +6,14 @@ import { authController } from '@/auth';
 import { onForeground } from '@/hooks/foreground';
 import { onActiveServerChanged } from '@/servers/active';
 
-/** `unavailable`: the server has no language setting (older or your own server), or it failed. */
+/**
+ * `unavailable`: the server has no language setting (older or your own server).
+ * `failed`: the server has one but could not be reached; Settings offers Try again.
+ */
 export type LanguageState =
   | { status: 'unknown' }
   | { status: 'unavailable' }
+  | { status: 'failed' }
   | { status: 'loaded'; language: SpeakerLanguage };
 
 let state: LanguageState = { status: 'unknown' };
@@ -60,8 +64,8 @@ export const languageStore = {
         set(language === undefined ? { status: 'unavailable' } : { status: 'loaded', language });
       },
       () => {
-        // A failure keeps a language already known; otherwise the row stays hidden.
-        if (asked === generation && state.status !== 'loaded') set({ status: 'unavailable' });
+        // A failure keeps a language already known; otherwise the row says it is unavailable.
+        if (asked === generation && state.status !== 'loaded') set({ status: 'failed' });
       },
     );
     loading = request;

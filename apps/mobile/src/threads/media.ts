@@ -205,3 +205,12 @@ export function useMedia(
     loadMore: () => pager.current?.loadMore(),
   };
 }
+
+/** The narrowest a photo tile may get before the grid adds a column. */
+const MIN_TILE = 96;
+
+/** Columns and tile size for a grid `width` wide: at least 3 columns, tiles filling the width. */
+export function mediaGrid(width: number, gap: number): { columns: number; size: number } {
+  const columns = Math.max(3, Math.floor((width + gap) / (MIN_TILE + gap)));
+  return { columns, size: Math.max(1, Math.floor((width - gap * (columns - 1)) / columns)) };
+}

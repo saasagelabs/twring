@@ -17,10 +17,10 @@ import {
   type AuthBackend,
   type AuthSession,
   type GoogleSignIn,
-  EMAIL_CODE_EXPIRED_COPY,
   EMAIL_CODE_RATE_COPY,
   EMAIL_CODE_WRONG_COPY,
   EMAIL_INVALID_COPY,
+  EMAIL_SEND_FAILED_COPY,
 } from './controller';
 
 const SESSION: AuthSession = { accessToken: 'tok-1', userId: 'user-1', email: 'a@example.com' };
@@ -574,7 +574,7 @@ describe('email code sign-in', () => {
   it('maps failures to plain copy', async () => {
     const { backend, auth } = await started();
     backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('expired'));
-    await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_EXPIRED_COPY);
+    await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_WRONG_COPY);
     backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('rate_limited'));
     await expect(auth.verifyEmailCode('a@x.co', '123456')).resolves.toBe(EMAIL_CODE_RATE_COPY);
     backend.verifyEmailCode.mockRejectedValueOnce(new AuthBackendError('rejected'));
@@ -585,6 +585,9 @@ describe('email code sign-in', () => {
     );
     backend.sendEmailCode.mockRejectedValueOnce(new AuthBackendError('rate_limited'));
     await expect(auth.sendEmailCode('a@x.co')).resolves.toBe(EMAIL_CODE_RATE_COPY);
+    // A send that failed on the server (the email could not go out) is not a wrong code.
+    backend.sendEmailCode.mockRejectedValueOnce(new AuthBackendError('rejected'));
+    await expect(auth.sendEmailCode('a@x.co')).resolves.toBe(EMAIL_SEND_FAILED_COPY);
     expect(auth.getState()).toEqual({ status: 'signed_out' });
   });
 });

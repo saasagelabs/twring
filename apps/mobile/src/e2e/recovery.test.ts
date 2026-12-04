@@ -136,7 +136,7 @@ describe('recovery key on the phone', () => {
     // The next message goes past anything the old phone sent, so it is never a replay.
     expect(await nextSeq(newPhone)).toBe(1_800_000_000_001);
     // A phone that has a key is never offered a restore.
-    expect(await restoreOffer({ api: server.api, store: newPhone })).toEqual({ kind: 'none' });
+    expect(await restoreOffer({ api: server.api, store: newPhone })).toEqual({ kind: 'hasKey' });
   });
 
   it('a restore drops a computer that was removed while the phone was lost', async () => {
@@ -272,6 +272,15 @@ describe('recovery key on the phone', () => {
     expect(await restoreOffer({ api: server.api, store: memoryStore() })).toEqual({
       kind: 'removed',
     });
+  });
+
+  it('treats a backup the phone cannot parse as a failed lookup', async () => {
+    const api: RecoveryApi = {
+      get: () => Promise.resolve({ status: 200, body: { nonsense: true } }),
+      put: () => Promise.reject(new Error('unused')),
+      remove: () => Promise.reject(new Error('unused')),
+    };
+    expect(await restoreOffer({ api, store: memoryStore() })).toEqual({ kind: 'network' });
   });
 
   it('offers nothing when the server has no backup or cannot be reached', async () => {

@@ -24,6 +24,10 @@ const mocks = vi.hoisted(() => {
     cursor: 0,
     keys,
     setListeningProvider: vi.fn(),
+    removeSpeechKey: vi.fn(),
+    saveSpeechKey: vi.fn(),
+    announce: vi.fn(),
+    openURL: vi.fn<(url: string) => Promise<void>>(),
     haptic: vi.fn(),
   };
 });
@@ -57,10 +61,17 @@ vi.mock('react-native', () => ({
   Text: 'Text',
   View: 'View',
   ActivityIndicator: 'ActivityIndicator',
-  Alert: { alert: vi.fn() },
+  AccessibilityInfo: {
+    announceForAccessibility: (text: string): void => void mocks.announce(text),
+  },
+  Linking: { openURL: (url: string): Promise<void> => mocks.openURL(url) },
 }));
 vi.mock('@/api', () => ({
-  twringApi: () => ({ setListeningProvider: mocks.setListeningProvider }),
+  twringApi: () => ({
+    setListeningProvider: mocks.setListeningProvider,
+    removeSpeechKey: mocks.removeSpeechKey,
+    saveSpeechKey: mocks.saveSpeechKey,
+  }),
 }));
 vi.mock('@/api/client', () => import('../api/client'));
 vi.mock('@/api/errors', () => import('../api/errors'));
@@ -68,6 +79,8 @@ vi.mock('@/settings/voice-accounts', () => import('./voice-accounts'));
 // Like the real hook: a fresh object each render, the same `data` until a read lands.
 vi.mock('@/hooks/useResource', () => ({ useResource: () => ({ ...mocks.keys }) }));
 vi.mock('@/components/Choice', () => ({ Choice: 'Choice' }));
+vi.mock('@/components/ConfirmSheet', () => ({ ConfirmSheet: 'ConfirmSheet' }));
+vi.mock('@/components/TextButton', () => ({ TextButton: 'TextButton' }));
 vi.mock('@/components/ErrorNotice', () => ({ ErrorNotice: 'ErrorNotice' }));
 vi.mock('@/components/Field', () => ({ Field: 'Field' }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
@@ -125,6 +138,11 @@ beforeEach(() => {
   mocks.keys.error = undefined;
   mocks.keys.reload = vi.fn();
   mocks.setListeningProvider.mockReset();
+  mocks.removeSpeechKey.mockReset();
+  mocks.saveSpeechKey.mockReset();
+  mocks.announce.mockReset();
+  mocks.openURL.mockReset();
+  mocks.openURL.mockResolvedValue(undefined);
   mocks.haptic.mockReset();
 });
 
@@ -292,5 +310,97 @@ describe('races', () => {
     await flush();
     render();
     expect(selectedLabel(render())).toBe('xAI');
+  });
+});
+
+describe('use your own voice service', () => {
+  type Props = Record<string, unknown> & { label?: string; onPress?: () => void };
+  const byType = (tree: ReactElement, type: string) =>
+    elements(tree)
+      .filter((element) => element.type === type)
+      .map((element) => element.props as Props);
+
+  it('is titled like its row', () => {
+    expect(byType(render(), 'Screen')[0]?.title).toBe('Use your own voice service');
+  });
+
+  it('gives each provider a Where do I get a key? link to that provider', () => {
+    const links = byType(render(), 'TextButton').filter(
+      (props) => props.label === 'Where do I get a key?',
+    );
+    expect(links.map((link) => link.accessibilityLabel)).toEqual([
+      'Where do I get a Deepgram key?',
+      'Where do I get a Cartesia key?',
+      'Where do I get a xAI key?',
+    ]);
+    links.forEach((link) => (link.onPress as () => void)());
+    expect(mocks.openURL.mock.calls.map(([url]) => url)).toEqual([
+      'https://console.deepgram.com/',
+      'https://play.cartesia.ai/keys',
+      'https://console.x.ai/team/default/api-keys',
+    ]);
+  });
+
+  it('Remove asks in a sheet first, and only confirming removes the key', async () => {
+    mocks.removeSpeechKey.mockResolvedValue(undefined);
+    const remove = byType(render(), 'GhostButton').find((props) => props.label === 'Remove');
+    remove?.onPress?.();
+    let sheet = byType(render(), 'ConfirmSheet')[0];
+    expect(sheet.visible).toBe(true);
+    expect(mocks.removeSpeechKey).not.toHaveBeenCalled();
+    (sheet.onCancel as () => void)();
+    sheet = byType(render(), 'ConfirmSheet')[0]!;
+    expect(sheet.visible).toBe(false);
+    remove?.onPress?.();
+    (byType(render(), 'ConfirmSheet')[0].onConfirm as () => void)();
+    await flush();
+    expect(mocks.removeSpeechKey).toHaveBeenCalledWith('deepgram');
+    expect(byType(render(), 'ConfirmSheet')[0].visible).toBe(false);
+    expect(mocks.announce).toHaveBeenCalledWith('Deepgram key removed');
+  });
+
+  it('announces a saved key for screen readers', async () => {
+    mocks.saveSpeechKey.mockResolvedValue(undefined);
+    byType(render(), 'GhostButton')
+      .find((props) => props.label === 'Add key')
+      ?.onPress?.();
+    (byType(render(), 'Field')[0].onChangeText as (value: string) => void)('secret');
+    byType(render(), 'PrimaryButton')[0].onPress?.();
+    await flush();
+    expect(mocks.saveSpeechKey).toHaveBeenCalled();
+    expect(mocks.announce).toHaveBeenCalledTimes(1);
+    expect(String(mocks.announce.mock.calls[0]?.[0])).toMatch(/ key saved$/);
+  });
+
+  it('a failed removal keeps the sheet open with the error, to try again', async () => {
+    mocks.removeSpeechKey.mockRejectedValue(new Error('offline'));
+    byType(render(), 'GhostButton')
+      .find((props) => props.label === 'Remove')
+      ?.onPress?.();
+    (byType(render(), 'ConfirmSheet')[0].onConfirm as () => void)();
+    await flush();
+    const sheet = byType(render(), 'ConfirmSheet')[0];
+    expect(sheet.visible).toBe(true);
+    expect(sheet.error).toBeDefined();
+  });
+
+  it('announces the key links as links, naming the service', () => {
+    const link = byType(render(), 'TextButton').find(
+      (props) => props.label === 'Where do I get a key?',
+    )!;
+    expect(link.accessibilityRole).toBe('link');
+    expect(link.accessibilityHint).toBe("Opens Deepgram's website in your browser");
+  });
+
+  it('says where to go by hand when the website will not open', async () => {
+    mocks.openURL.mockRejectedValue(new Error('no browser'));
+    const links = byType(render(), 'TextButton').filter(
+      (props) => props.label === 'Where do I get a key?',
+    );
+    (links[2].onPress as () => void)();
+    await flush();
+    expect(JSON.stringify(render())).toContain(
+      "Couldn't open the website. Go to console.x.ai in your browser.",
+    );
   });
 });

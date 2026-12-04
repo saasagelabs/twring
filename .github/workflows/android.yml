@@ -34,6 +34,7 @@ jobs:
     env:
       APP_VARIANT: staging
       EXPO_PUBLIC_CORD_ENV: staging
+      EXPO_PUBLIC_REDESIGN: '1'
       EXPO_PUBLIC_API_BASE_URL: https://api.staging.cord.invalid
       SENTRY_DISABLE_AUTO_UPLOAD: 'true'
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'

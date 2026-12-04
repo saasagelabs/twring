@@ -14,6 +14,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, type TwringApi } from '../api/client';
+import type * as OutboxStorage from './outbox-storage';
 
 vi.mock('./search-store', () => ({
   sqliteSearchStore: () => undefined,
@@ -30,13 +31,25 @@ vi.mock('@/api', () => ({ ApiError }));
 vi.mock('@/auth', () => ({ addBeforeSignOut: () => undefined, authHeaders: () => ({}) }));
 vi.mock('@/config/env', () => ({ mobileEnv: { ok: false } }));
 vi.mock('@/hooks/useResource', () => ({ STATUS_POLL_MS: 20_000 }));
+// The controller's outbox keeps each picked file with the device's files. The real ones load
+// expo-file-system on the first send, a cold import that took past vi.waitFor's 1 s under a
+// full-suite run (and then failed here anyway). These keep each file where it was picked.
+vi.mock('./outbox-storage', async () => {
+  const actual = await vi.importActual<typeof OutboxStorage>('./outbox-storage');
+  const files: OutboxStorage.OutboxFiles = {
+    keep: (_clientId, uri) => Promise.resolve(uri),
+    exists: () => true,
+    remove: () => undefined,
+  };
+  return { ...actual, deviceOutboxFiles: () => Promise.resolve(files) };
+});
 
 import { loadOrCreateDeviceKey } from '../e2e/device-key';
 import { confirmPairing } from '../e2e/pairing';
 import { PrivateChats } from '../e2e/private-chats';
 import { memoryStore as keychain } from '../e2e/test-fixtures';
 import { ChatController } from './chats';
-import { Outbox } from './outbox';
+import { Outbox, type OutboxTimers } from './outbox';
 import { memoryStore, type OutboxFiles } from './outbox-storage';
 import { SearchIndex, memorySearchStore } from './search-index';
 
@@ -82,7 +95,25 @@ const PHOTO = {
   sizeBytes: PLAIN.length,
 };
 
-async function setup() {
+/** Every timer fires on the next microtask, unless cleared: a retry's backoff costs no real time. */
+function immediateTimers(): OutboxTimers {
+  let next = 0;
+  const live = new Set<number>();
+  return {
+    setTimeout: (fn) => {
+      const id = ++next;
+      live.add(id);
+      void Promise.resolve().then(() => {
+        if (live.delete(id)) fn();
+      });
+      return id;
+    },
+    clearTimeout: (id) => void live.delete(id as number),
+    now: () => Date.now(),
+  };
+}
+
+async function setup(timers?: OutboxTimers) {
   const store = keychain();
   const me = await loadOrCreateDeviceKey(store);
   await confirmPairing(
@@ -97,6 +128,9 @@ async function setup() {
   );
   const uploads: { clientId: string; bytes: Uint8Array }[] = [];
   const posts: { clientId: string; sealed: SealedEnvelopeV1; attachmentIds?: string[] }[] = [];
+  // Resolves when the sealed message is posted: tests await the send itself, not a deadline.
+  let markSent!: () => void;
+  const sent = new Promise<void>((resolve) => (markSent = resolve));
   const api = {
     listThreads: vi.fn().mockResolvedValue({
       threads: [
@@ -125,6 +159,7 @@ async function setup() {
         body: { clientId: string; sealed: SealedEnvelopeV1; attachmentIds?: string[] },
       ) => {
         posts.push(body);
+        markSent();
         return Promise.resolve(sealedMsg(body.sealed, body.clientId));
       },
     ),
@@ -135,25 +170,31 @@ async function setup() {
     replay: memoryStore(),
     addressOf: () => Promise.resolve(`cord-connector://${ACCOUNT}/${LOCAL}`),
   });
-  const controller = new ChatController(api as unknown as TwringApi, undefined, {
-    outbox: memoryStore(),
-    drafts: memoryStore(),
-    search: new SearchIndex(memorySearchStore()),
-    privacy,
-    sealedFiles: {
-      read: () => Promise.resolve(PLAIN),
-      cacheOwn,
+  const controller = new ChatController(
+    api as unknown as TwringApi,
+    undefined,
+    {
+      outbox: memoryStore(),
+      drafts: memoryStore(),
+      search: new SearchIndex(memorySearchStore()),
+      privacy,
+      sealedFiles: {
+        read: () => Promise.resolve(PLAIN),
+        cacheOwn,
+      },
     },
-  });
+    timers,
+  );
   await controller.refreshList();
-  return { controller, api, uploads, posts, cacheOwn, me };
+  return { controller, api, uploads, posts, sent, cacheOwn, me };
 }
 
 describe('sealed photos and files from the phone', () => {
   it('a private photo is sealed, uploaded as a blob, then the envelope names it', async () => {
     const t = await setup();
     t.controller.sendFiles(privateAgent, 'look', [PHOTO]);
-    await vi.waitFor(() => expect(t.api.sendSealedMessage).toHaveBeenCalled());
+    await t.sent;
+    expect(t.api.sendSealedMessage).toHaveBeenCalledTimes(1);
     expect(t.api.sendMessage).not.toHaveBeenCalled();
     expect(t.api.uploadFile).not.toHaveBeenCalled();
     expect(t.uploads).toHaveLength(1);
@@ -192,7 +233,8 @@ describe('sealed photos and files from the phone', () => {
     await vi.waitFor(() => expect(t.controller.getPending(privateAgent)[0]?.state).toBe('failed'));
     expect(t.uploads).toHaveLength(1);
     t.controller.retry(clientId);
-    await vi.waitFor(() => expect(t.posts).toHaveLength(1));
+    await t.sent;
+    expect(t.posts).toHaveLength(1);
     expect(t.uploads).toHaveLength(1);
     expect(t.api.sendSealedMessage).toHaveBeenCalledTimes(2);
     expect(t.api.sendSealedMessage.mock.calls[1][1].attachmentIds).toEqual([
@@ -201,7 +243,8 @@ describe('sealed photos and files from the phone', () => {
   });
 
   it('a retry after a lost upload response reuses the first key', async () => {
-    const t = await setup();
+    // The lost response is retried after the outbox's 1 s backoff, which fires at once here.
+    const t = await setup(immediateTimers());
     // The gateway stores the first blob and dedupes the retry to it, but the response is lost.
     t.api.uploadSealedFile.mockImplementationOnce(
       (_a: string, file: { clientId: string; bytes: Uint8Array }) => {
@@ -216,7 +259,8 @@ describe('sealed photos and files from the phone', () => {
       },
     );
     t.controller.sendFiles(privateAgent, 'look', [PHOTO]);
-    await vi.waitFor(() => expect(t.posts).toHaveLength(1), { timeout: 5000 });
+    await t.sent;
+    expect(t.posts).toHaveLength(1);
     expect(t.uploads).toHaveLength(2);
     // The retry sent the same blob, so the envelope's key opens the first (stored) one.
     expect(Buffer.from(t.uploads[1].bytes).equals(Buffer.from(t.uploads[0].bytes))).toBe(true);

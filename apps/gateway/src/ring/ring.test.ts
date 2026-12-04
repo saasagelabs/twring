@@ -10,8 +10,10 @@ import {
   ringStatusResponseSchema,
   type RingPush,
   userRef,
+  connectorMessageResponseSchema,
+  DELIVERY_WHY_HEADER,
 } from '@twring/contracts';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { flushMicrotasks, ManualScheduler, recordingLogger } from '../calls/testing';
 import { startConnectorGateway, type ConnectorGateway } from '../connectors/harness';
@@ -116,6 +118,35 @@ describe('ringing', () => {
       },
     });
     expect(oldApp.json()).toMatchObject({ after_call_result: 'message' });
+  });
+
+  it('says why a message made no notification only to a computer that asks', async () => {
+    const g = await gateway({ threads: {} });
+    const { token } = await setupAgent(g);
+    const service = g.threads!.service;
+    const deliver = service.deliverResult.bind(service);
+    vi.spyOn(service, 'deliverResult').mockImplementation(async (...args) => ({
+      ...(await deliver(...args)),
+      delivery: 'none',
+      why: 'on_call',
+    }));
+    const body = { local_agent: 'claude-code', text: 'Done', origin: 'agent' };
+    const asks = await g.send('POST', '/v1/connectors/messages', {
+      headers: { ...bearer(token), 'idempotency-key': 'why-1', [DELIVERY_WHY_HEADER]: '1' },
+      body,
+    });
+    expect(asks.statusCode).toBe(201);
+    expect(connectorMessageResponseSchema.parse(asks.json())).toMatchObject({
+      delivery: 'none',
+      delivery_why: 'on_call',
+    });
+    // An older computer parses the answer strictly, so it gets exactly the old two fields.
+    const older = await g.send('POST', '/v1/connectors/messages', {
+      headers: { ...bearer(token), 'idempotency-key': 'why-2' },
+      body,
+    });
+    expect(older.statusCode).toBe(201);
+    expect(Object.keys(older.json()).sort()).toEqual(['delivery', 'message_id']);
   });
 
   it('saves a call reply without its hang-up marker, and refuses a marker alone', async () => {
@@ -460,7 +491,7 @@ describe('outcomes', () => {
 
   it('cancel: the agent changed its mind; the phone gets cord.ring_cancel', async () => {
     const g = await gateway({ ring: {} });
-    const { token } = await setupAgent(g);
+    const { token, agentId } = await setupAgent(g);
     await device(g, 'alice', 'phone-0001', 'fcm-token-aaaaaaaaaaaaaaaa');
     const { invite_id: id } = await ringOk(g, token);
     const res = await g.send('DELETE', `/v1/connectors/ring/${id}`, { headers: bearer(token) });
@@ -472,6 +503,7 @@ describe('outcomes', () => {
       invite_id: id,
       status: 'cancelled',
       agent_name: 'Laptop Claude',
+      agent_id: agentId,
     });
     const answer = await g.send('POST', `/v1/invites/${id}/answer`, { user: 'alice' });
     expect(answer.statusCode).toBe(503); // No calling in this gateway; see the calls tests below.
@@ -492,6 +524,7 @@ describe('outcomes', () => {
     expect(g.ring!.pushes.at(-1)!.data).toMatchObject({
       type: 'cord.ring_cancel',
       status: 'missed',
+      agent_id: agentId,
     });
     const history = callHistoryResponseSchema.parse(
       (await g.send('GET', '/v1/calls/history', { user: 'alice' })).json(),

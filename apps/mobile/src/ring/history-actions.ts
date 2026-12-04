@@ -1,0 +1,39 @@
+import type { Agent } from '@twring/contracts';
+
+import { isAiApp } from '../agents/ai-app';
+
+import type { CallBackLink } from './missed';
+
+export const RECENTS_EMPTY = 'Your calls will appear here.';
+
+export type RecentsTap =
+  | { kind: 'call'; agentId: string; name: string }
+  | { kind: 'chat'; agentId: string }
+  | { kind: 'none' };
+
+/** Tapping a Recents row calls back, or opens the chat for an AI app (spec 5.10). */
+export function recentsTap(
+  entry: { agent_id: string; agent_name: string },
+  agents: readonly Agent[] | undefined,
+): RecentsTap {
+  if (agents === undefined)
+    return { kind: 'call', agentId: entry.agent_id, name: entry.agent_name.trim() || 'Your agent' };
+  const agent = agents.find((item) => item.id === entry.agent_id);
+  if (agent === undefined) return { kind: 'none' };
+  if (isAiApp(agent)) return { kind: 'chat', agentId: agent.id };
+  return { kind: 'call', agentId: agent.id, name: agent.name };
+}
+
+/** The notification's Call back opens the agent's chat with Call ready; it never calls by itself. */
+export function callBackRoute(
+  link: CallBackLink,
+  chatsAvailable: boolean,
+  agents?: readonly Agent[],
+) {
+  // A deleted agent has no chat or page: land on the Agents tab.
+  if (agents !== undefined && !agents.some((agent) => agent.id === link.agentId))
+    return { pathname: '/' as const };
+  return chatsAvailable
+    ? { pathname: '/chats/[agentId]' as const, params: { agentId: link.agentId } }
+    : { pathname: '/agents/[id]' as const, params: { id: link.agentId } };
+}

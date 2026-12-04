@@ -14,12 +14,15 @@ export function CallCard({
   time,
   onCallBack,
   callBackDisabled = false,
+  highlighted = false,
 }: {
   message: CallOrRing;
   name: string;
   time: string;
   onCallBack?: () => void;
   callBackDisabled?: boolean;
+  /** A search hit the chat just jumped to: tinted for a moment. */
+  highlighted?: boolean;
 }) {
   const palette = usePalette();
   const line = callCardLine(message, name);
@@ -35,7 +38,13 @@ export function CallCard({
       <View
         accessible
         accessibilityLabel={`${line}, ${time}`}
-        style={[styles.chip, { backgroundColor: palette.surface, borderColor: palette.border }]}
+        style={[
+          styles.chip,
+          {
+            backgroundColor: highlighted ? palette.accentTint : palette.surface,
+            borderColor: highlighted ? palette.accent : palette.border,
+          },
+        ]}
       >
         <Icon name={missed ? 'phoneMissed' : 'phone'} size={16} color={color} />
         <Text numberOfLines={1} style={[styles.line, { color }]}>

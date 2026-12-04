@@ -2,7 +2,14 @@ import type { MediaItem } from '@twring/contracts';
 import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { twringApi } from '@/api';
 import { shareAttachment } from '@/components/chat/Attachments';
@@ -14,7 +21,7 @@ import { font } from '@/theme/fonts';
 import { radius, space, type, usePalette } from '@/theme/tokens';
 import { useChatList } from '@/threads/chats';
 import { humanSize } from '@/threads/files';
-import { useMedia } from '@/threads/media';
+import { mediaGrid, useMedia } from '@/threads/media';
 
 export const MEDIA_NOT_YET_COPY = 'Photos and files will show here once this server is updated.';
 export const MEDIA_GONE_COPY = 'This agent is no longer here.';
@@ -22,7 +29,18 @@ export const MEDIA_EMPTY_COPY = 'No photos or files yet.';
 export const MEDIA_PRIVATE_COPY =
   'Photos and files in your private chat stay in the chat itself. Open the chat to see them.';
 
+/** Screen content padding on each side. */
+const SCREEN_GUTTER = 22;
+export const FILE_OPEN_FAILED_COPY = "Couldn't open that file. Tap the file to try again.";
+export const PHOTO_FAILED_COPY = "Couldn't load. Tap to try again.";
+
 type Source = { uri: string; headers?: Record<string, string> };
+
+function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const rest = { ...record };
+  delete rest[key];
+  return rest;
+}
 
 function shortDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, {
@@ -37,9 +55,49 @@ export function photoLabel(item: MediaItem, agentName: string): string {
   return item.direction === 'sent' ? `Photo you sent, ${date}` : `Photo from ${agentName}, ${date}`;
 }
 
+/** A photo tile's spoken label: says when it is still loading or could not load. */
+export function tileLabel(
+  item: MediaItem,
+  agentName: string,
+  source: Source | undefined,
+  failed: boolean,
+): string {
+  const base = photoLabel(item, agentName);
+  if (failed) return `${base}, couldn't load`;
+  return source === undefined ? `${base}, loading` : base;
+}
+
 export function fileLine(item: MediaItem, agentName: string): string {
   const who = item.direction === 'sent' ? 'You sent' : `From ${agentName}`;
   return `${humanSize(item.size_bytes)} · ${who} · ${shortDate(item.created_at)}`;
+}
+
+/** Ask for each photo's source once; answers after the screen is gone change nothing. */
+export function requestSources(options: {
+  ids: string[];
+  requested: Set<string>;
+  alive: { current: boolean };
+  fileSource: (fileId: string) => Promise<Source>;
+  onSource: (fileId: string, source: Source) => void;
+  onFail: (fileId: string) => void;
+}): void {
+  for (const fileId of options.ids) {
+    if (options.requested.has(fileId)) continue;
+    options.requested.add(fileId);
+    options.fileSource(fileId).then(
+      (source) => {
+        if (options.alive.current) options.onSource(fileId, source);
+      },
+      () => {
+        if (options.alive.current) options.onFail(fileId);
+      },
+    );
+  }
+}
+
+/** Forget a failed photo so the next pass asks for its source again. */
+export function retryPhoto(requested: Set<string>, fileId: string): void {
+  requested.delete(fileId);
 }
 
 /** Every photo and file in one agent's chat, newest first. Read only. */
@@ -50,6 +108,8 @@ export default function MediaScreen() {
   const agentName =
     typeof params.name === 'string' && params.name.trim() !== '' ? params.name : 'your agent';
   const media = useMedia(id);
+  const { width } = useWindowDimensions();
+  const grid = mediaGrid(width - SCREEN_GUTTER * 2, space.xs);
   // The server cannot see a private chat's files, so its list leaves them out; say so plainly.
   const chats = useChatList();
   const isPrivate = chats.threads.some((t) => t.agent_id === id && t.private === true);
@@ -83,18 +143,14 @@ export default function MediaScreen() {
     const api = twringApi();
     if (!api?.fileSource) return;
     const fileSource = api.fileSource.bind(api);
-    for (const fileId of missing.split(',')) {
-      if (requested.current.has(fileId)) continue;
-      requested.current.add(fileId);
-      fileSource(id, fileId).then(
-        (source) => {
-          if (alive.current) setSources((previous) => ({ ...previous, [fileId]: source }));
-        },
-        () => {
-          if (alive.current) setFailed((previous) => ({ ...previous, [fileId]: true }));
-        },
-      );
-    }
+    requestSources({
+      ids: missing.split(','),
+      requested: requested.current,
+      alive,
+      fileSource: (fileId) => fileSource(id, fileId),
+      onSource: (fileId, source) => setSources((previous) => ({ ...previous, [fileId]: source })),
+      onFail: (fileId) => setFailed((previous) => ({ ...previous, [fileId]: true })),
+    });
   }, [id, missing]);
 
   const openFile = async (item: MediaItem) => {
@@ -103,7 +159,7 @@ export default function MediaScreen() {
       if (api) await shareAttachment(api, id, item);
       setNote('');
     } catch {
-      setNote("Couldn't open that file. Tap to try again.");
+      setNote(FILE_OPEN_FAILED_COPY);
     }
   };
 
@@ -137,9 +193,27 @@ export default function MediaScreen() {
                 <Pressable
                   key={item.id}
                   accessibilityRole="button"
-                  accessibilityLabel={photoLabel(item, agentName)}
-                  onPress={() => setViewer(item)}
-                  style={[styles.tile, { backgroundColor: palette.surfaceRaised }]}
+                  accessibilityLabel={tileLabel(item, agentName, source, failed[item.id] === true)}
+                  accessibilityHint={failed[item.id] ? 'Double tap to try again' : undefined}
+                  accessibilityState={{ busy: source === undefined && !failed[item.id] }}
+                  onPress={() => {
+                    if (source === undefined && !failed[item.id]) return;
+                    if (!failed[item.id]) {
+                      setViewer(item);
+                      return;
+                    }
+                    retryPhoto(requested.current, item.id);
+                    setSources((previous) => omit(previous, item.id));
+                    setFailed((previous) => omit(previous, item.id));
+                  }}
+                  style={[
+                    styles.tile,
+                    {
+                      width: grid.size,
+                      minHeight: grid.size,
+                      backgroundColor: palette.surfaceRaised,
+                    },
+                  ]}
                 >
                   {source && !failed[item.id] ? (
                     <Image
@@ -151,7 +225,7 @@ export default function MediaScreen() {
                     />
                   ) : (
                     <Text style={[styles.caption, { color: palette.textSecondary }]}>
-                      {failed[item.id] ? "Couldn't load" : 'Loading…'}
+                      {failed[item.id] ? PHOTO_FAILED_COPY : 'Loading…'}
                     </Text>
                   )}
                 </Pressable>
@@ -176,7 +250,11 @@ export default function MediaScreen() {
             </Text>
           </Pressable>
         ))}
-        {!!note && <Text style={[styles.caption, { color: palette.danger }]}>{note}</Text>}
+        {!!note && (
+          <Text accessibilityRole="alert" style={[styles.caption, { color: palette.danger }]}>
+            {note}
+          </Text>
+        )}
         {media.moreError !== undefined && (
           <ErrorNotice
             error={media.moreError}
@@ -218,8 +296,7 @@ const styles = StyleSheet.create({
   body: { gap: space.sm },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginBottom: space.md },
   tile: {
-    width: 104,
-    height: 104,
+    padding: space.xs,
     borderRadius: radius.xs,
     overflow: 'hidden',
     alignItems: 'center',

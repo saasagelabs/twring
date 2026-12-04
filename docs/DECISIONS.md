@@ -1735,3 +1735,38 @@ while the owner can still cap how many new people arrive each day.
 - A hosted production gateway with `PLACES_ENABLED` off warns `places_disabled_in_production` at
   startup, because it would let everyone in.
 - Ring invites (ADR-024) are unchanged.
+
+## ADR-052: Twring guide on the demo line (2026-12-01)
+
+### Context
+
+The built-in demo line (redesign spec 5.4, owner decision D1) runs a scripted agent with no
+model. It shows how a call feels but cannot answer the questions new people have, above all how
+to connect their own agent. Owner approved on 2026-12-01: a real voice guide on the demo line,
+run through Twring's own pipeline.
+
+### Decision
+
+- **When `ANTHROPIC_API_KEY` is set**, demo-line calls reach the Twring guide instead of the
+  scripted demo. It is Claude Haiku 5.5 (`TWRING_GUIDE_MODEL`, default `claude-haiku-5-5`)
+  through the Anthropic API, with the key held server-side only: never sent to the phone, never
+  logged. Speech runs on Twring's usual pipeline (Deepgram STT, Twring turn-taking, TTS), with the
+  Cartesia default voice when Cartesia is configured, otherwise the Deepgram default.
+- **No tools.** The guide answers from one fixed, cached prompt: instructions with guardrails,
+  facts taken from the site, and the app guide. Rule 2 holds: Twring calls no agent tools, and
+  the guide has none.
+- **Voice stays I/O for user agents** (rule 1). The guide is Twring's own agent on Twring's own
+  line; it never stands in for or speaks for a user's connected agent.
+- **History** lives in memory for the call only, capped at 30 messages.
+- **Length and limits.** A guide call is capped at `GUIDE_CALL_MAX_S` (300 s); the daily demo
+  limit (`DEMO_CALLS_PER_DAY`) is unchanged. The test ring always stays scripted.
+- **Without the key**, the demo line is exactly the scripted demo, as before.
+- **The app guide** (`packages/contracts/src/app-guide.ts`) is plain data, one section per screen
+  or task, so the connector can later serve single sections to connected agents.
+
+### Consequences
+
+- Each guide call costs Anthropic tokens on Twring's account; the cached prompt keeps it small.
+- Callers' words on the guide line go to Anthropic. The consent copy and privacy notice still
+  describe the demo as scripted and need updating before the key is set in production.
+- App copy that says the demo lasts 2 minutes is wrong while the guide is on (5 minutes).

@@ -1,0 +1,30 @@
+# The standard-library Python cord-rest/1 echo agent (examples/python-rest-agent): its wire tests.
+# No dependencies to install; unittest fails the job if no tests are found (Python 3.12+).
+name: 'Python REST agent example: tests'
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'examples/python-rest-agent/**'
+      - '.github/workflows/python-rest-agent.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-rest-agent-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Wire tests (standard library only)
+        run: python -m unittest discover -s examples/python-rest-agent -p 'test_*.py' -v

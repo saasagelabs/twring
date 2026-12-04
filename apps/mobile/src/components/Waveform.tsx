@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { wavePath } from '@/theme/wave';
+import { callPalette } from '@/theme/tokens';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -169,7 +170,7 @@ export function Waveform({
         phase={0}
         ampMul={1}
         freqMul={1}
-        color="#FFFFFF"
+        color={callPalette.textPrimary}
         opacity={0.92}
         strokeWidth={1.4}
         time={time}

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { authController, useAuth } from '@/auth';
+import { signInMoreOptions } from '@/auth/sign-in-options';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { TwringLockup } from '@/components/Brand';
 import { GhostButton } from '@/components/GhostButton';
@@ -11,7 +12,10 @@ import { PrimaryButton } from '@/components/PrimaryButton';
 import { Screen } from '@/components/Screen';
 import { TextButton } from '@/components/TextButton';
 import { Waveform } from '@/components/Waveform';
+import { REDESIGN } from '@/config/redesign';
 import { playCallFeedback } from '@/platform/haptics';
+import { openLegal } from '@/settings/open-legal';
+import { TERMS_URL } from '@/privacy/policy-sections';
 import { SavedServers } from '@/servers/saved-servers';
 import { space, type, usePalette } from '@/theme/tokens';
 
@@ -28,6 +32,35 @@ export default function SignInScreen() {
   const [more, setMore] = useState(false);
   const notice = auth.status === 'signed_out' ? auth.notice : undefined;
   const apple = authController()?.appleAvailable === true;
+
+  // The page not opening is rare; the notice below the sign-in text says what to do.
+  async function openTerms() {
+    const failed = await openLegal(TERMS_URL);
+    if (failed !== undefined) setError(failed);
+  }
+
+  const links = (
+    <View style={styles.links}>
+      <TextButton label="Privacy" onPress={() => router.push('/privacy')} />
+      <TextButton label="Terms" onPress={() => void openTerms()} />
+      <TextButton
+        label={more ? 'Fewer options' : 'More options'}
+        expanded={more}
+        onPress={() => setMore(!more)}
+      />
+    </View>
+  );
+  const options = more && (
+    <View style={styles.links}>
+      {signInMoreOptions(REDESIGN).map((option) => (
+        <TextButton
+          key={option.route}
+          label={option.label}
+          onPress={() => router.push(option.route)}
+        />
+      ))}
+    </View>
+  );
 
   async function signIn(provider: 'google' | 'apple') {
     const controller = authController();
@@ -70,8 +103,16 @@ export default function SignInScreen() {
             accessibilityHint="Sends a 6-digit code to your email"
             onPress={() => router.push('/email-sign-in')}
           />
-          {/* Servers this phone is paired with; nothing when none are saved. */}
-          <SavedServers />
+          {REDESIGN ? (
+            <>
+              {links}
+              {options}
+              {more && <SavedServers />}
+            </>
+          ) : (
+            /* Servers this phone is paired with; nothing when none are saved. */
+            <SavedServers />
+          )}
         </View>
       }
     >
@@ -104,20 +145,11 @@ export default function SignInScreen() {
         {busy && (
           <ActivityIndicator accessibilityLabel="Signing in" color={palette.textSecondary} />
         )}
-        <View style={styles.links}>
-          <TextButton label="Privacy" onPress={() => router.push('/privacy')} />
-          <TextButton
-            label={more ? 'Fewer options' : 'More options'}
-            expanded={more}
-            onPress={() => setMore(!more)}
-          />
-        </View>
-        {more && (
-          <View style={styles.links}>
-            <TextButton label="Use my own server" onPress={() => router.push('/pair')} />
-            {/* For app store and directory reviewers; removed once the reviews are done. */}
-            <TextButton label="Test sign-in" onPress={() => router.push('/test-sign-in')} />
-          </View>
+        {!REDESIGN && (
+          <>
+            {links}
+            {options}
+          </>
         )}
       </View>
     </Screen>

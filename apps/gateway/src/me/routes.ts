@@ -43,6 +43,8 @@ export interface MeRoutesOptions {
   };
   /** The language the person speaks (ADR-036). */
   language?: { deleteAllForUser(userId: string): Promise<number> };
+  /** Daily voice note and Listen counters (pricing). */
+  speechUsage?: { deleteAllForUser(userId: string): Promise<number> };
   /** The one reminder to connect an agent: the person is forgotten. */
   agentReminder?: { deleteAllForUser(userId: string): Promise<number> };
   /** Sign in with Apple revocation (S3); undefined when no key is configured: 503. */
@@ -224,6 +226,7 @@ export function createUserDataDeleter(
     await options.agentReminder?.deleteAllForUser(userId);
     await options.feedback?.deleteAllForUser(userId);
     await options.notes?.deleteAllForUser(userId);
+    await options.speechUsage?.deleteAllForUser(userId);
     await options.selfhost?.deletePerson(userId);
     log.info(
       {

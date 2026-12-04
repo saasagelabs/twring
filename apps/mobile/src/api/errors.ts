@@ -10,7 +10,12 @@ import {
 
 import { COMPUTER_OFFLINE_MESSAGE, COMPUTER_REMOVED_MESSAGE } from '../agents/labels';
 import { providerLabel } from '../settings/voice-accounts';
-import { dailyLimitMessage, serviceBusyMessage } from '../usage/copy';
+import {
+  dailyLimitMessage,
+  DEMO_UNAVAILABLE_MESSAGE,
+  demoLimitMessage,
+  serviceBusyMessage,
+} from '../usage/copy';
 
 import { ApiError } from './client';
 
@@ -174,6 +179,10 @@ export function apiErrorCopy(
       });
     case 'daily_limit_reached':
       return withDetail({ message: dailyLimitMessage(error.resetsAt), retryable: false });
+    case 'demo_limit_reached':
+      return withDetail({ message: demoLimitMessage(error.resetsAt), retryable: false });
+    case 'demo_unavailable':
+      return withDetail({ message: DEMO_UNAVAILABLE_MESSAGE, retryable: false });
     case 'service_busy':
       return withDetail({ message: serviceBusyMessage(error.resetsAt), retryable: false });
     case 'pairing_invalid':
@@ -246,7 +255,7 @@ export function apiErrorCopy(
         message:
           serverMessage ??
           (providerName === undefined
-            ? 'Your voice account key was refused. Update it in Settings.'
+            ? 'Your voice service key was refused. Update it in Settings, under Advanced.'
             : `${providerName} refused this key. Check it in your ${providerName} account.`),
         retryable: false,
       });
@@ -254,14 +263,14 @@ export function apiErrorCopy(
       return withDetail({
         message:
           serverMessage ??
-          `Couldn't reach ${providerName ?? 'the voice account'} to check the key. Try again.`,
+          `Couldn't reach ${providerName ?? 'the voice service'} to check the key. Try again.`,
         retryable: true,
       });
     case 'speech_key_unreadable':
       return withDetail({
         message:
           serverMessage ??
-          `Couldn't read your saved ${providerName ?? 'voice account'} key. Add it again in Settings.`,
+          `Couldn't read your saved ${providerName ?? 'voice service'} key. Add it again in Settings, under Advanced.`,
         retryable: false,
       });
     case 'device_removed':

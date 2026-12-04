@@ -14,7 +14,7 @@ import { PrimaryButton } from '@/components/PrimaryButton';
 import { goBack, Screen } from '@/components/Screen';
 import { useResource } from '@/hooks/useResource';
 import { font } from '@/theme/fonts';
-import { radius, space, type, usePalette } from '@/theme/tokens';
+import { radius, space, type, usePalette, callPalette } from '@/theme/tokens';
 
 /** Words to recognise: names and places speech recognition should listen for. Saves via PATCH. */
 export default function WordsScreen() {
@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderRadius: radius.pill,
-    backgroundColor: 'rgba(25,214,242,0.06)',
+    backgroundColor: callPalette.accentTint,
     paddingLeft: 14,
   },
   term: { fontFamily: font.interMedium, fontSize: type.body.fontSize, paddingVertical: 8 },

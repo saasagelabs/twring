@@ -45,10 +45,25 @@ export function addedLine(added: { last4: string; added_at: string }): string {
 }
 
 export function removeConfirmMessage(provider: SpeechProvider): string {
-  return `Remove your ${providerLabel(provider)} key? Twring's own voice account is used again.`;
+  return `Remove your ${providerLabel(provider)} key? Twring's own voice service is used again.`;
 }
 
 /** The call-ended copy when the gateway says a person's own key was refused. */
 export function keyRefusedCallMessage(provider: SpeechProvider): string {
-  return `Your ${providerLabel(provider)} key was refused, so the call ended. Update it in Settings, Your own voice accounts.`;
+  return `Your ${providerLabel(provider)} key was refused, so the call ended. Update it in Settings, under Advanced.`;
+}
+
+/**
+ * Where to get a key for each service (ruling R2). The owner checks these before release: the
+ * pages are the providers' own, so a provider that moves its page needs a one-line change here.
+ */
+export const KEY_HELP_URL: Record<SpeechProvider, string> = {
+  deepgram: 'https://console.deepgram.com/',
+  cartesia: 'https://play.cartesia.ai/keys',
+  xai: 'https://console.x.ai/team/default/api-keys',
+};
+
+/** Said beside a card when its key page would not open: where to go by hand. */
+export function keyHelpFailedCopy(provider: SpeechProvider): string {
+  return `Couldn't open the website. Go to ${new URL(KEY_HELP_URL[provider]).host} in your browser.`;
 }

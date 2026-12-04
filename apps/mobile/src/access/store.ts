@@ -209,6 +209,9 @@ export function useRecheckOnReturn(): void {
 }
 
 export function markNotInvited(): void {
+  // Before or during the place check, that check decides: right after sign-in another request can
+  // reach the server a moment before the check gives this person a place.
+  if (state.status === 'unknown' || state.status === 'checking') return;
   if (auth.status === 'signed_in') {
     void rememberMember(undefined);
     generation += 1;

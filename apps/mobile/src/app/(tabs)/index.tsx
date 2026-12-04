@@ -1,16 +1,18 @@
 import type { Agent } from '@twring/contracts';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { agentCache, OFFLINE_SAVED_AGENTS } from '@/agents/agent-cache';
-import { homeRow } from '@/agents/home-rows';
+import { BROKEN_BUILD, CONNECT_ANOTHER, CONNECT_FIRST, homeRow } from '@/agents/home-rows';
 import { twringApi } from '@/api';
+import { useAuth } from '@/auth';
 import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
 import { TwringLockup } from '@/components/Brand';
 import { CallButton } from '@/components/CallButton';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { HelpButton } from '@/components/HelpButton';
 import { Icon } from '@/components/Icon';
 import { IconButton } from '@/components/IconButton';
 import { ListRow } from '@/components/ListRow';
@@ -18,84 +20,147 @@ import { PrimaryButton } from '@/components/PrimaryButton';
 import { Screen } from '@/components/Screen';
 import { Skeleton } from '@/components/Skeleton';
 import { mobileEnv } from '@/config/env';
+import { demoExhausted, demoLine, demoOff, useDemoLine } from '@/demo/demo-line';
 import { useFocusRefresh } from '@/hooks/foreground';
 import { STATUS_POLL_MS, useResource } from '@/hooks/useResource';
-import { onboardingSeen, shouldShowOnboarding } from '@/onboarding/state';
-import { unseenMissed } from '@/ring/missed';
-import { markMissedSeen, missedLastSeen } from '@/ring/missed-seen';
+import { firstRunUser, rememberOnboardingSeen } from '@/onboarding/state';
+import { DEMO_TARGET } from '@/onboarding/first-run';
+import { publishRecentShortcuts, shortcutsGeneration } from '@/platform/shortcuts';
+import { markAgentMissedSeen, missedGeneration, setMissedEntries } from '@/ring/missed-seen';
+import { useUnseenMissed } from '@/ring/use-missed';
 import { radius, space, type, usePalette } from '@/theme/tokens';
 import { useChatList } from '@/threads/chats';
 import { sortChatAgents } from '@/threads/presentation';
+import { demoBackPhrase, demoExhaustedA11yLabel } from '@/usage/copy';
 
 const savedAgents = agentCache();
 
-/** Agents with a missed ring the owner has not seen yet, and a way to mark them all seen. */
-function useUnseenMissed(): [ReadonlySet<string>, () => void] {
-  const [missed, setMissed] = useState<ReadonlySet<string>>(new Set());
-  // Also on return to the foreground: a ring missed while away shows without switching tabs.
+const GUIDE_LINE = 'Ask how Twring works, or get help connecting your agent.';
+const GUIDE_A11Y_LABEL = 'Twring guide, ask how Twring works';
+
+/** Keeps the shared missed-call list fresh, also on return to the foreground. */
+function useMissedRefresh(): void {
   useFocusRefresh(() => {
     const api = twringApi();
     if (!api) return;
     const controller = new AbortController();
-    void Promise.all([api.history(controller.signal), missedLastSeen()])
-      .then(([entries, seen]) => {
-        if (!controller.signal.aborted)
-          setMissed(new Set(unseenMissed(entries, seen).map((entry) => entry.agent_id)));
+    // A sign-out while this loads must not bring the old account's list or names back.
+    const missedFrom = missedGeneration();
+    const shortcutsFrom = shortcutsGeneration();
+    void api
+      .history(controller.signal)
+      .then(async (entries) => {
+        if (controller.signal.aborted) return;
+        setMissedEntries(entries, missedFrom);
+        const list = await savedAgents.load();
+        if (list && !controller.signal.aborted)
+          publishRecentShortcuts(entries, list, shortcutsFrom);
       })
       .catch(() => undefined);
     return () => controller.abort();
   });
-  return [
-    missed,
-    () => {
-      setMissed(new Set());
-      void markMissedSeen();
-    },
-  ];
+}
+
+/** Reads whether the demo line is on and how many calls are left; a failed read changes nothing. */
+function useDemoRefresh(): void {
+  useFocusRefresh(() => {
+    const api = twringApi();
+    if (!api) return;
+    const controller = new AbortController();
+    void demoLine.load(api, controller.signal);
+    return () => controller.abort();
+  });
 }
 
 export default function AgentsScreen() {
   const palette = usePalette();
+  const demo = useDemoLine();
+  useDemoRefresh();
   const load = useCallback(
     (signal: AbortSignal) => twringApi()?.listAgents(signal) ?? Promise.resolve<Agent[]>([]),
     [],
   );
   const agents = useResource(load, { pollMs: STATUS_POLL_MS, cache: savedAgents });
   const chats = useChatList();
-  const [missed, markSeen] = useUnseenMissed();
+  useMissedRefresh();
+  const { agents: missed } = useUnseenMissed();
+  const auth = useAuth();
+  const userId = firstRunUser(auth);
+  // First run is decided at the root before this screen shows (spec 5.3); an empty list shows its
+  // own empty state. A person with agents is still marked done with first run here.
+  const agentCount = agents.stale ? undefined : agents.data?.length;
   useEffect(() => {
-    // Only a fresh list decides onboarding: a saved one may be out of date.
-    if (agents.data && !agents.stale && shouldShowOnboarding(agents.data.length, onboardingSeen()))
-      router.replace('/onboarding');
-  }, [agents.data, agents.stale]);
-  if (!mobileEnv.ok)
+    if (userId !== undefined && agentCount !== undefined && agentCount > 0)
+      rememberOnboardingSeen(userId);
+  }, [agentCount, userId]);
+  useEffect(() => {
+    if (!mobileEnv.ok) console.warn('[twring] missing configuration', mobileEnv.issues.join('; '));
+  }, []);
+  if (!mobileEnv.ok) {
     return (
       <Screen title="Twring">
-        <Text style={[type.body, { color: palette.textPrimary }]}>
-          This build is missing its configuration. {mobileEnv.issues.join('; ')}
-        </Text>
+        <Text style={[type.body, { color: palette.textPrimary }]}>{BROKEN_BUILD}</Text>
       </Screen>
     );
+  }
   // Rows wait for the chat list or its saved copy: agents alone sort and read wrong.
   const waitingForChats = (agents.data?.length ?? 0) > 0 && !chats.ready;
   const sorted = waitingForChats ? [] : sortChatAgents(agents.data ?? [], chats.threads);
   const summaries = new Map(chats.threads.map((thread) => [thread.agent_id, thread]));
   const empty = agents.data?.length === 0 && !agents.stale;
+  // The Twring guide answers questions about Twring: first for someone with no agents yet,
+  // after their own agents for everyone else.
+  const guideBack = demoExhausted(demo)
+    ? demoBackPhrase(typeof demo === 'string' ? undefined : demo.resetsAt, new Date())
+    : undefined;
+  const guideRow = demoOff(demo) ? null : (
+    <ListRow
+      avatar={<Avatar id={DEMO_TARGET.agentId} name={DEMO_TARGET.name} size={48} online />}
+      title={DEMO_TARGET.name}
+      lineLines={2}
+      line={guideBack !== undefined ? `Guide calls are back ${guideBack}` : GUIDE_LINE}
+      accessibilityLabel={
+        guideBack === undefined
+          ? GUIDE_A11Y_LABEL
+          : empty
+            ? demoExhaustedA11yLabel(guideBack)
+            : `Twring guide. Guide calls are back ${guideBack}.`
+      }
+      accessibilityHint={guideBack !== undefined && empty ? `Opens ${CONNECT_FIRST}` : undefined}
+      onPress={() => {
+        if (guideBack === undefined) startCall(DEMO_TARGET);
+        else if (empty) router.push('/connect');
+      }}
+      right={
+        guideBack !== undefined ? (
+          empty ? (
+            <Icon name="chev" size={20} color={palette.textTertiary} />
+          ) : undefined
+        ) : (
+          <CallButton
+            name={DEMO_TARGET.name}
+            variant="outline"
+            onPress={() => startCall(DEMO_TARGET)}
+          />
+        )
+      }
+    />
+  );
   return (
     <Screen
       brand
       title="Agents"
       headerRight={
-        chats.available && sorted.length > 0 ? (
-          <View style={styles.header}>
+        <View style={styles.header}>
+          {chats.available && (
             <IconButton
               icon="search"
               accessibilityLabel="Search your chats"
               onPress={() => router.push('/chats/search')}
             />
-            <TwringLockup size={18} glow={false} />
-          </View>
-        ) : undefined
+          )}
+          <TwringLockup size={18} glow={false} />
+        </View>
       }
       refreshing={agents.refreshing}
       onRefresh={() => {
@@ -104,7 +169,7 @@ export default function AgentsScreen() {
       }}
       footer={
         empty ? (
-          <PrimaryButton label="Connect Agent" onPress={() => router.push('/connect')} />
+          <PrimaryButton label={CONNECT_FIRST} onPress={() => router.push('/connect')} />
         ) : undefined
       }
     >
@@ -136,6 +201,7 @@ export default function AgentsScreen() {
             : 'No agents yet. Connect one to start a chat or call.'}
         </Text>
       )}
+      {empty && guideRow}
       <View>
         {sorted.map((agent) => {
           const row = homeRow(
@@ -163,11 +229,12 @@ export default function AgentsScreen() {
               meta={row.time}
               metaTone={row.unread ? 'accent' : 'tertiary'}
               line={row.line}
+              lineLines={row.lineLines}
               lineTone={row.lineTone}
               badge={row.unread}
               accessibilityLabel={row.accessibilityLabel}
               onPress={() => {
-                if (row.missed) markSeen();
+                if (row.missed) void markAgentMissedSeen(agent.id);
                 router.push(
                   chats.available
                     ? { pathname: '/chats/[agentId]', params: { agentId: agent.id } }
@@ -175,21 +242,37 @@ export default function AgentsScreen() {
                 );
               }}
               right={
-                row.call === 'none' ? undefined : (
+                row.action === 'call' ? (
                   <CallButton
                     name={agent.name}
                     variant="outline"
-                    disabled={row.call === 'disabled'}
                     onPress={() => {
-                      if (row.missed) markSeen();
+                      if (row.missed) void markAgentMissedSeen(agent.id);
                       startCall({ agentId: agent.id, name: agent.name });
                     }}
                   />
-                )
+                ) : row.action === 'help' ? (
+                  <HelpButton
+                    name={agent.name}
+                    onPress={() =>
+                      router.push({ pathname: '/agents/[id]', params: { id: agent.id } })
+                    }
+                  />
+                ) : chats.available ? (
+                  <IconButton
+                    icon="chat"
+                    size={40}
+                    accessibilityLabel={`Open chat with ${agent.name}`}
+                    onPress={() =>
+                      router.push({ pathname: '/chats/[agentId]', params: { agentId: agent.id } })
+                    }
+                  />
+                ) : undefined
               }
             />
           );
         })}
+        {sorted.length > 0 && guideRow}
         {sorted.length > 0 && (
           <ListRow
             avatar={
@@ -197,8 +280,9 @@ export default function AgentsScreen() {
                 <Icon name="add" size={22} color={palette.accent} />
               </View>
             }
-            title="Connect another agent"
-            accessibilityLabel="Connect another agent"
+            title={CONNECT_ANOTHER}
+            titleLines={2}
+            accessibilityLabel={CONNECT_ANOTHER}
             onPress={() => router.push('/connect')}
           />
         )}

@@ -35,6 +35,7 @@ jobs:
     env:
       APP_VARIANT: ${{ inputs.app }}
       EXPO_PUBLIC_CORD_ENV: ${{ inputs.app }}
+      EXPO_PUBLIC_REDESIGN: '1'
       # The staging address lives in the testflight environment's variables, not in this public
       # file. When it is missing this falls back to production, and check-env stops the run.
       EXPO_PUBLIC_API_BASE_URL: ${{ inputs.app == 'staging' && vars.STAGING_API_BASE_URL || 'https://api.twring.com' }}

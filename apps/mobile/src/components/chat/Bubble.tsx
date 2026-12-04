@@ -28,6 +28,7 @@ export function Bubble({
   onAction,
   onLongPress,
   muted,
+  highlighted,
   children,
 }: {
   text: string;
@@ -50,6 +51,8 @@ export function Bubble({
   onLongPress?: () => void;
   /** A private message this phone could not open: a plain line, never rendered as markdown. */
   muted?: boolean;
+  /** A search hit the chat just jumped to: tinted for a moment. */
+  highlighted?: boolean;
   /** A private message's photos and files, drawn above the text (`SealedAttachments`). */
   children?: ReactNode;
 }) {
@@ -68,8 +71,12 @@ export function Bubble({
         style={[
           styles.bubble,
           {
-            backgroundColor: own ? palette.accentTintStrong : palette.surface,
-            borderColor: own ? palette.borderAccent : palette.border,
+            backgroundColor: highlighted
+              ? palette.accentTint
+              : own
+                ? palette.accentTintStrong
+                : palette.surface,
+            borderColor: highlighted ? palette.accent : own ? palette.borderAccent : palette.border,
             borderBottomRightRadius: own ? 6 : 18,
             borderBottomLeftRadius: own ? 18 : 6,
           },
@@ -120,7 +127,7 @@ export function Bubble({
             {folded && (
               <LinearGradient
                 pointerEvents="none"
-                colors={['transparent', own ? '#07303A' : palette.sheet]}
+                colors={['transparent', own ? palette.bubbleOwn : palette.sheet]}
                 style={styles.fade}
               />
             )}

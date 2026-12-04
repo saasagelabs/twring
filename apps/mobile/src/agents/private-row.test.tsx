@@ -77,6 +77,7 @@ vi.mock('@/e2e/private-availability', async () => {
     PrivateAvailabilityCache: actual.PrivateAvailabilityCache,
   };
 });
+vi.mock('@/e2e/use-private-availability', () => import('../e2e/use-private-availability'));
 vi.mock('@/servers/active', () => ({ activeServerUrl: () => 'https://api.twring.invalid' }));
 vi.mock('@/threads/chats', () => ({
   currentScope: () => mocks.scope,

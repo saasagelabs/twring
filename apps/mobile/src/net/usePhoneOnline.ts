@@ -1,7 +1,7 @@
+import { PHONE_OFFLINE_LABEL } from './phone-offline-label';
 import { useNetInfo, type NetInfoState } from '@react-native-community/netinfo';
 
-/** Shown in place of the computer's Online/Offline while this phone has no network. */
-export const PHONE_OFFLINE_LABEL = 'Waiting for network';
+export { PHONE_OFFLINE_LABEL };
 
 /**
  * False only when the phone reports no connection. Unknown (null, as at start) counts as

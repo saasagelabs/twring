@@ -14,7 +14,7 @@ vi.mock('@/api', async () => {
 vi.mock('@/servers/profiles', () => ({ profileStore: { active: () => ({ kind: 'hosted' }) } }));
 
 import { ApiError } from '@/api';
-import { MediaPager, unavailableList, type ListMedia } from './media';
+import { mediaGrid, MediaPager, unavailableList, type ListMedia } from './media';
 
 const item = (id: string, extra: Partial<MediaItem> = {}): MediaItem => ({
   id,
@@ -225,5 +225,20 @@ describe('MediaPager', () => {
     pager.refresh();
     await flush();
     expect(pager.current.status).toBe('error');
+  });
+});
+
+describe('mediaGrid', () => {
+  it.each([320, 390, 768])('fills a %i wide grid with at least 3 columns', (width) => {
+    const { columns, size } = mediaGrid(width, 4);
+    expect(columns).toBeGreaterThanOrEqual(3);
+    const used = columns * size + 4 * (columns - 1);
+    expect(used).toBeLessThanOrEqual(width);
+    expect(width - used).toBeLessThan(columns);
+  });
+
+  it('adds columns on a wide screen and never shrinks below 3', () => {
+    expect(mediaGrid(200, 4).columns).toBe(3);
+    expect(mediaGrid(768, 4).columns).toBeGreaterThan(3);
   });
 });
