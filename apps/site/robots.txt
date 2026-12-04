@@ -2,5 +2,6 @@ User-agent: *
 Allow: /downloads/$
 Disallow: /downloads/
 Disallow: /selfhost/
+Disallow: /v1/
 
 Sitemap: https://twring.com/sitemap.xml
