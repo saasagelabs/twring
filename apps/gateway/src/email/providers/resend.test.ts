@@ -51,7 +51,7 @@ describe('createResendSender', () => {
     expect(headers[1]).not.toHaveProperty('Idempotency-Key');
   });
 
-  it('a refused or failed send reports false, never throws', async () => {
+  it('a busy service retries, a lost answer is unknown, never throws', async () => {
     const log = { info: vi.fn(), warn: vi.fn() };
     const refused = createResendSender({
       apiKey: 'key',
@@ -66,7 +66,28 @@ describe('createResendSender', () => {
       fetch: () => Promise.reject(new Error('offline')),
       log,
     });
-    expect(await offline({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('retry');
+    expect(await offline({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('unknown');
     expect(log.warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('createResendSender status mapping', () => {
+  it.each([
+    [200, 'sent'],
+    [401, 'rejected'],
+    [403, 'rejected'],
+    [422, 'rejected'],
+    [429, 'retry'],
+    [503, 'retry'],
+  ] as const)('HTTP %i is %s, and the key is never logged', async (status, outcome) => {
+    const log = { info: vi.fn(), warn: vi.fn() };
+    const send = createResendSender({
+      apiKey: 're_secret_key',
+      from: 'f',
+      fetch: () => Promise.resolve(new Response('{}', { status })),
+      log,
+    });
+    expect(await send({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe(outcome);
+    expect(JSON.stringify([log.info.mock.calls, log.warn.mock.calls])).not.toContain('re_secret');
   });
 });

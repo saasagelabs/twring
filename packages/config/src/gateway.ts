@@ -111,6 +111,7 @@ const SELFHOST_FORBIDDEN = [
   'FCM_SERVICE_ACCOUNT_FILE',
   'APNS_KEY_FILE',
   'RESEND_API_KEY',
+  'EMAIL_API_KEY',
   'WAITLIST_NOTIFY_TO',
   'WAITLIST_NOTIFY_FROM',
 ] as const;
@@ -202,6 +203,13 @@ export const gatewayEnvSchema = z
      * (default WAITLIST_NOTIFY_FROM).
      */
     EMAIL_FROM: z.string().min(3).max(200).optional(),
+    /** Who delivers that email. `resend` until the switch to Zoho ZeptoMail (ADR-053). */
+    EMAIL_PROVIDER: z.enum(['resend', 'zeptomail']).default('resend'),
+    /**
+     * Server secret: the chosen provider's API key (a ZeptoMail "Send Mail" token for
+     * `zeptomail`). With `resend`, RESEND_API_KEY still works as the key.
+     */
+    EMAIL_API_KEY: z.string().min(1).optional(),
     HOST: z.string().default('0.0.0.0'),
     PORT: z.coerce.number().int().min(0).max(65535).default(8080),
     LOG_LEVEL: z
@@ -408,7 +416,7 @@ export const gatewayEnvSchema = z
      * Counted as twice each call's gateway-connected time (the phone and the gateway).
      */
     LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: z.coerce.number().int().min(0).max(10_000_000).default(0),
-    /** Where service alerts go (needs RESEND_API_KEY and EMAIL_FROM). */
+    /** Where service alerts go (needs an email key and EMAIL_FROM). */
     OWNER_ALERT_TO: z.email().optional(),
 
     /** Who runs this Twring, as printed on the public /privacy and /account-deletion pages. */
@@ -809,15 +817,24 @@ export const gatewayEnvSchema = z
         message: 'needs APNS_KEY_ID and APNS_TEAM_ID',
       });
     }
+    const emailKey =
+      env.EMAIL_API_KEY ?? (env.EMAIL_PROVIDER === 'resend' ? env.RESEND_API_KEY : undefined);
+    if (env.EMAIL_PROVIDER !== 'resend' && emailKey === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['EMAIL_API_KEY'],
+        message: `email_provider_key_missing: EMAIL_PROVIDER=${env.EMAIL_PROVIDER} needs EMAIL_API_KEY`,
+      });
+    }
     if (
       env.OWNER_ALERT_TO !== undefined &&
-      (env.RESEND_API_KEY === undefined ||
-        (env.EMAIL_FROM ?? env.WAITLIST_NOTIFY_FROM) === undefined)
+      (emailKey === undefined || (env.EMAIL_FROM ?? env.WAITLIST_NOTIFY_FROM) === undefined)
     ) {
       ctx.addIssue({
         code: 'custom',
         path: ['OWNER_ALERT_TO'],
-        message: 'needs RESEND_API_KEY and EMAIL_FROM, or the alerts can never send',
+        message:
+          'needs EMAIL_API_KEY (or RESEND_API_KEY) and EMAIL_FROM, or the alerts can never send',
       });
     }
     if (
@@ -940,6 +957,9 @@ export const gatewayEnvSchema = z
     CORD_DATA_DIR: env.CORD_DATA_DIR ?? './data',
     SITE_ALLOWED_ORIGINS: env.SITE_ALLOWED_ORIGINS ?? env.WAITLIST_ALLOWED_ORIGINS,
     EMAIL_FROM: env.EMAIL_FROM ?? env.WAITLIST_NOTIFY_FROM,
+    // RESEND_API_KEY stays the Resend key, so servers set up before EMAIL_API_KEY need no change.
+    EMAIL_API_KEY:
+      env.EMAIL_API_KEY ?? (env.EMAIL_PROVIDER === 'resend' ? env.RESEND_API_KEY : undefined),
     SPEECH_KEYS_ENABLED: env.SPEECH_KEYS_ENABLED ?? env.TWRING_MODE === 'selfhost',
     // Only development can reach this default: elsewhere the refinement above requires supabase.
     AUTH_MODE: env.AUTH_MODE ?? ('dev' as const),

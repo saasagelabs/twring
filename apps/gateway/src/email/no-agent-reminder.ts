@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import type { Collection } from '../store/collection';
-import type { SendResult } from './resend';
+import type { SendResult } from './sender';
 
 /**
  * One row per person Twring has seen signed in, for the one reminder to connect an agent
@@ -20,9 +20,9 @@ export type NoAgentReminderRecord = z.infer<typeof noAgentReminderRecordSchema>;
 /** How long after first being seen a person with no agent is reminded. */
 export const REMINDER_AFTER_MS = 24 * 60 * 60_000;
 /**
- * A reminder this late (the server was off, the email service down) is not sent. It also bounds
- * retries to under a day, while Resend still remembers the first try's idempotency key (24 h), so
- * a send whose answer was lost can never deliver a second copy.
+ * A reminder this late (the server was off, the email service down) is not sent. Retries only
+ * follow a definite "not delivered" answer; a send whose answer was lost is settled as sent, so it
+ * can never deliver a second copy with any provider (ADR-053).
  */
 export const REMINDER_TOO_LATE_MS = REMINDER_AFTER_MS + 23 * 60 * 60_000;
 /** Emails per run, so a backlog goes out gently. */
@@ -116,12 +116,14 @@ export class NoAgentReminder {
         const result = await this.options.send({
           to: row.email!,
           ...(this.options.replyTo !== undefined && { replyTo: this.options.replyTo }),
-          // A send whose answer was lost comes back as 'retry'; the same key stops a second copy.
+          // Resend also drops a repeat with the same key; ZeptoMail relies on the guard below.
           idempotencyKey: `no-agent-reminder/${row.user_id}`,
           ...noAgentReminderEmail(),
         });
+        // Only a definite "try later" is retried. 'unknown' (the answer was lost) may have been
+        // delivered, so it settles as sent: better no second email than two (ADR-053).
         if (result === 'retry') continue;
-        await this.settle(row.user_id, result === 'sent' ? 'sent' : 'rejected');
+        await this.settle(row.user_id, result === 'rejected' ? 'rejected' : 'sent');
       } else {
         await this.settle(row.user_id, outcome);
       }

@@ -162,6 +162,23 @@ describe('loadGatewayEnv', () => {
     expect(blank.WAITLIST_NOTIFY_FROM).toBeUndefined();
     expect(loadGatewayEnv({ RESEND_API_KEY: 'test-key' }).RESEND_API_KEY).toBe('test-key');
   });
+  it('defaults EMAIL_PROVIDER to resend and keeps RESEND_API_KEY as its key', () => {
+    const env = loadGatewayEnv({ RESEND_API_KEY: 'resend-key' });
+    expect(env.EMAIL_PROVIDER).toBe('resend');
+    expect(env.EMAIL_API_KEY).toBe('resend-key');
+    expect(loadGatewayEnv({}).EMAIL_API_KEY).toBeUndefined();
+    expect(
+      loadGatewayEnv({ RESEND_API_KEY: 'resend-key', EMAIL_API_KEY: 'new-key' }).EMAIL_API_KEY,
+    ).toBe('new-key');
+  });
+  it('zeptomail needs its own key: RESEND_API_KEY is never sent to ZeptoMail', () => {
+    expect(() =>
+      loadGatewayEnv({ EMAIL_PROVIDER: 'zeptomail', RESEND_API_KEY: 'resend-key' }),
+    ).toThrow(/EMAIL_API_KEY: email_provider_key_missing/);
+    const env = loadGatewayEnv({ EMAIL_PROVIDER: 'zeptomail', EMAIL_API_KEY: 'zepto-key' });
+    expect(env.EMAIL_API_KEY).toBe('zepto-key');
+    expect(() => loadGatewayEnv({ EMAIL_PROVIDER: 'ses' })).toThrow(/EMAIL_PROVIDER/);
+  });
   it('accepts an optional beta members file path and treats an empty value as unset', () => {
     expect(loadGatewayEnv({}).BETA_MEMBERS_FILE).toBeUndefined();
     expect(loadGatewayEnv({ BETA_MEMBERS_FILE: '' }).BETA_MEMBERS_FILE).toBeUndefined();
@@ -228,7 +245,7 @@ describe('loadGatewayEnv', () => {
 
   it('refuses an owner alert address that could never send (no Resend settings)', () => {
     expect(() => loadGatewayEnv({ OWNER_ALERT_TO: 'alerts@example.com' })).toThrow(
-      /OWNER_ALERT_TO: needs RESEND_API_KEY and EMAIL_FROM/,
+      /OWNER_ALERT_TO: needs EMAIL_API_KEY \(or RESEND_API_KEY\) and EMAIL_FROM/,
     );
     expect(
       loadGatewayEnv({
@@ -274,6 +291,7 @@ describe('loadGatewayEnv', () => {
       AUTH_MODE: 'dev',
       CALLS_ENABLED: true,
       DEMO_LINE_ENABLED: true,
+      EMAIL_PROVIDER: 'resend',
       TWRING_GUIDE_MODEL: 'claude-haiku-5-5',
       CALL_MAX_CONCURRENT: 4,
       CALL_MAX_DURATION_S: 1800,

@@ -9,7 +9,7 @@ import { z } from 'zod';
 
 import { feedbackRecordSchema, type FeedbackRecord } from '../calls/feedback-store';
 import { appNoteSchema, type AppNote } from '../me/notes';
-import type { OutgoingEmail, SendResult } from '../email/resend';
+import type { OutgoingEmail, SendResult } from '../email/sender';
 
 /** How often new feedback is checked. */
 // Hourly: at most 24 emails a day, leaving the shared email allowance for invites and alerts.
@@ -139,7 +139,9 @@ export class FeedbackDigest {
         ...feedbackEmail(items, notes),
       });
       // "Later" (rate limit, daily cap): keep the bookmark so the next round tries again. A
-      // rejected email would fail the same way every round, so it moves on.
+      // rejected email would fail the same way every round, so it moves on. A lost answer
+      // ('unknown') may have been delivered: it moves on too, so the owner never gets the same
+      // digest twice (ADR-053); the feedback itself stays in the store files.
       if (result === 'retry') return;
     }
     await this.options.saveMark(newest);

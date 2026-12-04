@@ -1226,6 +1226,7 @@ On 2026-11-17, 10 people had signed in more than a day earlier and never connect
 - Each send carries the idempotency key `no-agent-reminder/<user id>`, so a send whose answer was
   lost and is retried cannot deliver a second copy: Resend keeps keys 24 hours, and retries stop
   23 hours after the reminder fell due.
+  Amended by ADR-053: with any provider, a send whose answer was lost settles as sent.
 - The Play Data safety form lists "developer communications" for the email address; mirror it in
   the Play Console when the listing resumes.
 - Hosted Twring only: it needs the invite email settings and saved agents.
@@ -1770,3 +1771,30 @@ run through Twring's own pipeline.
 - Callers' words on the guide line go to Anthropic. The consent copy and privacy notice still
   describe the demo as scripted and need updating before the key is set in production.
 - App copy that says the demo lasts 2 minutes is wrong while the guide is on (5 minutes).
+
+## ADR-053: Email provider setting, and no repeat sends without Resend's key (2026-12-05)
+
+### Context
+
+Gateway email (owner alerts, the no-agent reminder, the feedback digest) went only through
+Resend. The owner approved moving to Zoho ZeptoMail (plan 2026-12-03). ADR-039's reminder relied on
+Resend's 24-hour idempotency key to stop a second copy after a send whose answer was lost;
+ZeptoMail has no such key.
+
+### Decision
+
+- **`EMAIL_PROVIDER`** (`resend`, default, or `zeptomail`) picks one shared sender for every
+  gateway email; `EMAIL_API_KEY` is its key. With `resend`, `RESEND_API_KEY` still works as the
+  key, so servers change nothing until the setting is flipped. `zeptomail` without
+  `EMAIL_API_KEY` stops boot (`email_provider_key_missing`); the Resend key is never sent to
+  another provider.
+- **Outcomes:** 2xx sent; 429 and 5xx retry later; any other status rejected; no answer at all
+  (timeout, network) is `unknown`, since the email may have gone.
+- **Guard in the app:** only `retry` is sent again. The reminder settles `unknown` as sent, the
+  feedback digest moves its bookmark past it, and an owner alert keeps its once-a-day claim. A
+  rare lost answer can mean one email that never arrived; it never means two.
+
+### Consequences
+
+- The relay (`apps/relay`) still sends through Resend with its own key; moving it is a later step.
+- The privacy notice names Resend; it changes when production switches provider.
