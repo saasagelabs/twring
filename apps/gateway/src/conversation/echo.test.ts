@@ -380,6 +380,15 @@ describe('judgeCommit edge cases (verifier)', () => {
     const said = echoWindow(['It is sunny in Paris today, around twenty degrees.']);
     expect(judgeCommit(echoWords('it is sunny in parish today'), said).echo).toBe(true);
     expect(judgeCommit(echoWords('it is sunny inn parish today'), said).echo).toBe(false);
+    const long = echoWindow([
+      'It is sunny in Paris today, around twenty degrees with a light breeze from the west.',
+    ]);
+    expect(
+      judgeCommit(
+        echoWords('it is sunny inn parish today around twenty degrees with a light'),
+        long,
+      ).echo,
+    ).toBe(false);
   });
 
   it('does not let three misheard words in a row through', () => {
@@ -395,6 +404,12 @@ describe('only near-miss words pass as misheard echo (issue 80)', () => {
     ['Your meeting is at three pm tomorrow', 'your meeting is at four pm tomorrow'],
     ['I have set a timer for fifteen minutes', 'a timer for fifty minutes'],
     ['Book the flight to Paris on Monday morning', 'to paris on tuesday morning'],
+    ['Your meeting is at three pm tomorrow', 'your meeting is at three am tomorrow'],
+    ['Book the flight to Paris on Monday morning', 'to paris on sunday morning'],
+    [
+      'Your appointment is on Tuesday at the clinic',
+      'your appointment is on thursday at the clinic',
+    ],
   ];
 
   it.each(cases)('agent "%s", caller "%s" is the caller', (agent, caller) => {
@@ -424,6 +439,8 @@ describe('only near-miss words pass as misheard echo (issue 80)', () => {
     const said = echoWindow(['It is sunny in Paris today, around twenty degrees.']);
     expect(judgeTail(echoWords('wait it is sunny'), said).echo).toBe(false);
     expect(judgeTail(echoWords('no it is sunny in paris'), said).echo).toBe(false);
+    const so = echoWindow(['So it is sunny in Paris today.']);
+    expect(judgeTail(echoWords('no it is sunny in paris'), so).echo).toBe(false);
   });
 
   it('Japanese allows no misheard character', () => {

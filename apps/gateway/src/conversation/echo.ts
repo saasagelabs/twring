@@ -58,6 +58,14 @@ const NUMBER_WORDS: ReadonlySet<string> = new Set([
   'billion',
 ]);
 
+// Words where one changed letter changes the meaning (am/pm, weekdays, months): like numbers,
+// never tolerated as a misheard agent word.
+const CLOSED_WORDS: ReadonlySet<string> = new Set([
+  'am', 'pm', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
+  'october', 'november', 'december',
+]); // prettier-ignore
+
 const CONTRACTIONS: Readonly<Record<string, string>> = {
   "it's": 'it is',
   "that's": 'that is',
@@ -246,7 +254,7 @@ function editDistance(a: string, b: string): number {
  * distance, and never a number (a caller changing "three" to "four" means it).
  */
 export function nearMiss(said: string, heard: string): boolean {
-  const isNumber = (w: string) => NUMBER_WORDS.has(w) || /\p{N}/u.test(w);
+  const isNumber = (w: string) => NUMBER_WORDS.has(w) || CLOSED_WORDS.has(w) || /\p{N}/u.test(w);
   if (said === heard || isNumber(said) || isNumber(heard)) return false;
   const maxLen = Math.max(said.length, heard.length);
   return editDistance(said, heard) <= Math.max(1, Math.floor(maxLen / 3));
