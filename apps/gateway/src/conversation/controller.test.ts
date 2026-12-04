@@ -180,6 +180,12 @@ class RecordingSpeech implements SpeechOutput {
   callerOnsetAt(): number | undefined {
     return this.onsetAt;
   }
+  duck(): void {
+    this.calls.push('duck');
+  }
+  unduck(): void {
+    this.calls.push('unduck');
+  }
   /** Playout the pipeline would report, per generation (ms). */
   readonly played = new Map<string, number>();
   readonly totals = new Map<string, number>();
@@ -5937,5 +5943,113 @@ describe('ConversationController echo with misheard words and after playout (iss
     expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
       confirm_ms: 80,
     });
+  });
+});
+
+describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
+  const ONSET = { peakDbfs: -18.04, floorDbfs: -41.26 };
+  const released = (logger: ReturnType<typeof recordingLogger>) =>
+    logger.events.filter((e) => e.fields.event === 'duck_released').map((e) => e.fields.reason);
+
+  it('ducks at the onset; the first word that is not echo cuts, and the volume never comes back', async () => {
+    const { speech, conversation, logger, scheduler } = await speaking();
+    conversation.callerOnset(ONSET);
+    expect(speech.calls.at(-1)).toBe('duck');
+    expect(logger.events.find((e) => e.fields.event === 'barge_in_ducked')?.fields).toEqual({
+      event: 'barge_in_ducked',
+      call_id: CALL_ID,
+      generation_id: 'gen_1',
+      peak_dbfs: -18,
+      floor_dbfs: -41.3,
+    });
+    scheduler.advance(700);
+    conversation.userSpeechStarted();
+    conversation.userPartial('hold on');
+    expect(speech.calls.slice(-1)).toEqual(['cancel barge_in']);
+    expect(speech.calls).not.toContain('unduck');
+    expect(released(logger)).toEqual(['barge_in']);
+    expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
+      ducked_ms: 700,
+    });
+    scheduler.advance(5_000);
+    expect(speech.calls).not.toContain('unduck');
+  });
+
+  it('echo words lift the duck and the answer plays on', async () => {
+    const { speech, conversation, logger } = await speaking();
+    conversation.callerOnset(ONSET);
+    conversation.userSpeechStarted();
+    conversation.userPartial('part one');
+    expect(speech.calls.slice(-2)).toEqual(['duck', 'unduck']);
+    expect(speech.calls).not.toContain('cancel barge_in');
+    expect(released(logger)).toEqual(['echo']);
+  });
+
+  it('no word within the release time lifts it', async () => {
+    const { speech, conversation, logger, scheduler } = await speaking();
+    conversation.callerOnset(ONSET);
+    scheduler.advance(1_499);
+    expect(speech.calls.at(-1)).toBe('duck');
+    scheduler.advance(1);
+    expect(speech.calls.at(-1)).toBe('unduck');
+    expect(released(logger)).toEqual(['timeout']);
+  });
+
+  it('a turn that proves to be noise lifts it', async () => {
+    const { speech, conversation, logger } = await speaking();
+    conversation.callerOnset(ONSET);
+    conversation.userSpeechStarted();
+    conversation.userSpeechDiscarded();
+    expect(speech.calls.at(-1)).toBe('unduck');
+    expect(released(logger)).toEqual(['discarded']);
+  });
+
+  it('two ducks that came to nothing turn ducking off for the call', async () => {
+    const { speech, conversation, logger, scheduler } = await speaking();
+    conversation.callerOnset(ONSET);
+    scheduler.advance(1_500);
+    conversation.callerOnset(ONSET);
+    scheduler.advance(1_500);
+    expect(logger.names()).toContain('duck_disabled');
+    conversation.callerOnset(ONSET);
+    expect(speech.calls.filter((c) => c === 'duck')).toHaveLength(2);
+    // The real barge-in path still works exactly as before.
+    conversation.userSpeechStarted();
+    conversation.userPartial('hold on');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+  });
+
+  it('does not duck once STT heard the turn start, or before the answer is audible', async () => {
+    const ctx = await speaking();
+    ctx.conversation.userSpeechStarted();
+    ctx.conversation.callerOnset(ONSET);
+    expect(ctx.speech.calls).not.toContain('duck');
+
+    const quiet = setup();
+    quiet.conversation.userTurn('tell me a story');
+    await flushMicrotasks();
+    quiet.adapter.channels[0]!.text('Part one ');
+    await flushMicrotasks();
+    quiet.conversation.callerOnset(ONSET); // synthesized, nothing played yet
+    expect(quiet.speech.calls).not.toContain('duck');
+  });
+
+  it('an answer that finishes while ducked is brought back up for the next one', async () => {
+    const { speech, conversation, logger, agent } = await speaking();
+    conversation.callerOnset(ONSET);
+    agent.done();
+    await flushMicrotasks();
+    conversation.speechState('gen_1', 'finished');
+    expect(speech.calls).toContain('unduck');
+    expect(released(logger)).toEqual(['speech_ended']);
+  });
+
+  it('the call ending while ducked releases nothing and leaves no timer behind', async () => {
+    const { speech, conversation, logger, scheduler } = await speaking();
+    conversation.callerOnset(ONSET);
+    conversation.close();
+    scheduler.advance(5_000);
+    expect(speech.calls).not.toContain('unduck');
+    expect(released(logger)).toEqual(['call_ended']);
   });
 });

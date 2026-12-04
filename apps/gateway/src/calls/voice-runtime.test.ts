@@ -1202,3 +1202,52 @@ describe('CallRuntime spoken acknowledgement switch (ADR-032)', () => {
     }
   });
 });
+
+describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
+  const loud = () => new Int16Array(SAMPLES_PER_FRAME).fill(8_000); // about -12 dBFS
+  const level = (frames: Int16Array[]) =>
+    Math.max(0, ...frames.map((f) => Math.max(...Array.from(f, (s) => Math.abs(s)))));
+
+  async function answering() {
+    const ctx = await started();
+    ctx.stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    // Two seconds of answer, all handed to the transport (the phone still has the last of it).
+    ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
+    ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
+    await flushMicrotasks();
+    return ctx;
+  }
+
+  it('a voice rising over the answer lowers it at once, re-sending what the phone still had queued', async () => {
+    const { transport, logger } = await answering();
+    const before = transport.published.length;
+    const clears = transport.clearCount;
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    expect(logger.names()).toContain('barge_in_ducked');
+    expect(transport.clearCount).toBe(clears + 1);
+    const replay = transport.published.slice(before);
+    expect(replay).toHaveLength(10); // 200 ms
+    // The first frame fades down across its 20 ms (no click); the rest are fully ducked.
+    const ducked = Math.ceil(10_000 * 10 ** (-24 / 20));
+    expect(Math.abs(replay[0]!.at(-1)!)).toBeLessThanOrEqual(ducked);
+    expect(level(replay.slice(1))).toBeLessThanOrEqual(ducked);
+  });
+
+  it('no word follows: the volume comes back, ramped, for the rest of the answer', async () => {
+    const { transport, tts, scheduler, logger } = await answering();
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    scheduler.advance(1_500);
+    expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields.reason).toBe(
+      'timeout',
+    );
+    const before = transport.published.length;
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
+    await flushMicrotasks();
+    const after = transport.published.slice(before);
+    expect(level(after.slice(0, 1))).toBeLessThan(10_000);
+    expect(level(after.slice(3))).toBe(10_000);
+  });
+});

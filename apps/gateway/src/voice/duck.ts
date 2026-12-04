@@ -1,0 +1,123 @@
+import { FRAME_MS } from '../audio/pcm';
+
+/**
+ * Barge-in duck (ADR-015, 2026-12-05 amendment): the caller's voice rising clearly over the agent's
+ * own echo lowers the agent at once, long before STT's first word confirms the barge-in.
+ *
+ * The bar is relative to the echo this call's phone leaves behind, never a fixed level: a fixed
+ * -35 dBFS onset has stayed tripped for 13.8 s of residual echo on a speakerphone (staging).
+ */
+
+/** Gain while ducked: about -24 dB, under the caller's own voice. */
+export const DUCK_GAIN = 10 ** (-24 / 20);
+/** An unconfirmed duck lifts after this long: no word came, so it was not the caller talking. */
+export const DUCK_RELEASE_MS = 1_500;
+/** Ducks per call that STT never confirmed; past this, ducking is off for the call. */
+export const DUCK_FALSE_BUDGET = 2;
+/** Unducking ramps back up over this many frames, so the agent does not jump in. */
+export const UNDUCK_RAMP_FRAMES = 3;
+
+/** Never below this, whatever the echo floor (the old onset level). */
+const MIN_ONSET_DBFS = -35;
+/** How far the caller must rise over the loudest recent echo. */
+const MARGIN_DB = 10;
+/** Consecutive loud caller frames that make an onset (60 ms). */
+const ONSET_FRAMES = 3;
+/** Echo floor: the loudest caller frame among the last this many sampled frames (2 s of playout). */
+const FLOOR_FRAMES = 2_000 / FRAME_MS;
+/** A caller frame counts as echo evidence only this soon after an agent frame went out. */
+const ECHO_RECENT_MS = 300;
+/** Armed only once this much agent audio went out within WARM_WINDOW_MS: echo has been measured. */
+const WARM_FRAMES = 1_000 / FRAME_MS;
+const WARM_WINDOW_MS = 1_500;
+/** After an onset, the caller must go quiet this long before another one can fire. */
+const QUIET_RESET_FRAMES = 300 / FRAME_MS;
+
+export interface CallerOnset {
+  peakDbfs: number;
+  floorDbfs: number;
+}
+
+/**
+ * Watches caller frames against the echo of the agent frames going out. Pure bookkeeping on the
+ * times it is given; it decides nothing about the call.
+ */
+export class DuckDetector {
+  /** Peaks of caller frames heard while the agent was audible (newest last). */
+  private readonly floor: number[] = [];
+  /** Times agent frames went out, newest last, at most WARM_FRAMES of them. */
+  private readonly agentFrames: number[] = [];
+  private loudRun = 0;
+  private fired = false;
+  private quietRun = 0;
+  private frozen = false;
+
+  /** An agent (TTS or tone) frame was handed to the transport. */
+  agentFrame(now: number): void {
+    this.agentFrames.push(now);
+    if (this.agentFrames.length > WARM_FRAMES) this.agentFrames.shift();
+  }
+
+  /**
+   * While the agent is ducked the caller frames are not echo evidence (the agent is quiet and the
+   * caller is likely talking): the floor keeps its last value.
+   */
+  setFrozen(frozen: boolean): void {
+    this.frozen = frozen;
+  }
+
+  /** One caller frame. Returns the onset when the caller's voice just rose over the echo. */
+  callerFrame(now: number, peakDbfs: number): CallerOnset | undefined {
+    const floorDbfs = this.floor.length === 0 ? MIN_ONSET_DBFS : Math.max(...this.floor);
+    const threshold = Math.max(MIN_ONSET_DBFS, floorDbfs + MARGIN_DB);
+    const loud = peakDbfs > threshold;
+    if (this.fired) {
+      this.quietRun = loud ? 0 : this.quietRun + 1;
+      if (this.quietRun >= QUIET_RESET_FRAMES) {
+        this.fired = false;
+        this.quietRun = 0;
+      }
+      return undefined;
+    }
+    const warm = this.warm(now);
+    if (!loud || !warm) {
+      this.loudRun = 0;
+      // Before it is armed every frame is echo evidence (that is how the floor learns loud echo);
+      // once armed, a loud frame is a candidate onset and never evidence.
+      this.sample(now, peakDbfs);
+      return undefined;
+    }
+    this.loudRun += 1;
+    if (this.loudRun < ONSET_FRAMES) return undefined;
+    this.loudRun = 0;
+    this.fired = true;
+    this.quietRun = 0;
+    return { peakDbfs, floorDbfs };
+  }
+
+  private sample(now: number, peakDbfs: number): void {
+    if (this.frozen) return;
+    const last = this.agentFrames[this.agentFrames.length - 1];
+    if (last === undefined || now - last > ECHO_RECENT_MS) return;
+    this.floor.push(peakDbfs);
+    if (this.floor.length > FLOOR_FRAMES) this.floor.shift();
+  }
+
+  private warm(now: number): boolean {
+    if (this.frozen || this.agentFrames.length < WARM_FRAMES) return false;
+    const oldest = this.agentFrames[0];
+    return oldest !== undefined && now - oldest <= WARM_WINDOW_MS;
+  }
+}
+
+/** Scales a frame from gain `from` to gain `to` across its samples (a linear ramp, no click). */
+export function applyGain(frame: Int16Array, from: number, to: number): Int16Array {
+  if (from === 1 && to === 1) return frame;
+  const out = new Int16Array(frame.length);
+  const n = frame.length;
+  for (let i = 0; i < n; i += 1) {
+    const gain = from + ((to - from) * (i + 1)) / n;
+    out[i] = Math.max(-32768, Math.min(32767, Math.round((frame[i] ?? 0) * gain)));
+  }
+  return out;
+}

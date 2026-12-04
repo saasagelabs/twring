@@ -23,6 +23,7 @@ import { SttAudioCapture } from '../audio/capture';
 import { ConversationController } from '../conversation/controller';
 import type { LineLanguage } from '../conversation/lines';
 import { toSafeError } from '../redact';
+import { DUCK_GAIN, DuckDetector, UNDUCK_RAMP_FRAMES, applyGain } from '../voice/duck';
 import { VoicePipeline } from '../voice/pipeline';
 import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice/types';
 
@@ -205,6 +206,12 @@ export const OPENING_LEAD_IN_MS = 1_000;
  */
 export const CALLER_AUDIO_STALL_MS = 5_000;
 
+/**
+ * A duck also lowers what already sits in the transport's queue (LiveKit holds about 200 ms ahead
+ * of real time): the frames handed off this recently are cleared and queued again, ducked.
+ */
+const DUCK_REPLAY_MS = 200;
+
 /** A frame to publish, or (no frame) a marker whose callback runs when playback reaches it. */
 interface QueuedFrame {
   frame?: Int16Array;
@@ -221,6 +228,13 @@ export class CallRuntime {
   private readonly cancelTimers = new Map<string, () => void>();
   private readonly echo = new FrameDelay(Math.round(ECHO_DELAY_MS / FRAME_MS));
   private readonly output: QueuedFrame[] = [];
+  /** Barge-in duck (ADR-015): watches the caller's voice against the agent's echo. */
+  private duckDetector: DuckDetector | undefined;
+  /** Gain on outgoing speech now, and where it is heading (DUCK_GAIN while ducked). */
+  private gain = 1;
+  private gainTarget = 1;
+  /** Speech frames handed to the transport lately, to queue again ducked (DUCK_REPLAY_MS). */
+  private readonly recentFrames: { frame: Int16Array; at: number }[] = [];
   private voice: VoicePipeline | undefined;
   private conversation: ConversationController | undefined;
   private capture: SttAudioCapture | undefined;
@@ -581,9 +595,12 @@ export class CallRuntime {
       this.maybeSendOpening();
     }
     this.windowFrames += 1;
-    this.windowPeak = Math.max(this.windowPeak, peakDbfs(samples));
+    const peak = peakDbfs(samples);
+    this.windowPeak = Math.max(this.windowPeak, peak);
 
     this.voice?.pushCallerAudio(samples);
+    const onset = this.duckDetector?.callerFrame(this.options.scheduler.now(), peak);
+    if (onset !== undefined) this.conversation?.callerOnset(onset);
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
       const delayed = this.echo.push(samples);
       if (delayed !== undefined) this.enqueue([delayed], { live: true });
@@ -654,6 +671,7 @@ export class CallRuntime {
         const dropped = this.output.filter((queued) => queued.frame !== undefined).length;
         this.output.length = 0;
         transport.clearOutput();
+        this.resetDuck();
         return dropped;
       },
       onFatal: (error, which) => {
@@ -691,6 +709,8 @@ export class CallRuntime {
         end: (id) => pipeline.endSpeech(id),
         cancel: (reason) => pipeline.cancelSpeech(reason),
         callerOnsetAt: () => pipeline.callerOnsetAt(),
+        duck: () => this.duckOutput(),
+        unduck: () => this.unduckOutput(),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
         // Queued like speech: a barge-in or the agent's first words drop it with the rest.
@@ -700,6 +720,7 @@ export class CallRuntime {
     });
     this.voice = pipeline;
     this.conversation = conversation;
+    this.duckDetector = new DuckDetector();
 
     const startedAt = scheduler.now();
     const [voiceResult, agentResult] = await Promise.allSettled([
@@ -879,7 +900,10 @@ export class CallRuntime {
     try {
       let item: QueuedFrame | undefined;
       while (this.ending === undefined && (item = this.output.shift()) !== undefined) {
-        if (item.frame !== undefined) await this.options.transport.publishFrame(item.frame);
+        if (item.frame !== undefined) {
+          await this.options.transport.publishFrame(this.withGain(item.frame));
+          this.agentFramePublished(item.frame);
+        }
         item.onPublished?.();
       }
     } catch (error) {
@@ -895,6 +919,60 @@ export class CallRuntime {
       this.pumping = false;
       for (const callback of this.drainedCallbacks.splice(0)) callback();
     }
+  }
+
+  /** Outgoing speech at the current gain, stepping toward the target (down at once, up ramped). */
+  private withGain(frame: Int16Array): Int16Array {
+    const from = this.gain;
+    const to =
+      this.gainTarget > from
+        ? Math.min(this.gainTarget, from + (1 - DUCK_GAIN) / UNDUCK_RAMP_FRAMES)
+        : this.gainTarget;
+    this.gain = to;
+    return applyGain(frame, from, to);
+  }
+
+  private agentFramePublished(frame: Int16Array): void {
+    const detector = this.duckDetector;
+    if (detector === undefined) return;
+    const now = this.options.scheduler.now();
+    detector.agentFrame(now);
+    this.recentFrames.push({ frame, at: now });
+    while (this.recentFrames.length > DUCK_REPLAY_MS / FRAME_MS) this.recentFrames.shift();
+  }
+
+  /**
+   * The caller's voice rose over the agent's (ADR-015 duck): speech drops to DUCK_GAIN, including
+   * the audio already queued in the transport. Nothing is cancelled; only STT's first word cuts.
+   */
+  private duckOutput(): void {
+    if (this.gainTarget === DUCK_GAIN || this.duckDetector === undefined) return;
+    this.gainTarget = DUCK_GAIN;
+    this.duckDetector.setFrozen(true);
+    const since = this.options.scheduler.now() - DUCK_REPLAY_MS;
+    const replay = this.recentFrames.filter((recent) => recent.at >= since);
+    this.recentFrames.length = 0;
+    if (replay.length === 0) return;
+    this.options.transport.clearOutput();
+    // Replayed without callbacks: their playout was counted when they first went out.
+    this.output.unshift(...replay.map(({ frame }) => ({ frame })));
+    // The answer may be fully handed over already, with the pump idle: send the replay now, not
+    // at the start of the next answer.
+    void this.pump();
+  }
+
+  /** No barge-in came of it: speech ramps back to full volume. */
+  private unduckOutput(): void {
+    this.gainTarget = 1;
+    this.duckDetector?.setFrozen(false);
+  }
+
+  /** Speech stopped (cut, superseded, voice lost): the next speech starts at full volume. */
+  private resetDuck(): void {
+    this.gain = 1;
+    this.gainTarget = 1;
+    this.recentFrames.length = 0;
+    this.duckDetector?.setFrozen(false);
   }
 
   private timer(name: string, ms: number, callback: () => void): void {
