@@ -95,10 +95,23 @@ export class DuckDetector {
     return { peakDbfs, floorDbfs };
   }
 
+  /**
+   * An onset that turned out not to be the caller taking a turn (echo, noise, silence after it):
+   * its level is echo. Once armed, loud frames are never sampled, so without this a jump in echo
+   * (the agent or the phone getting louder) could never be learned and would duck again.
+   */
+  learnEcho(peakDbfs: number): void {
+    this.remember(peakDbfs);
+  }
+
   private sample(now: number, peakDbfs: number): void {
     if (this.frozen) return;
     const last = this.agentFrames[this.agentFrames.length - 1];
     if (last === undefined || now - last > ECHO_RECENT_MS) return;
+    this.remember(peakDbfs);
+  }
+
+  private remember(peakDbfs: number): void {
     this.floor.push(peakDbfs);
     if (this.floor.length > FLOOR_FRAMES) this.floor.shift();
   }

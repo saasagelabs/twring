@@ -235,6 +235,12 @@ export class CallRuntime {
   private gainTarget = 1;
   /** Speech frames handed to the transport lately, to queue again ducked (DUCK_REPLAY_MS). */
   private readonly recentFrames: { frame: Int16Array; at: number }[] = [];
+  /** The frame the pump is handing to the transport right now (awaiting publishFrame). */
+  private inFlight: Int16Array | undefined;
+  /** Bumped by every duck and reset: a frame in flight across one is not recorded afterwards. */
+  private duckEpoch = 0;
+  /** Level of the onset behind the current duck, learned as echo if it comes to nothing. */
+  private duckOnsetPeak: number | undefined;
   private voice: VoicePipeline | undefined;
   private conversation: ConversationController | undefined;
   private capture: SttAudioCapture | undefined;
@@ -600,7 +606,10 @@ export class CallRuntime {
 
     this.voice?.pushCallerAudio(samples);
     const onset = this.duckDetector?.callerFrame(this.options.scheduler.now(), peak);
-    if (onset !== undefined) this.conversation?.callerOnset(onset);
+    if (onset !== undefined) {
+      this.duckOnsetPeak = onset.peakDbfs;
+      this.conversation?.callerOnset(onset);
+    }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
       const delayed = this.echo.push(samples);
       if (delayed !== undefined) this.enqueue([delayed], { live: true });
@@ -710,7 +719,7 @@ export class CallRuntime {
         cancel: (reason) => pipeline.cancelSpeech(reason),
         callerOnsetAt: () => pipeline.callerOnsetAt(),
         duck: () => this.duckOutput(),
-        unduck: () => this.unduckOutput(),
+        unduck: (falseOnset) => this.unduckOutput(falseOnset),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
         // Queued like speech: a barge-in or the agent's first words drop it with the rest.
@@ -901,8 +910,12 @@ export class CallRuntime {
       let item: QueuedFrame | undefined;
       while (this.ending === undefined && (item = this.output.shift()) !== undefined) {
         if (item.frame !== undefined) {
+          const epoch = this.duckEpoch;
+          this.inFlight = item.frame;
           await this.options.transport.publishFrame(this.withGain(item.frame));
-          this.agentFramePublished(item.frame);
+          this.inFlight = undefined;
+          // A duck during the await re-sent this frame (it is in its replay); a reset cut it off.
+          if (epoch === this.duckEpoch) this.agentFramePublished(item.frame);
         }
         item.onPublished?.();
       }
@@ -949,9 +962,12 @@ export class CallRuntime {
     if (this.gainTarget === DUCK_GAIN || this.duckDetector === undefined) return;
     this.gainTarget = DUCK_GAIN;
     this.duckDetector.setFrozen(true);
-    const since = this.options.scheduler.now() - DUCK_REPLAY_MS;
-    const replay = this.recentFrames.filter((recent) => recent.at >= since);
+    this.duckEpoch += 1;
+    const now = this.options.scheduler.now();
+    const replay = this.recentFrames.filter((recent) => recent.at >= now - DUCK_REPLAY_MS);
     this.recentFrames.length = 0;
+    // The frame being handed over now goes last, in order: the transport may drop it on clearing.
+    if (this.inFlight !== undefined) replay.push({ frame: this.inFlight, at: now });
     if (replay.length === 0) return;
     this.options.transport.clearOutput();
     // Replayed without callbacks: their playout was counted when they first went out.
@@ -962,9 +978,13 @@ export class CallRuntime {
   }
 
   /** No barge-in came of it: speech ramps back to full volume. */
-  private unduckOutput(): void {
+  private unduckOutput(falseOnset: boolean): void {
     this.gainTarget = 1;
     this.duckDetector?.setFrozen(false);
+    if (falseOnset && this.duckOnsetPeak !== undefined) {
+      this.duckDetector?.learnEcho(this.duckOnsetPeak);
+    }
+    this.duckOnsetPeak = undefined;
   }
 
   /** Speech stopped (cut, superseded, voice lost): the next speech starts at full volume. */
@@ -972,6 +992,9 @@ export class CallRuntime {
     this.gain = 1;
     this.gainTarget = 1;
     this.recentFrames.length = 0;
+    this.inFlight = undefined;
+    this.duckEpoch += 1;
+    this.duckOnsetPeak = undefined;
     this.duckDetector?.setFrozen(false);
   }
 

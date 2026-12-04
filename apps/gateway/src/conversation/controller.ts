@@ -249,8 +249,11 @@ export interface SpeechOutput {
   callerOnsetAt(): number | undefined;
   /** Lowers speech in progress under the caller's voice, cutting nothing (ADR-015 duck). */
   duck?(): void;
-  /** Brings ducked speech back up to full volume. */
-  unduck?(): void;
+  /**
+   * Brings ducked speech back up to full volume. `falseOnset`: what ducked it was not the caller
+   * taking a turn (echo, noise, silence), so its level is echo to learn.
+   */
+  unduck?(falseOnset: boolean): void;
   /**
    * Plays the short "heard you" tone (ADR-028) on the outgoing audio. Twring's own audio like TTS,
    * but no generation: nothing to echo-match, nothing a barge-in has to cut.
@@ -664,18 +667,45 @@ export class ConversationController {
     const generationId = this.turn?.generationId;
     if (generationId === undefined || this.turn?.muted === true || speech.duck === undefined)
       return;
-    if (!this.agentAudible()) return;
+    // Only the turn's own speech, audible now: never an ended sentence's tail (the duck would
+    // land on the next sentence, which has not started).
+    const generation = this.generations.find((g) => g.id === generationId);
+    if (
+      generation === undefined ||
+      !generation.played ||
+      generation.endedAt !== undefined ||
+      generation.text.trim() === ''
+    ) {
+      return;
+    }
     speech.duck();
     this.duck = {
       generationId,
       startedAt: scheduler.now(),
-      cancelTimer: scheduler.setTimeout(() => this.endDuck('timeout'), DUCK_RELEASE_MS),
+      cancelTimer: scheduler.setTimeout(() => this.duckTimedOut(), DUCK_RELEASE_MS),
     };
     this.log('barge_in_ducked', {
       generation_id: generationId,
       peak_dbfs: round1(onset.peakDbfs),
       floor_dbfs: round1(onset.floorDbfs),
     });
+  }
+
+  /**
+   * No barge-in within DUCK_RELEASE_MS. While STT is still judging a turn it heard start, the duck
+   * holds (its words will cut or release it); otherwise nothing came of it.
+   */
+  private duckTimedOut(): void {
+    const duck = this.duck;
+    if (duck === undefined) return;
+    if (this.pendingBargeIn !== undefined || this.userSpeaking) {
+      duck.cancelTimer = this.options.scheduler.setTimeout(
+        () => this.duckTimedOut(),
+        DUCK_RELEASE_MS,
+      );
+      return;
+    }
+    this.endDuck('timeout');
   }
 
   /**
@@ -689,8 +719,8 @@ export class ConversationController {
     if (duck === undefined) return;
     this.duck = undefined;
     duck.cancelTimer();
-    if (reason !== 'barge_in' && reason !== 'call_ended') this.options.speech.unduck?.();
     const unconfirmed = reason === 'echo' || reason === 'discarded' || reason === 'timeout';
+    if (reason !== 'barge_in' && reason !== 'call_ended') this.options.speech.unduck?.(unconfirmed);
     if (unconfirmed) this.falseDucks += 1;
     this.log('duck_released', {
       generation_id: duck.generationId,
@@ -919,6 +949,8 @@ export class ConversationController {
     }
     if (this.turn?.approval !== undefined) {
       const spokenFrom = this.speechStartedAt;
+      // The caller answered the approval prompt: a real turn, not a false duck.
+      this.endDuck('speech_ended');
       this.pendingBargeIn = undefined;
       this.speechStartedAt = undefined;
       this.userSpeaking = false;

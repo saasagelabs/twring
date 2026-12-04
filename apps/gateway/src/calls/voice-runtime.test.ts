@@ -1250,4 +1250,85 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     expect(level(after.slice(0, 1))).toBeLessThan(10_000);
     expect(level(after.slice(3))).toBe(10_000);
   });
+
+  /** Frames numbered by level: frame i carries 300 * (i + 1), so order survives the gain. */
+  const numbered = (from: number, count: number) => {
+    const samples = new Int16Array(count * SAMPLES_PER_FRAME);
+    for (let i = 0; i < count; i += 1) {
+      samples.fill(300 * (from + i + 1), i * SAMPLES_PER_FRAME, (i + 1) * SAMPLES_PER_FRAME);
+    }
+    return new Uint8Array(samples.buffer);
+  };
+  const duckedIndex = (f: Int16Array) => Math.round(f.at(-1)! / (300 * 10 ** (-24 / 20))) - 1;
+
+  it('a duck while a frame is still being handed over replays it last, in order, never early', async () => {
+    const ctx = await started();
+    const { transport, stt, tts } = ctx;
+    let release: () => void = () => undefined;
+    const publish = transport.publishFrame.bind(transport);
+    transport.publishFrame = (samples: Int16Array) => {
+      if (transport.published.length !== 59) return publish(samples);
+      transport.published.push(samples); // frame 59 is in flight: playout is pacing the pump
+      return new Promise<void>((resolve) => (release = resolve));
+    };
+    stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(0, 80) });
+    await flushMicrotasks();
+    expect(transport.published).toHaveLength(60);
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    transport.publishFrame = publish;
+    release();
+    await flushMicrotasks();
+    const after = transport.published.slice(60).map(duckedIndex);
+    expect(after.slice(0, 12)).toEqual([49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60]);
+    expect(after).toHaveLength(11 + 20);
+  });
+
+  it('an onset that came to nothing is learned: the same level does not duck the answer again', async () => {
+    const { transport, tts, scheduler, logger } = await answering();
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    scheduler.advance(1_500); // nothing followed: a false duck
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
+    await flushMicrotasks();
+    for (let i = 0; i < 15; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    expect(logger.names().filter((n) => n === 'barge_in_ducked')).toHaveLength(1);
+  });
+
+  it('a frame still in flight when a barge-in cuts the answer is never replayed into the next one', async () => {
+    const ctx = await started();
+    const { transport, stt, tts, logger } = ctx;
+    let release: () => void = () => undefined;
+    const publish = transport.publishFrame.bind(transport);
+    transport.publishFrame = (samples: Int16Array) => {
+      if (transport.published.length !== 59) return publish(samples);
+      transport.published.push(samples);
+      return new Promise<void>((resolve) => (release = resolve));
+    };
+    stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(0, 80) });
+    await flushMicrotasks();
+    stt.send({ type: 'speech_started', turnIndex: 1 });
+    stt.send({ type: 'partial', turnIndex: 1, text: 'tell me more' }); // cuts the answer
+    await flushMicrotasks();
+    expect(logger.names()).toContain('barge_in');
+    transport.publishFrame = publish;
+    release(); // frame 59 of the cut answer finishes going out after the cut
+    await flushMicrotasks();
+    stt.send({ type: 'turn_ended', turnIndex: 1, text: 'tell me more' });
+    await flushMicrotasks();
+    const before = transport.published.length;
+    tts.send({ type: 'audio', generationId: 'gen_2', bytes: numbered(90, 5) });
+    await flushMicrotasks();
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    expect(logger.names()).toContain('barge_in_ducked');
+    const replayed = transport.published.slice(before + 5).map(duckedIndex);
+    expect(replayed).toEqual([90, 91, 92, 93, 94]);
+  });
 });

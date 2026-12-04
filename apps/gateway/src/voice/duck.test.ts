@@ -94,6 +94,17 @@ describe('DuckDetector', () => {
     ({ t } = play(detector, t, 55, -60));
     expect(play(detector, t, 3, -20).onsets).toHaveLength(1);
   });
+
+  it('learns a jump in echo from an onset that came to nothing, and does not fire on it again', () => {
+    const detector = new DuckDetector();
+    let { t } = play(detector, 0, 60, -45); // soft echo: the bar is -35
+    const louder = play(detector, t, 3, -30); // the agent got louder: echo now over the bar
+    expect(louder.onsets).toHaveLength(1);
+    detector.learnEcho(-30);
+    ({ t } = play(detector, louder.t, 15, -60)); // quiet reset
+    expect(play(detector, t, 10, -30).onsets).toEqual([]);
+    expect(play(detector, t + 200, 3, -15).onsets).toHaveLength(1);
+  });
 });
 
 describe('applyGain', () => {

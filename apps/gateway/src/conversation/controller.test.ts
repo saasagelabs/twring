@@ -183,8 +183,8 @@ class RecordingSpeech implements SpeechOutput {
   duck(): void {
     this.calls.push('duck');
   }
-  unduck(): void {
-    this.calls.push('unduck');
+  unduck(falseOnset: boolean): void {
+    this.calls.push(falseOnset ? 'unduck learn' : 'unduck');
   }
   /** Playout the pipeline would report, per generation (ms). */
   readonly played = new Map<string, number>();
@@ -5966,13 +5966,13 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     conversation.userSpeechStarted();
     conversation.userPartial('hold on');
     expect(speech.calls.slice(-1)).toEqual(['cancel barge_in']);
-    expect(speech.calls).not.toContain('unduck');
+    expect(speech.calls.filter((c) => c.startsWith('unduck'))).toEqual([]);
     expect(released(logger)).toEqual(['barge_in']);
     expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
       ducked_ms: 700,
     });
     scheduler.advance(5_000);
-    expect(speech.calls).not.toContain('unduck');
+    expect(speech.calls.filter((c) => c.startsWith('unduck'))).toEqual([]);
   });
 
   it('echo words lift the duck and the answer plays on', async () => {
@@ -5980,7 +5980,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     conversation.callerOnset(ONSET);
     conversation.userSpeechStarted();
     conversation.userPartial('part one');
-    expect(speech.calls.slice(-2)).toEqual(['duck', 'unduck']);
+    expect(speech.calls.slice(-2)).toEqual(['duck', 'unduck learn']);
     expect(speech.calls).not.toContain('cancel barge_in');
     expect(released(logger)).toEqual(['echo']);
   });
@@ -5991,7 +5991,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     scheduler.advance(1_499);
     expect(speech.calls.at(-1)).toBe('duck');
     scheduler.advance(1);
-    expect(speech.calls.at(-1)).toBe('unduck');
+    expect(speech.calls.at(-1)).toBe('unduck learn');
     expect(released(logger)).toEqual(['timeout']);
   });
 
@@ -6000,7 +6000,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     conversation.callerOnset(ONSET);
     conversation.userSpeechStarted();
     conversation.userSpeechDiscarded();
-    expect(speech.calls.at(-1)).toBe('unduck');
+    expect(speech.calls.at(-1)).toBe('unduck learn');
     expect(released(logger)).toEqual(['discarded']);
   });
 
@@ -6040,7 +6040,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     agent.done();
     await flushMicrotasks();
     conversation.speechState('gen_1', 'finished');
-    expect(speech.calls).toContain('unduck');
+    expect(speech.calls).toContain('unduck'); // the caller was not wrong: nothing to learn
     expect(released(logger)).toEqual(['speech_ended']);
   });
 
@@ -6049,7 +6049,29 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     conversation.callerOnset(ONSET);
     conversation.close();
     scheduler.advance(5_000);
-    expect(speech.calls).not.toContain('unduck');
+    expect(speech.calls.filter((c) => c.startsWith('unduck'))).toEqual([]);
     expect(released(logger)).toEqual(['call_ended']);
+  });
+
+  it('STT still judging a turn it heard start: the duck holds past the release time until the words cut', async () => {
+    const { speech, conversation, logger, scheduler } = await speaking();
+    conversation.callerOnset(ONSET);
+    conversation.userSpeechStarted();
+    scheduler.advance(1_600);
+    expect(speech.calls.filter((c) => c.startsWith('unduck'))).toEqual([]);
+    conversation.userPartial('hold on');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(released(logger)).toEqual(['barge_in']);
+    expect(logger.names()).not.toContain('duck_disabled');
+  });
+
+  it('never ducks a sentence that has not started because the last one is still in its echo tail', async () => {
+    const { speech, conversation, agent, scheduler } = await speaking();
+    conversation.speechState('gen_1', 'finished'); // sentence one played out, its tail is audible
+    agent.text('Part two ');
+    await flushMicrotasks();
+    scheduler.advance(100);
+    conversation.callerOnset(ONSET);
+    expect(speech.calls).not.toContain('duck');
   });
 });
