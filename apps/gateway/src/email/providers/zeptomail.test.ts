@@ -74,6 +74,21 @@ describe('createZeptoMailSender', () => {
     expect(await send({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('unknown');
     expect(log.warn).toHaveBeenCalledTimes(1);
   });
+
+  it('a send that hangs past timeoutMs is aborted and reports unknown', async () => {
+    const log = quietLog();
+    const send = createZeptoMailSender({
+      apiKey: 'k',
+      from: 'hello@twring.com',
+      timeoutMs: 20,
+      fetch: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+      log,
+    });
+    expect(await send({ to: 'a@example.com', subject: 'S', text: 'T' })).toBe('unknown');
+  });
 });
 
 describe('parseMailbox', () => {
