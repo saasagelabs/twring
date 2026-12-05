@@ -95,6 +95,7 @@ export class DuckDetector {
   /** Recent caller frames (peak, and whether it was over the bar), newest last. */
   private readonly recent: { peak: number; loud: boolean }[] = [];
   private fired = false;
+  private lastLoud = false;
   private quietRun = 0;
   private frozen = false;
   /** Last time a full WARM_FRAMES of agent audio had gone out within WARM_WINDOW_MS. */
@@ -119,11 +120,17 @@ export class DuckDetector {
     return this.fired;
   }
 
+  /** The last caller frame was over the bar (telemetry: caller voice episodes). */
+  lastFrameLoud(): boolean {
+    return this.lastLoud;
+  }
+
   /** One caller frame. Returns the onset when the caller's voice just rose over the echo. */
   callerFrame(now: number, peakDbfs: number): CallerOnset | undefined {
     const floorDbfs = this.floorDbfs();
     const threshold = Math.max(MIN_ONSET_DBFS, floorDbfs + MARGIN_DB);
     const loud = peakDbfs > threshold;
+    this.lastLoud = loud;
     this.recent.push({ peak: peakDbfs, loud });
     if (this.recent.length > SNAPSHOT_FRAMES) this.recent.shift();
     if (this.fired) {

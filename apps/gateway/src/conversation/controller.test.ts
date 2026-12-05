@@ -6221,3 +6221,104 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     expect(speech.calls.at(-1)).toBe('cancel barge_in');
   });
 });
+
+describe('ConversationController caller voice episodes (diagnostics, 2026-12-05)', () => {
+  const ONSET = { peakDbfs: -18.04, floorDbfs: -41.26 };
+  const STATS = {
+    peakDbfs: -15,
+    floorDbfs: -41.26,
+    loudMs: 900,
+    spanMs: 1_400,
+    gaps: 2,
+    longestGapMs: 260,
+  };
+  const episodes = (logger: ReturnType<typeof recordingLogger>) =>
+    logger.events.filter((e) => e.fields.event === 'caller_voice_episode').map((e) => e.fields);
+  async function ducking() {
+    const ctx = await speaking();
+    ctx.speech.played.set('gen_1', 2_000);
+    return ctx;
+  }
+
+  it('heard: STT starts 1.5 s after the onset and the barge-in cuts; logged once after the grace', async () => {
+    const { conversation, scheduler, logger, speech } = await ducking();
+    conversation.callerOnset(ONSET);
+    speech.active = true;
+    scheduler.advance(1_500);
+    conversation.userSpeechStarted();
+    scheduler.advance(100);
+    conversation.userPartial('hold on');
+    conversation.callerVoiceEnded(STATS);
+    expect(episodes(logger)).toEqual([]);
+    scheduler.advance(3_000);
+    expect(episodes(logger)).toEqual([
+      {
+        event: 'caller_voice_episode',
+        call_id: CALL_ID,
+        generation_id: 'gen_1',
+        peak_dbfs: -15,
+        floor_dbfs: -41.3,
+        loud_ms: 900,
+        span_ms: 1_400,
+        gaps: 2,
+        longest_gap_ms: 260,
+        duck: 'ducked',
+        stt_start_ms: 1_500,
+        barge_in_ms: 1_600,
+        cut: true,
+        heard: true,
+      },
+    ]);
+  });
+
+  it('unheard: ducking off for the call and STT never starts', async () => {
+    const { conversation, scheduler, logger } = await ducking();
+    conversation.callerOnset(ONSET);
+    scheduler.advance(1_200);
+    conversation.callerVoiceEnded(STATS);
+    conversation.callerOnset(ONSET);
+    scheduler.advance(1_200);
+    conversation.callerVoiceEnded(STATS);
+    expect(logger.names()).toContain('duck_disabled');
+    conversation.callerOnset(ONSET);
+    conversation.callerVoiceEnded(STATS);
+    scheduler.advance(3_000);
+    const last = episodes(logger).at(-1);
+    expect(last).toMatchObject({
+      duck: 'disabled',
+      heard: false,
+      stt_start_ms: null,
+      barge_in_ms: null,
+      cut: false,
+    });
+  });
+
+  it('the call ending with an episode open logs it once and leaves no timer', async () => {
+    const { conversation, scheduler, logger } = await ducking();
+    conversation.callerOnset(ONSET);
+    conversation.close();
+    scheduler.advance(10_000);
+    expect(episodes(logger)).toHaveLength(1);
+    expect(episodes(logger)[0]).toMatchObject({ heard: false, loud_ms: 0 });
+    expect(scheduler.pending).toBe(0);
+  });
+
+  it('a call-end summary counts heard and unheard episodes', async () => {
+    const { conversation, scheduler, logger } = await ducking();
+    conversation.callerOnset(ONSET);
+    conversation.callerVoiceEnded(STATS);
+    scheduler.advance(3_000);
+    conversation.callerOnset(ONSET);
+    conversation.userSpeechStarted();
+    conversation.callerVoiceEnded({ ...STATS, loudMs: 400 });
+    conversation.close();
+    expect(
+      logger.events.find((e) => e.fields.event === 'caller_voice_summary')?.fields,
+    ).toMatchObject({
+      episodes: 2,
+      episodes_heard: 1,
+      episodes_unheard: 1,
+      unheard_loud_ms_total: 900,
+    });
+  });
+});
