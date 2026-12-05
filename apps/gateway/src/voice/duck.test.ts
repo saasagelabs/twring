@@ -37,7 +37,8 @@ describe('DuckDetector', () => {
   it('in a quiet room never fires below the old -35 dBFS level', () => {
     const detector = new DuckDetector();
     let { t } = play(detector, 0, 60, -70);
-    const soft = play(detector, t, 10, -40);
+    // 400 ms of it: armed, the floor climbs 2 dB a frame, from -70 to -40 in 15 frames.
+    const soft = play(detector, t, 20, -40);
     expect(soft.onsets).toEqual([]);
     t = soft.t;
     // The -40 frames were learned as echo: the bar is now -30 (not above it), so -25 fires.
@@ -104,6 +105,54 @@ describe('DuckDetector', () => {
     ({ t } = play(detector, louder.t, 15, -60)); // quiet reset
     expect(play(detector, t, 10, -30).onsets).toEqual([]);
     expect(play(detector, t + 200, 3, -15).onsets).toHaveLength(1);
+  });
+
+  it('a voice that swells over a few frames still fires: it never walks the floor up (staging 2026-12-05)', () => {
+    // Device test: 3 of 5 real barge-ins logged duck_floor_dbfs == duck_caller_peak_dbfs with no
+    // loud frame. Each frame of a rising voice stayed under the bar, was learned as echo and raised
+    // the bar for the next one, so the floor climbed with the voice from about -55 to -21.5.
+    const detector = new DuckDetector();
+    let { t } = play(detector, 0, 60, -55);
+    const onsets = [];
+    for (const peak of [-50, -44, -38, -32, -26, -21.5, -21.5, -21.5, -21.5, -21.5]) {
+      detector.agentFrame(t);
+      const onset = detector.callerFrame(t, peak);
+      if (onset) onsets.push(onset);
+      t += 20;
+    }
+    expect(onsets).toHaveLength(1);
+    expect(onsets[0]?.floorDbfs).toBeLessThan(-40);
+  });
+
+  it('stays armed across a pause between sentences: a caller who speaks as the agent resumes fires', () => {
+    const detector = new DuckDetector();
+    let { t } = play(detector, 0, 60, -55);
+    t += 600; // the agent paused between sentences; the caller waited
+    const resumed = play(detector, t, 10, -21.5);
+    expect(resumed.onsets).toHaveLength(1);
+    expect(resumed.onsets[0]?.floorDbfs).toBe(-55);
+  });
+
+  it('after a long silence it warms up again and learns any level as echo', () => {
+    const detector = new DuckDetector();
+    let { t } = play(detector, 0, 60, -55);
+    t += 3_000; // a new answer, seconds later: the phone may have moved to speaker
+    const speaker = play(detector, t, 40, -20);
+    expect(speaker.onsets).toEqual([]);
+    expect(detector.snapshot(speaker.t).floorDbfs).toBe(-20);
+  });
+
+  it('still learns echo that creeps up a decibel a frame, and does not fire on it', () => {
+    const detector = new DuckDetector();
+    let { t } = play(detector, 0, 60, -50);
+    for (let peak = -49; peak <= -30; peak += 1) {
+      detector.agentFrame(t);
+      expect(detector.callerFrame(t, peak)).toBeUndefined();
+      t += 20;
+    }
+    ({ t } = play(detector, t, 20, -30));
+    expect(detector.snapshot(t).floorDbfs).toBe(-30);
+    expect(play(detector, t, 10, -25).onsets).toEqual([]);
   });
 
   it('snapshot: armed, floor, the loudest recent caller frame and the longest loud run', () => {
