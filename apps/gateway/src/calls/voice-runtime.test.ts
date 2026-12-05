@@ -1239,7 +1239,7 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     const { transport, tts, scheduler, logger } = await answering();
     for (let i = 0; i < 3; i += 1) transport.frame(loud());
     await flushMicrotasks();
-    scheduler.advance(1_500);
+    scheduler.advance(1_200);
     expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields.reason).toBe(
       'timeout',
     );
@@ -1273,7 +1273,9 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     };
     stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
     await flushMicrotasks();
-    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(0, 80) });
+    // Over a second played (a chunk counts once its last frame is out): past the answer's start.
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(0, 55) });
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(55, 25) });
     await flushMicrotasks();
     expect(transport.published).toHaveLength(60);
     for (let i = 0; i < 3; i += 1) transport.frame(loud());
@@ -1290,7 +1292,7 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     const { transport, tts, scheduler, logger } = await answering();
     for (let i = 0; i < 3; i += 1) transport.frame(loud());
     await flushMicrotasks();
-    scheduler.advance(1_500); // nothing followed: a false duck
+    scheduler.advance(1_200); // nothing followed: a false duck
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
     await flushMicrotasks();
     for (let i = 0; i < 15; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
@@ -1323,13 +1325,16 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     stt.send({ type: 'turn_ended', turnIndex: 1, text: 'tell me more' });
     await flushMicrotasks();
     const before = transport.published.length;
+    // A second of the new answer first: ducks wait for an answer's first second to play.
+    tts.send({ type: 'audio', generationId: 'gen_2', bytes: numbered(0, 50) });
     tts.send({ type: 'audio', generationId: 'gen_2', bytes: numbered(90, 5) });
     await flushMicrotasks();
     for (let i = 0; i < 3; i += 1) transport.frame(loud());
     await flushMicrotasks();
     expect(logger.names()).toContain('barge_in_ducked');
-    const replayed = transport.published.slice(before + 5).map(duckedIndex);
-    expect(replayed).toEqual([90, 91, 92, 93, 94]);
+    // The last 200 ms the phone had, all of the new answer: never frame 59 of the cut one.
+    const replayed = transport.published.slice(before + 55).map(duckedIndex);
+    expect(replayed).toEqual([45, 46, 47, 48, 49, 90, 91, 92, 93, 94]);
   });
 
   it('a barge-in with no duck carries what the detector saw', async () => {
