@@ -20,12 +20,16 @@ import {
   DUCK_HOLD_MAX_MS,
   DUCK_RECHECK_MS,
   DUCK_RELEASE_MS,
+  VOICE_CUT_CONFIRM_MS,
+  VOICE_CUT_FALSE_BUDGET,
+  VOICE_CUT_MS,
   type CallerOnset,
   type DuckSnapshot,
 } from '../voice/duck';
 import {
   CallerVoiceDiagnostics,
   type EpisodeDuckOutcome,
+  type SustainedVoice,
   type VoiceEpisodeStats,
 } from '../voice/voice-episode';
 
@@ -272,6 +276,8 @@ export interface SpeechOutput {
   duckSnapshot?(): DuckSnapshot | undefined;
   /** The caller has stayed loud since the onset that ducked (holds the duck, capped). */
   callerActive?(): boolean;
+  /** Loud ms of the caller's voice since the latest onset (a duck that lifts under VOICE_CUT_MS was a click). */
+  callerVoiceMs?(): number | undefined;
   /**
    * Plays the short "heard you" tone (ADR-028) on the outgoing audio. Twring's own audio like TTS,
    * but no generation: nothing to echo-match, nothing a barge-in has to cut.
@@ -571,6 +577,10 @@ export class ConversationController {
     | undefined;
   /** Ducks no barge-in confirmed. At DUCK_FALSE_BUDGET the call stops ducking. */
   private falseDucks = 0;
+  /** A voice cut waiting for STT to hear the turn start (VOICE_CUT_CONFIRM_MS). */
+  private voiceCut: { at: number; cancelTimer: () => void } | undefined;
+  /** Voice cuts STT never confirmed. At VOICE_CUT_FALSE_BUDGET the call stops voice cuts. */
+  private falseVoiceCuts = 0;
   /** Caller voice episodes and what came of them (diagnostics only). */
   private readonly voiceDiag: CallerVoiceDiagnostics;
   private heldShort: HeldShortTurn | undefined;
@@ -654,6 +664,15 @@ export class ConversationController {
     }
     this.speechStartedAt ??= this.wallClock();
     if (!this.userSpeaking) this.voiceDiag.sttStarted();
+    const voiceCut = this.voiceCut;
+    if (voiceCut !== undefined) {
+      // The caller the voice cut stopped the agent for: STT heard the turn start.
+      this.voiceCut = undefined;
+      voiceCut.cancelTimer();
+      this.log('voice_cut_confirmed', {
+        stt_ms: Math.round(this.options.scheduler.now() - voiceCut.at),
+      });
+    }
     this.userSpeaking = true;
     if (this.utterance === undefined) {
       const utterance: Utterance = {
@@ -670,6 +689,7 @@ export class ConversationController {
           utterance.afterTail = { text: this.lastFinished.text, sinceEndMs };
         }
       }
+      if (voiceCut !== undefined && utterance.audibleStart) utterance.cut = true;
       this.utterance = utterance;
     }
     if (cancelledHangup) this.utterance.cancelledHangup = true;
@@ -729,6 +749,46 @@ export class ConversationController {
     });
   }
 
+  /**
+   * The caller's voice held over the echo bar for VOICE_CUT_MS since an onset (ADR-015 voice cut):
+   * the turn's own speech playing now is cut at once, as a barge-in, without waiting for STT. It
+   * stops audible speech only; the agent keeps working as after any barge-in.
+   */
+  callerVoiceSustained(voice: SustainedVoice): void {
+    if (this.closed || this.falseVoiceCuts >= VOICE_CUT_FALSE_BUDGET) return;
+    // Never Twring's own lines, cues or approval prompts.
+    if (this.cue !== undefined || this.turn?.approval !== undefined) return;
+    const skip = this.duckSkipReason(true);
+    const turn = this.turn;
+    if (skip !== undefined || turn === undefined || turn.generationId === undefined) {
+      if (skip !== undefined) {
+        this.log('voice_cut_skipped', { reason: skip, voice_ms: voice.voiceMs });
+      }
+      return;
+    }
+    const { scheduler } = this.options;
+    const now = scheduler.now();
+    this.voiceCut?.cancelTimer();
+    this.voiceCut = {
+      at: now,
+      cancelTimer: scheduler.setTimeout(() => this.voiceCutTimedOut(), VOICE_CUT_CONFIRM_MS),
+    };
+    this.bargeIn(turn, { startedAt: now, onsetAt: now - voice.detectMs }, voice.voiceMs);
+    this.updateFloor();
+  }
+
+  /** STT never heard a turn start after a voice cut: the agent stays stopped (owner choice). */
+  private voiceCutTimedOut(): void {
+    const voiceCut = this.voiceCut;
+    if (voiceCut === undefined || this.closed) return;
+    this.voiceCut = undefined;
+    this.falseVoiceCuts += 1;
+    this.log('voice_cut_unconfirmed', { false_voice_cuts: this.falseVoiceCuts });
+    if (this.falseVoiceCuts === VOICE_CUT_FALSE_BUDGET) {
+      this.log('voice_cut_disabled', { false_voice_cuts: this.falseVoiceCuts });
+    }
+  }
+
   /** The caller's voice went quiet after an onset (diagnostics only). */
   callerVoiceEnded(stats: VoiceEpisodeStats): void {
     this.voiceDiag.ended(stats);
@@ -742,14 +802,16 @@ export class ConversationController {
   }
 
   /** Why an onset now must not duck, if it must not. */
-  private duckSkipReason():
-    Exclude<EpisodeDuckOutcome, 'ducked' | 'already_ducked' | 'disabled'> | undefined {
+  private duckSkipReason(
+    voiceCut = false,
+  ): Exclude<EpisodeDuckOutcome, 'ducked' | 'already_ducked' | 'disabled'> | undefined {
     // STT already heard the start of a turn: the barge-in is being judged on its words now.
     if (this.pendingBargeIn !== undefined || this.userSpeaking) return 'stt_started';
     const generationId = this.turn?.generationId;
     if (generationId === undefined) return 'no_speech';
     if (this.turn?.muted === true) return 'muted';
-    if (this.options.speech.duck === undefined) return 'unsupported';
+    // A voice cut needs no ducking.
+    if (!voiceCut && this.options.speech.duck === undefined) return 'unsupported';
     // Only the turn's own speech, audible now: never an ended sentence's tail (the duck would
     // land on the next sentence, which has not started).
     const generation = this.generations.find((g) => g.id === generationId);
@@ -802,7 +864,11 @@ export class ConversationController {
     if (duck === undefined) return;
     this.duck = undefined;
     duck.cancelTimer();
-    const unconfirmed = reason === 'echo' || reason === 'discarded' || reason === 'timeout';
+    const notTurn = reason === 'echo' || reason === 'discarded' || reason === 'timeout';
+    // Loud under VOICE_CUT_MS since its onset: a click or bump, not echo and not a false duck.
+    const voiceMs = notTurn ? this.options.speech.callerVoiceMs?.() : undefined;
+    const click = voiceMs !== undefined && voiceMs < VOICE_CUT_MS;
+    const unconfirmed = notTurn && !click;
     if (reason !== 'barge_in' && reason !== 'call_ended') this.options.speech.unduck?.(unconfirmed);
     if (unconfirmed) this.falseDucks += 1;
     this.log('duck_released', {
@@ -810,6 +876,7 @@ export class ConversationController {
       reason,
       held_ms: Math.round(this.options.scheduler.now() - duck.startedAt),
       ...(duck.heldLoud === true && { held_loud: true }),
+      ...(click && { click: true }),
     });
     if (unconfirmed && this.falseDucks === DUCK_FALSE_BUDGET) {
       this.log('duck_disabled', { false_ducks: this.falseDucks });
@@ -1598,6 +1665,8 @@ export class ConversationController {
   close(): void {
     if (this.closed) return;
     this.endDuck('call_ended');
+    this.voiceCut?.cancelTimer();
+    this.voiceCut = undefined;
     this.voiceDiag.close();
     this.closed = true;
     this.cutReply = undefined;
@@ -2091,16 +2160,24 @@ export class ConversationController {
    * caller's speech proves to be noise. The agent keeps running until the caller commits a turn
    * (which supersedes it): a backchannel is not a reason to throw its work away.
    */
-  private bargeIn(turn: Turn, pending: { startedAt: number; onsetAt: number | undefined }): void {
+  private bargeIn(
+    turn: Turn,
+    pending: { startedAt: number; onsetAt: number | undefined },
+    /** Set for a voice cut: the caller's loud ms that cut, no STT word yet. */
+    voiceMs?: number,
+  ): void {
     const { startedAt, onsetAt } = pending;
     const ducked = this.duck;
     // Not ducked: what the detector saw, to tell a quiet caller from a disarmed detector.
     const seen = ducked === undefined ? this.options.speech.duckSnapshot?.() : undefined;
     this.endDuck('barge_in');
-    this.voiceDiag.bargeIn();
+    const source = voiceMs === undefined ? 'stt' : 'voice';
+    this.voiceDiag.bargeIn(source);
     this.log('barge_in', {
       turn_id: turn.id,
       generation_id: turn.generationId,
+      source,
+      ...(voiceMs !== undefined && { voice_ms: voiceMs }),
       ...(onsetAt !== undefined && { detect_ms: Math.round(startedAt - onsetAt) }),
       confirm_ms: Math.round(this.options.scheduler.now() - startedAt),
       // How long the caller had the agent ducked before the cut (ADR-015 duck).

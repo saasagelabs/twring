@@ -620,6 +620,8 @@ export class CallRuntime {
     if (this.duckDetector !== undefined) {
       const ended = this.voiceEpisode.frame(now, peak, this.duckDetector.lastFrameLoud());
       if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
+      const sustained = this.voiceEpisode.sustained();
+      if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
     }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
       const delayed = this.echo.push(samples);
@@ -733,6 +735,7 @@ export class CallRuntime {
         unduck: (falseOnset) => this.unduckOutput(falseOnset),
         duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         callerActive: () => this.duckDetector?.callerActive() === true,
+        callerVoiceMs: () => this.voiceEpisode.voiceMs(),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
         // Queued like speech: a barge-in or the agent's first words drop it with the rest.

@@ -841,6 +841,7 @@ describe('ConversationController barge-in (ADR-015)', () => {
       call_id: CALL_ID,
       turn_id: 'turn_1',
       generation_id: 'gen_1',
+      source: 'stt',
       detect_ms: 240,
       confirm_ms: 60,
     });
@@ -6266,6 +6267,7 @@ describe('ConversationController caller voice episodes (diagnostics, 2026-12-05)
         stt_start_ms: 1_500,
         barge_in_ms: 1_600,
         cut: true,
+        cut_source: 'stt',
         heard: true,
       },
     ]);
@@ -6320,5 +6322,139 @@ describe('ConversationController caller voice episodes (diagnostics, 2026-12-05)
       episodes_unheard: 1,
       unheard_loud_ms_total: 900,
     });
+  });
+});
+
+describe('ConversationController voice cut (ADR-015, 2026-12-05)', () => {
+  const VOICE = { voiceMs: 200, detectMs: 220 };
+  async function cutting() {
+    const ctx = await speaking();
+    ctx.speech.played.set('gen_1', 2_000);
+    return ctx;
+  }
+
+  it('cuts the answer as a barge-in with no STT word, source voice', async () => {
+    const { speech, conversation, logger } = await cutting();
+    conversation.callerOnset({ peakDbfs: -10, floorDbfs: -40 });
+    conversation.callerVoiceSustained(VOICE);
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
+      source: 'voice',
+      voice_ms: 200,
+      detect_ms: 220,
+    });
+    expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields.reason).toBe(
+      'barge_in',
+    );
+    expect(conversation.usage().bargeIns).toBe(1);
+  });
+
+  it('then STT words commit a normal turn, counted confirmed', async () => {
+    const { adapter, conversation, logger, scheduler } = await cutting();
+    conversation.callerVoiceSustained(VOICE);
+    scheduler.advance(500);
+    conversation.userSpeechStarted();
+    conversation.userPartial('what about the weather');
+    conversation.userTurn('what about the weather');
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(2);
+    expect(logger.names()).toContain('voice_cut_confirmed');
+    scheduler.advance(5_000);
+    expect(logger.names()).not.toContain('voice_cut_unconfirmed');
+  });
+
+  it('no STT within 2 s: unconfirmed, and the answer stays stopped', async () => {
+    const { speech, conversation, logger, scheduler, agent } = await cutting();
+    conversation.callerVoiceSustained(VOICE);
+    scheduler.advance(1_999);
+    expect(logger.names()).not.toContain('voice_cut_unconfirmed');
+    scheduler.advance(1);
+    expect(logger.names()).toContain('voice_cut_unconfirmed');
+    agent.text('more of the story ');
+    await flushMicrotasks();
+    expect(speech.calls.filter((c) => c.startsWith('begin'))).toEqual(['begin gen_1']);
+  });
+
+  it('three unconfirmed voice cuts disable them; STT barge-in still works', async () => {
+    const ctx = setup();
+    const { conversation, speech, scheduler, logger, adapter } = ctx;
+    for (let i = 0; i < 4; i += 1) {
+      conversation.userTurn(`story ${i}`);
+      await flushMicrotasks();
+      adapter.channels[i]!.text('Part one ');
+      await flushMicrotasks();
+      const gen = `gen_${i + 1}`;
+      conversation.speechState(gen, 'playing');
+      speech.played.set(gen, 2_000);
+      const before = speech.calls.length;
+      conversation.callerVoiceSustained(VOICE);
+      if (i < 3) expect(speech.calls.slice(before)).toContain('cancel barge_in');
+      else expect(speech.calls.slice(before)).not.toContain('cancel barge_in');
+      scheduler.advance(2_000);
+    }
+    expect(logger.names().filter((n) => n === 'voice_cut_unconfirmed')).toHaveLength(3);
+    expect(logger.names()).toContain('voice_cut_disabled');
+    conversation.userSpeechStarted();
+    conversation.userPartial('hold on');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+  });
+
+  it('never in the first second, muted, over Twring lines, with STT in a turn, or a pending barge-in', async () => {
+    const early = await speaking();
+    early.speech.played.set('gen_1', 999);
+    early.conversation.callerVoiceSustained(VOICE);
+    expect(early.speech.calls).not.toContain('cancel barge_in');
+    expect(
+      early.logger.events.find((e) => e.fields.event === 'voice_cut_skipped')?.fields.reason,
+    ).toBe('answer_start');
+
+    const stt = await cutting();
+    stt.conversation.userSpeechStarted(); // pending barge-in, STT in a turn
+    stt.conversation.callerVoiceSustained(VOICE);
+    expect(stt.speech.calls).not.toContain('cancel barge_in');
+
+    const muted = await cutting();
+    muted.conversation.callerVoiceSustained(VOICE);
+    muted.scheduler.advance(2_000);
+    const n = muted.speech.calls.length;
+    muted.conversation.callerVoiceSustained(VOICE); // the turn is muted now
+    expect(muted.speech.calls.slice(n)).toEqual([]);
+
+    const line = setup();
+    line.conversation.userTurn('tell me');
+    await flushMicrotasks();
+    line.scheduler.advance(30_000); // a presence line may play, never the turn's speech
+    line.conversation.callerVoiceSustained(VOICE);
+    expect(line.speech.calls).not.toContain('cancel barge_in');
+  });
+
+  it('call ending in the confirm window leaves no timer behind', async () => {
+    const { conversation, logger, scheduler } = await cutting();
+    conversation.callerVoiceSustained(VOICE);
+    conversation.close();
+    scheduler.advance(5_000);
+    expect(logger.names()).not.toContain('voice_cut_unconfirmed');
+    expect(scheduler.pending).toBe(0);
+  });
+
+  it('a duck that lifts after under 200 ms of voice was a click: not counted, not learned', async () => {
+    const { speech, conversation, logger, scheduler } = await cutting();
+    let voiceMs = 160;
+    Object.assign(speech, { callerVoiceMs: () => voiceMs });
+    for (let i = 0; i < 3; i += 1) {
+      conversation.callerOnset({ peakDbfs: -10, floorDbfs: -40 });
+      scheduler.advance(1_200);
+    }
+    expect(speech.calls.filter((c) => c === 'duck')).toHaveLength(3);
+    expect(speech.calls).not.toContain('unduck learn');
+    expect(logger.names()).not.toContain('duck_disabled');
+    expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields).toMatchObject({
+      reason: 'timeout',
+      click: true,
+    });
+    voiceMs = 400;
+    conversation.callerOnset({ peakDbfs: -10, floorDbfs: -40 });
+    scheduler.advance(1_200);
+    expect(speech.calls.at(-1)).toBe('unduck learn');
   });
 });

@@ -108,3 +108,66 @@ describe('CallerVoiceDiagnostics', () => {
     expect(scheduler.pending).toBe(0);
   });
 });
+
+describe('VoiceEpisodeTracker voice cut', () => {
+  function run(pattern: [number, boolean][]) {
+    const tracker = new VoiceEpisodeTracker();
+    tracker.onset(0, -10, -40);
+    let t = 0;
+    const hits: { voiceMs: number; detectMs: number }[] = [];
+    for (const [frames, loud] of pattern) {
+      for (let i = 0; i < frames; i += 1) {
+        tracker.frame(t, -10, loud);
+        const s = tracker.sustained();
+        if (s !== undefined) hits.push(s);
+        t += 20;
+      }
+    }
+    return { tracker, hits };
+  }
+
+  it('reports once at 200 ms of loud frames', () => {
+    const { hits } = run([[20, true]]);
+    expect(hits).toEqual([{ voiceMs: 200, detectMs: 180 }]);
+  });
+
+  it('a 160 ms burst then quiet is no cut, and its loud ms stay readable', () => {
+    const { hits, tracker } = run([
+      [8, true],
+      [60, false],
+    ]);
+    expect(hits).toEqual([]);
+    expect(tracker.voiceMs()).toBe(160);
+  });
+
+  it('gaps up to 60 ms keep the candidate; a longer gap ends it', () => {
+    expect(
+      run([
+        [5, true],
+        [3, false],
+        [5, true],
+      ]).hits,
+    ).toHaveLength(1);
+    expect(
+      run([
+        [5, true],
+        [4, false],
+        [10, true],
+      ]).hits,
+    ).toEqual([]);
+  });
+
+  it('a new onset starts a new candidate', () => {
+    const tracker = new VoiceEpisodeTracker();
+    tracker.onset(0, -10, -40);
+    for (let i = 0; i < 5; i += 1) tracker.frame(i * 20, -10, true);
+    for (let i = 5; i < 10; i += 1) tracker.frame(i * 20, -10, false);
+    tracker.onset(200, -10, -40);
+    let hit;
+    for (let i = 10; i < 20; i += 1) {
+      tracker.frame(i * 20, -10, true);
+      hit ??= tracker.sustained();
+    }
+    expect(hit).toEqual({ voiceMs: 200, detectMs: 180 });
+  });
+});
