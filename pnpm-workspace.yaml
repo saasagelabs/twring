@@ -60,6 +60,8 @@ overrides:
   'fast-uri@>=3.0.0 <3.1.9': ^3.1.9
   'fast-uri@>=4.0.0 <4.2.3': ^4.2.3
   'glob@>=9.0.0 <14.0.2': ^14.0.6
+  # onnxruntime-node 1.24.3's install script (not run: allowBuilds false) uses adm-zip; take the patched line.
+  'adm-zip@<0.6.1': ^0.6.1
   'minimatch@>=7.0.0 <11.0.7': ^11.0.7
   'cross-spawn@>=7.0.0 <7.1.0': ^7.1.2
   'ws@>=7.0.0 <7.5.14': ^7.5.14
