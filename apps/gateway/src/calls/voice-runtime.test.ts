@@ -1238,6 +1238,8 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
   it('no word follows: the volume comes back, ramped, for the rest of the answer', async () => {
     const { transport, tts, scheduler, logger } = await answering();
     for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    // Then the caller goes quiet (echo falls with the duck): the duck does not hold past 1.2 s.
+    for (let i = 0; i < 15; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
     await flushMicrotasks();
     scheduler.advance(1_200);
     expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields.reason).toBe(

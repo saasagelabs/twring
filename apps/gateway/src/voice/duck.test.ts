@@ -70,6 +70,22 @@ describe('DuckDetector', () => {
     expect(play(detector, t, 1, -60).onsets).toEqual([]);
   });
 
+  it('callerActive: true while the caller stays loud after an onset (frozen too), false after 300 ms quiet', () => {
+    const detector = new DuckDetector();
+    let { t } = play(detector, 0, 60, -60);
+    expect(detector.callerActive()).toBe(false);
+    const voice = play(detector, t, 3, -10);
+    expect(voice.onsets).toHaveLength(1);
+    expect(detector.callerActive()).toBe(true);
+    detector.setFrozen(true);
+    t = play(detector, voice.t, 50, -10).t;
+    expect(detector.callerActive()).toBe(true);
+    t = play(detector, t, 14, -60).t;
+    expect(detector.callerActive()).toBe(true); // 280 ms of quiet
+    play(detector, t, 1, -60);
+    expect(detector.callerActive()).toBe(false);
+  });
+
   it('frozen (while ducked): never fires and the floor learns nothing', () => {
     const detector = new DuckDetector();
     let { t } = play(detector, 0, 60, -60);

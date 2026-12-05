@@ -17,6 +17,8 @@ import {
   DUCK_ANSWER_END_MS,
   DUCK_ANSWER_START_MS,
   DUCK_FALSE_BUDGET,
+  DUCK_HOLD_MAX_MS,
+  DUCK_RECHECK_MS,
   DUCK_RELEASE_MS,
   type CallerOnset,
   type DuckSnapshot,
@@ -263,6 +265,8 @@ export interface SpeechOutput {
   unduck?(falseOnset: boolean): void;
   /** What the duck detector saw just now (telemetry). */
   duckSnapshot?(): DuckSnapshot | undefined;
+  /** The caller has stayed loud since the onset that ducked (holds the duck, capped). */
+  callerActive?(): boolean;
   /**
    * Plays the short "heard you" tone (ADR-028) on the outgoing audio. Twring's own audio like TTS,
    * but no generation: nothing to echo-match, nothing a barge-in has to cut.
@@ -551,7 +555,15 @@ export class ConversationController {
    * The agent's speech is ducked under the caller's rising voice (ADR-015, 2026-12-05): until STT's
    * first word that is not echo cuts it, or it lifts (echo, noise, no word in DUCK_RELEASE_MS).
    */
-  private duck: { generationId: string; startedAt: number; cancelTimer: () => void } | undefined;
+  private duck:
+    | {
+        generationId: string;
+        startedAt: number;
+        cancelTimer: () => void;
+        /** Held past DUCK_RELEASE_MS because the caller stayed loud. */
+        heldLoud?: boolean;
+      }
+    | undefined;
   /** Ducks no barge-in confirmed. At DUCK_FALSE_BUDGET the call stops ducking. */
   private falseDucks = 0;
   private heldShort: HeldShortTurn | undefined;
@@ -732,16 +744,21 @@ export class ConversationController {
 
   /**
    * No barge-in within DUCK_RELEASE_MS. While STT is still judging a turn it heard start, the duck
-   * holds (its words will cut or release it); otherwise nothing came of it.
+   * holds (its words will cut or release it). While the caller stays loud it holds too, rechecked
+   * often, up to DUCK_HOLD_MAX_MS (STT can report the turn 1.5 s after the onset). Otherwise
+   * nothing came of it.
    */
   private duckTimedOut(): void {
     const duck = this.duck;
     if (duck === undefined) return;
+    const { scheduler, speech } = this.options;
     if (this.pendingBargeIn !== undefined || this.userSpeaking) {
-      duck.cancelTimer = this.options.scheduler.setTimeout(
-        () => this.duckTimedOut(),
-        DUCK_RELEASE_MS,
-      );
+      duck.cancelTimer = scheduler.setTimeout(() => this.duckTimedOut(), DUCK_RELEASE_MS);
+      return;
+    }
+    if (scheduler.now() - duck.startedAt < DUCK_HOLD_MAX_MS && speech.callerActive?.() === true) {
+      duck.heldLoud = true;
+      duck.cancelTimer = scheduler.setTimeout(() => this.duckTimedOut(), DUCK_RECHECK_MS);
       return;
     }
     this.endDuck('timeout');
@@ -765,6 +782,7 @@ export class ConversationController {
       generation_id: duck.generationId,
       reason,
       held_ms: Math.round(this.options.scheduler.now() - duck.startedAt),
+      ...(duck.heldLoud === true && { held_loud: true }),
     });
     if (unconfirmed && this.falseDucks === DUCK_FALSE_BUDGET) {
       this.log('duck_disabled', { false_ducks: this.falseDucks });
