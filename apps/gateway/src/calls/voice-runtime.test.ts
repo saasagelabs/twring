@@ -1351,3 +1351,87 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     });
   });
 });
+
+describe('CallRuntime voice pause (ADR-015, 2026-12-05)', () => {
+  const loud = () => new Int16Array(SAMPLES_PER_FRAME).fill(8_000);
+  const quiet = () => new Int16Array(SAMPLES_PER_FRAME);
+  /** Frames numbered by level: frame i carries 300 * (i + 1). */
+  const numbered = (from: number, count: number) => {
+    const samples = new Int16Array(count * SAMPLES_PER_FRAME);
+    for (let i = 0; i < count; i += 1) {
+      samples.fill(300 * (from + i + 1), i * SAMPLES_PER_FRAME, (i + 1) * SAMPLES_PER_FRAME);
+    }
+    return new Uint8Array(samples.buffer);
+  };
+
+  async function paused() {
+    const ctx = await started();
+    ctx.stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(0, 80) });
+    await flushMicrotasks();
+    const played = () => ctx.runtime['voice']?.playedMs('gen_1');
+    const playedBefore = played();
+    const clears = ctx.transport.clearCount;
+    for (let i = 0; i < 13; i += 1) ctx.transport.frame(loud());
+    await flushMicrotasks();
+    expect(ctx.logger.names()).toContain('voice_paused');
+    expect(ctx.transport.clearCount).toBeGreaterThan(clears);
+    return { ...ctx, played, playedBefore };
+  }
+
+  it('publishes nothing while paused, keeps what TTS sends, and cancels nothing', async () => {
+    const { transport, tts, logger, scheduler, played } = await paused();
+    const before = transport.published.length;
+    const playedAtPause = played();
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 20) });
+    await flushMicrotasks();
+    scheduler.advance(1_000);
+    await flushMicrotasks();
+    expect(transport.published.length).toBe(before);
+    expect(logger.names()).not.toContain('tts_stopped');
+    expect(logger.names()).not.toContain('barge_in');
+    // Time spent paused is not playout.
+    expect(played()).toBe(playedAtPause);
+  });
+
+  it('resumes 2 s after the caller went quiet, in order from the pause point, ramped', async () => {
+    const { transport, tts, logger, scheduler } = await paused();
+    const before = transport.published.length;
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 20) });
+    for (let i = 0; i < 35; i += 1) transport.frame(quiet()); // the episode ends after 700 ms
+    await flushMicrotasks();
+    scheduler.advance(1_299);
+    await flushMicrotasks();
+    expect(transport.published.length).toBe(before);
+    scheduler.advance(1);
+    await flushMicrotasks();
+    expect(logger.names()).toContain('voice_resumed');
+    const after = transport.published.slice(before);
+    // The last 200 ms the phone held came back first, then the rest: nothing skipped or doubled.
+    const gains = [1 / 3, 2 / 3];
+    const index = after.map((f, k) => Math.round(f.at(-1)! / (300 * (gains[k] ?? 1))) - 1);
+    expect(index).toEqual(Array.from({ length: 30 }, (_, k) => 70 + k));
+    // Ramped up from silence: the first frame starts near zero.
+    expect(Math.abs(after[0]![0]!)).toBeLessThan(100);
+  });
+
+  it('an STT barge-in while paused drops the held audio', async () => {
+    const { transport, stt, logger } = await paused();
+    const before = transport.published.length;
+    stt.send({ type: 'speech_started', turnIndex: 1 });
+    stt.send({ type: 'partial', turnIndex: 1, text: 'tell me more' });
+    await flushMicrotasks();
+    expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields.source).toBe('voice');
+    expect(transport.published.length).toBe(before);
+  });
+
+  it('the call ending while paused publishes nothing after', async () => {
+    const { runtime, transport, scheduler } = await paused();
+    const before = transport.published.length;
+    await runtime.end('hangup');
+    scheduler.advance(10_000);
+    await flushMicrotasks();
+    expect(transport.published.length).toBe(before);
+  });
+});

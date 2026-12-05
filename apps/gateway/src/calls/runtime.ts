@@ -236,6 +236,10 @@ export class CallRuntime {
   /** Gain on outgoing speech now, and where it is heading (DUCK_GAIN while ducked). */
   private gain = 1;
   private gainTarget = 1;
+  /** Where a ramp up starts from: DUCK_GAIN after a duck, silence after a voice pause. */
+  private rampFrom = DUCK_GAIN;
+  /** Voice pause (ADR-015): speech waits in the queue, nothing is published. */
+  private paused = false;
   /** Speech frames handed to the transport lately, to queue again ducked (DUCK_REPLAY_MS). */
   private readonly recentFrames: { frame: Int16Array; at: number }[] = [];
   /** The frame the pump is handing to the transport right now (awaiting publishFrame). */
@@ -620,6 +624,8 @@ export class CallRuntime {
     if (this.duckDetector !== undefined) {
       const ended = this.voiceEpisode.frame(now, peak, this.duckDetector.lastFrameLoud());
       if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
+      const sustained = this.voiceEpisode.sustained();
+      if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
     }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
       const delayed = this.echo.push(samples);
@@ -692,6 +698,8 @@ export class CallRuntime {
         this.output.length = 0;
         transport.clearOutput();
         this.resetDuck();
+        // A paused answer is gone too: nothing is left to resume (ADR-015 voice pause).
+        conversation.playbackStopped();
         return dropped;
       },
       onFatal: (error, which) => {
@@ -730,9 +738,12 @@ export class CallRuntime {
         cancel: (reason) => pipeline.cancelSpeech(reason),
         callerOnsetAt: () => pipeline.callerOnsetAt(),
         duck: () => this.duckOutput(),
+        pause: () => this.pauseOutput(),
+        resume: () => this.resumeOutput(),
         unduck: (falseOnset) => this.unduckOutput(falseOnset),
         duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         callerActive: () => this.duckDetector?.callerActive() === true,
+        callerVoiceMs: () => this.voiceEpisode.voiceMs(),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
         // Queued like speech: a barge-in or the agent's first words drop it with the rest.
@@ -921,7 +932,11 @@ export class CallRuntime {
     this.pumping = true;
     try {
       let item: QueuedFrame | undefined;
-      while (this.ending === undefined && (item = this.output.shift()) !== undefined) {
+      while (
+        this.ending === undefined &&
+        !this.paused &&
+        (item = this.output.shift()) !== undefined
+      ) {
         if (item.frame !== undefined) {
           const epoch = this.duckEpoch;
           this.inFlight = item.frame;
@@ -943,7 +958,10 @@ export class CallRuntime {
       for (const marker of markers) marker.onPublished?.();
     } finally {
       this.pumping = false;
-      for (const callback of this.drainedCallbacks.splice(0)) callback();
+      // Paused with audio waiting: not drained yet.
+      if (!this.paused || this.output.length === 0) {
+        for (const callback of this.drainedCallbacks.splice(0)) callback();
+      }
     }
   }
 
@@ -952,7 +970,7 @@ export class CallRuntime {
     const from = this.gain;
     const to =
       this.gainTarget > from
-        ? Math.min(this.gainTarget, from + (1 - DUCK_GAIN) / UNDUCK_RAMP_FRAMES)
+        ? Math.min(this.gainTarget, from + (1 - this.rampFrom) / UNDUCK_RAMP_FRAMES)
         : this.gainTarget;
     this.gain = to;
     return applyGain(frame, from, to);
@@ -974,6 +992,7 @@ export class CallRuntime {
   private duckOutput(): void {
     if (this.gainTarget === DUCK_GAIN || this.duckDetector === undefined) return;
     this.gainTarget = DUCK_GAIN;
+    this.rampFrom = DUCK_GAIN;
     this.duckDetector.setFrozen(true);
     this.duckEpoch += 1;
     const now = this.options.scheduler.now();
@@ -981,12 +1000,47 @@ export class CallRuntime {
     this.recentFrames.length = 0;
     // The frame being handed over now goes last, in order: the transport may drop it on clearing.
     if (this.inFlight !== undefined) replay.push({ frame: this.inFlight, at: now });
+    // Queued again below: a pause before it lands must not queue it twice.
+    this.inFlight = undefined;
     if (replay.length === 0) return;
     this.options.transport.clearOutput();
     // Replayed without callbacks: their playout was counted when they first went out.
     this.output.unshift(...replay.map(({ frame }) => ({ frame })));
     // The answer may be fully handed over already, with the pump idle: send the replay now, not
     // at the start of the next answer.
+    void this.pump();
+  }
+
+  /**
+   * The caller's voice held over the agent's (ADR-015 voice pause): nothing more is published, and
+   * what the transport already holds is cleared and queued again in front, so a resume skips
+   * nothing. The TTS keeps streaming into the queue; nothing is cancelled.
+   */
+  private pauseOutput(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.duckEpoch += 1;
+    const now = this.options.scheduler.now();
+    const replay = this.recentFrames.filter((recent) => recent.at >= now - DUCK_REPLAY_MS);
+    this.recentFrames.length = 0;
+    if (this.inFlight !== undefined) replay.push({ frame: this.inFlight, at: now });
+    this.inFlight = undefined;
+    this.gain = 1;
+    this.gainTarget = 1;
+    this.duckOnsetPeak = undefined;
+    this.duckDetector?.setFrozen(false);
+    if (replay.length === 0) return;
+    this.options.transport.clearOutput();
+    this.output.unshift(...replay.map(({ frame }) => ({ frame })));
+  }
+
+  /** The pause came to nothing: playout goes on where it stopped, ramped up from silence. */
+  private resumeOutput(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.gain = 0;
+    this.gainTarget = 1;
+    this.rampFrom = 0;
     void this.pump();
   }
 
@@ -1002,8 +1056,10 @@ export class CallRuntime {
 
   /** Speech stopped (cut, superseded, voice lost): the next speech starts at full volume. */
   private resetDuck(): void {
+    this.paused = false;
     this.gain = 1;
     this.gainTarget = 1;
+    this.rampFrom = DUCK_GAIN;
     this.recentFrames.length = 0;
     this.inFlight = undefined;
     this.duckEpoch += 1;
