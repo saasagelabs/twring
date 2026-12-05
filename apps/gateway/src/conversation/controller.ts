@@ -14,6 +14,8 @@ import type { CallLogger } from '../calls/runtime';
 import type { Scheduler } from '../calls/scheduler';
 import { toSafeError } from '../redact';
 import {
+  DUCK_ANSWER_END_MS,
+  DUCK_ANSWER_START_MS,
   DUCK_FALSE_BUDGET,
   DUCK_RELEASE_MS,
   type CallerOnset,
@@ -695,7 +697,14 @@ export class ConversationController {
 
   /** Why an onset now must not duck, if it must not. */
   private duckSkipReason():
-    'stt_started' | 'no_speech' | 'muted' | 'not_playing' | 'unsupported' | undefined {
+    | 'stt_started'
+    | 'no_speech'
+    | 'muted'
+    | 'not_playing'
+    | 'answer_start'
+    | 'answer_end'
+    | 'unsupported'
+    | undefined {
     // STT already heard the start of a turn: the barge-in is being judged on its words now.
     if (this.pendingBargeIn !== undefined || this.userSpeaking) return 'stt_started';
     const generationId = this.turn?.generationId;
@@ -713,6 +722,11 @@ export class ConversationController {
     ) {
       return 'not_playing';
     }
+    const { speech } = this.options;
+    const played = speech.playedMs(generationId);
+    if (played < DUCK_ANSWER_START_MS) return 'answer_start';
+    const total = speech.totalAudioMs(generationId);
+    if (total !== undefined && total - played < DUCK_ANSWER_END_MS) return 'answer_end';
     return undefined;
   }
 

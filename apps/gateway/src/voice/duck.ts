@@ -10,8 +10,21 @@ import { FRAME_MS } from '../audio/pcm';
 
 /** Gain while ducked: about -24 dB, under the caller's own voice. */
 export const DUCK_GAIN = 10 ** (-24 / 20);
-/** An unconfirmed duck lifts after this long: no word came, so it was not the caller talking. */
-export const DUCK_RELEASE_MS = 1_500;
+/**
+ * An unconfirmed duck lifts after this long: STT heard no turn start, so it was not the caller
+ * talking. Real barge-ins were confirmed 544 to 829 ms after their duck, STT hearing the turn start
+ * up to 827 ms in (staging, 2026-12-05); a turn STT heard start holds the duck past it. A false duck
+ * costs at most this much quiet.
+ */
+export const DUCK_RELEASE_MS = 1_200;
+/**
+ * No duck in an answer's first second of audio: its first words can come in far louder than the
+ * echo before them (a "one moment" line), and a duck there was false and hid them (staging,
+ * 2026-12-05). A caller who talks this early still cuts the answer through STT.
+ */
+export const DUCK_ANSWER_START_MS = 1_000;
+/** Nor with under a second of the answer left to play: it is about to stop by itself. */
+export const DUCK_ANSWER_END_MS = 1_000;
 /** Ducks per call that STT never confirmed; past this, ducking is off for the call. */
 export const DUCK_FALSE_BUDGET = 2;
 /** Unducking ramps back up over this many frames, so the agent does not jump in. */

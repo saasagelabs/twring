@@ -5948,11 +5948,17 @@ describe('ConversationController echo with misheard words and after playout (iss
 
 describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   const ONSET = { peakDbfs: -18.04, floorDbfs: -41.26 };
+  /** Two seconds into a long answer: past its first second, far from its end. */
+  async function ducking() {
+    const ctx = await speaking();
+    ctx.speech.played.set('gen_1', 2_000);
+    return ctx;
+  }
   const released = (logger: ReturnType<typeof recordingLogger>) =>
     logger.events.filter((e) => e.fields.event === 'duck_released').map((e) => e.fields.reason);
 
   it('ducks at the onset; the first word that is not echo cuts, and the volume never comes back', async () => {
-    const { speech, conversation, logger, scheduler } = await speaking();
+    const { speech, conversation, logger, scheduler } = await ducking();
     conversation.callerOnset(ONSET);
     expect(speech.calls.at(-1)).toBe('duck');
     expect(logger.events.find((e) => e.fields.event === 'barge_in_ducked')?.fields).toEqual({
@@ -5976,7 +5982,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('echo words lift the duck and the answer plays on', async () => {
-    const { speech, conversation, logger } = await speaking();
+    const { speech, conversation, logger } = await ducking();
     conversation.callerOnset(ONSET);
     conversation.userSpeechStarted();
     conversation.userPartial('part one');
@@ -5986,9 +5992,9 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('no word within the release time lifts it', async () => {
-    const { speech, conversation, logger, scheduler } = await speaking();
+    const { speech, conversation, logger, scheduler } = await ducking();
     conversation.callerOnset(ONSET);
-    scheduler.advance(1_499);
+    scheduler.advance(1_199);
     expect(speech.calls.at(-1)).toBe('duck');
     scheduler.advance(1);
     expect(speech.calls.at(-1)).toBe('unduck learn');
@@ -5996,7 +6002,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('a turn that proves to be noise lifts it', async () => {
-    const { speech, conversation, logger } = await speaking();
+    const { speech, conversation, logger } = await ducking();
     conversation.callerOnset(ONSET);
     conversation.userSpeechStarted();
     conversation.userSpeechDiscarded();
@@ -6005,11 +6011,11 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('two ducks that came to nothing turn ducking off for the call', async () => {
-    const { speech, conversation, logger, scheduler } = await speaking();
+    const { speech, conversation, logger, scheduler } = await ducking();
     conversation.callerOnset(ONSET);
-    scheduler.advance(1_500);
+    scheduler.advance(1_200);
     conversation.callerOnset(ONSET);
-    scheduler.advance(1_500);
+    scheduler.advance(1_200);
     expect(logger.names()).toContain('duck_disabled');
     conversation.callerOnset(ONSET);
     expect(speech.calls.filter((c) => c === 'duck')).toHaveLength(2);
@@ -6020,7 +6026,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('does not duck once STT heard the turn start, or before the answer is audible', async () => {
-    const ctx = await speaking();
+    const ctx = await ducking();
     ctx.conversation.userSpeechStarted();
     ctx.conversation.callerOnset(ONSET);
     expect(ctx.speech.calls).not.toContain('duck');
@@ -6035,7 +6041,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('an answer that finishes while ducked is brought back up for the next one', async () => {
-    const { speech, conversation, logger, agent } = await speaking();
+    const { speech, conversation, logger, agent } = await ducking();
     conversation.callerOnset(ONSET);
     agent.done();
     await flushMicrotasks();
@@ -6045,7 +6051,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('the call ending while ducked releases nothing and leaves no timer behind', async () => {
-    const { speech, conversation, logger, scheduler } = await speaking();
+    const { speech, conversation, logger, scheduler } = await ducking();
     conversation.callerOnset(ONSET);
     conversation.close();
     scheduler.advance(5_000);
@@ -6054,7 +6060,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('STT still judging a turn it heard start: the duck holds past the release time until the words cut', async () => {
-    const { speech, conversation, logger, scheduler } = await speaking();
+    const { speech, conversation, logger, scheduler } = await ducking();
     conversation.callerOnset(ONSET);
     conversation.userSpeechStarted();
     scheduler.advance(1_600);
@@ -6066,7 +6072,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('never ducks a sentence that has not started because the last one is still in its echo tail', async () => {
-    const { speech, conversation, agent, scheduler } = await speaking();
+    const { speech, conversation, agent, scheduler } = await ducking();
     conversation.speechState('gen_1', 'finished'); // sentence one played out, its tail is audible
     agent.text('Part two ');
     await flushMicrotasks();
@@ -6076,7 +6082,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('a barge-in it did not duck logs what the detector saw', async () => {
-    const { speech, conversation, logger } = await speaking();
+    const { speech, conversation, logger } = await ducking();
     Object.assign(speech, {
       duckSnapshot: () => ({
         armed: true,
@@ -6099,7 +6105,7 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
   });
 
   it('an onset that must not duck says why', async () => {
-    const { conversation, logger } = await speaking();
+    const { conversation, logger } = await ducking();
     conversation.userSpeechStarted();
     conversation.callerOnset(ONSET);
     expect(logger.events.find((e) => e.fields.event === 'duck_skipped')?.fields).toMatchObject({
@@ -6107,5 +6113,42 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
       peak_dbfs: -18,
       floor_dbfs: -41.3,
     });
+  });
+  it('never ducks in the first second of an answer: its first words can be far louder than the echo before them', async () => {
+    // Staging 2026-12-05: a duck 0.1 s into an answer, after the "one moment" line, was false and
+    // hid the answer's first words for 1.5 s.
+    const { speech, conversation, logger } = await speaking();
+    speech.played.set('gen_1', 999);
+    conversation.callerOnset(ONSET);
+    expect(speech.calls).not.toContain('duck');
+    expect(logger.events.find((e) => e.fields.event === 'duck_skipped')?.fields).toMatchObject({
+      reason: 'answer_start',
+    });
+    speech.played.set('gen_1', 1_000);
+    conversation.callerOnset(ONSET);
+    expect(speech.calls.at(-1)).toBe('duck');
+  });
+
+  it('never ducks the last second of an answer, which is about to stop by itself', async () => {
+    const { speech, conversation, logger } = await ducking();
+    speech.totals.set('gen_1', 2_999);
+    conversation.callerOnset(ONSET);
+    expect(speech.calls).not.toContain('duck');
+    expect(logger.events.find((e) => e.fields.event === 'duck_skipped')?.fields).toMatchObject({
+      reason: 'answer_end',
+    });
+    speech.totals.set('gen_1', 3_000);
+    conversation.callerOnset(ONSET);
+    expect(speech.calls.at(-1)).toBe('duck');
+  });
+
+  it('a caller who talks in the first second still cuts the answer through STT', async () => {
+    const { speech, conversation } = await speaking();
+    speech.played.set('gen_1', 200);
+    conversation.callerOnset(ONSET);
+    conversation.userSpeechStarted();
+    conversation.userPartial('hold on');
+    expect(speech.calls).not.toContain('duck');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
   });
 });
