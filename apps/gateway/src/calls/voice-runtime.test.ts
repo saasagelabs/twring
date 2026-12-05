@@ -1400,13 +1400,13 @@ describe('CallRuntime voice pause (ADR-015, 2026-12-05)', () => {
     expect(played()).toBe(playedAtPause);
   });
 
-  it('resumes 2 s after the caller went quiet, in order from the pause point, ramped', async () => {
+  it('resumes 1 s after the caller went quiet, in order from the pause point, ramped', async () => {
     const { transport, tts, logger, scheduler } = await paused();
     const before = transport.published.length;
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 20) });
     for (let i = 0; i < 35; i += 1) transport.frame(quiet()); // the episode ends after 700 ms
     await flushMicrotasks();
-    scheduler.advance(1_299);
+    scheduler.advance(299);
     await flushMicrotasks();
     expect(transport.published.length).toBe(before);
     scheduler.advance(1);

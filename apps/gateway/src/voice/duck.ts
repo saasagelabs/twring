@@ -49,9 +49,10 @@ export const VOICE_CUT_GAP_MS = 60;
 export const VOICE_SPEECH_THRESHOLD = 0.5;
 /**
  * A pause STT heard no turn start for resumes this long after the caller's voice ended (LiveKit
- * Agents' false_interruption_timeout).
+ * Agents' false_interruption_timeout, halved 2026-12-06: a "hmm" or a cough cost 2 s of silence;
+ * STT's turn start came at most 772 ms after the voice ended in 18 staging episodes).
  */
-export const VOICE_RESUME_MS = 2_000;
+export const VOICE_RESUME_MS = 1_000;
 /** A pause no barge-in confirmed resumes after this long, whatever STT is doing. */
 export const VOICE_PAUSE_MAX_MS = 6_000;
 /** Unconfirmed voice pauses per call; past this, voice pauses are off for the call. */

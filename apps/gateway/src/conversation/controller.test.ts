@@ -6375,17 +6375,17 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     expect(speech.calls).not.toContain('cancel barge_in');
   });
 
-  it('no STT: resumes 2 s after the caller went quiet, counted unconfirmed', async () => {
+  it('no STT: resumes 1 s after the caller went quiet, counted unconfirmed', async () => {
     const { speech, conversation, logger, scheduler } = await pausing();
     conversation.callerVoiceSustained(VOICE);
     scheduler.advance(300);
     conversation.callerVoiceEnded(ENDED); // quiet for 700 ms already
-    scheduler.advance(1_299);
+    scheduler.advance(299);
     expect(speech.calls).not.toContain('resume');
     scheduler.advance(1);
     expect(speech.calls.at(-1)).toBe('resume');
     expect(resumed(logger)).toEqual([
-      expect.objectContaining({ reason: 'quiet', paused_ms: 1_600, false_voice_pauses: 1 }),
+      expect.objectContaining({ reason: 'quiet', paused_ms: 600, false_voice_pauses: 1 }),
     ]);
   });
 
@@ -6393,13 +6393,13 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     const { speech, conversation, scheduler } = await pausing();
     conversation.callerVoiceSustained(VOICE);
     conversation.callerVoiceEnded(ENDED);
-    scheduler.advance(1_000);
+    scheduler.advance(200);
     conversation.callerOnset({ peakDbfs: -10, floorDbfs: -40 });
     expect(speech.calls.filter((c) => c === 'duck')).toEqual([]); // no duck while paused
     scheduler.advance(2_000);
     expect(speech.calls).not.toContain('resume');
     conversation.callerVoiceEnded(ENDED);
-    scheduler.advance(1_299);
+    scheduler.advance(299);
     expect(speech.calls).not.toContain('resume');
     scheduler.advance(1);
     expect(speech.calls.at(-1)).toBe('resume');
@@ -6409,7 +6409,7 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     const { speech, adapter, conversation, logger, scheduler } = await pausing();
     conversation.callerVoiceSustained(VOICE);
     conversation.callerVoiceEnded(ENDED);
-    scheduler.advance(500);
+    scheduler.advance(200);
     conversation.userSpeechStarted();
     scheduler.advance(3_000); // STT is in a turn: no resume on quiet
     expect(speech.calls).not.toContain('resume');
@@ -6418,7 +6418,7 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
       source: 'voice',
       voice_ms: 200,
-      pause_ms: 3_500,
+      pause_ms: 3_200,
     });
     conversation.userTurn('what about the weather');
     await flushMicrotasks();
