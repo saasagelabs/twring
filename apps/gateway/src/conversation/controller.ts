@@ -1122,8 +1122,12 @@ export class ConversationController {
   /** The generation stopped being audible now: it keeps its tail window for a while. */
   private generationEnded(id: string | undefined, finished: boolean): void {
     if (id !== undefined && this.duck?.generationId === id) this.endDuck('speech_ended');
-    // Its speech was cancelled while paused: nothing left to resume.
-    if (id !== undefined && this.voicePause?.generationId === id) this.clearVoicePause();
+    // Its speech ended while paused (cancelled, superseded, or its audio lost to a failed publish):
+    // nothing is left to resume, but the output must not stay held for the next speech.
+    if (id !== undefined && this.voicePause?.generationId === id) {
+      this.clearVoicePause();
+      this.options.speech.resume?.();
+    }
     const generation = this.generations.find((g) => g.id === id);
     if (generation === undefined || generation.endedAt !== undefined) return;
     generation.endedAt = this.options.scheduler.now();

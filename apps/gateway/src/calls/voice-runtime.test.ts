@@ -1458,6 +1458,40 @@ describe('CallRuntime voice pause (ADR-015, 2026-12-05)', () => {
     expect(runtime['paused']).toBe(false);
   });
 
+  it('a publish that fails while paused mid-stream keeps holding: nothing plays over the caller', async () => {
+    const { transport, stt, tts, logger, runtime, scheduler } = await started();
+    let publishes = 0;
+    let fail: ((error: Error) => void) | undefined;
+    transport.publishFrame = (samples: Int16Array) => {
+      transport.published.push(samples);
+      publishes += 1;
+      return publishes === 60
+        ? new Promise<void>((_, reject) => (fail = reject))
+        : Promise.resolve();
+    };
+    stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    for (let k = 0; k < 20; k += 1) {
+      tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(k * 10, 10) });
+    }
+    await flushMicrotasks();
+    for (let i = 0; i < 13; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    expect(logger.names()).toContain('voice_paused');
+    fail?.(new Error('track closed'));
+    await settleAll();
+    const before = transport.published.length;
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(200, 20) });
+    await settleAll();
+    // Still paused on both sides: the new audio waits.
+    expect(runtime['paused']).toBe(true);
+    expect(transport.published.length).toBe(before);
+    scheduler.advance(10_000);
+    await settleAll();
+    expect(logger.names()).toContain('voice_resumed');
+    expect(transport.published.length).toBeGreaterThan(before);
+  });
+
   it('the call ending while paused publishes nothing after', async () => {
     const { runtime, transport, scheduler } = await paused();
     const before = transport.published.length;

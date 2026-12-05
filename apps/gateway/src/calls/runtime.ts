@@ -977,8 +977,6 @@ export class CallRuntime {
       // The queued audio is lost, but its end-of-playback markers still run (after clearing, so
       // they see an empty queue): a speech generation reports finished and the floor moves on.
       const markers = this.output.splice(0).filter((queued) => queued.frame === undefined);
-      // Nothing is left to hold: a pause must not keep later speech silent.
-      this.paused = false;
       for (const marker of markers) marker.onPublished?.();
     } finally {
       this.pumping = false;
