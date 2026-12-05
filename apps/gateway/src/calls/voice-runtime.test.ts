@@ -1400,13 +1400,13 @@ describe('CallRuntime voice pause (ADR-015, 2026-12-05)', () => {
     expect(played()).toBe(playedAtPause);
   });
 
-  it('resumes 2 s after the caller went quiet, in order from the pause point, ramped', async () => {
+  it('resumes 1 s after the caller went quiet, in order from the pause point, ramped', async () => {
     const { transport, tts, logger, scheduler } = await paused();
     const before = transport.published.length;
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 20) });
     for (let i = 0; i < 35; i += 1) transport.frame(quiet()); // the episode ends after 700 ms
     await flushMicrotasks();
-    scheduler.advance(1_299);
+    scheduler.advance(299);
     await flushMicrotasks();
     expect(transport.published.length).toBe(before);
     scheduler.advance(1);
@@ -1429,6 +1429,67 @@ describe('CallRuntime voice pause (ADR-015, 2026-12-05)', () => {
     await flushMicrotasks();
     expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields.source).toBe('voice');
     expect(transport.published.length).toBe(before);
+  });
+
+  it('a publish that fails as the pause starts leaves nothing held: the next answer is heard', async () => {
+    const { transport, stt, tts, logger, runtime } = await started();
+    let publishes = 0;
+    let fail: ((error: Error) => void) | undefined;
+    transport.publishFrame = (samples: Int16Array) => {
+      transport.published.push(samples);
+      publishes += 1;
+      return publishes === 60
+        ? new Promise<void>((_, reject) => (fail = reject))
+        : Promise.resolve();
+    };
+    stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    for (let k = 0; k < 20; k += 1) {
+      tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(k * 10, 10) });
+    }
+    tts.send({ type: 'done', generationId: 'gen_1' });
+    await flushMicrotasks();
+    for (let i = 0; i < 13; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    expect(logger.names()).toContain('voice_paused');
+    fail?.(new Error('track closed'));
+    await settleAll();
+    expect(logger.names()).toContain('audio_publish_failed');
+    expect(runtime['paused']).toBe(false);
+  });
+
+  it('a publish that fails while paused mid-stream keeps holding: nothing plays over the caller', async () => {
+    const { transport, stt, tts, logger, runtime, scheduler } = await started();
+    let publishes = 0;
+    let fail: ((error: Error) => void) | undefined;
+    transport.publishFrame = (samples: Int16Array) => {
+      transport.published.push(samples);
+      publishes += 1;
+      return publishes === 60
+        ? new Promise<void>((_, reject) => (fail = reject))
+        : Promise.resolve();
+    };
+    stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    for (let k = 0; k < 20; k += 1) {
+      tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(k * 10, 10) });
+    }
+    await flushMicrotasks();
+    for (let i = 0; i < 13; i += 1) transport.frame(loud());
+    await flushMicrotasks();
+    expect(logger.names()).toContain('voice_paused');
+    fail?.(new Error('track closed'));
+    await settleAll();
+    const before = transport.published.length;
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(200, 20) });
+    await settleAll();
+    // Still paused on both sides: the new audio waits.
+    expect(runtime['paused']).toBe(true);
+    expect(transport.published.length).toBe(before);
+    scheduler.advance(10_000);
+    await settleAll();
+    expect(logger.names()).toContain('voice_resumed');
+    expect(transport.published.length).toBeGreaterThan(before);
   });
 
   it('the call ending while paused publishes nothing after', async () => {
@@ -1477,6 +1538,23 @@ describe('CallRuntime voice pause speech gate (ADR-015, 2026-12-06)', () => {
     expect(logger.names()).not.toContain('voice_paused');
     await runtime.end('hangup');
     expect(seen.closed).toBe(true);
+  });
+
+  it('a noise duck still counts false (no click) and is learned: the same noise ducks no more', async () => {
+    const { logger, transport, scheduler } = await loudOverAnswer(0.1);
+    const quiet = new Int16Array(SAMPLES_PER_FRAME);
+    const released = () => logger.events.filter((e) => e.fields.event === 'duck_released');
+    for (let i = 0; i < 100; i += 1) transport.frame(quiet);
+    scheduler.advance(5_000);
+    await flushMicrotasks();
+    expect(released()[0]?.fields).toMatchObject({ reason: 'timeout' });
+    expect(released()[0]?.fields).not.toHaveProperty('click');
+    const loud = new Int16Array(SAMPLES_PER_FRAME).fill(8_000);
+    for (let i = 0; i < 50; i += 1) transport.frame(loud);
+    for (let i = 0; i < 100; i += 1) transport.frame(quiet);
+    scheduler.advance(5_000);
+    await flushMicrotasks();
+    expect(logger.names().filter((n) => n === 'barge_in_ducked')).toHaveLength(1);
   });
 
   it('loud caller speech pauses as before, logging the probability', async () => {

@@ -198,6 +198,15 @@ describe('VoiceEpisodeTracker speech gate (2026-12-06)', () => {
     expect(hits).toEqual([]);
   });
 
+  it('voiceMs counts every loud frame, speech or not: a 300 ms cough is no click', () => {
+    const { tracker, hits } = run([
+      [10, true, 0.1],
+      [5, true, 0.9],
+    ]);
+    expect(hits).toEqual([]);
+    expect(tracker.voiceMs()).toBe(300);
+  });
+
   it('loud speech pauses at 200 ms, with the probability', () => {
     const { hits } = run([[20, true, 0.9]]);
     expect(hits).toEqual([{ voiceMs: 200, detectMs: 180, speechProb: 0.9 }]);
