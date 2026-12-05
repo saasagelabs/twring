@@ -185,6 +185,8 @@ interface LiveConnector extends ConnectorIdentity {
   heartbeat?: ReturnType<typeof setInterval>;
   helloTimer?: ReturnType<typeof setTimeout>;
   awaitingPong: boolean;
+  /** When the hello finished (scheduler clock): how long the link was up is logged on drop. */
+  readyAt?: number;
   /**
    * Why the server ended this socket, set just before it does; unset when the computer (or the
    * network on its side) closed it. Logged with `connector_disconnected`.
@@ -568,6 +570,7 @@ export class ConnectorHub {
       return;
     }
     entry.ready = true;
+    entry.readyAt = this.scheduler.now();
     const ready: RelayGatewayMessage = {
       type: 'connector.ready',
       ...(this.options.features && { features: this.options.features }),
@@ -624,6 +627,10 @@ export class ConnectorHub {
           connector_id: entry.connectorId,
           reason: entry.endReason ?? 'closed',
           ...(entry.endReason === undefined && code !== undefined && { code }),
+          // A sleeping laptop's brief wake-ups last ~30 s; the owner alert skips those.
+          ...(entry.readyAt !== undefined && {
+            online_ms: Math.max(0, Math.round(this.scheduler.now() - entry.readyAt)),
+          }),
         },
         'connector disconnected',
       );
