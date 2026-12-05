@@ -44,7 +44,10 @@ export interface SustainedVoice {
 /** Loud ms since the latest onset, and whether it can still become a voice pause. */
 interface CutCandidate {
   onsetAt: number;
+  /** Loud frames the VAD did not reject: what VOICE_CUT_MS counts. */
   loudMs: number;
+  /** Every loud frame, speech or not: what tells a click from a sustained sound (a false duck). */
+  rawLoudMs: number;
   quietMs: number;
   alive: boolean;
   reported: boolean;
@@ -72,7 +75,14 @@ export class VoiceEpisodeTracker {
 
   /** The detector fired. A new onset while one is open extends it (and starts a new candidate). */
   onset(now: number, peakDbfs: number, floorDbfs: number): void {
-    this.candidate = { onsetAt: now, loudMs: 0, quietMs: 0, alive: true, reported: false };
+    this.candidate = {
+      onsetAt: now,
+      loudMs: 0,
+      rawLoudMs: 0,
+      quietMs: 0,
+      alive: true,
+      reported: false,
+    };
     if (this.open !== undefined) return;
     this.open = {
       startedAt: now,
@@ -123,9 +133,12 @@ export class VoiceEpisodeTracker {
     return undefined;
   }
 
-  /** Loud ms since the latest onset (whatever its gaps), if there was one. */
+  /**
+   * Loud ms since the latest onset (whatever its gaps), if there was one. Not speech-gated: a
+   * 300 ms cough is a sustained sound (a false duck, learned as echo), not a click.
+   */
   voiceMs(): number | undefined {
-    return this.candidate?.loudMs;
+    return this.candidate?.rawLoudMs;
   }
 
   /** Set on the frame that held the voice over the bar for VOICE_CUT_MS, once per onset. */
@@ -146,6 +159,7 @@ export class VoiceEpisodeTracker {
       if (c.quietMs > VOICE_CUT_GAP_MS && !c.reported) c.alive = false;
       return;
     }
+    c.rawLoudMs += FRAME_MS;
     // Loud but not speech (a cough, a tap): neutral. Not counted, so noise never reaches
     // VOICE_CUT_MS; not quiet either, so the VAD's lag at a word's start does not end the candidate.
     if (speech === false) return;

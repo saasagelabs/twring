@@ -1,5 +1,6 @@
 import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { toSafeError } from '../redact';
 
 import type { SpeechModel } from './speech-detector';
 import {
@@ -73,8 +74,15 @@ export async function loadSileroModel(
 ): Promise<SpeechModel | undefined> {
   const { logger } = options;
   const startedAt = performance.now();
-  const unavailable = (reason: string): undefined => {
-    logger?.warn({ event: 'speech_model_unavailable', reason }, 'speech gate off: level only');
+  const unavailable = (reason: string, error?: unknown): undefined => {
+    logger?.warn(
+      {
+        event: 'speech_model_unavailable',
+        reason,
+        ...(error !== undefined && { err: toSafeError(error) }),
+      },
+      'speech gate off: level only',
+    );
     return undefined;
   };
   const path = await firstExisting(
@@ -85,8 +93,8 @@ export async function loadSileroModel(
   try {
     // A literal specifier, so the image build's check-dist-deps loads it on each architecture.
     ort = await import('onnxruntime-node');
-  } catch {
-    return unavailable('runtime_missing');
+  } catch (error) {
+    return unavailable('runtime_missing', error);
   }
   let session: OrtSession;
   try {
@@ -96,8 +104,8 @@ export async function loadSileroModel(
       executionMode: 'sequential',
       executionProviders: ['cpu'],
     });
-  } catch {
-    return unavailable('load_failed');
+  } catch (error) {
+    return unavailable('load_failed', error);
   }
   const sampleRate = new ort.Tensor('int64', BigInt64Array.from([BigInt(SAMPLE_RATE)]), [1]);
   logger?.info({ event: 'speech_model_loaded', ms: Math.round(performance.now() - startedAt) });
