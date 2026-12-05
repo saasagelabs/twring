@@ -34,17 +34,40 @@ export const DUCK_ANSWER_END_MS = 1_000;
 /** Ducks per call that STT never confirmed; past this, ducking is off for the call. */
 export const DUCK_FALSE_BUDGET = 2;
 /**
- * Voice cut (ADR-015, 2026-12-05): the caller loud this long since an onset cuts the agent's speech
- * without waiting for STT (Flux missed half the real barge-ins on staging). Under this, a false
- * duck was a click: not counted, not learned as echo.
+ * Voice pause (ADR-015, 2026-12-05): the caller loud this long since an onset pauses the agent's
+ * speech without waiting for STT (Flux missed half the real barge-ins on staging). Under this, a
+ * false duck was a click: not counted, not learned as echo.
  */
 export const VOICE_CUT_MS = 200;
 /** A quiet gap longer than this before VOICE_CUT_MS ends the candidate. */
 export const VOICE_CUT_GAP_MS = 60;
-/** A voice cut STT heard no turn start for within this long is unconfirmed (speech stays cut). */
-export const VOICE_CUT_CONFIRM_MS = 2_000;
-/** Unconfirmed voice cuts per call; past this, voice cuts are off for the call. */
-export const VOICE_CUT_FALSE_BUDGET = 3;
+/**
+ * A pause STT heard no turn start for resumes this long after the caller's voice ended (LiveKit
+ * Agents' false_interruption_timeout).
+ */
+export const VOICE_RESUME_MS = 2_000;
+/** A pause no barge-in confirmed resumes after this long, whatever STT is doing. */
+export const VOICE_PAUSE_MAX_MS = 6_000;
+/** Unconfirmed voice pauses per call; past this, voice pauses are off for the call. */
+export const VOICE_PAUSE_FALSE_BUDGET = 3;
+/**
+ * Words that only acknowledge ("yeah", "mm-hmm"): said over a paused answer they resume it
+ * instead of interrupting.
+ */
+export const BACKCHANNEL_WORDS: readonly string[] = [
+  'ok',
+  'okay',
+  'yeah',
+  'yes',
+  'yep',
+  'mm',
+  'mhm',
+  'mm-hmm',
+  'uh-huh',
+  'right',
+  'sure',
+  'got it',
+];
 /** Unducking ramps back up over this many frames, so the agent does not jump in. */
 export const UNDUCK_RAMP_FRAMES = 3;
 

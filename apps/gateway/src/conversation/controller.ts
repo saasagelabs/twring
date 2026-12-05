@@ -20,9 +20,11 @@ import {
   DUCK_HOLD_MAX_MS,
   DUCK_RECHECK_MS,
   DUCK_RELEASE_MS,
-  VOICE_CUT_CONFIRM_MS,
-  VOICE_CUT_FALSE_BUDGET,
+  BACKCHANNEL_WORDS,
   VOICE_CUT_MS,
+  VOICE_PAUSE_FALSE_BUDGET,
+  VOICE_PAUSE_MAX_MS,
+  VOICE_RESUME_MS,
   type CallerOnset,
   type DuckSnapshot,
 } from '../voice/duck';
@@ -257,6 +259,24 @@ function consistsOf(
   return true;
 }
 
+const BACKCHANNEL_PHRASES = BACKCHANNEL_WORDS.map((w) => echoWords(w));
+
+/** `words` only acknowledge ("yeah", "okay got it"), asking nothing. */
+function isBackchannel(words: readonly string[]): boolean {
+  return consistsOf(words, BACKCHANNEL_PHRASES, false);
+}
+
+/** A voice pause in progress (ADR-015): the turn's speech waits, nothing cancelled. */
+interface VoicePause {
+  generationId: string;
+  at: number;
+  voiceMs: number;
+  /** STT heard a turn start since the pause: only its words (or the cap) end it. */
+  stt: boolean;
+  cancelResume: (() => void) | undefined;
+  cancelCap: () => void;
+}
+
 /** The speech half of the voice pipeline, as the conversation drives it. */
 export interface SpeechOutput {
   begin(committedAt: number): string;
@@ -276,6 +296,10 @@ export interface SpeechOutput {
   duckSnapshot?(): DuckSnapshot | undefined;
   /** The caller has stayed loud since the onset that ducked (holds the duck, capped). */
   callerActive?(): boolean;
+  /** Stops publishing speech at once, holding the rest queued (ADR-015 voice pause). */
+  pause?(): void;
+  /** Plays held speech on from where it paused. */
+  resume?(): void;
   /** Loud ms of the caller's voice since the latest onset (a duck that lifts under VOICE_CUT_MS was a click). */
   callerVoiceMs?(): number | undefined;
   /**
@@ -577,10 +601,10 @@ export class ConversationController {
     | undefined;
   /** Ducks no barge-in confirmed. At DUCK_FALSE_BUDGET the call stops ducking. */
   private falseDucks = 0;
-  /** A voice cut waiting for STT to hear the turn start (VOICE_CUT_CONFIRM_MS). */
-  private voiceCut: { at: number; cancelTimer: () => void } | undefined;
-  /** Voice cuts STT never confirmed. At VOICE_CUT_FALSE_BUDGET the call stops voice cuts. */
-  private falseVoiceCuts = 0;
+  /** The turn's speech paused on the caller's voice, waiting for STT or a resume. */
+  private voicePause: VoicePause | undefined;
+  /** Voice pauses that resumed unconfirmed. At VOICE_PAUSE_FALSE_BUDGET the call stops pausing. */
+  private falseVoicePauses = 0;
   /** Caller voice episodes and what came of them (diagnostics only). */
   private readonly voiceDiag: CallerVoiceDiagnostics;
   private heldShort: HeldShortTurn | undefined;
@@ -664,13 +688,14 @@ export class ConversationController {
     }
     this.speechStartedAt ??= this.wallClock();
     if (!this.userSpeaking) this.voiceDiag.sttStarted();
-    const voiceCut = this.voiceCut;
-    if (voiceCut !== undefined) {
-      // The caller the voice cut stopped the agent for: STT heard the turn start.
-      this.voiceCut = undefined;
-      voiceCut.cancelTimer();
-      this.log('voice_cut_confirmed', {
-        stt_ms: Math.round(this.options.scheduler.now() - voiceCut.at),
+    const pause = this.voicePause;
+    if (pause !== undefined && !pause.stt) {
+      // STT heard the turn start: its words decide (barge-in, or resume on noise or echo).
+      pause.stt = true;
+      pause.cancelResume?.();
+      pause.cancelResume = undefined;
+      this.log('voice_pause_stt_started', {
+        stt_ms: Math.round(this.options.scheduler.now() - pause.at),
       });
     }
     this.userSpeaking = true;
@@ -689,7 +714,6 @@ export class ConversationController {
           utterance.afterTail = { text: this.lastFinished.text, sinceEndMs };
         }
       }
-      if (voiceCut !== undefined && utterance.audibleStart) utterance.cut = true;
       this.utterance = utterance;
     }
     if (cancelledHangup) this.utterance.cancelledHangup = true;
@@ -713,6 +737,8 @@ export class ConversationController {
    */
   callerOnset(onset: CallerOnset): void {
     if (this.closed) return;
+    // The caller speaks again over a pause: it waits for their new end of speech.
+    this.holdVoicePause();
     const skip = this.duckSkipReason();
     this.voiceDiag.onset(onset.peakDbfs, onset.floorDbfs, {
       generationId: this.audibleGenerationId(),
@@ -750,48 +776,101 @@ export class ConversationController {
   }
 
   /**
-   * The caller's voice held over the echo bar for VOICE_CUT_MS since an onset (ADR-015 voice cut):
-   * the turn's own speech playing now is cut at once, as a barge-in, without waiting for STT. It
-   * stops audible speech only; the agent keeps working as after any barge-in.
+   * The caller's voice held over the echo bar for VOICE_CUT_MS since an onset (ADR-015 voice
+   * pause, LiveKit Agents' pattern): the turn's speech playing now pauses at once, without waiting
+   * for STT. Nothing is cancelled. STT's first word that is not echo turns it into the barge-in;
+   * with no word it resumes VOICE_RESUME_MS after the caller's voice ends.
    */
   callerVoiceSustained(voice: SustainedVoice): void {
-    if (this.closed || this.falseVoiceCuts >= VOICE_CUT_FALSE_BUDGET) return;
+    if (this.closed) return;
+    if (this.voicePause !== undefined) {
+      this.holdVoicePause();
+      return;
+    }
+    if (this.falseVoicePauses >= VOICE_PAUSE_FALSE_BUDGET) return;
     // Never Twring's own lines, cues or approval prompts.
     if (this.cue !== undefined || this.turn?.approval !== undefined) return;
-    const skip = this.duckSkipReason(true);
-    const turn = this.turn;
-    if (skip !== undefined || turn === undefined || turn.generationId === undefined) {
+    const { scheduler, speech } = this.options;
+    const skip =
+      this.duckSkipReason(true) ?? (speech.pause === undefined ? 'unsupported' : undefined);
+    const generationId = this.turn?.generationId;
+    if (skip !== undefined || generationId === undefined) {
       if (skip !== undefined) {
-        this.log('voice_cut_skipped', { reason: skip, voice_ms: voice.voiceMs });
+        this.log('voice_pause_skipped', { reason: skip, voice_ms: voice.voiceMs });
       }
       return;
     }
-    const { scheduler } = this.options;
-    const now = scheduler.now();
-    this.voiceCut?.cancelTimer();
-    this.voiceCut = {
-      at: now,
-      cancelTimer: scheduler.setTimeout(() => this.voiceCutTimedOut(), VOICE_CUT_CONFIRM_MS),
+    // The duck gives way to the pause: not a false duck.
+    this.endDuck('voice_paused');
+    speech.pause?.();
+    this.voicePause = {
+      generationId,
+      at: scheduler.now(),
+      voiceMs: voice.voiceMs,
+      stt: false,
+      cancelResume: undefined,
+      cancelCap: scheduler.setTimeout(() => this.resumeVoicePause('cap'), VOICE_PAUSE_MAX_MS),
     };
-    this.bargeIn(turn, { startedAt: now, onsetAt: now - voice.detectMs }, voice.voiceMs);
-    this.updateFloor();
+    this.voiceDiag.paused();
+    this.log('voice_paused', {
+      generation_id: generationId,
+      voice_ms: voice.voiceMs,
+      detect_ms: voice.detectMs,
+    });
   }
 
-  /** STT never heard a turn start after a voice cut: the agent stays stopped (owner choice). */
-  private voiceCutTimedOut(): void {
-    const voiceCut = this.voiceCut;
-    if (voiceCut === undefined || this.closed) return;
-    this.voiceCut = undefined;
-    this.falseVoiceCuts += 1;
-    this.log('voice_cut_unconfirmed', { false_voice_cuts: this.falseVoiceCuts });
-    if (this.falseVoiceCuts === VOICE_CUT_FALSE_BUDGET) {
-      this.log('voice_cut_disabled', { false_voice_cuts: this.falseVoiceCuts });
+  /** The caller is loud again: no resume until their voice ends again. */
+  private holdVoicePause(): void {
+    const pause = this.voicePause;
+    if (pause === undefined) return;
+    pause.cancelResume?.();
+    pause.cancelResume = undefined;
+  }
+
+  /**
+   * The pause came to nothing (no word, noise, echo, a backchannel, or the cap): the answer plays
+   * on from where it paused. All but a backchannel count against the call's budget.
+   */
+  private resumeVoicePause(reason: 'quiet' | 'cap' | 'discarded' | 'echo' | 'backchannel'): void {
+    const pause = this.voicePause;
+    if (pause === undefined || this.closed) return;
+    this.clearVoicePause();
+    this.options.speech.resume?.();
+    this.voiceDiag.resumed();
+    const unconfirmed = reason !== 'backchannel';
+    if (unconfirmed) this.falseVoicePauses += 1;
+    this.log('voice_resumed', {
+      generation_id: pause.generationId,
+      reason,
+      paused_ms: Math.round(this.options.scheduler.now() - pause.at),
+      false_voice_pauses: this.falseVoicePauses,
+    });
+    if (unconfirmed && this.falseVoicePauses === VOICE_PAUSE_FALSE_BUDGET) {
+      this.log('voice_pause_disabled', { false_voice_pauses: this.falseVoicePauses });
     }
   }
 
-  /** The caller's voice went quiet after an onset (diagnostics only). */
+  /** Drops the pause's timers and state (no resume). */
+  private clearVoicePause(): VoicePause | undefined {
+    const pause = this.voicePause;
+    if (pause === undefined) return undefined;
+    this.voicePause = undefined;
+    pause.cancelCap();
+    pause.cancelResume?.();
+    return pause;
+  }
+
+  /** The caller's voice went quiet after an onset. */
   callerVoiceEnded(stats: VoiceEpisodeStats): void {
     this.voiceDiag.ended(stats);
+    const pause = this.voicePause;
+    if (pause === undefined || pause.stt || this.closed) return;
+    pause.cancelResume?.();
+    // Counted from the caller's last loud frame, not from when the episode closed.
+    pause.cancelResume = this.options.scheduler.setTimeout(
+      () => this.resumeVoicePause('quiet'),
+      Math.max(0, VOICE_RESUME_MS - stats.endQuietMs),
+    );
   }
 
   /** The turn's generation, if it is audible now. */
@@ -803,15 +882,16 @@ export class ConversationController {
 
   /** Why an onset now must not duck, if it must not. */
   private duckSkipReason(
-    voiceCut = false,
+    voicePause = false,
   ): Exclude<EpisodeDuckOutcome, 'ducked' | 'already_ducked' | 'disabled'> | undefined {
+    if (this.voicePause !== undefined) return 'paused';
     // STT already heard the start of a turn: the barge-in is being judged on its words now.
     if (this.pendingBargeIn !== undefined || this.userSpeaking) return 'stt_started';
     const generationId = this.turn?.generationId;
     if (generationId === undefined) return 'no_speech';
     if (this.turn?.muted === true) return 'muted';
-    // A voice cut needs no ducking.
-    if (!voiceCut && this.options.speech.duck === undefined) return 'unsupported';
+    // A voice pause needs no ducking.
+    if (!voicePause && this.options.speech.duck === undefined) return 'unsupported';
     // Only the turn's own speech, audible now: never an ended sentence's tail (the duck would
     // land on the next sentence, which has not started).
     const generation = this.generations.find((g) => g.id === generationId);
@@ -858,7 +938,14 @@ export class ConversationController {
    * volume down; the rest bring it back. Echo, noise and silence count against the call's budget.
    */
   private endDuck(
-    reason: 'barge_in' | 'echo' | 'discarded' | 'timeout' | 'speech_ended' | 'call_ended',
+    reason:
+      | 'barge_in'
+      | 'echo'
+      | 'discarded'
+      | 'timeout'
+      | 'speech_ended'
+      | 'call_ended'
+      | 'voice_paused',
   ): void {
     const duck = this.duck;
     if (duck === undefined) return;
@@ -899,6 +986,7 @@ export class ConversationController {
       const verdict = judgeTail(tail, this.extendSpans(utterance));
       if (verdict.echo) {
         this.endDuck('echo');
+        this.resumeVoicePause('echo');
         if (!utterance.echoLogged) {
           utterance.echoLogged = true;
           this.log('echo_rejected', {
@@ -915,6 +1003,8 @@ export class ConversationController {
         overlap: round2(verdict.overlap),
       });
     }
+    // Only "yeah", "okay" so far over a paused answer: not an interruption yet.
+    if (this.voicePause !== undefined && isBackchannel(words)) return;
     utterance.real = true;
     this.confirmBargeIn();
   }
@@ -935,6 +1025,7 @@ export class ConversationController {
 
   private discardSpeech(): void {
     this.endDuck('discarded');
+    this.resumeVoicePause('discarded');
     this.speechStartedAt = undefined;
     this.utterance = undefined;
     this.pendingBargeIn = undefined;
@@ -1022,6 +1113,8 @@ export class ConversationController {
   /** The generation stopped being audible now: it keeps its tail window for a while. */
   private generationEnded(id: string | undefined, finished: boolean): void {
     if (id !== undefined && this.duck?.generationId === id) this.endDuck('speech_ended');
+    // Its speech was cancelled while paused: nothing left to resume.
+    if (id !== undefined && this.voicePause?.generationId === id) this.clearVoicePause();
     const generation = this.generations.find((g) => g.id === id);
     if (generation === undefined || generation.endedAt !== undefined) return;
     generation.endedAt = this.options.scheduler.now();
@@ -1094,6 +1187,7 @@ export class ConversationController {
           words: words.length,
           overlap,
         });
+        this.resumeVoicePause('echo');
         this.dropEchoCommit(text, utterance);
         return;
       }
@@ -1108,6 +1202,17 @@ export class ConversationController {
       this.cutReply = undefined;
       this.handleApprovalSpeech(text, spokenFrom);
       this.updateFloor();
+      return;
+    }
+    if (
+      this.voicePause !== undefined &&
+      this.pendingBargeIn !== undefined &&
+      isBackchannel(echoWords(text))
+    ) {
+      // A backchannel over a paused answer: the answer goes on, the words are not a turn.
+      this.log('voice_pause_backchannel', { words: echoWords(text).length });
+      this.resumeVoicePause('backchannel');
+      this.userSpeechDiscarded();
       return;
     }
     const confirmed = this.pendingBargeIn !== undefined && this.confirmBargeIn();
@@ -1665,8 +1770,7 @@ export class ConversationController {
   close(): void {
     if (this.closed) return;
     this.endDuck('call_ended');
-    this.voiceCut?.cancelTimer();
-    this.voiceCut = undefined;
+    this.clearVoicePause();
     this.voiceDiag.close();
     this.closed = true;
     this.cutReply = undefined;
@@ -2160,24 +2264,25 @@ export class ConversationController {
    * caller's speech proves to be noise. The agent keeps running until the caller commits a turn
    * (which supersedes it): a backchannel is not a reason to throw its work away.
    */
-  private bargeIn(
-    turn: Turn,
-    pending: { startedAt: number; onsetAt: number | undefined },
-    /** Set for a voice cut: the caller's loud ms that cut, no STT word yet. */
-    voiceMs?: number,
-  ): void {
+  private bargeIn(turn: Turn, pending: { startedAt: number; onsetAt: number | undefined }): void {
     const { startedAt, onsetAt } = pending;
+    // A paused answer becomes the real barge-in: its held audio goes with the cancel below.
+    const pause = this.clearVoicePause();
+    const now = this.options.scheduler.now();
     const ducked = this.duck;
     // Not ducked: what the detector saw, to tell a quiet caller from a disarmed detector.
     const seen = ducked === undefined ? this.options.speech.duckSnapshot?.() : undefined;
     this.endDuck('barge_in');
-    const source = voiceMs === undefined ? 'stt' : 'voice';
+    const source = pause === undefined ? 'stt' : 'voice';
     this.voiceDiag.bargeIn(source);
     this.log('barge_in', {
       turn_id: turn.id,
       generation_id: turn.generationId,
       source,
-      ...(voiceMs !== undefined && { voice_ms: voiceMs }),
+      ...(pause !== undefined && {
+        voice_ms: pause.voiceMs,
+        pause_ms: Math.round(now - pause.at),
+      }),
       ...(onsetAt !== undefined && { detect_ms: Math.round(startedAt - onsetAt) }),
       confirm_ms: Math.round(this.options.scheduler.now() - startedAt),
       // How long the caller had the agent ducked before the cut (ADR-015 duck).

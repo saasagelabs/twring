@@ -45,6 +45,7 @@ describe('VoiceEpisodeTracker', () => {
       spanMs: lastLoudStart,
       gaps: 2,
       longestGapMs: 300,
+      endQuietMs: 700,
     });
     // 700 ms of quiet frames: the 35th quiet frame closes it.
     expect(quiet.t - t).toBe(700);
@@ -91,6 +92,7 @@ describe('CallerVoiceDiagnostics', () => {
       spanMs: 300,
       gaps: 0,
       longestGapMs: 0,
+      endQuietMs: 700,
     });
     scheduler.advance(1_000);
     diag.onset(-18, -40, detail);
@@ -109,7 +111,7 @@ describe('CallerVoiceDiagnostics', () => {
   });
 });
 
-describe('VoiceEpisodeTracker voice cut', () => {
+describe('VoiceEpisodeTracker voice pause trigger', () => {
   function run(pattern: [number, boolean][]) {
     const tracker = new VoiceEpisodeTracker();
     tracker.onset(0, -10, -40);

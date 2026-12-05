@@ -24,16 +24,18 @@ export interface VoiceEpisodeStats {
   spanMs: number;
   gaps: number;
   longestGapMs: number;
+  /** Quiet since the last loud frame when the episode ended (0 at the cap or call end). */
+  endQuietMs: number;
 }
 
-/** The caller's voice held over the bar for VOICE_CUT_MS since an onset (voice cut). */
+/** The caller's voice held over the bar for VOICE_CUT_MS since an onset (voice pause). */
 export interface SustainedVoice {
   voiceMs: number;
   /** From the onset to now. */
   detectMs: number;
 }
 
-/** Loud ms since the latest onset, and whether it can still become a voice cut. */
+/** Loud ms since the latest onset, and whether it can still become a voice pause. */
 interface CutCandidate {
   onsetAt: number;
   loudMs: number;
@@ -93,7 +95,7 @@ export class VoiceEpisodeTracker {
       open.peakDbfs = Math.max(open.peakDbfs, peakDbfs);
     } else {
       open.quietMs += FRAME_MS;
-      if (open.quietMs >= EPISODE_QUIET_MS) return this.close();
+      if (open.quietMs >= EPISODE_QUIET_MS) return this.close(open.quietMs);
     }
     if (now - open.startedAt >= EPISODE_MAX_MS) return this.close();
     return undefined;
@@ -126,7 +128,7 @@ export class VoiceEpisodeTracker {
   }
 
   /** Ends the open episode now (call end), if there is one. */
-  close(): VoiceEpisodeStats | undefined {
+  close(endQuietMs = 0): VoiceEpisodeStats | undefined {
     const open = this.open;
     if (open === undefined) return undefined;
     this.open = undefined;
@@ -137,6 +139,7 @@ export class VoiceEpisodeTracker {
       spanMs: open.lastLoudAt - open.startedAt,
       gaps: open.gaps,
       longestGapMs: open.longestGapMs,
+      endQuietMs,
     };
   }
 }
@@ -146,6 +149,7 @@ export type EpisodeDuckOutcome =
   | 'ducked'
   | 'already_ducked'
   | 'disabled'
+  | 'paused'
   | 'stt_started'
   | 'no_speech'
   | 'muted'
@@ -163,6 +167,8 @@ interface Episode {
   sttAt: number | undefined;
   bargeInAt: number | undefined;
   cutSource: 'voice' | 'stt' | undefined;
+  paused: boolean;
+  resumed: boolean;
   stats: VoiceEpisodeStats | undefined;
   /** Set once the voice ended: the STT grace runs, then the line is logged. */
   cancelGrace: (() => void) | undefined;
@@ -202,6 +208,8 @@ export class CallerVoiceDiagnostics {
       sttAt: detail.sttActive ? now : undefined,
       bargeInAt: undefined,
       cutSource: undefined,
+      paused: false,
+      resumed: false,
       stats: undefined,
       cancelGrace: undefined,
     };
@@ -215,6 +223,16 @@ export class CallerVoiceDiagnostics {
     if (this.episode === undefined || this.episode.bargeInAt !== undefined) return;
     this.episode.bargeInAt = this.scheduler.now();
     this.episode.cutSource = source;
+  }
+
+  /** The voice paused the agent (voice pause). */
+  paused(): void {
+    if (this.episode !== undefined) this.episode.paused = true;
+  }
+
+  /** A voice pause came to nothing: the agent went on. */
+  resumed(): void {
+    if (this.episode !== undefined) this.episode.resumed = true;
   }
 
   /** The caller's voice went quiet (or hit the cap): final after the STT grace. */
@@ -268,6 +286,8 @@ export class CallerVoiceDiagnostics {
         episode.bargeInAt === undefined ? null : Math.round(episode.bargeInAt - episode.onsetAt),
       cut: episode.bargeInAt !== undefined,
       cut_source: episode.cutSource ?? null,
+      paused: episode.paused,
+      resumed: episode.resumed,
       heard,
     });
   }
