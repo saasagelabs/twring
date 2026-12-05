@@ -42,6 +42,12 @@ export const VOICE_CUT_MS = 200;
 /** A quiet gap longer than this before VOICE_CUT_MS ends the candidate. */
 export const VOICE_CUT_GAP_MS = 60;
 /**
+ * Speech gate (ADR-015, 2026-12-06): a loud frame counts toward VOICE_CUT_MS only when Silero VAD
+ * calls it speech at this probability or more (coughs, taps and bumps paused the agent). 0.5 is
+ * LiveKit Agents' activation_threshold; Pipecat likewise needs VAD confidence and volume together.
+ */
+export const VOICE_SPEECH_THRESHOLD = 0.5;
+/**
  * A pause STT heard no turn start for resumes this long after the caller's voice ended (LiveKit
  * Agents' false_interruption_timeout).
  */

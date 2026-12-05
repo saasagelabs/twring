@@ -1,6 +1,6 @@
 import { FRAME_MS } from '../audio/pcm';
 import type { Scheduler } from '../calls/scheduler';
-import { VOICE_CUT_GAP_MS, VOICE_CUT_MS } from './duck';
+import { VOICE_CUT_GAP_MS, VOICE_CUT_MS, VOICE_SPEECH_THRESHOLD } from './duck';
 
 /**
  * Caller voice episodes (diagnostics only, 2026-12-05): one per stretch of the caller's voice the
@@ -26,6 +26,10 @@ export interface VoiceEpisodeStats {
   longestGapMs: number;
   /** Quiet since the last loud frame when the episode ended (0 at the cap or call end). */
   endQuietMs: number;
+  /** Highest speech probability seen (2 decimals); absent without a speech detector result. */
+  speechMax?: number;
+  /** Loud frames the speech detector called speech (absent means 0). */
+  speechMs?: number;
 }
 
 /** The caller's voice held over the bar for VOICE_CUT_MS since an onset (voice pause). */
@@ -33,6 +37,8 @@ export interface SustainedVoice {
   voiceMs: number;
   /** From the onset to now. */
   detectMs: number;
+  /** The speech probability on the frame that reported it, when known. */
+  speechProb?: number;
 }
 
 /** Loud ms since the latest onset, and whether it can still become a voice pause. */
@@ -53,6 +59,8 @@ interface OpenEpisode {
   quietMs: number;
   gaps: number;
   longestGapMs: number;
+  speechMax: number | undefined;
+  speechMs: number;
 }
 
 /** Loud/quiet bookkeeping on caller frames; pure, at most one episode open. */
@@ -75,16 +83,30 @@ export class VoiceEpisodeTracker {
       quietMs: 0,
       gaps: 0,
       longestGapMs: 0,
+      speechMax: undefined,
+      speechMs: 0,
     };
   }
 
-  /** One caller frame, loud if over the detector's bar. Returns the episode if it just ended. */
-  frame(now: number, peakDbfs: number, loud: boolean): VoiceEpisodeStats | undefined {
+  /**
+   * One caller frame, loud if over the detector's bar. `speechProb` is the speech detector's latest
+   * probability (undefined without one, or before its first result): a loud frame it calls not
+   * speech neither counts toward the voice pause nor breaks it. Returns the episode if it just ended.
+   */
+  frame(
+    now: number,
+    peakDbfs: number,
+    loud: boolean,
+    speechProb?: number,
+  ): VoiceEpisodeStats | undefined {
     this.sustainedNow = undefined;
     const open = this.open;
     if (open === undefined) return undefined;
-    this.cutFrame(now, loud);
+    const speech = speechProb === undefined ? undefined : speechProb >= VOICE_SPEECH_THRESHOLD;
+    this.cutFrame(now, loud, speech, speechProb);
+    if (speechProb !== undefined) open.speechMax = Math.max(open.speechMax ?? 0, speechProb);
     if (loud) {
+      if (speech === true) open.speechMs += FRAME_MS;
       if (open.quietMs >= EPISODE_GAP_MS) {
         open.gaps += 1;
         open.longestGapMs = Math.max(open.longestGapMs, open.quietMs);
@@ -111,7 +133,12 @@ export class VoiceEpisodeTracker {
     return this.sustainedNow;
   }
 
-  private cutFrame(now: number, loud: boolean): void {
+  private cutFrame(
+    now: number,
+    loud: boolean,
+    speech: boolean | undefined,
+    speechProb: number | undefined,
+  ): void {
     const c = this.candidate;
     if (c === undefined) return;
     if (!loud) {
@@ -119,11 +146,18 @@ export class VoiceEpisodeTracker {
       if (c.quietMs > VOICE_CUT_GAP_MS && !c.reported) c.alive = false;
       return;
     }
+    // Loud but not speech (a cough, a tap): neutral. Not counted, so noise never reaches
+    // VOICE_CUT_MS; not quiet either, so the VAD's lag at a word's start does not end the candidate.
+    if (speech === false) return;
     c.quietMs = 0;
     c.loudMs += FRAME_MS;
     if (c.alive && !c.reported && c.loudMs >= VOICE_CUT_MS) {
       c.reported = true;
-      this.sustainedNow = { voiceMs: c.loudMs, detectMs: now - c.onsetAt };
+      this.sustainedNow = {
+        voiceMs: c.loudMs,
+        detectMs: now - c.onsetAt,
+        ...(speechProb !== undefined && { speechProb: round2(speechProb) }),
+      };
     }
   }
 
@@ -140,6 +174,8 @@ export class VoiceEpisodeTracker {
       gaps: open.gaps,
       longestGapMs: open.longestGapMs,
       endQuietMs,
+      ...(open.speechMax !== undefined && { speechMax: round2(open.speechMax) }),
+      speechMs: open.speechMs,
     };
   }
 }
@@ -280,6 +316,8 @@ export class CallerVoiceDiagnostics {
       span_ms: Math.round(stats?.spanMs ?? 0),
       gaps: stats?.gaps ?? 0,
       longest_gap_ms: stats?.longestGapMs ?? 0,
+      ...(stats?.speechMax !== undefined && { speech_max: stats.speechMax }),
+      speech_ms: stats?.speechMs ?? 0,
       duck: episode.duck,
       stt_start_ms: sttAt === undefined ? null : Math.round(sttAt - episode.onsetAt),
       barge_in_ms:
@@ -295,4 +333,8 @@ export class CallerVoiceDiagnostics {
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
 }

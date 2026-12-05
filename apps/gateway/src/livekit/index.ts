@@ -30,6 +30,7 @@ export function createLiveKitCalls(
     | 'history'
     | 'onCallFinished'
     | 'onRoomUsage'
+    | 'speechDetector'
   >,
 ): LiveKitCalls {
   const { audio, rooms } = callAudioFor(source);

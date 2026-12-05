@@ -11,6 +11,8 @@ nodeLinker: hoisted
 allowBuilds:
   '@sentry/cli': true
   esbuild: true
+  # Its install script only fetches optional GPU (CUDA) extras; the CPU binaries ship in the package.
+  onnxruntime-node: false
 
 # pnpm's minimum-release-age supply-chain gate, bypassed only for the Expo SDK 57 patch
 # releases this workspace was initialized on. Remove entries once they age past the window.

@@ -46,6 +46,7 @@ describe('VoiceEpisodeTracker', () => {
       gaps: 2,
       longestGapMs: 300,
       endQuietMs: 700,
+      speechMs: 0,
     });
     // 700 ms of quiet frames: the 35th quiet frame closes it.
     expect(quiet.t - t).toBe(700);
@@ -171,5 +172,63 @@ describe('VoiceEpisodeTracker voice pause trigger', () => {
       hit ??= tracker.sustained();
     }
     expect(hit).toEqual({ voiceMs: 200, detectMs: 180 });
+  });
+});
+
+describe('VoiceEpisodeTracker speech gate (2026-12-06)', () => {
+  /** Frames of [count, loud, speech probability]; returns the sustained reports. */
+  function run(pattern: [number, boolean, number | undefined][]) {
+    const tracker = new VoiceEpisodeTracker();
+    tracker.onset(0, -10, -40);
+    let t = 0;
+    const hits: { voiceMs: number; detectMs: number; speechProb?: number }[] = [];
+    for (const [frames, loud, prob] of pattern) {
+      for (let i = 0; i < frames; i += 1) {
+        tracker.frame(t, -10, loud, prob);
+        const s = tracker.sustained();
+        if (s !== undefined) hits.push(s);
+        t += 20;
+      }
+    }
+    return { tracker, hits };
+  }
+
+  it('a loud cough the VAD calls not speech never pauses, even after 1 s', () => {
+    const { hits } = run([[50, true, 0.1]]);
+    expect(hits).toEqual([]);
+  });
+
+  it('loud speech pauses at 200 ms, with the probability', () => {
+    const { hits } = run([[20, true, 0.9]]);
+    expect(hits).toEqual([{ voiceMs: 200, detectMs: 180, speechProb: 0.9 }]);
+  });
+
+  it('VAD lag at the start is neutral: the candidate lives and reports after 200 ms of speech', () => {
+    const { hits } = run([
+      [5, true, 0.1],
+      [10, true, 0.8],
+    ]);
+    expect(hits).toEqual([{ voiceMs: 200, detectMs: 280, speechProb: 0.8 }]);
+  });
+
+  it('no probability keeps the level-only timing exactly', () => {
+    const { hits } = run([[20, true, undefined]]);
+    expect(hits).toEqual([{ voiceMs: 200, detectMs: 180 }]);
+  });
+
+  it('reports speech_max and speech_ms in the episode stats', () => {
+    const { tracker } = run([
+      [5, true, 0.2],
+      [4, true, 0.777],
+      [3, false, 0.6],
+    ]);
+    expect(tracker.close()).toMatchObject({ loudMs: 180, speechMax: 0.78, speechMs: 80 });
+  });
+
+  it('without probabilities speech_max is absent', () => {
+    const { tracker } = run([[5, true, undefined]]);
+    const stats = tracker.close();
+    expect(stats).not.toHaveProperty('speechMax');
+    expect(stats?.speechMs).toBe(0);
   });
 });

@@ -108,6 +108,8 @@ export interface CallRegistryOptions {
   onRoomUsage?: (gatewayConnectedS: number) => Promise<void>;
   scheduler: Scheduler;
   logger: CallLogger;
+  /** The voice pause's speech gate per call (ADR-015); absent keeps the level-only rule. */
+  speechDetector?: CallRuntimeOptions['speechDetector'];
   newIds?: () => CallIds;
   now?: () => Date;
 }
@@ -673,6 +675,7 @@ export class CallRegistry {
       ...(env.SHORT_TURN_HOLD_MS !== undefined && { shortTurnHoldMs: env.SHORT_TURN_HOLD_MS }),
       scheduler,
       logger,
+      ...(this.options.speechDetector && { speechDetector: this.options.speechDetector }),
       onCallerJoined: () => {
         record.callerJoined = true;
         delete record.answer;
