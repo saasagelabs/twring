@@ -816,6 +816,7 @@ export class ConversationController {
       generation_id: generationId,
       voice_ms: voice.voiceMs,
       detect_ms: voice.detectMs,
+      ...(voice.speechProb !== undefined && { speech_prob: voice.speechProb }),
     });
   }
 

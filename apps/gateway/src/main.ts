@@ -110,6 +110,8 @@ import { SqliteThreadStore } from './threads/store';
 import { AvatarStore } from './agents/avatars';
 import { FileBlobStore } from './files/blobs';
 import { FileService } from './files/service';
+import { loadSileroModel } from './voice/silero-model';
+import { createSpeechDetector, type SpeechModel } from './voice/speech-detector';
 
 function loadEnvOrExit(): GatewayEnv {
   try {
@@ -360,12 +362,21 @@ const callAudioSource: CallAudioSource | undefined =
   selfhost !== undefined && env.TWRING_AUDIO === 'twring'
     ? { kind: 'twring', relay: selfhost.relay }
     : livekit && { kind: 'own', config: livekit, selfhost: selfhost !== undefined };
+// The voice pause's speech gate (ADR-015): loaded in the background, never blocking startup. Calls
+// placed before it loads, or with no model, keep the level-only rule. VOICE_SPEECH_GATE=off disables it.
+let speechModel: SpeechModel | undefined;
+if (process.env.VOICE_SPEECH_GATE !== 'off') {
+  void loadSileroModel({ logger: callsLogger }).then((model) => {
+    speechModel = model;
+  });
+}
 const calls: LiveKitCalls | undefined =
   callAudioSource &&
   createLiveKitCalls(callAudioSource, {
     env,
     scheduler: systemScheduler,
     logger: callsLogger,
+    speechDetector: ({ onError }) => speechModel && createSpeechDetector(speechModel, { onError }),
     ...(createAgent && { createAgent }),
     ...(deepgram &&
       tts && {

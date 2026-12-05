@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { AdapterError, FakeAgentAdapter, type TwringAgentAdapter } from '@twring/agent-adapter';
 
+import type { SpeechDetector } from '../voice/speech-detector';
 import { SAMPLES_PER_FRAME } from '../audio/pcm';
 import { createDeepgramTts } from '../voice/deepgram-tts';
 import { FakeSttProvider, FakeTtsProvider, fakeSocketFactory } from '../voice/testing';
@@ -29,7 +30,10 @@ const speechBytes = (value = 1000) => {
   return new Uint8Array(samples.buffer);
 };
 
-function setup(ownKeyProviders?: CallRuntimeOptions['ownKeyProviders']) {
+function setup(
+  ownKeyProviders?: CallRuntimeOptions['ownKeyProviders'],
+  extra: Partial<CallRuntimeOptions> = {},
+) {
   const transport = new FakeTransport();
   const scheduler = new ManualScheduler();
   const logger = recordingLogger();
@@ -47,6 +51,7 @@ function setup(ownKeyProviders?: CallRuntimeOptions['ownKeyProviders']) {
     voice: { stt, tts },
     ...(ownKeyProviders && { ownKeyProviders }),
     onEnded: ({ reason, failed }) => ended.push({ reason, failed }),
+    ...extra,
   });
   return { runtime, transport, scheduler, logger, stt, tts, ended };
 }
@@ -77,8 +82,8 @@ function holdFirstPublish(transport: FakeTransport): () => void {
 /** A factory that hands the runtime this exact adapter. */
 const withAgent = (agent: TwringAgentAdapter) => () => Promise.resolve(agent);
 
-async function started() {
-  const ctx = setup();
+async function started(extra: Partial<CallRuntimeOptions> = {}) {
+  const ctx = setup(undefined, extra);
   await ctx.runtime.start();
   ctx.transport.emit({ type: 'caller_joined' });
   return ctx;
@@ -1433,5 +1438,59 @@ describe('CallRuntime voice pause (ADR-015, 2026-12-05)', () => {
     scheduler.advance(10_000);
     await flushMicrotasks();
     expect(transport.published.length).toBe(before);
+  });
+});
+
+describe('CallRuntime voice pause speech gate (ADR-015, 2026-12-06)', () => {
+  /** A detector that always reports `probability`, counting the frames pushed to it. */
+  function fakeDetector(probability: number | undefined) {
+    const seen = { pushed: 0, closed: false };
+    const detector: SpeechDetector = {
+      push: () => {
+        seen.pushed += 1;
+      },
+      probability: () => probability,
+      close: () => {
+        seen.closed = true;
+      },
+    };
+    return { detector, seen };
+  }
+
+  async function loudOverAnswer(probability: number | undefined) {
+    const { detector, seen } = fakeDetector(probability);
+    const ctx = await started({ speechDetector: () => detector });
+    ctx.stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    const answer = new Uint8Array(new Int16Array(80 * SAMPLES_PER_FRAME).fill(500).buffer);
+    ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: answer });
+    await flushMicrotasks();
+    const loud = new Int16Array(SAMPLES_PER_FRAME).fill(8_000);
+    for (let i = 0; i < 50; i += 1) ctx.transport.frame(loud);
+    await flushMicrotasks();
+    return { ...ctx, seen };
+  }
+
+  it('loud caller noise the detector calls not speech never pauses the agent', async () => {
+    const { logger, seen, runtime } = await loudOverAnswer(0.1);
+    expect(seen.pushed).toBeGreaterThanOrEqual(50);
+    expect(logger.names()).not.toContain('voice_paused');
+    await runtime.end('hangup');
+    expect(seen.closed).toBe(true);
+  });
+
+  it('loud caller speech pauses as before, logging the probability', async () => {
+    const { logger } = await loudOverAnswer(0.9);
+    expect(logger.events.find((e) => e.fields.event === 'voice_paused')?.fields).toMatchObject({
+      voice_ms: 200,
+      speech_prob: 0.9,
+    });
+  });
+
+  it('a detector with no result yet keeps the level-only rule', async () => {
+    const { logger } = await loudOverAnswer(undefined);
+    const paused = logger.events.find((e) => e.fields.event === 'voice_paused')?.fields;
+    expect(paused).toMatchObject({ voice_ms: 200 });
+    expect(paused).not.toHaveProperty('speech_prob');
   });
 });

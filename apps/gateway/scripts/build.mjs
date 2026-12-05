@@ -3,6 +3,8 @@
 // self-host admin command line into dist/admin-cli.js and the installer's speech key check into
 // dist/check-speech-key.js, and the sign-up counts (scripts/places-export.ts) into dist/places-export.js.
 // Workspace packages (@twring/*) ship TypeScript source, so they are bundled in; third-party dependencies stay external and load from node_modules.
+import { copyFile, access } from 'node:fs/promises';
+
 import { build } from 'esbuild';
 
 await build({
@@ -31,3 +33,15 @@ await build({
     },
   ],
 });
+
+// The Silero VAD model (voice pause speech gate, ADR-015) ships next to main.js when the repo has
+// it; without it the gateway runs the level-only rule.
+const sileroModel = 'assets/silero_vad.onnx';
+if (
+  await access(sileroModel).then(
+    () => true,
+    () => false,
+  )
+) {
+  await copyFile(sileroModel, 'dist/silero_vad.onnx');
+}

@@ -25,8 +25,11 @@ RUN pnpm install --frozen-lockfile --filter "@twring/gateway..." \
 # workspace install would instead ship every app's production dependencies (Expo, React Native).
 FROM base AS deps
 COPY . .
+# onnxruntime-node (Silero speech gate) also ships macOS and Windows binaries: ~160 MB unused here.
 RUN pnpm --config.inject-workspace-packages=true --filter @twring/gateway \
-    deploy --prod --frozen-lockfile /deploy
+    deploy --prod --frozen-lockfile /deploy \
+  && rm -rf /deploy/node_modules/onnxruntime-node/bin/napi-v*/darwin \
+    /deploy/node_modules/onnxruntime-node/bin/napi-v*/win32
 
 FROM node:24-slim AS runtime
 # The published version (scripts/publish-image.sh), reported by /health as the release.

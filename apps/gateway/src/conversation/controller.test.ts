@@ -6270,6 +6270,7 @@ describe('ConversationController caller voice episodes (diagnostics, 2026-12-05)
         span_ms: 1_400,
         gaps: 2,
         longest_gap_ms: 260,
+        speech_ms: 0,
         duck: 'ducked',
         stt_start_ms: 1_500,
         barge_in_ms: 1_600,

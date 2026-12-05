@@ -49,6 +49,7 @@ These are internal starting targets, not contractual user promises. Tune with be
 - `duck_released` with reason `timeout`, `echo` or `discarded` is a false duck; watch its rate per call (the cap is 2).
 - `caller_voice_episode` with `heard: false` is caller voice over the agent that STT never reported (diagnostics only, 2026-12-05); `caller_voice_summary` gives the per-call counts and `unheard_loud_ms_total`.
 - Voice pause (ADR-015, 2026-12-05): `voice_paused` is the answer paused on 200 ms of caller voice without an STT word (`voice_ms`, `detect_ms`); `barge_in` with `source: voice` is a pause STT turned into the cut (`pause_ms`); `voice_resumed` is a pause that came to nothing (`reason`, `paused_ms`; cap 3 unconfirmed per call, then `voice_pause_disabled`). `caller_voice_episode` carries `cut_source`, `paused` and `resumed`. `duck_released` with `click: true` is a short bump, not counted as a false duck.
+- Voice pause speech gate (ADR-015, 2026-12-06): `speech_model_loaded` (`ms`) or `speech_model_unavailable` (`reason`: `model_missing`, `runtime_missing`, `load_failed`) once at startup; `speech_detector_failed` (`call_id`) when a call's Silero inference fails and it falls back to level only; `voice_paused` carries `speech_prob`; `caller_voice_episode` carries `speech_max` (highest Silero probability, omitted without one) and `speech_ms` (loud frames called speech).
 
 Agent response latency itself is measured separately because the connected agent is external.
 

@@ -1,3 +1,4 @@
+import type { SpeechDetector } from '../voice/speech-detector';
 import { isAdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import type { GatewayEnv } from '@twring/config/gateway';
 import type {
@@ -179,6 +180,11 @@ export interface CallRuntimeOptions {
   acknowledge?: boolean;
   /** Grace for a one- or two-word normal turn. */
   shortTurnHoldMs?: number;
+  /**
+   * The voice pause's speech gate (ADR-015), one per conversation; undefined (no model loaded, or
+   * the gate off) keeps the level-only rule.
+   */
+  speechDetector?: (options: { onError: (error: unknown) => void }) => SpeechDetector | undefined;
 }
 
 /** Live (echo) audio older than this is dropped rather than let playback lag behind the caller. */
@@ -231,6 +237,8 @@ export class CallRuntime {
   private readonly output: QueuedFrame[] = [];
   /** Barge-in duck (ADR-015): watches the caller's voice against the agent's echo. */
   private duckDetector: DuckDetector | undefined;
+  /** Silero speech gate for the voice pause, created with the duck detector. */
+  private speechDetector: SpeechDetector | undefined;
   /** Caller voice episodes over the detector's bar (diagnostics only). */
   private readonly voiceEpisode = new VoiceEpisodeTracker();
   /** Gain on outgoing speech now, and where it is heading (DUCK_GAIN while ducked). */
@@ -381,6 +389,7 @@ export class CallRuntime {
     this.cancelTimers.clear();
     this.output.length = 0;
     this.echo.clear();
+    this.speechDetector?.close();
     const episode = this.voiceEpisode.close();
     if (episode !== undefined) this.conversation?.callerVoiceEnded(episode);
     this.conversation?.close();
@@ -614,6 +623,7 @@ export class CallRuntime {
     this.windowPeak = Math.max(this.windowPeak, peak);
 
     this.voice?.pushCallerAudio(samples);
+    this.speechDetector?.push(samples);
     const now = this.options.scheduler.now();
     const onset = this.duckDetector?.callerFrame(now, peak);
     if (onset !== undefined) {
@@ -622,7 +632,12 @@ export class CallRuntime {
       this.conversation?.callerOnset(onset);
     }
     if (this.duckDetector !== undefined) {
-      const ended = this.voiceEpisode.frame(now, peak, this.duckDetector.lastFrameLoud());
+      const ended = this.voiceEpisode.frame(
+        now,
+        peak,
+        this.duckDetector.lastFrameLoud(),
+        this.speechDetector?.probability(),
+      );
       if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
       const sustained = this.voiceEpisode.sustained();
       if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
@@ -754,6 +769,13 @@ export class CallRuntime {
     this.voice = pipeline;
     this.conversation = conversation;
     this.duckDetector = new DuckDetector();
+    this.speechDetector = this.options.speechDetector?.({
+      onError: (error) =>
+        logger.warn(
+          { event: 'speech_detector_failed', call_id: callId, err: toSafeError(error) },
+          'speech gate off for this call: level only',
+        ),
+    });
 
     const startedAt = scheduler.now();
     const [voiceResult, agentResult] = await Promise.allSettled([
