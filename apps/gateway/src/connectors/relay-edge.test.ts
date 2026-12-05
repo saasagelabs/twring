@@ -293,7 +293,12 @@ describe('connector hub: channels', () => {
     await new Promise((resolve) => ws.once('close', resolve));
     await tick();
     expect(dropped()).toEqual([
-      { event: 'connector_disconnected', connector_id: CONNECTOR, reason: 'no_pong' },
+      {
+        event: 'connector_disconnected',
+        connector_id: CONNECTOR,
+        reason: 'no_pong',
+        online_ms: expect.any(Number) as unknown,
+      },
     ]);
 
     logged.length = 0;
@@ -302,7 +307,13 @@ describe('connector hub: channels', () => {
     other.emit('close', 1001, Buffer.from('going away'));
     await tick();
     expect(dropped()).toEqual([
-      { event: 'connector_disconnected', connector_id: CONNECTOR, reason: 'closed', code: 1001 },
+      {
+        event: 'connector_disconnected',
+        connector_id: CONNECTOR,
+        reason: 'closed',
+        code: 1001,
+        online_ms: expect.any(Number) as unknown,
+      },
     ]);
 
     logged.length = 0;
@@ -311,7 +322,12 @@ describe('connector hub: channels', () => {
     revoking.disconnect(CONNECTOR);
     await tick();
     expect(dropped()).toEqual([
-      { event: 'connector_disconnected', connector_id: CONNECTOR, reason: 'revoked' },
+      {
+        event: 'connector_disconnected',
+        connector_id: CONNECTOR,
+        reason: 'revoked',
+        online_ms: expect.any(Number) as unknown,
+      },
     ]);
   });
 

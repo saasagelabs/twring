@@ -42,6 +42,25 @@ function why(details: ReadonlyMap<string, number>): string {
   return ` Why: ${parts.join(', ')}.`;
 }
 
+/**
+ * A computer counts toward "computers dropping" only once it had been online this long. Sleeping
+ * Macs wake for a few seconds every few minutes (Power Nap), reconnect, sleep again, and are dropped
+ * 30 s later for not answering the ping: on 2026-12-05 that churn sent the alert every ~2 hours
+ * with ~105 computers connected. Over 8 days of production logs this rule kept all 4 real mass
+ * drops (two network stalls, two restarts that closed every link) and none of the 73 others.
+ */
+export const DROP_MIN_ONLINE_MS = 120_000;
+
+/** Drops that are not a computer losing its link: it reconnected, or this server is restarting. */
+const NOT_A_DROP: ReadonlySet<string> = new Set(['replaced', 'shutting_down']);
+
+/** A `connector_disconnected` line that may mean a real outage. */
+function countsAsDrop(fields: Record<string, unknown>): boolean {
+  if (typeof fields.reason === 'string' && NOT_A_DROP.has(fields.reason)) return false;
+  // Lines without online_ms (older releases) count, as before.
+  return typeof fields.online_ms !== 'number' || fields.online_ms >= DROP_MIN_ONLINE_MS;
+}
+
 const isEvent = (fields: Record<string, unknown>, ...names: string[]) =>
   typeof fields.event === 'string' && names.includes(fields.event);
 
@@ -75,13 +94,14 @@ export const WAVE_ONE_RULES: readonly AlertRule[] = [
     subject: 'Twring: computers dropping',
     // 2026-11-17: ordinary churn (laptops sleeping, restarts) peaked at 3 different computers in a
     // 5-minute window over a week with ~35 active, and fired this twice. 6 is double that; a real
-    // outage drops most connected computers at once.
+    // outage drops most connected computers at once. Since 2026-12-06 only computers that had been
+    // online a while count (DROP_MIN_ONLINE_MS).
     threshold: 6,
-    count: (_level, f) => (isEvent(f, 'connector_disconnected') ? 1 : 0),
+    count: (_level, f) => (isEvent(f, 'connector_disconnected') && countsAsDrop(f) ? 1 : 0),
     key: (f) => (typeof f.connector_id === 'string' ? f.connector_id : undefined),
     detail: (f) => (typeof f.reason === 'string' ? f.reason : undefined),
     text: (n, details) =>
-      `${n} computers disconnected in 5 minutes.${why(details)} A network problem on the server, or a bad release of the computer tool, can do this.`,
+      `${n} computers that had been online for 2 minutes or more disconnected in 5 minutes.${why(details)} A network problem on the server, or a bad release of the computer tool, can do this. Sleeping laptops waking briefly are not counted.`,
   },
 ];
 
