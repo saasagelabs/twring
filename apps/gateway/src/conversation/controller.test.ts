@@ -6458,6 +6458,26 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     expect(resumed(logger)[0]).toMatchObject({ reason: 'backchannel', false_voice_pauses: 0 });
   });
 
+  it('"yes" over a paused answer is an answer, not a backchannel: it interrupts', async () => {
+    const { speech, conversation } = await pausing();
+    conversation.callerVoiceSustained(VOICE);
+    conversation.userSpeechStarted();
+    conversation.userPartial('yes');
+    expect(speech.calls).toContain('cancel barge_in');
+    expect(speech.calls).not.toContain('resume');
+  });
+
+  it('playback stopped elsewhere (voice lost, cut) drops the pause: no resume later', async () => {
+    const { speech, conversation, logger, scheduler } = await pausing();
+    conversation.callerVoiceSustained(VOICE);
+    conversation.callerVoiceEnded(ENDED);
+    conversation.playbackStopped();
+    scheduler.advance(7_000);
+    expect(speech.calls).not.toContain('resume');
+    expect(resumed(logger)).toEqual([]);
+    conversation.playbackStopped(); // idempotent
+  });
+
   it('resumes at the 6 s cap whatever STT is doing', async () => {
     const { speech, conversation, logger, scheduler } = await pausing();
     conversation.callerVoiceSustained(VOICE);

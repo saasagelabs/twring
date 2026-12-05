@@ -52,20 +52,17 @@ export const VOICE_PAUSE_MAX_MS = 6_000;
 export const VOICE_PAUSE_FALSE_BUDGET = 3;
 /**
  * Words that only acknowledge ("yeah", "mm-hmm"): said over a paused answer they resume it
- * instead of interrupting.
+ * instead of interrupting. Answer words ("yes", "sure", "right") are left out: they may answer
+ * the agent's question.
  */
 export const BACKCHANNEL_WORDS: readonly string[] = [
   'ok',
   'okay',
   'yeah',
-  'yes',
-  'yep',
   'mm',
   'mhm',
   'mm-hmm',
   'uh-huh',
-  'right',
-  'sure',
   'got it',
 ];
 /** Unducking ramps back up over this many frames, so the agent does not jump in. */

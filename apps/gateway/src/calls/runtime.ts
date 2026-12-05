@@ -698,6 +698,8 @@ export class CallRuntime {
         this.output.length = 0;
         transport.clearOutput();
         this.resetDuck();
+        // A paused answer is gone too: nothing is left to resume (ADR-015 voice pause).
+        conversation.playbackStopped();
         return dropped;
       },
       onFatal: (error, which) => {

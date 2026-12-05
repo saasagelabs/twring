@@ -850,6 +850,14 @@ export class ConversationController {
     }
   }
 
+  /**
+   * Playback was stopped outside the pause (a cut, a superseded answer, a lost voice): nothing is
+   * left to resume.
+   */
+  playbackStopped(): void {
+    this.clearVoicePause();
+  }
+
   /** Drops the pause's timers and state (no resume). */
   private clearVoicePause(): VoicePause | undefined {
     const pause = this.voicePause;
