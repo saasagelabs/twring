@@ -24,6 +24,7 @@ import { ConversationController } from '../conversation/controller';
 import type { LineLanguage } from '../conversation/lines';
 import { toSafeError } from '../redact';
 import { DUCK_GAIN, DuckDetector, UNDUCK_RAMP_FRAMES, applyGain } from '../voice/duck';
+import { VoiceEpisodeTracker } from '../voice/voice-episode';
 import { VoicePipeline } from '../voice/pipeline';
 import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice/types';
 
@@ -230,6 +231,8 @@ export class CallRuntime {
   private readonly output: QueuedFrame[] = [];
   /** Barge-in duck (ADR-015): watches the caller's voice against the agent's echo. */
   private duckDetector: DuckDetector | undefined;
+  /** Caller voice episodes over the detector's bar (diagnostics only). */
+  private readonly voiceEpisode = new VoiceEpisodeTracker();
   /** Gain on outgoing speech now, and where it is heading (DUCK_GAIN while ducked). */
   private gain = 1;
   private gainTarget = 1;
@@ -374,6 +377,8 @@ export class CallRuntime {
     this.cancelTimers.clear();
     this.output.length = 0;
     this.echo.clear();
+    const episode = this.voiceEpisode.close();
+    if (episode !== undefined) this.conversation?.callerVoiceEnded(episode);
     this.conversation?.close();
     await this.voice?.close();
     this.capture?.close();
@@ -605,10 +610,16 @@ export class CallRuntime {
     this.windowPeak = Math.max(this.windowPeak, peak);
 
     this.voice?.pushCallerAudio(samples);
-    const onset = this.duckDetector?.callerFrame(this.options.scheduler.now(), peak);
+    const now = this.options.scheduler.now();
+    const onset = this.duckDetector?.callerFrame(now, peak);
     if (onset !== undefined) {
       this.duckOnsetPeak = onset.peakDbfs;
+      this.voiceEpisode.onset(now, onset.peakDbfs, onset.floorDbfs);
       this.conversation?.callerOnset(onset);
+    }
+    if (this.duckDetector !== undefined) {
+      const ended = this.voiceEpisode.frame(now, peak, this.duckDetector.lastFrameLoud());
+      if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
     }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
       const delayed = this.echo.push(samples);

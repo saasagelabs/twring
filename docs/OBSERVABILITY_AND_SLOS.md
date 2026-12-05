@@ -47,6 +47,7 @@ These are internal starting targets, not contractual user promises. Tune with be
 
 - 60ms of loud caller audio to `barge_in_ducked`, plus the LiveKit queue already cleared: the drop should be audible within about 100ms of the caller's first syllable.
 - `duck_released` with reason `timeout`, `echo` or `discarded` is a false duck; watch its rate per call (the cap is 2).
+- `caller_voice_episode` with `heard: false` is caller voice over the agent that STT never reported (diagnostics only, 2026-12-05); `caller_voice_summary` gives the per-call counts and `unheard_loud_ms_total`.
 
 Agent response latency itself is measured separately because the connected agent is external.
 

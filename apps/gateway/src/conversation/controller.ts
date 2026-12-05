@@ -23,6 +23,11 @@ import {
   type CallerOnset,
   type DuckSnapshot,
 } from '../voice/duck';
+import {
+  CallerVoiceDiagnostics,
+  type EpisodeDuckOutcome,
+  type VoiceEpisodeStats,
+} from '../voice/voice-episode';
 
 import {
   ECHO_AFTER_TAIL_SHADOW_MS,
@@ -566,6 +571,8 @@ export class ConversationController {
     | undefined;
   /** Ducks no barge-in confirmed. At DUCK_FALSE_BUDGET the call stops ducking. */
   private falseDucks = 0;
+  /** Caller voice episodes and what came of them (diagnostics only). */
+  private readonly voiceDiag: CallerVoiceDiagnostics;
   private heldShort: HeldShortTurn | undefined;
   /**
    * A finished turn the caller talked over, still captioned with what they heard. If their speech
@@ -618,6 +625,9 @@ export class ConversationController {
     this.language = options.language ?? 'en';
     this.timeouts = { ...AGENT_TIMEOUTS, ...options.timeouts };
     this.wallClock = options.wallClock ?? Date.now;
+    this.voiceDiag = new CallerVoiceDiagnostics(options.scheduler, (event, fields) =>
+      this.log(event, fields),
+    );
   }
 
   async connect(signal: AbortSignal): Promise<void> {
@@ -643,6 +653,7 @@ export class ConversationController {
       cancelledHangup = true;
     }
     this.speechStartedAt ??= this.wallClock();
+    if (!this.userSpeaking) this.voiceDiag.sttStarted();
     this.userSpeaking = true;
     if (this.utterance === undefined) {
       const utterance: Utterance = {
@@ -681,8 +692,19 @@ export class ConversationController {
    * partial that is not echo, exactly as before, and comes back up otherwise.
    */
   callerOnset(onset: CallerOnset): void {
-    if (this.closed || this.duck !== undefined || this.falseDucks >= DUCK_FALSE_BUDGET) return;
+    if (this.closed) return;
     const skip = this.duckSkipReason();
+    this.voiceDiag.onset(onset.peakDbfs, onset.floorDbfs, {
+      generationId: this.audibleGenerationId(),
+      duck:
+        this.duck !== undefined
+          ? 'already_ducked'
+          : this.falseDucks >= DUCK_FALSE_BUDGET
+            ? 'disabled'
+            : (skip ?? 'ducked'),
+      sttActive: this.pendingBargeIn !== undefined || this.userSpeaking,
+    });
+    if (this.duck !== undefined || this.falseDucks >= DUCK_FALSE_BUDGET) return;
     if (skip !== undefined) {
       this.log('duck_skipped', {
         reason: skip,
@@ -707,16 +729,21 @@ export class ConversationController {
     });
   }
 
+  /** The caller's voice went quiet after an onset (diagnostics only). */
+  callerVoiceEnded(stats: VoiceEpisodeStats): void {
+    this.voiceDiag.ended(stats);
+  }
+
+  /** The turn's generation, if it is audible now. */
+  private audibleGenerationId(): string | undefined {
+    const id = this.turn?.generationId;
+    const generation = this.generations.find((g) => g.id === id);
+    return generation?.played === true && generation.endedAt === undefined ? id : undefined;
+  }
+
   /** Why an onset now must not duck, if it must not. */
   private duckSkipReason():
-    | 'stt_started'
-    | 'no_speech'
-    | 'muted'
-    | 'not_playing'
-    | 'answer_start'
-    | 'answer_end'
-    | 'unsupported'
-    | undefined {
+    Exclude<EpisodeDuckOutcome, 'ducked' | 'already_ducked' | 'disabled'> | undefined {
     // STT already heard the start of a turn: the barge-in is being judged on its words now.
     if (this.pendingBargeIn !== undefined || this.userSpeaking) return 'stt_started';
     const generationId = this.turn?.generationId;
@@ -1571,6 +1598,7 @@ export class ConversationController {
   close(): void {
     if (this.closed) return;
     this.endDuck('call_ended');
+    this.voiceDiag.close();
     this.closed = true;
     this.cutReply = undefined;
     this.clearHeldShort();
@@ -2069,6 +2097,7 @@ export class ConversationController {
     // Not ducked: what the detector saw, to tell a quiet caller from a disarmed detector.
     const seen = ducked === undefined ? this.options.speech.duckSnapshot?.() : undefined;
     this.endDuck('barge_in');
+    this.voiceDiag.bargeIn();
     this.log('barge_in', {
       turn_id: turn.id,
       generation_id: turn.generationId,
