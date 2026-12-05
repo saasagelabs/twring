@@ -1,4 +1,5 @@
 import { AdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
+import { DUCK_HOLD_MAX_MS, DUCK_RECHECK_MS } from '../voice/duck';
 import {
   AGENT_HANGUP_LINGER_MS,
   MAX_STATUS_MESSAGE_BYTES,
@@ -185,6 +186,11 @@ class RecordingSpeech implements SpeechOutput {
   }
   unduck(falseOnset: boolean): void {
     this.calls.push(falseOnset ? 'unduck learn' : 'unduck');
+  }
+  /** Whether the duck detector would say the caller is still loud. */
+  active = false;
+  callerActive(): boolean {
+    return this.active;
   }
   /** Playout the pipeline would report, per generation (ms). */
   readonly played = new Map<string, number>();
@@ -6069,6 +6075,69 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     expect(speech.calls.at(-1)).toBe('cancel barge_in');
     expect(released(logger)).toEqual(['barge_in']);
     expect(logger.names()).not.toContain('duck_disabled');
+  });
+
+  it('caller still loud when STT reports the turn 1.5 s after the onset: the duck holds and the words cut', async () => {
+    const { speech, conversation, logger, scheduler } = await ducking();
+    conversation.callerOnset(ONSET);
+    speech.active = true;
+    scheduler.advance(1_500);
+    expect(released(logger)).toEqual([]);
+    expect(speech.calls.filter((c) => c.startsWith('unduck'))).toEqual([]);
+    conversation.userSpeechStarted();
+    conversation.userPartial('hold on');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(released(logger)).toEqual(['barge_in']);
+    expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields).toMatchObject({
+      held_loud: true,
+    });
+    // Another false duck would turn ducking off: this one did not count.
+    conversation.callerOnset(ONSET);
+    expect(logger.names()).not.toContain('duck_disabled');
+  });
+
+  it('echo (caller quiet once ducked) still lifts at the release time', async () => {
+    const { speech, conversation, logger, scheduler } = await ducking();
+    conversation.callerOnset(ONSET);
+    scheduler.advance(1_200);
+    expect(speech.calls.at(-1)).toBe('unduck learn');
+    expect(released(logger)).toEqual(['timeout']);
+    const fields = logger.events.find((e) => e.fields.event === 'duck_released')?.fields;
+    expect(fields?.held_ms).toBe(1_200);
+    expect(fields).not.toHaveProperty('held_loud');
+  });
+
+  it('caller loud but no word ever comes: lifted at the 3 s cap and counted', async () => {
+    const { speech, conversation, logger, scheduler } = await ducking();
+    conversation.callerOnset(ONSET);
+    speech.active = true;
+    scheduler.advance(2_999);
+    expect(released(logger)).toEqual([]);
+    scheduler.advance(DUCK_RECHECK_MS);
+    expect(speech.calls.at(-1)).toBe('unduck learn');
+    expect(released(logger)).toEqual(['timeout']);
+    const fields = logger.events.find((e) => e.fields.event === 'duck_released')?.fields;
+    expect(fields).toMatchObject({ held_ms: DUCK_HOLD_MAX_MS, held_loud: true });
+    speech.active = false;
+    conversation.callerOnset(ONSET);
+    scheduler.advance(1_200);
+    expect(logger.names()).toContain('duck_disabled');
+  });
+
+  it('caller goes quiet during the hold: lifted at the next recheck', async () => {
+    const { speech, conversation, logger, scheduler } = await ducking();
+    conversation.callerOnset(ONSET);
+    speech.active = true;
+    scheduler.advance(1_800);
+    expect(released(logger)).toEqual([]);
+    speech.active = false;
+    scheduler.advance(DUCK_RECHECK_MS);
+    expect(speech.calls.at(-1)).toBe('unduck learn');
+    expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields).toMatchObject({
+      reason: 'timeout',
+      held_ms: 2_000,
+      held_loud: true,
+    });
   });
 
   it('never ducks a sentence that has not started because the last one is still in its echo tail', async () => {

@@ -18,6 +18,12 @@ export const DUCK_GAIN = 10 ** (-24 / 20);
  */
 export const DUCK_RELEASE_MS = 1_200;
 /**
+ * Past DUCK_RELEASE_MS a duck holds while the caller stays loud (echo falls with the duck, a voice
+ * does not), rechecked every DUCK_RECHECK_MS, never longer than DUCK_HOLD_MAX_MS in all.
+ */
+export const DUCK_HOLD_MAX_MS = 3_000;
+export const DUCK_RECHECK_MS = 200;
+/**
  * No duck in an answer's first second of audio: its first words can come in far louder than the
  * echo before them (a "one moment" line), and a duck there was false and hid them (staging,
  * 2026-12-05). A caller who talks this early still cuts the answer through STT.
@@ -106,6 +112,11 @@ export class DuckDetector {
    */
   setFrozen(frozen: boolean): void {
     this.frozen = frozen;
+  }
+
+  /** The caller is still loud since the last onset (not yet quiet for 300 ms). */
+  callerActive(): boolean {
+    return this.fired;
   }
 
   /** One caller frame. Returns the onset when the caller's voice just rose over the echo. */
