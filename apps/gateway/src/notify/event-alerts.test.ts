@@ -85,6 +85,49 @@ describe('EventAlerts', () => {
   });
 });
 
+describe('computers dropping: only real losses of the link count (2026-12-06)', () => {
+  const drop = (id: string, fields: Record<string, unknown> = {}) => ({
+    event: 'connector_disconnected',
+    connector_id: id,
+    ...fields,
+  });
+
+  it("sleeping laptops' brief wake-ups (online 30 s, then no answer) stay quiet", () => {
+    const t = setup();
+    for (let n = 0; n < 20; n += 1)
+      t.alerts.record(INFO, drop(`con_${n}`, { reason: 'no_pong', online_ms: 30_000 }));
+    expect(t.sent).toEqual([]);
+  });
+
+  it('a computer reconnecting (replaced) or this server restarting is not a drop', () => {
+    const t = setup();
+    for (let n = 0; n < 10; n += 1) {
+      t.alerts.record(INFO, drop(`con_r${n}`, { reason: 'replaced', online_ms: 600_000 }));
+      t.alerts.record(INFO, drop(`con_s${n}`, { reason: 'shutting_down', online_ms: 600_000 }));
+    }
+    expect(t.sent).toEqual([]);
+  });
+
+  it('6 computers online for 2 minutes or more dropping together still alert', () => {
+    const t = setup();
+    for (let n = 0; n < 5; n += 1)
+      t.alerts.record(INFO, drop(`con_${n}`, { reason: 'no_pong', online_ms: 6_585_000 }));
+    t.alerts.record(INFO, drop('con_short', { reason: 'no_pong', online_ms: 119_999 }));
+    expect(t.sent).toEqual([]);
+    t.alerts.record(INFO, drop('con_edge', { reason: 'closed', online_ms: 120_000 }));
+    expect(t.sent.map((s) => s.subject)).toEqual(['Twring: computers dropping']);
+    expect(t.sent[0]!.text).toContain('6 computers that had been online for 2 minutes or more');
+    expect(t.sent[0]!.text).toContain('Sleeping laptops waking briefly are not counted.');
+  });
+
+  it('odd online_ms values never throw and count as before', () => {
+    const t = setup();
+    for (let n = 0; n < 6; n += 1)
+      t.alerts.record(INFO, drop(`con_${n}`, { online_ms: n % 2 === 0 ? 'x' : null }));
+    expect(t.sent).toHaveLength(1);
+  });
+});
+
 describe('why computers dropped', () => {
   it('the alert says why, in plain words, most common first', () => {
     const t = setup();
