@@ -194,22 +194,55 @@ export function segmentText(input: string): TextSegment[] {
   const result: TextSegment[] = [];
   // Numbered groups, not named ones: Hermes leaves `match.groups` empty (device test 2026-10-13).
   // 1 code · 2 link label · 3 link URL · 4 bold
+  // A bare URL never holds a backtick or a double quote: agents wrap URLs in inline code, and
+  // iOS refuses to open "http://host`" (TWRING-APP-F).
   const pattern =
-    /```(?:[^\n]*\n)?([\s\S]*?)```|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>]+|\*\*([^*\n]+)\*\*/g;
+    /```(?:[^\n]*\n)?([\s\S]*?)```|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>`"]+|\*\*([^*\n]+)\*\*/g;
   let cursor = 0;
   for (const match of input.matchAll(pattern)) {
     const index = match.index ?? 0;
     const [, code, label, href, bold] = match;
-    if (index > cursor) result.push({ kind: 'text', value: input.slice(cursor, index) });
-    if (code !== undefined) result.push({ kind: 'code', value: code });
-    else if (bold !== undefined) result.push({ kind: 'bold', value: bold });
+    let end = index + match[0].length;
+    let segment: TextSegment;
+    if (code !== undefined) segment = { kind: 'code', value: code };
+    else if (bold !== undefined) segment = { kind: 'bold', value: bold };
     else if (href !== undefined && label !== undefined)
-      result.push({ kind: 'link', value: href, label });
-    else result.push({ kind: 'link', value: match[0] });
-    cursor = index + match[0].length;
+      segment = { kind: 'link', value: href, label };
+    else {
+      const url = trimBareUrl(match[0]);
+      // "https://" with nothing after it stays text; a trimmed tail becomes text after the link.
+      if (!/^https?:\/\/./.test(url)) continue;
+      segment = { kind: 'link', value: url };
+      end = index + url.length;
+    }
+    if (index > cursor) result.push({ kind: 'text', value: input.slice(cursor, index) });
+    result.push(segment);
+    cursor = end;
   }
   if (cursor < input.length) result.push({ kind: 'text', value: input.slice(cursor) });
   return result;
+}
+
+const OPENERS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+
+/**
+ * Drops sentence punctuation after a bare URL ("see https://twring.com."), and a closing bracket
+ * the URL did not open ("(https://twring.com)"), but keeps "/wiki/Mercury_(planet)".
+ */
+function trimBareUrl(url: string): string {
+  let end = url.length;
+  for (;;) {
+    const last = url[end - 1];
+    if (last === undefined) break;
+    const opener = OPENERS[last];
+    if (".,;:!?'".includes(last)) end -= 1;
+    else if (opener !== undefined) {
+      const head = url.slice(0, end);
+      if (head.split(last).length <= head.split(opener).length) break;
+      end -= 1;
+    } else break;
+  }
+  return url.slice(0, end);
 }
 
 /** Visible height of a folded message: 40 lines of body text. */

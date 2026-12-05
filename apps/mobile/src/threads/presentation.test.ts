@@ -248,6 +248,48 @@ describe('markdown links (device test 2026-10-13)', () => {
   });
 });
 
+describe('bare links (TWRING-APP-F, 2026-12-05)', () => {
+  const links = (input: string) =>
+    segmentText(input)
+      .filter((part) => part.kind === 'link')
+      .map((part) => part.value);
+
+  it('stops at the backtick of inline code, which iOS refuses to open', () => {
+    expect(segmentText('Open `http://10.0.0.117:3001` on your laptop')).toEqual([
+      { kind: 'text', value: 'Open `' },
+      { kind: 'link', value: 'http://10.0.0.117:3001' },
+      { kind: 'text', value: '` on your laptop' },
+    ]);
+  });
+
+  it('leaves sentence punctuation and quotes out of the link', () => {
+    expect(links('See https://twring.com.')).toEqual(['https://twring.com']);
+    expect(links('Try https://a.dev/x, then https://b.dev/y; or https://c.dev!')).toEqual([
+      'https://a.dev/x',
+      'https://b.dev/y',
+      'https://c.dev',
+    ]);
+    expect(links('(see https://twring.com/join)')).toEqual(['https://twring.com/join']);
+    expect(links('"https://twring.com" and \'https://twring.com/a\'')).toEqual([
+      'https://twring.com',
+      'https://twring.com/a',
+    ]);
+  });
+
+  it('keeps a closing bracket the URL itself opened, and a query or fragment', () => {
+    expect(links('https://en.wikipedia.org/wiki/Mercury_(planet) is next')).toEqual([
+      'https://en.wikipedia.org/wiki/Mercury_(planet)',
+    ]);
+    expect(links('https://x.dev/a?b=1&c=2#top.')).toEqual(['https://x.dev/a?b=1&c=2#top']);
+  });
+
+  it('a lone scheme with nothing after it is text, not a link', () => {
+    expect(segmentText('use https:// and more')).toEqual([
+      { kind: 'text', value: 'use https:// and more' },
+    ]);
+  });
+});
+
 describe('rowTime', () => {
   const now = new Date(2026, 10, 12, 15, 0);
   const at = (days: number, hour = 9) => new Date(2026, 10, 12 - days, hour, 5).toISOString();
