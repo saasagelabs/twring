@@ -30,6 +30,18 @@ const ECHO_RECENT_MS = 300;
 /** Armed only once this much agent audio went out within WARM_WINDOW_MS: echo has been measured. */
 const WARM_FRAMES = 1_000 / FRAME_MS;
 const WARM_WINDOW_MS = 1_500;
+/**
+ * Once armed, one sampled frame raises the floor by at most this much. Real echo that grows is
+ * still learned at 100 dB/s, but a caller's voice swelling over a few frames can no longer carry the
+ * floor up with it, every frame just under the bar (staging device test, 2026-12-05).
+ */
+const MAX_RISE_DB = 2;
+/**
+ * A pause between sentences keeps the detector armed this long after it was last warm, once agent
+ * audio goes out again: the floor still holds the echo measured just before. Re-warming instead
+ * learned a caller who spoke as the agent resumed as echo (verify agent, 2026-12-05).
+ */
+const REARM_GRACE_MS = 2_000;
 /** After an onset, the caller must go quiet this long before another one can fire. */
 const QUIET_RESET_FRAMES = 300 / FRAME_MS;
 
@@ -66,6 +78,8 @@ export class DuckDetector {
   private fired = false;
   private quietRun = 0;
   private frozen = false;
+  /** Last time a full WARM_FRAMES of agent audio had gone out within WARM_WINDOW_MS. */
+  private warmAt: number | undefined;
 
   /** An agent (TTS or tone) frame was handed to the transport. */
   agentFrame(now: number): void {
@@ -83,7 +97,7 @@ export class DuckDetector {
 
   /** One caller frame. Returns the onset when the caller's voice just rose over the echo. */
   callerFrame(now: number, peakDbfs: number): CallerOnset | undefined {
-    const floorDbfs = this.floor.length === 0 ? MIN_ONSET_DBFS : Math.max(...this.floor);
+    const floorDbfs = this.floorDbfs();
     const threshold = Math.max(MIN_ONSET_DBFS, floorDbfs + MARGIN_DB);
     const loud = peakDbfs > threshold;
     this.recent.push({ peak: peakDbfs, loud });
@@ -101,7 +115,7 @@ export class DuckDetector {
       this.loudRun = 0;
       // Before it is armed every frame is echo evidence (that is how the floor learns loud echo);
       // once armed, a loud frame is a candidate onset and never evidence.
-      this.sample(now, peakDbfs);
+      this.sample(now, peakDbfs, warm);
       return undefined;
     }
     this.loudRun += 1;
@@ -124,7 +138,7 @@ export class DuckDetector {
     return {
       armed: this.warm(now),
       frozen: this.frozen,
-      floorDbfs: this.floor.length === 0 ? MIN_ONSET_DBFS : Math.max(...this.floor),
+      floorDbfs: this.floorDbfs(),
       callerPeakDbfs: peak,
       longestLoudFrames: longest,
     };
@@ -139,11 +153,17 @@ export class DuckDetector {
     this.remember(peakDbfs);
   }
 
-  private sample(now: number, peakDbfs: number): void {
+  private sample(now: number, peakDbfs: number, armed: boolean): void {
     if (this.frozen) return;
     const last = this.agentFrames[this.agentFrames.length - 1];
     if (last === undefined || now - last > ECHO_RECENT_MS) return;
-    this.remember(peakDbfs);
+    // Warming up, any level is echo (loud speakerphone echo sets the bar at once). Armed, the floor
+    // climbs at most MAX_RISE_DB a frame.
+    this.remember(armed ? Math.min(peakDbfs, this.floorDbfs() + MAX_RISE_DB) : peakDbfs);
+  }
+
+  private floorDbfs(): number {
+    return this.floor.length === 0 ? MIN_ONSET_DBFS : Math.max(...this.floor);
   }
 
   private remember(peakDbfs: number): void {
@@ -152,9 +172,23 @@ export class DuckDetector {
   }
 
   private warm(now: number): boolean {
-    if (this.frozen || this.agentFrames.length < WARM_FRAMES) return false;
+    if (this.frozen) return false;
     const oldest = this.agentFrames[0];
-    return oldest !== undefined && now - oldest <= WARM_WINDOW_MS;
+    if (
+      this.agentFrames.length >= WARM_FRAMES &&
+      oldest !== undefined &&
+      now - oldest <= WARM_WINDOW_MS
+    ) {
+      this.warmAt = now;
+      return true;
+    }
+    const last = this.agentFrames[this.agentFrames.length - 1];
+    return (
+      this.warmAt !== undefined &&
+      last !== undefined &&
+      now - last <= ECHO_RECENT_MS &&
+      now - this.warmAt <= REARM_GRACE_MS
+    );
   }
 }
 
