@@ -417,6 +417,22 @@ describe('loadGatewayEnv', () => {
     expect(() => loadGatewayEnv({ THREAD_MESSAGES_PER_DAY: '0' })).toThrow(ConfigError);
   });
 
+  it('reads an optional Sentry trace sample rate between 0 and 1', () => {
+    expect(
+      loadGatewayEnv(gatewayEnvFixture({ SENTRY_TRACES_SAMPLE_RATE: '0.2' }))
+        .SENTRY_TRACES_SAMPLE_RATE,
+    ).toBe(0.2);
+    expect(
+      loadGatewayEnv(gatewayEnvFixture({ SENTRY_TRACES_SAMPLE_RATE: '' }))
+        .SENTRY_TRACES_SAMPLE_RATE,
+    ).toBeUndefined();
+    for (const bad of ['2', '-1', 'abc']) {
+      expect(() => loadGatewayEnv(gatewayEnvFixture({ SENTRY_TRACES_SAMPLE_RATE: bad }))).toThrow(
+        ConfigError,
+      );
+    }
+  });
+
   it('coerces PORT and treats empty strings as unset', () => {
     const env = loadGatewayEnv(gatewayEnvFixture({ PORT: '9000', SENTRY_DSN: '' }));
     expect(env.PORT).toBe(9000);
