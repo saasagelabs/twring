@@ -56,6 +56,10 @@ export const relayEnvSchema = z
     RELAY_PARTNER_TOKENS_FILE: z.string().min(1).optional(),
     /** Resend key for verification emails: the relay's own key, never production's. */
     RELAY_RESEND_API_KEY: z.string().min(1).optional(),
+    /** Which service sends the verification emails. zeptomail is recommended (twring.com sender). */
+    RELAY_EMAIL_PROVIDER: z.enum(['resend', 'zeptomail']).default('resend'),
+    /** The key for RELAY_EMAIL_PROVIDER; with resend, RELAY_RESEND_API_KEY still works. */
+    RELAY_EMAIL_API_KEY: z.string().min(1).optional(),
     /** New installs per hour across every address. */
     RELAY_INSTALLS_PER_HOUR: z.coerce.number().int().min(1).default(200),
     /** Verification emails per 24 hours across every address (Resend's free plan allows 100). */
@@ -114,10 +118,12 @@ export const relayEnvSchema = z
     if (!env.RELAY_PUBLIC_URL.startsWith('https://')) {
       ctx.addIssue({ code: 'custom', path: ['RELAY_PUBLIC_URL'], message: 'must be https' });
     }
-    if (env.RELAY_RESEND_API_KEY === undefined) {
+    if (relayEmailApiKey(env) === undefined) {
       ctx.addIssue({
         code: 'custom',
-        path: ['RELAY_RESEND_API_KEY'],
+        path: [
+          env.RELAY_EMAIL_PROVIDER === 'resend' ? 'RELAY_RESEND_API_KEY' : 'RELAY_EMAIL_API_KEY',
+        ],
         message: 'is required outside development (verification emails)',
       });
     }
@@ -152,4 +158,14 @@ export function loadRelayEnv(source: Readonly<Record<string, string | undefined>
 export function freeUntil(env: Pick<RelayEnv, 'RELAY_FREE_UNTIL'>): string {
   const text = env.RELAY_FREE_UNTIL;
   return new Date(text.length === 10 ? `${text}T00:00:00.000Z` : text).toISOString();
+}
+
+/** The email key for the chosen provider: RELAY_EMAIL_API_KEY, or the older Resend name. */
+export function relayEmailApiKey(env: {
+  RELAY_EMAIL_PROVIDER: 'resend' | 'zeptomail';
+  RELAY_EMAIL_API_KEY?: string | undefined;
+  RELAY_RESEND_API_KEY?: string | undefined;
+}): string | undefined {
+  if (env.RELAY_EMAIL_API_KEY !== undefined) return env.RELAY_EMAIL_API_KEY;
+  return env.RELAY_EMAIL_PROVIDER === 'resend' ? env.RELAY_RESEND_API_KEY : undefined;
 }

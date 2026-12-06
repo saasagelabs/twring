@@ -25,6 +25,8 @@ const SECRET_FIELDS = [
   'voip_token',
   'apns_token',
   'sealed',
+  'apiKey',
+  'api_key',
 ];
 
 export const REDACTED_LOG_PATHS = SECRET_FIELDS.flatMap((field) => [
