@@ -1833,3 +1833,32 @@ ZeptoMail has no such key.
 
 - The relay (`apps/relay`) still sends through Resend with its own key; moving it is a later step.
 - The privacy notice names Resend; it changes when production switches provider.
+
+## ADR-054: Sentry: no trace propagation, opt-in scrubbed tracing (2026-12-06)
+
+### Context
+
+A runtime probe against `@sentry/node` 11.0.0 showed that, even with tracing off
+(`tracesSampleRate: 0`), the SDK added `sentry-trace` and `baggage` headers to every outgoing
+request from the gateway, over node:http and fetch alike. `baggage` carries the Sentry public key,
+environment, release and trace id. Those requests include users' own agent endpoints, so that data
+reached systems Twring does not control.
+
+### Decision
+
+- The gateway sets `tracePropagationTargets: []`, `propagateTraceparent: false`,
+  `strictTraceContinuation: true` and `includeServerName: false` whenever Sentry starts. No trace
+  header leaves the process; a child-process test with the real SDK guards this.
+- Performance tracing is opt-in: only when `SENTRY_TRACES_SAMPLE_RATE` is above 0. The sampler
+  returns 0 for `/health/*` and the configured rate otherwise, ignoring any caller's sampling
+  decision. Unset or 0 means errors only.
+- Every span passes `scrubSpan`: an attribute allowlist (method, status, route template, protocol,
+  runtime and `sentry.*` context), server spans named by route template, client spans named by
+  host only for a fixed list of providers and `external` for anything else (users' agents).
+
+### Consequences
+
+- Traces cannot be joined across services through headers; that is accepted.
+- A new provider host shows as `external` until it is added to `NAMED_SPAN_HOSTS`.
+- Production starts at 0.2 and staging at 1 in the example env files; servers change nothing until
+  the variable is set.

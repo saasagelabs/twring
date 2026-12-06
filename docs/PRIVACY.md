@@ -37,7 +37,7 @@ Speech providers: **Deepgram** (speech-to-text and text-to-speech). Some deploym
 - **Daily usage counters:** how many calls you started and how many seconds you called today (UTC), to apply the daily calling allowance. Kept for two days at most.
 - **Reminder to connect an agent:** the first time you open the app, the time and your account's email address, so that if you have not connected an agent or made a call a day later, we can send you one email showing how (sent through our email provider, Resend). You get at most one (Delete my data clears this record too, so it starts afresh if you open the app again). The email address is removed from this record once the reminder is sent or no longer needed, and after two days at the latest.
 - **Your place:** when you join Twring, your account id, email address and the time you joined, so we can tell who has joined and apply a daily limit on new people. We keep no waitlist or invite-request emails any more.
-- **Operational logs:** request and call events with ids and error codes, with credentials, tokens, and URL query strings redacted. Crash reports (Sentry) carry the same redacted information: no transcripts, no tokens, no email addresses, and your user id only in hashed form.
+- **Operational logs:** request and call events with ids and error codes, with credentials, tokens, and URL query strings redacted. Crash reports and performance traces (Sentry) carry the same redacted information: no transcripts, no tokens, no email addresses, and your user id only in hashed form.
 
 The camera is used to scan the code your computer shows when you link it, and to take a photo you choose to send in a chat. A scanned code is read on your phone: the picture is never stored or sent, only the code it contains. A photo you send is handled like any file in a chat (above).
 
@@ -145,7 +145,7 @@ Twring does not sell data or share it for advertising. These service providers p
 | Anthropic | What you say on a call with the Twring guide | Runs the Twring guide |
 | Firebase Cloud Messaging, Apple Push Notification service | Push tokens and sealed notifications; for a ring, the agent's name and ring reason | Rings and notifications |
 | Resend | Your email address and the email's text; call ratings and notes you send, on their way to our support inbox | Sign-in codes, the one reminder email, and support |
-| Sentry | Redacted crash reports, your user id only in hashed form | Fixing crashes |
+| Sentry | Redacted crash reports and performance traces, your user id only in hashed form | Fixing crashes and slow requests |
 
 Data also goes where you send it: the text of what you say on a call goes to your own agent, and messages in a connected AI app's chat go to that app (section 4). Their own policies apply.
 

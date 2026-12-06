@@ -288,6 +288,7 @@ The rules are validated by `@twring/config`:
 - Staging and production mobile builds require `https://` API URLs and `wss://` LiveKit URLs, and the sign-in values (`EXPO_PUBLIC_SUPABASE_*`, `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`).
 - Staging and production gateways require `AUTH_MODE=supabase` and an `https://` `SUPABASE_URL`.
 - A production gateway refuses to start without `SENTRY_DSN`.
+- `SENTRY_TRACES_SAMPLE_RATE` (0 to 1, optional) turns on scrubbed gateway performance traces for that share of requests. Empty or 0 means errors only.
 - Invalid config fails fast. Error messages name the variable but never print its value.
 - Mobile config holds public values only. Provider secrets belong in the gateway's host secret store.
 

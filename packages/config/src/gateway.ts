@@ -242,6 +242,11 @@ export const gatewayEnvSchema = z
       .default('info'),
     SENTRY_DSN: z.url().optional(),
     /**
+     * Share of HTTP requests sent to Sentry as scrubbed performance traces (0 to 1). Unset or 0
+     * keeps tracing off: errors only.
+     */
+    SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).optional(),
+    /**
      * Only `production` changes behaviour here: with NODE_ENV=production, CORD_ENV must be set to a
      * deployed environment so a production build never runs with development defaults.
      */

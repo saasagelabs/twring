@@ -136,6 +136,8 @@ Good analytics:
 
 Sentry breadcrumbs must avoid secrets/full transcript.
 
+The gateway never adds Sentry trace headers (`sentry-trace`, `baggage`, `traceparent`) to any outgoing request, so users' agents and providers never see Sentry keys or trace ids (ADR-054). Performance traces are off unless `SENTRY_TRACES_SAMPLE_RATE` is set, health checks are never traced, and every span is scrubbed: route templates only (never raw paths), provider host names only (a user's agent host shows as `external`), and no URLs, queries, headers, bodies, IP addresses or user agents.
+
 Device metadata (owner-approved 2026-11-24): during a call the phone sends the gateway its audio route, platform, OS version, model (Android only) and app build on the `cord.phone` data topic, for "it misheard me" diagnosis. No content: the gateway accepts it only from the caller, drops packets over 1 KB, and keeps each text field only if it is short and identifier-like (letters, digits, a few separators, no newlines or sentences).
 
 ## 11. Authentication
