@@ -58,7 +58,7 @@ describe('createZeptoMailSender', () => {
     const sender = createZeptoMailSender({
       apiKey: KEY,
       from: 'ring@twring.com',
-      fetch: (() => Promise.resolve(new Response('{}', { status }))),
+      fetch: () => Promise.resolve(new Response('{}', { status })),
       log,
     });
     await expect(sender.send(message)).resolves.toBe(outcome);
@@ -70,7 +70,7 @@ describe('createZeptoMailSender', () => {
     const sender = createZeptoMailSender({
       apiKey: KEY,
       from: 'ring@twring.com',
-      fetch: (() => Promise.reject(new Error(`boom ${KEY}`))),
+      fetch: () => Promise.reject(new Error(`boom ${KEY}`)),
       log,
     });
     await expect(sender.send(message)).resolves.toBe('retry');
