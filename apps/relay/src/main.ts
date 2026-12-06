@@ -2,9 +2,9 @@ import { ApnsPushSender, FcmPushSender, loadApnsKey, loadServiceAccount } from '
 import { pino } from 'pino';
 
 import { buildApp } from './app';
-import { ConfigError, loadRelayEnv } from './config';
+import { ConfigError, loadRelayEnv, relayEmailApiKey } from './config';
 import { openRelayDb } from './db';
-import { createResendSender, createSkippingSender } from './email';
+import { createRelayEmailSender } from './email';
 import { loadPartners } from './installs';
 import { createLoggerOptions } from './logger';
 import type { RelaySenders } from './push';
@@ -17,10 +17,12 @@ async function main(): Promise<void> {
     env.RELAY_PARTNER_TOKENS_FILE === undefined
       ? []
       : await loadPartners(env.RELAY_PARTNER_TOKENS_FILE);
-  const email =
-    env.RELAY_RESEND_API_KEY === undefined
-      ? createSkippingSender(log)
-      : createResendSender({ apiKey: env.RELAY_RESEND_API_KEY, from: env.RELAY_EMAIL_FROM, log });
+  const email = createRelayEmailSender({
+    provider: env.RELAY_EMAIL_PROVIDER,
+    apiKey: relayEmailApiKey(env),
+    from: env.RELAY_EMAIL_FROM,
+    log,
+  });
   const senders: RelaySenders = {};
   if (env.RELAY_FCM_SERVICE_ACCOUNT_FILE !== undefined) {
     const fcm = new FcmPushSender({

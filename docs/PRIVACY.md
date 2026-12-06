@@ -21,7 +21,7 @@ Speech providers: **Deepgram** (speech-to-text and text-to-speech). Some deploym
 
 ## 2. What Twring stores
 
-- **Your account:** you sign in with a code sent to your email address, with Google, or with Apple. Twring's sign-in service, **Supabase** (Supabase Auth), keeps your email address and sign-in times, plus, when you use Google or Apple, that account's id and the name (and for Google, the profile picture link) it shares. Sign-in codes are emailed through **Resend**. Twring never sees your Google or Apple password. Your agents and call summaries are tied to this account so only you can reach them.
+- **Your account:** you sign in with a code sent to your email address, with Google, or with Apple. Twring's sign-in service, **Supabase** (Supabase Auth), keeps your email address and sign-in times, plus, when you use Google or Apple, that account's id and the name (and for Google, the profile picture link) it shares. Sign-in codes and other app emails are sent through **ZeptoMail** (by Zoho). Product news emails are sent through **Resend**, and each one has an unsubscribe link. As an account holder you may get occasional product-update emails; you can unsubscribe from any of them. Twring never sees your Google or Apple password. Your agents and call summaries are tied to this account so only you can reach them.
 - **Agent settings:** name, endpoint address, protocol, chosen voice, and the words to listen for.
 - **Agent credential (API key):** encrypted with AES-256-GCM on the Twring server. It is never shown again, never logged, and decrypted only in the server process when a call or connection test connects to your agent.
 - **Your own voice account keys (optional):** if you add a Deepgram, Cartesia or xAI key, it is encrypted with AES-256-GCM on the Twring server, never shown again (only its last four characters), never logged, and used only for your own calls, voice notes, replies read aloud and previews of voices Twring doesn't offer itself. Delete it any time in Settings; Delete my data removes it.
@@ -35,7 +35,7 @@ Speech providers: **Deepgram** (speech-to-text and text-to-speech). Some deploym
 - **Ringing (when an agent rings you):** each phone's push token (from Google's Firebase Cloud Messaging on Android, Apple's push service on iPhone), platform, and app variant, so Twring can make it ring; for a phone that opens sealed notifications, a sealing key for that phone, encrypted on the Twring server (AES-256-GCM); your Do Not Disturb and quiet-hours settings; and each ring's reason, agent, time, and outcome (answered, declined with your short note, missed, or cancelled). A missed ring also appears in your call summaries. To make the phone ring, the agent's name and the ring's reason pass through Google's or Apple's push service. Lock screens show only that an agent is calling; the reason appears once the phone is unlocked or the call is answered.
 - **Linked computers (agents on your computer):** each linked computer's name (as it reports it, e.g. its hostname), the agents it found (such as Claude Code or Codex), whether it is online, and a hashed connection token. Remove a computer in the app to delete these.
 - **Daily usage counters:** how many calls you started and how many seconds you called today (UTC), to apply the daily calling allowance. Kept for two days at most.
-- **Reminder to connect an agent:** the first time you open the app, the time and your account's email address, so that if you have not connected an agent or made a call a day later, we can send you one email showing how (sent through our email provider, Resend). You get at most one (Delete my data clears this record too, so it starts afresh if you open the app again). The email address is removed from this record once the reminder is sent or no longer needed, and after two days at the latest.
+- **Reminder to connect an agent:** the first time you open the app, the time and your account's email address, so that if you have not connected an agent or made a call a day later, we can send you one email showing how (sent through our email provider, ZeptoMail by Zoho). You get at most one (Delete my data clears this record too, so it starts afresh if you open the app again). The email address is removed from this record once the reminder is sent or no longer needed, and after two days at the latest.
 - **Your place:** when you join Twring, your account id, email address and the time you joined, so we can tell who has joined and apply a daily limit on new people. We keep no waitlist or invite-request emails any more.
 - **Operational logs:** request and call events with ids and error codes, with credentials, tokens, and URL query strings redacted. Crash reports and performance traces (Sentry) carry the same redacted information: no transcripts, no tokens, no email addresses, and your user id only in hashed form.
 
@@ -144,14 +144,15 @@ Twring does not sell data or share it for advertising. These service providers p
 | xAI | Only with your own xAI key: your call audio, voice notes and reply text | Speech-to-text and voice |
 | Anthropic | What you say on a call with the Twring guide | Runs the Twring guide |
 | Firebase Cloud Messaging, Apple Push Notification service | Push tokens and sealed notifications; for a ring, the agent's name and ring reason | Rings and notifications |
-| Resend | Your email address and the email's text; call ratings and notes you send, on their way to our support inbox | Sign-in codes, the one reminder email, and support |
+| ZeptoMail (Zoho) | Your email address and the email's text; call ratings and notes you send, on their way to our support inbox | Sign-in codes, the one reminder email, and support |
+| Resend | Your email address and the email's text | Product news emails (each with an unsubscribe link) |
 | Sentry | Redacted crash reports and performance traces, your user id only in hashed form | Fixing crashes and slow requests |
 
 Data also goes where you send it: the text of what you say on a call goes to your own agent, and messages in a connected AI app's chat go to that app (section 4). Their own policies apply.
 
 ## Google Play Data safety answers
 
-Under Play's definitions, data sent to a service provider that processes it for Twring (Supabase, LiveKit, Deepgram, Cartesia, Anthropic for the Twring guide, Firebase Cloud Messaging, Sentry, Resend), or sent where the user directs (their own agent, or an AI app they connected), is not "shared". So every row is "Shared: No".
+Under Play's definitions, data sent to a service provider that processes it for Twring (Supabase, LiveKit, Deepgram, Cartesia, Anthropic for the Twring guide, Firebase Cloud Messaging, Sentry, ZeptoMail, Resend), or sent where the user directs (their own agent, or an AI app they connected), is not "shared". So every row is "Shared: No".
 
 | Data type (Play category) | Collected | Shared | Purpose | Optional | Notes |
 | --- | --- | --- | --- | --- | --- |

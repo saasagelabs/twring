@@ -62,7 +62,85 @@ export function createResendSender(options: {
   };
 }
 
-/** Development without a Resend key: the email is skipped (and its link is not logged). */
+/** ZeptoMail's India data centre, the same endpoint the gateway uses. */
+export const ZEPTOMAIL_URL = 'https://api.zeptomail.in/v1.1/email';
+
+/** Splits `Name <address>` into ZeptoMail's address object; a bare address has no name. */
+export function parseMailbox(value: string): { address: string; name?: string } {
+  const match = /^\s*(.*?)\s*<([^<>]+)>\s*$/.exec(value);
+  if (match === null) return { address: value.trim() };
+  const name = match[1]!.replace(/^"(.*)"$/, '$1').trim();
+  return { address: match[2]!.trim(), ...(name !== '' && { name }) };
+}
+
+/**
+ * ZeptoMail client, the request shape copied from apps/gateway/src/email/providers/zeptomail.ts
+ * (the relay must not import from the gateway). Same outcomes as the Resend client: 2xx sent,
+ * 429 or 5xx or a network failure retry, any other status rejected. Logs never carry the key or
+ * the address.
+ */
+export function createZeptoMailSender(options: {
+  apiKey: string;
+  from: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  url?: string;
+  log: Log;
+}): EmailSender {
+  const send = options.fetch ?? fetch;
+  const from = parseMailbox(options.from);
+  return {
+    async send(message) {
+      try {
+        const response = await send(options.url ?? ZEPTOMAIL_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Zoho-enczapikey ${options.apiKey}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            from,
+            to: [{ email_address: parseMailbox(message.to) }],
+            subject: message.subject,
+            textbody: message.text,
+          }),
+          signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
+          redirect: 'error',
+        });
+        if (!response.ok) {
+          options.log.warn(
+            { event: 'email_send_failed', provider: 'zeptomail', status: response.status },
+            'email not sent',
+          );
+          return response.status === 429 || response.status >= 500 ? 'retry' : 'rejected';
+        }
+        options.log.info({ event: 'email_sent', provider: 'zeptomail' }, 'email sent');
+        return 'sent';
+      } catch {
+        options.log.warn({ event: 'email_send_failed', provider: 'zeptomail' }, 'email not sent');
+        return 'retry';
+      }
+    },
+  };
+}
+
+/** The email sender the relay's settings pick; skipping when no key is set. */
+export function createRelayEmailSender(options: {
+  provider: 'resend' | 'zeptomail';
+  apiKey: string | undefined;
+  from: string;
+  fetch?: typeof fetch;
+  log: Log;
+}): EmailSender {
+  const { apiKey, provider, ...rest } = options;
+  if (apiKey === undefined) return createSkippingSender(options.log);
+  return provider === 'zeptomail'
+    ? createZeptoMailSender({ apiKey, ...rest })
+    : createResendSender({ apiKey, ...rest });
+}
+
+/** Development without an email key: the email is skipped (and its link is not logged). */
 export function createSkippingSender(log: Log): EmailSender {
   return {
     send() {
