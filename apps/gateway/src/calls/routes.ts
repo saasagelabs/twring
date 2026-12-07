@@ -19,7 +19,7 @@ import {
 import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
-import { devUserResolver, type UserResolver } from '../auth';
+import { devUserResolver, type ProfileResolver, type UserResolver } from '../auth';
 import { FixedWindowLimiter, rateKey } from '../rate-limit';
 import { toSafeError } from '../redact';
 import type { CallHistoryRepository } from '../store/repositories';
@@ -71,6 +71,8 @@ export interface CallRoutesOptions {
   ) => Promise<SavedAgentCall | undefined>;
   /** Resolves the acting user; calls belong to whoever created them. */
   userFor?: UserResolver;
+  /** The signed-in email, so store reviewers skip the demo line's daily count. */
+  profileFor?: ProfileResolver;
   /**
    * Whether a call without `agent_id` (the development test line) may start. False in
    * production, where every call goes to a saved agent.
@@ -266,6 +268,10 @@ export function registerCallRoutes(app: FastifyInstance, options: CallRoutesOpti
         'The demo line is not available right now. Connect your own agent to call it.',
       );
       return 'refused';
+    }
+    const email = options.profileFor?.(request).email?.trim().toLowerCase();
+    if (email !== undefined && line.uncounted?.some((r) => r.trim().toLowerCase() === email)) {
+      return undefined;
     }
     const userId = userFor(request);
     let admission: Admission;

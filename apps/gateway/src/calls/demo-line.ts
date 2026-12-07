@@ -28,6 +28,8 @@ export interface DemoLine {
   enabled: boolean;
   /** Demo calls per account per UTC day (DEMO_CALLS_PER_DAY); test-ring calls are not counted. */
   limits: Pick<DailyLimits, 'admit' | 'refund'>;
+  /** Store reviewer logins (PASSWORD_SIGNIN_EMAILS, ADR-051): their demo calls are not counted. */
+  uncounted?: readonly string[];
   /** ANTHROPIC_API_KEY set: demo calls (never the test ring) reach the Twring guide. */
   guide?: DemoGuide;
 }

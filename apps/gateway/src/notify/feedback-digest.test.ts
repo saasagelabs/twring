@@ -214,6 +214,28 @@ describe('feedbackEmail', () => {
     expect(text).not.toMatch(/user-1|call_/);
   });
 
+  it('lists reports first under their own heading with a count, then other notes', () => {
+    const note = (text: string, at: string): AppNote => ({
+      id: `note_${'b'.repeat(20)}`,
+      user_id: 'user-1',
+      email: 'ann@example.com',
+      note: text,
+      created_at: at,
+    });
+    const { text } = feedbackEmail(
+      [],
+      [
+        note('Love the app', '2026-10-23T09:10:00.000Z'),
+        note('[Report] call call_1: Note: rude', '2026-10-23T09:20:00.000Z'),
+        note('[Report] reply m1 in chat agt_x: "hi"', '2026-10-23T09:30:00.000Z'),
+      ],
+    );
+    expect(text.startsWith('Reports of agent replies (2,')).toBe(true);
+    const settings = text.indexOf('Notes sent from Settings');
+    expect(settings).toBeGreaterThan(text.indexOf('[Report] reply m1'));
+    expect(text.indexOf('Love the app')).toBeGreaterThan(settings);
+  });
+
   it('keeps a note with line breaks on one line', () => {
     const { text } = feedbackEmail([
       {

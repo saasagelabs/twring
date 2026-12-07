@@ -47,11 +47,15 @@ export function feedbackEmail(
     const app = record.app_version ? `, app ${record.app_version}` : '';
     return `- ${stars}${issues} (call with ${agentName ?? 'an agent'}, ${when} UTC${app})${note}`;
   });
-  const noteLines = notes.map((n) => {
+  const noteLine = (n: AppNote) => {
     const when = n.created_at.slice(0, 16).replace('T', ' ');
     const app = n.app_version ? `, app ${n.app_version}` : '';
     return `- "${oneLine(n.note)}"\n  (${n.email ?? 'no email on the account'}, ${when} UTC${app})`;
-  });
+  };
+  // "Report this reply" in the app sends a note starting "[Report]"; those are read first.
+  const isReport = (n: AppNote) => n.note.trimStart().startsWith('[Report]');
+  const reportLines = notes.filter(isReport).map(noteLine);
+  const noteLines = notes.filter((n) => !isReport(n)).map(noteLine);
   const subject =
     notes.length > 0 && items.length > 0
       ? `Twring: ${plural(notes.length, 'note', 'notes')} and ${plural(items.length, 'call rating', 'call ratings')} to read`
@@ -59,6 +63,11 @@ export function feedbackEmail(
         ? `Twring: ${plural(notes.length, 'note', 'notes')} to read`
         : `Twring: ${plural(items.length, 'new call rating', 'new call ratings')} to read`;
   const parts = [
+    ...(reportLines.length > 0
+      ? [
+          `Reports of agent replies (${reportLines.length}, reply to the address shown):\n\n${reportLines.join('\n')}`,
+        ]
+      : []),
     ...(noteLines.length > 0
       ? [`Notes sent from Settings (reply to the address shown):\n\n${noteLines.join('\n')}`]
       : []),

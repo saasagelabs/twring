@@ -806,6 +806,8 @@ const app = buildApp({
     demoLine: {
       enabled: env.DEMO_LINE_ENABLED,
       limits: demoLimits,
+      // Store reviewers (ADR-051) are never stopped by the demo line's daily count.
+      ...(env.PASSWORD_SIGNIN_EMAILS !== undefined && { uncounted: env.PASSWORD_SIGNIN_EMAILS }),
       // With an Anthropic key the line is the Twring guide (ADR-052). The key stays here.
       ...(env.ANTHROPIC_API_KEY !== undefined && {
         guide: {
