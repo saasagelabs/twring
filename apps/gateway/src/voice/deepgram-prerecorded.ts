@@ -50,7 +50,13 @@ export function createPrerecordedTranscriber(
     }, 30_000);
     try {
       // nova-3 hears every speaker language (ADR-036); English is sent exactly as before.
-      const query = new URLSearchParams({ model: 'nova-3', smart_format: 'true', language });
+      const query = new URLSearchParams({
+        model: 'nova-3',
+        smart_format: 'true',
+        language,
+        // Keep voice notes out of Deepgram's Model Improvement Program (no model training).
+        mip_opt_out: 'true',
+      });
       for (const term of keyterms) query.append('keyterm', term);
       const response = await doFetch(`https://api.deepgram.com/v1/listen?${query.toString()}`, {
         method: 'POST',

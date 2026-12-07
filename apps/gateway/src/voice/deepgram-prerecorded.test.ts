@@ -14,7 +14,7 @@ describe('prerecorded Deepgram transcription', () => {
     expect(await createPrerecordedTranscriber('secret', fetcher)(audio, 'audio/mp4')).toBe('hello');
     const [url, init] = fetcher.mock.calls[0]!;
     expect(url).toBe(
-      'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en',
+      'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en&mip_opt_out=true',
     );
     expect(init?.headers).toEqual({ Authorization: 'Token secret', 'Content-Type': 'audio/mp4' });
     expect(init?.method).toBe('POST');
@@ -28,7 +28,7 @@ describe('prerecorded Deepgram transcription', () => {
       'Light sail',
     ]);
     expect(fetcher.mock.calls[0]![0]).toBe(
-      'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en&keyterm=Gowri&keyterm=Light+sail',
+      'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en&mip_opt_out=true&keyterm=Gowri&keyterm=Light+sail',
     );
   });
 

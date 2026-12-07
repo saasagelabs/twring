@@ -45,7 +45,7 @@ async function openTts() {
 }
 
 describe('Deepgram Flux STT', () => {
-  it('connects to /v2/listen for 16 kHz linear16 with the key in a header, not the URL', async () => {
+  it('connects to /v2/listen for 16 kHz linear16, opted out of training, key in a header', async () => {
     const { socket } = await openStt();
     const url = new URL(socket.url);
     expect(url.origin + url.pathname).toBe('wss://api.deepgram.com/v2/listen');
@@ -53,6 +53,7 @@ describe('Deepgram Flux STT', () => {
       model: 'flux-general-en',
       encoding: 'linear16',
       sample_rate: '16000',
+      mip_opt_out: 'true',
     });
     expect(socket.headers).toEqual({ Authorization: `Token ${KEY}` });
     expect(socket.url).not.toContain(KEY);
@@ -332,7 +333,7 @@ describe('Deepgram Flux STT', () => {
 describe('Deepgram Flux TTS', () => {
   const audio = (n: number) => new Uint8Array([n, n]);
 
-  it('connects to /v2/speak for 48 kHz linear16', async () => {
+  it('connects to /v2/speak for 48 kHz linear16, opted out of training', async () => {
     const { socket } = await openTts();
     const url = new URL(socket.url);
     expect(url.origin + url.pathname).toBe('wss://api.deepgram.com/v2/speak');
@@ -340,6 +341,7 @@ describe('Deepgram Flux TTS', () => {
       model: 'flux-haley-en',
       encoding: 'linear16',
       sample_rate: '48000',
+      mip_opt_out: 'true',
     });
     expect(socket.headers).toEqual({ Authorization: `Token ${KEY}` });
   });

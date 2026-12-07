@@ -128,7 +128,7 @@ export function accountDeletionPage(config: PublicPagesConfig): string {
     'Delete your Twring account',
     'Your account',
     `<h1>Delete your Twring account</h1>
-<p>Twring is run by ${operator(config)}. You can delete your account and everything Twring stores about you at any time.</p>
+<p>Twring is run by ${operator(config)}. You can delete your account at any time, in the app or by email.</p>
 
 <h2>In the app</h2>
 <ol>
@@ -136,9 +136,10 @@ export function accountDeletionPage(config: PublicPagesConfig): string {
 <li>Choose <strong>Delete account</strong> and confirm.</li>
 </ol>
 <p>This happens straight away: Twring deletes your data, then your sign-in account, and signs you out.
-If the second step fails, the app says so and lets you try again.</p>
-<p>To delete only your agents, saved keys, and call history but keep your account, choose
-<strong>Delete my data</strong> instead.</p>
+If you signed in with Apple, Apple asks you to confirm first, and nothing is deleted if you close
+Apple's screen. If deleting the sign-in account fails, the app says so and lets you try again.</p>
+<p>To keep your account but remove everything else, choose <strong>Delete my data</strong> instead.
+It deletes everything listed below except your sign-in account.</p>
 
 <h2>Without the app</h2>
 <p>Email ${email} from the address you sign in with, with the subject <strong>Delete my Twring account</strong>.
@@ -147,18 +148,30 @@ request from that address before deleting.</p>
 
 <h2>What gets deleted</h2>
 <ul>
-<li>Your sign-in account: email address, Google account id, name, and profile picture link.</li>
-<li>Your agents, their settings, and their encrypted keys.</li>
-<li>Your call summaries (times, durations, outcomes, and usage counts).</li>
+<li>Your sign-in account: email address, sign-in times, and the name, account id and profile picture
+link from Google or Apple. Twring also asks Apple to end its Sign in with Apple access.</li>
+<li>Your agents, their settings, their encrypted keys, and their pictures.</li>
+<li>Your chats: messages, photos and files, voice note transcripts, and any call transcripts you chose to keep.</li>
+<li>Your call summaries, call ratings, and notes you sent from Settings.</li>
+<li>Linked computers and connected AI apps, including apps you blocked.</li>
+<li>Phones set up to ring: push tokens, notification keys, ring settings, and rings.</li>
+<li>Private chat devices, approvals, and your recovery key backup.</li>
+<li>Your own voice account keys, your language setting, and your speech counters.</li>
 <li>Any call still in progress is ended.</li>
 </ul>
 
 <h2>What is kept, and for how long</h2>
 <ul>
-<li>Call audio and transcripts: never stored, so there is nothing to delete.</li>
+<li>Call and voice note audio: Twring never stores it. Deepgram turns it into text for each request,
+and Twring asks Deepgram not to keep it to train its models.</li>
 <li>Daily usage counters (calls and seconds per day): removed within 2 days.</li>
+<li>Your sign-up record (account id, email address, and the time you joined), used to apply the daily
+limit on new people: not removed by these steps. Email us and we remove it.</li>
+<li>Emails already in our support inbox, such as call ratings and notes you sent: email us and we
+delete them.</li>
 <li>Server logs and crash reports, which carry ids and error codes but no transcripts, keys, or
 email addresses: removed within 30 days.</li>
+<li>Anything your own agent or a connected AI app kept from your chats or calls: their own policies apply.</li>
 </ul>
 
 <p><a href="/privacy">Read the full privacy notice</a>.</p>
