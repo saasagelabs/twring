@@ -416,11 +416,11 @@ Twring is a phone app for controlling the Codex you already run on your computer
 
 ### Two ways to talk to Codex by voice
 
-- OpenAI's ChatGPT Voice. OpenAI's [voice docs](https://learn.chatgpt.com/docs/features/voice) describe a live spoken conversation that can start Codex tasks, check progress and change direction. It's in the ChatGPT desktop app on Plus, Pro, Business, Edu and Enterprise plans, and in Codex on iOS after you pair your phone with a desktop host. With [Codex in the ChatGPT app](https://learn.chatgpt.com/docs/mobile) you can also approve requested commands and review changes from your phone. (As of 24 November 2026.)
+- OpenAI's ChatGPT Voice. OpenAI's [voice docs](https://learn.chatgpt.com/docs/features/voice) describe a live spoken conversation that can start Codex tasks, check progress and change direction. It's in the ChatGPT desktop app on Plus, Pro, Business, Edu and Enterprise plans, and in Codex on iOS after you pair your phone with a desktop host. With [Codex in the ChatGPT app](https://learn.chatgpt.com/docs/mobile) you can also approve requested commands and review changes from your phone. (As of 24 November 2026.) The Codex CLI is getting this too: since [Codex CLI 0.171.0](https://github.com/openai/codex/releases/tag/rust-v0.171.0) (20 November 2026), `/rc` or `/remote` in the terminal turns on remote control and shows a pairing code for adding a device, according to OpenAI's release notes. OpenAI's mobile guide still describes setting up from the ChatGPT desktop app.
 
 - Twring. A phone app that calls the Codex CLI already running in your terminal, from an iPhone or Android phone, and lets Codex ring you.
 
-If you use the ChatGPT desktop app, have an iPhone and a paid plan, try OpenAI's first. Pick Twring if you live in the Codex CLI, use Android, or want Codex to ring you like a phone call.
+If you use the ChatGPT desktop app, have an iPhone and a paid plan, try OpenAI's first. Pick Twring if you want to talk to the Codex CLI rather than type, use Android, or want Codex to ring you like a phone call.
 
 ### Set it up
 
