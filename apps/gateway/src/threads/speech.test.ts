@@ -77,7 +77,9 @@ describe('message speech route', () => {
     expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
     const [target, init] = vi.mocked(fetcher).mock.calls[0]!;
     // Flux voices are served only by /v2/speak; /v1/speak rejects them with a 400.
-    expect(target).toBe('https://api.deepgram.com/v2/speak?model=flux-haley-en&encoding=mp3');
+    expect(target).toBe(
+      'https://api.deepgram.com/v2/speak?model=flux-haley-en&encoding=mp3&mip_opt_out=true',
+    );
     const body = JSON.parse(init?.body as string) as { text: string };
     expect(body.text).toBe('Intro. The rest is in the chat.');
     await app.close();
@@ -102,7 +104,7 @@ describe('message speech route', () => {
     expect(res.statusCode).toBe(200);
     expect(fetcher.mock.calls.map(([target]) => target)).toEqual([
       'https://api.cartesia.ai/tts/bytes',
-      'https://api.deepgram.com/v2/speak?model=flux-haley-en&encoding=mp3',
+      'https://api.deepgram.com/v2/speak?model=flux-haley-en&encoding=mp3&mip_opt_out=true',
     ]);
     await app.close();
   });
@@ -124,7 +126,7 @@ describe('message speech route', () => {
     const { app, fetcher } = setup({ voice: 'cartesia-devansh-en', withCartesia: false });
     expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
     expect(vi.mocked(fetcher).mock.calls.map(([target]) => target)).toEqual([
-      'https://api.deepgram.com/v2/speak?model=flux-haley-en&encoding=mp3',
+      'https://api.deepgram.com/v2/speak?model=flux-haley-en&encoding=mp3&mip_opt_out=true',
     ]);
     await app.close();
   });

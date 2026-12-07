@@ -142,6 +142,28 @@ describe('public pages', () => {
     expect(res.body).toContain('Jane &lt;Doe&gt; &amp; Co');
   });
 
+  it('the deletion page lists what deletion really removes and what it keeps', async () => {
+    const body = (await setup().inject({ method: 'GET', url: '/account-deletion' })).body;
+    // Delete my data removes these too (me/routes.ts deleteAll), not only agents and history.
+    for (const item of [
+      /chats: messages, photos and files/i,
+      /call transcripts you chose to keep/,
+      /Linked computers and connected AI apps/,
+      /push tokens/,
+      /recovery key backup/,
+      /voice account keys/,
+    ])
+      expect(body).toMatch(item);
+    // Opt-in transcripts exist, so "nothing to delete" would be false.
+    expect(body).not.toMatch(/nothing to delete/i);
+    expect(body).toMatch(/not to keep it to train its models/);
+    // Delete account removes the sign-up record (scope=account); Delete my data keeps it.
+    expect(body).toContain('<li>Your sign-up record: account id, email address');
+    expect(body).toMatch(
+      /Delete my data[\s\S]*except your sign-in account and your sign-up record/,
+    );
+  });
+
   it('inserts config values literally, even ones that look like replacement patterns', async () => {
     // `$'`, `$&` and `` $` `` mean something to String.replace; config text must not.
     const operatorName = "Acme $' $& $` Ltd";

@@ -682,6 +682,16 @@ describe('cord api client', () => {
     });
   });
 
+  it('Delete account deletes with scope=account', async () => {
+    const counts = { deleted: { agents: 0, credentials: 0, call_history: 0 }, live_calls_ended: 0 };
+    const { api, calls } = client(() => Promise.resolve(json(200, counts)));
+    await expect(api.deleteMyData(undefined, { account: true })).resolves.toEqual(counts);
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.cord.invalid/v1/me/data?scope=account',
+      init: { method: 'DELETE' },
+    });
+  });
+
   it('maps an error body to its code and request id, never its message', async () => {
     const { api } = client(() =>
       Promise.resolve(

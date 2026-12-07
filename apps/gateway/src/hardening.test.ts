@@ -166,6 +166,48 @@ describe('places gate (ADR-051)', () => {
     expect(await places.read()).toEqual([]);
   });
 
+  it('Delete my data keeps the place; Delete account removes it', async () => {
+    const { send, as, places } = gated({ PLACES_ENABLED: 'true', SIGNUP_DAILY_LIMIT: 'off' });
+    await send('GET', '/v1/me/access', undefined, as('u1'));
+    await send('GET', '/v1/me/access', undefined, as('u2'));
+    expect((await send('DELETE', '/v1/me/data', undefined, as('u1'))).statusCode).toBe(200);
+    expect((await places.read()).map((p) => p.user_id)).toEqual(['u1', 'u2']);
+    expect((await send('GET', '/v1/agents', undefined, as('u1'))).statusCode).not.toBe(403);
+
+    const gone = await send('DELETE', '/v1/me/data?scope=account', undefined, as('u1'));
+    expect(gone.statusCode, gone.body).toBe(200);
+    expect((await places.read()).map((p) => p.user_id)).toEqual(['u2']);
+    expect((await send('GET', '/v1/agents', undefined, as('u1'))).statusCode).toBe(403);
+  });
+
+  it('Delete account also removes a place recorded by email only', async () => {
+    const { send, as, places } = gated({ PLACES_ENABLED: 'true', SIGNUP_DAILY_LIMIT: 'off' });
+    await places.update((items) => ({
+      items: [
+        ...items,
+        {
+          email: 'three@example.com',
+          joined_at: new Date().toISOString(),
+          via: 'migrated' as const,
+        },
+      ],
+      result: undefined,
+    }));
+    expect((await send('GET', '/v1/agents', undefined, as('u3'))).statusCode).not.toBe(403);
+    const gone = await send('DELETE', '/v1/me/data?scope=account', undefined, as('u3'));
+    expect(gone.statusCode, gone.body).toBe(200);
+    expect(await places.read()).toEqual([]);
+  });
+
+  it('Delete my data refuses an unknown scope and deletes nothing', async () => {
+    const { send, as, places } = gated({ PLACES_ENABLED: 'true', SIGNUP_DAILY_LIMIT: 'off' });
+    await send('GET', '/v1/me/access', undefined, as('u1'));
+    const res = await send('DELETE', '/v1/me/data?scope=everything', undefined, as('u1'));
+    expect(res.statusCode).toBe(400);
+    expect(codeOf(res)).toBe('invalid_request');
+    expect(await places.read()).toHaveLength(1);
+  });
+
   it('self-hosted: no gate, and no sign-up status endpoint', async () => {
     const { send, as } = gated({ PLACES_ENABLED: 'false' });
     expect((await send('GET', '/v1/agents', undefined, as('u3'))).statusCode).not.toBe(403);

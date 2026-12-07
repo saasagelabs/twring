@@ -65,6 +65,9 @@ export function createDeepgramTts(options: DeepgramTtsOptions): TtsProvider {
       url.searchParams.set('model', options.model);
       url.searchParams.set('encoding', 'linear16');
       url.searchParams.set('sample_rate', String(SAMPLE_RATE));
+      // Keep reply text out of Deepgram's Model Improvement Program. `/v2/speak` rejects unknown
+      // query params, so this spelling is checked by a test.
+      url.searchParams.set('mip_opt_out', 'true');
       const socket = connect(url.toString(), { Authorization: `Token ${options.apiKey}` });
       try {
         await waitForOpen(socket, signal);

@@ -470,6 +470,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         deletions,
         ...(agents.avatars !== undefined && { avatars: agents.avatars }),
         deleteRatePerMinute: me.deleteRatePerMinute,
+        ...(placeService !== undefined && { places: placeService }),
         ...(me.appleRevoker !== undefined && { appleRevoker: me.appleRevoker }),
         ...(e2e !== undefined && { e2eDevices: e2e.devices }),
         ...(selfhost !== undefined && {

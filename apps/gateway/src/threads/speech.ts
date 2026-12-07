@@ -255,7 +255,8 @@ export class MessageSpeech {
       provider = 'deepgram';
       // Our Deepgram voices are Flux models, which only `/v2/speak` serves (checked 2026-10-14:
       // `/v1/speak` answers 400 V2_MODEL_ON_V1_SPEAK_ENDPOINT; `/v2/speak` returns MP3).
-      url = `https://api.deepgram.com/v2/speak?model=${encodeURIComponent(voiceId)}&encoding=mp3`;
+      // `mip_opt_out` keeps the text out of Deepgram's Model Improvement Program.
+      url = `https://api.deepgram.com/v2/speak?model=${encodeURIComponent(voiceId)}&encoding=mp3&mip_opt_out=true`;
       headers = {
         Authorization: `Token ${keys.deepgram.apiKey}`,
         'Content-Type': 'application/json',

@@ -6,6 +6,7 @@ import {
   type ErrorResponse,
 } from '@twring/contracts';
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from 'fastify';
+import { z } from 'zod';
 
 import type { AppleRevokeOutcome } from '../apple-signin';
 import { devUserResolver, type ProfileResolver, type UserResolver } from '../auth';
@@ -51,6 +52,11 @@ export interface MeRoutesOptions {
   appleRevoker?: { revokeCode(code: string): Promise<AppleRevokeOutcome> };
   /** Marks Delete my data as running, so a slow save (a speech key) cannot re-add data. */
   deletions?: UserDeletions;
+  /**
+   * Hosted Twring: the person's place (ADR-051). Only Delete account removes it; Delete my data
+   * keeps it, so a person who only clears their data is not sent back through the daily limit.
+   */
+  places?: { forget(userId: string, email: string | undefined): Promise<number> };
   /** Self-hosted: the person and their paired phones go last, so their token stops working. */
   selfhost?: { deletePerson(userId: string): Promise<void> };
 }
@@ -68,7 +74,8 @@ function sendError(
 /**
  * The calling user's own data (SECURITY §20). `DELETE /v1/me/data` removes their saved agents,
  * sealed credentials, and call history, after ending any call still running, and reports counts.
- * Twring keeps chat messages, which are removed here; call audio and transcripts are not kept.
+ * Chat messages (with any opt-in call transcripts) are removed here; call audio is never kept.
+ * `?scope=account` (Delete account) also removes the person's place.
  */
 export function registerMeRoutes(app: FastifyInstance, options: MeRoutesOptions): void {
   const { stores } = options;
@@ -172,15 +179,34 @@ export function registerMeRoutes(app: FastifyInstance, options: MeRoutesOptions)
           'Too many requests. Wait a minute and try again.',
         );
       }
-      return createUserDataDeleter({ ...options, stores })(userFor(request), request.log);
+      // `?scope=account`: the app's Delete account, which also removes the person's place.
+      const query = deleteScopeSchema.safeParse(request.query);
+      if (!query.success) {
+        return sendError(reply, 400, 'invalid_request', 'scope must be account when given.');
+      }
+      const scope =
+        query.data.scope === 'account'
+          ? { account: true as const, email: options.profileFor?.(request).email }
+          : undefined;
+      return createUserDataDeleter({ ...options, stores })(userFor(request), request.log, scope);
     },
   );
 }
 
-/** Deletes everything one person has, as Delete my data does. */
+const deleteScopeSchema = z.object({ scope: z.literal('account').optional() });
+
+/** Delete account (as opposed to Delete my data): the person's place goes too. */
+export interface AccountScope {
+  account: true;
+  /** The sign-in email, to find a place that was recorded by email only. */
+  email: string | undefined;
+}
+
+/** Deletes everything one person has, as Delete my data does; with `scope`, as Delete account. */
 export type UserDataDeleter = (
   userId: string,
   log: FastifyBaseLogger,
+  scope?: AccountScope,
 ) => Promise<DeleteMyDataResponse>;
 
 /**
@@ -191,16 +217,20 @@ export function createUserDataDeleter(
   options: Omit<MeRoutesOptions, 'stores'> & { stores: Stores },
 ): UserDataDeleter {
   const { stores } = options;
-  return async (userId, log) => {
+  return async (userId, log, scope) => {
     options.deletions?.begin(userId);
     try {
-      return await deleteAll(userId, log);
+      return await deleteAll(userId, log, scope);
     } finally {
       options.deletions?.end(userId);
     }
   };
 
-  async function deleteAll(userId: string, log: FastifyBaseLogger): Promise<DeleteMyDataResponse> {
+  async function deleteAll(
+    userId: string,
+    log: FastifyBaseLogger,
+    scope: AccountScope | undefined,
+  ): Promise<DeleteMyDataResponse> {
     // Calls first: a running call must not read an agent or credential while they are deleted.
     const liveCallsEnded = (await options.liveCalls?.endCallsForUser(userId)) ?? 0;
     // Connectors next: no computer may keep a socket, or pair, for a user being deleted.
@@ -227,6 +257,10 @@ export function createUserDataDeleter(
     await options.feedback?.deleteAllForUser(userId);
     await options.notes?.deleteAllForUser(userId);
     await options.speechUsage?.deleteAllForUser(userId);
+    // Last of the hosted stores: a Delete account whose sign-in step then fails leaves a working
+    // account, which simply asks for a place again (subject to the daily limit).
+    const places =
+      scope === undefined ? 0 : ((await options.places?.forget(userId, scope.email)) ?? 0);
     await options.selfhost?.deletePerson(userId);
     log.info(
       {
@@ -236,6 +270,8 @@ export function createUserDataDeleter(
         call_history: callHistory,
         connectors: connectors ?? 0,
         speech_keys: speechKeys,
+        scope: scope === undefined ? 'data' : 'account',
+        places,
       },
       'user data deleted',
     );

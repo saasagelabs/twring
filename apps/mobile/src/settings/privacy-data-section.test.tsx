@@ -212,6 +212,16 @@ describe('Privacy and data', () => {
     expect(mocks.deleteAccount.mock.calls[0]?.[1]).toBe('data');
   });
 
+  it('Delete account asks the server to remove the sign-up record too', async () => {
+    row('Delete account')?.props.onPress?.();
+    sheet('Delete a@example.com?')?.props.onConfirm?.();
+    sheet('This cannot be undone')?.props.onConfirm?.();
+    await flush();
+    const steps = mocks.deleteAccount.mock.calls[0]?.[0] as { deleteData(): Promise<unknown> };
+    await steps.deleteData();
+    expect(mocks.deleteMyData).toHaveBeenCalledWith(undefined, { account: true });
+  });
+
   it('Withdraw AI consent asks first; Cancel keeps it, Withdraw clears it for this account', () => {
     row('Withdraw AI consent')?.props.onPress?.();
     const open = sheet('Withdraw your OK?');

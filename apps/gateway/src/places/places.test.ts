@@ -29,6 +29,20 @@ describe('places', () => {
       opensAt: '2026-11-30T00:00:00.000Z',
     });
   });
+  it('forget removes only that person, by account id or sign-in email', async () => {
+    const { service, places } = setup(null);
+    await service.ask('u1', 'a@x.co', 'app');
+    await service.ask('u2', 'b@x.co', 'app');
+    await service.importMigrated(['c@x.co', 'd@x.co']);
+    expect(await service.forget('u1', undefined)).toBe(1);
+    // An imported record never linked to the account is found by email, any case.
+    expect(await service.forget('u3', ' C@X.co ')).toBe(1);
+    expect((await places.read()).map((p) => p.user_id ?? p.email)).toEqual(['u2', 'd@x.co']);
+    expect(await service.isIn('u1', 'a@x.co')).toBe(false);
+    expect(await service.forget('nobody', 'nobody@x.co')).toBe(0);
+    // A person whose sign-in deletion failed can ask again.
+    expect((await service.ask('u1', 'a@x.co', 'app')).status).toBe('joined');
+  });
   it('asking again never takes a second place', async () => {
     const { service, places } = setup(1);
     await service.ask('u1', 'a@x.co', 'app');

@@ -73,6 +73,8 @@ export function createDeepgramStt(options: DeepgramSttOptions): SttProvider {
       url.searchParams.set('model', options.model);
       url.searchParams.set('encoding', 'linear16');
       url.searchParams.set('sample_rate', String(STT_SAMPLE_RATE));
+      // Keep call audio out of Deepgram's Model Improvement Program (no model training).
+      url.searchParams.set('mip_opt_out', 'true');
       for (const hint of options.languageHints ?? [])
         url.searchParams.append('language_hint', hint);
       for (const term of options.keyterms ?? []) url.searchParams.append('keyterm', term);
