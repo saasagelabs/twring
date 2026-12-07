@@ -86,6 +86,14 @@ describe('sign-in screen', () => {
     }
   });
 
+  it('says Twring is for adults near the Privacy and Terms links', () => {
+    const all = elements(SignInScreen());
+    const texts = all.flatMap((e) =>
+      Children.toArray((e.props as { children?: ReactNode }).children),
+    );
+    expect(texts).toContain('For adults 18 and over.');
+  });
+
   it('lists saved servers under the sign-in buttons', () => {
     const all = elements(SignInScreen());
     const google = all.findIndex((e) => e.props.label === 'Continue with Google');

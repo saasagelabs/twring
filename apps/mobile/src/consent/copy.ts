@@ -15,6 +15,10 @@ export const CONSENT_COPY = {
       title: 'The Twring guide',
       body: 'The Twring guide is an AI line that answers questions about Twring. What you say to it goes to Anthropic, the AI company behind it, and the same voice service.',
     },
+    {
+      title: "Twring's servers",
+      body: "Twring's servers carry your call audio, transcripts, messages and files between these services. They keep your account email and your chats as the privacy policy says.",
+    },
   ],
   aiLine: 'Agents are AI, and the voices you hear are computer-made.',
   privacy: 'Read the privacy policy',

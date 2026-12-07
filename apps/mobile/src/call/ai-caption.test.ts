@@ -16,4 +16,8 @@ describe('call screen AI caption', () => {
     const source = readFileSync(join(__dirname, '..', 'app', 'call.tsx'), 'utf8');
     expect(source).toContain('aiCaption(agentId === DEMO_AGENT_ID)');
   });
+  it('is drawn under the name on the incoming ring screen', () => {
+    const source = readFileSync(join(__dirname, '..', 'app', 'incoming', '[inviteId].tsx'), 'utf8');
+    expect(source).toContain('{aiCaption(false)}');
+  });
 });
