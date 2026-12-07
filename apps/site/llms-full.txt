@@ -222,9 +222,9 @@ Codex can ring you each time it finishes a turn, with the start of its reply as 
 
 That can be a lot of rings, so many people add `--message` to get a message in their Twring chat instead.
 
-#### Hermes: rings from anywhere
+#### Hermes: scheduled jobs ring you
 
-With the [Twring plugin for Hermes](https://twring.com/hermes/), deliver any scheduled Hermes job to `twring`. Its result is saved in your Twring chat, and your phone rings with its first sentence. Set `TWRING_RING_ON_DELIVERY=false` if you'd rather get a notification. Hermes can also ring or message you from any chat or the terminal, and rings once if an approval at the computer waits a minute.
+With the [Twring plugin for Hermes](https://twring.com/hermes/), deliver any scheduled Hermes job to `twring`. Its result is saved in your Twring chat, and your phone rings with its first sentence. Set `TWRING_RING_ON_DELIVERY=false` if you'd rather get a notification.
 
 #### Claude, ChatGPT and other AI apps
 
@@ -265,10 +265,10 @@ No. Your agent rings you through the Twring app, so there's no phone number to r
 Yes. On iPhone and Android the ring fills the screen, even when the phone is locked, as long as notifications are on for Twring.
 
 **Which agents can ring me?**
-Claude Code and Codex ring you when you ask them to in a Twring call or chat. Claude Code and Codex can also ring by themselves, through a hook you add once. Hermes can ring or message you from any chat, the terminal or a scheduled job, and rings when an approval at the computer waits a minute. Claude, ChatGPT, Grok Bot and other AI apps can ring you once you add Twring to them.
+Claude Code and Codex ring you when you ask them to in a Twring call or chat. Claude Code and Codex can also ring by themselves, through a hook you add once. Hermes rings you when a scheduled job delivers to Twring. Claude, ChatGPT, Grok Bot and other AI apps can ring you once you add Twring to them.
 
 **Can I approve a permission request by answering?**
-It depends on the agent. Hermes sends its approval requests to your phone, wherever it asks, and you answer by voice or tap. A Claude Code prompt stays in your terminal: the ring tells you it's waiting, and you can talk it through on the call. Twring never approves or runs an agent's tools itself.
+It depends on the agent. Hermes sends its approval requests to your phone, and you answer by voice or tap. A Claude Code prompt stays in your terminal: the ring tells you it's waiting, and you can talk it through on the call. Twring never approves or runs an agent's tools itself.
 
 **How often can an agent ring me?**
 At most 6 times an hour for each agent, one ring at a time. It can't ring you while you're on a call, or during your quiet hours.
@@ -282,7 +282,7 @@ Yes, while we launch. Answering a ring uses your daily calling time, like any ca
 
 Source: https://twring.com/claude-code/
 
-## Talk to Claude Code from your phone.
+## Talk to Claude Code by voice, from your phone.
 
 Twring calls the Claude Code you already run on your computer. Press Call, say what you need, and hear its answer as it streams in. When a job is done or it needs your OK, it can ring your phone.
 
@@ -292,9 +292,9 @@ Twring calls the Claude Code you already run on your computer. Press Call, say w
 
 People mean three different things by "talk to Claude Code", and each has a different answer.
 
-- Speak instead of typing, at your desk. Claude Code has built-in voice dictation. Run `/voice`, hold the space bar and talk, and your words appear in the prompt. It needs a Claude.ai account and a microphone on the computer, and it turns speech into text only: Claude's answers stay on screen. ([Anthropic's docs](https://code.claude.com/docs/en/voice-dictation), as of November 2026.)
+- Speak instead of typing, at your desk. Claude Code has built-in voice dictation. Run `/voice`, then hold a key while you speak or tap once to start, and your words appear in the prompt. It needs a Claude.ai account and a microphone on the computer, and it turns speech into text only: Claude's answers stay on screen. ([Anthropic's docs](https://code.claude.com/docs/en/voice-dictation), as of December 2026.)
 
-- Type to it from your phone. Remote Control connects the Claude app on iOS or Android to a Claude Code session on your computer. You start it with `claude remote-control` or `/remote-control`, then pick the session in the app's Code tab. Your computer has to stay on, and Claude can send push notifications when a task finishes or needs a decision. ([Anthropic's docs](https://code.claude.com/docs/en/mobile), as of November 2026.)
+- Type to it from your phone. Remote Control connects the Claude app on iOS or Android to a Claude Code session on your computer. You start it with `claude remote-control` or `/remote-control`, then pick the session in the app's Code tab. Your computer has to stay on, and Claude can send push notifications when a task finishes or needs a decision, including permission prompts you can answer in the app. ([Anthropic's docs](https://code.claude.com/docs/en/remote-control), as of December 2026.)
 
 - Have a spoken conversation from your phone. This is what Twring does: a live call, where you talk and Claude Code talks back, with your hands and eyes free.
 
@@ -320,7 +320,7 @@ Connect in the folder you want Claude Code to work in. Each call starts Claude C
 
 - Your words reach Claude Code as a message, in that folder, with its own model, memory, project instructions and tools.
 
-- Twring speaks the answer as it streams in. Talk over it at any time and it stops speaking. Say "stop" and Twring cancels the current turn.
+- Twring speaks the answer as it streams in. Talk over it at any time: it lowers its voice as you start and stops for you, while a cough or a tap on the phone doesn't stop it. Say "stop" and Twring cancels the current turn.
 
 - Calls and typed chats with Claude Code sit side by side in the app, so you can switch to typing when you're somewhere quiet.
 
@@ -383,6 +383,15 @@ Not directly. Twring starts Claude Code in the folder you connected and keeps on
 
 **Does Claude Code's own /voice command work from my phone?**
 No. Voice dictation in Claude Code needs a microphone on the computer running it, and it turns your speech into text only. Twring is a phone call with spoken answers.
+
+**Does Claude Code have a voice mode?**
+Yes, for dictation. Run `/voice` in the Claude Code CLI and your speech is typed into the prompt. It needs a Claude.ai account and a microphone on that computer, and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers.
+
+**Can Claude Code talk back to me?**
+Not on its own: Claude Code answers in text. On a Twring call, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time.
+
+**Can I approve Claude Code's permission prompts from my phone?**
+With Anthropic's [Remote Control](https://code.claude.com/docs/en/remote-control), yes: Claude can push a notification when an action needs you, and you answer it in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools.
 
 **Can I use it while driving?**
 A Twring call works like any other call on your phone, with Bluetooth if you like. Follow your local rules about phones while driving, and keep Claude Code read-only if you can't check its work.
@@ -1057,7 +1066,7 @@ These hold back bursts of rings on purpose.
 
 - Rings by themselves need a hook. For [Claude Code](https://twring.com/blog/claude-code-call-me-when-done/) run `node twring-connect.mjs hooks install claude`; for [Codex](https://twring.com/codex/), `node twring-connect.mjs hooks install codex --on-turn-complete`. Run it in the folder where you downloaded `twring-connect.mjs`. A hook installed with `--message` sends a message instead of ringing.
 
-- Hermes rings when it decides it needs you, when an approval at the computer waits a minute, and for scheduled jobs delivered to `twring`, unless `TWRING_RING_ON_DELIVERY` is set to `false`. See [Hermes](https://twring.com/hermes/).
+- Hermes rings for scheduled jobs delivered to `twring`, unless `TWRING_RING_ON_DELIVERY` is set to `false`. See [Hermes](https://twring.com/hermes/).
 
 ### Missed it?
 
