@@ -20,3 +20,9 @@ it('still says typed messages are kept in chats', () => {
 it('links the full policy on twring.com', () => {
   expect(PRIVACY_POLICY_URL).toBe('https://twring.com/privacy');
 });
+
+it('says Twring is for adults', () => {
+  expect(PRIVACY_SECTIONS.find((s) => s.title === 'Who can use Twring')?.body).toEqual([
+    'Twring is for adults 18 and over.',
+  ]);
+});

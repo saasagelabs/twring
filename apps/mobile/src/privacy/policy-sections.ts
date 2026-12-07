@@ -3,6 +3,10 @@ import { SUPPORT_EMAIL } from './account-deletion';
 /** Each block: a question a user would ask, answered in plain words (docs/PRIVACY.md). */
 export const PRIVACY_SECTIONS: readonly { title: string; body: readonly string[] }[] = [
   {
+    title: 'Who can use Twring',
+    body: ['Twring is for adults 18 and over.'],
+  },
+  {
     title: 'Your voice',
     body: [
       'While you are on a call, your voice streams to our speech provider (Deepgram) to turn it into text, and the reply streams back as speech.',

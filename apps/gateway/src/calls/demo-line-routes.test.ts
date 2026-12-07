@@ -74,6 +74,8 @@ interface SetupOptions {
   dailyLimits?: DailyLimits;
   demoLimits?: Pick<DailyLimits, 'admit' | 'refund'>;
   demoEnabled?: boolean;
+  email?: string;
+  uncounted?: readonly string[];
 }
 
 function setup(options: SetupOptions = {}) {
@@ -89,9 +91,14 @@ function setup(options: SetupOptions = {}) {
       createRatePerMinute: 100,
       allowTestLine: false,
       resolveAgent: () => Promise.resolve(undefined),
+      ...(options.email !== undefined && { profileFor: () => ({ email: options.email }) }),
       ...(options.dailyLimits && { dailyLimits: options.dailyLimits }),
       ...(!options.noDemoLine && {
-        demoLine: { enabled: options.demoEnabled ?? true, limits: options.demoLimits ?? counter },
+        demoLine: {
+          enabled: options.demoEnabled ?? true,
+          limits: options.demoLimits ?? counter,
+          ...(options.uncounted && { uncounted: options.uncounted }),
+        },
       }),
     },
   });
@@ -134,6 +141,47 @@ describe('the demo line over the API', () => {
       message: "You've had today's 3 demo calls. Connect your own agent to keep talking.",
       resets_at: '2026-12-02T00:00:00.000Z',
     });
+  });
+
+  it('lets a store reviewer start a fourth demo (or guide) call; others are still refused', async () => {
+    const reviewer = setup({ email: 'Review@Example.com', uncounted: ['review@example.com'] });
+    for (let i = 0; i <= DEMO_CALLS_PER_DAY; i += 1) {
+      const created = await reviewer.call();
+      expect(created.statusCode).toBe(201);
+      await reviewer.end(created);
+    }
+    const other = setup({ email: 'someone@example.com', uncounted: ['review@example.com'] });
+    for (let i = 0; i < DEMO_CALLS_PER_DAY; i += 1) await other.end(await other.call());
+    const fourth = await other.call();
+    expect(fourth.statusCode).toBe(429);
+    expect(errorResponseSchema.parse(fourth.json()).error.code).toBe('demo_limit_reached');
+  });
+
+  it('matches a reviewer email with spaces and capitals, and counts nothing for them', async () => {
+    const reviewer = setup({ email: '  REVIEW@example.com ', uncounted: [' Review@Example.com'] });
+    for (let i = 0; i <= DEMO_CALLS_PER_DAY; i += 1) {
+      const created = await reviewer.call();
+      expect(created.statusCode).toBe(201);
+      await reviewer.end(created);
+    }
+    // The shared counter was never touched, so nothing leaks to other accounts.
+    for (let i = 0; i < DEMO_CALLS_PER_DAY; i += 1) {
+      expect((await reviewer.counter.admit('user-1')).admitted).toBe(true);
+    }
+  });
+
+  it('counts a reviewer email like any other when no reviewer list is set', async () => {
+    const { call, end } = setup({ email: 'review@example.com' });
+    for (let i = 0; i < DEMO_CALLS_PER_DAY; i += 1) await end(await call());
+    const fourth = await call();
+    expect(fourth.statusCode).toBe(429);
+    expect(errorResponseSchema.parse(fourth.json()).error.code).toBe('demo_limit_reached');
+  });
+
+  it('does not treat an account without an email as a reviewer', async () => {
+    const { call, end } = setup({ uncounted: ['review@example.com'] });
+    for (let i = 0; i < DEMO_CALLS_PER_DAY; i += 1) await end(await call());
+    expect((await call()).statusCode).toBe(429);
   });
 
   it('refuses a demo call with 404 demo_unavailable when the line is off, counting nothing', async () => {

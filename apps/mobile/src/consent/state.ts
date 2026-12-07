@@ -4,9 +4,10 @@ import { secureStore } from '../platform/secure-store';
 export const CONSENT_KEY = 'twring.ai_consent';
 /**
  * Raised when the wording changes enough to ask everyone again. v2 (2026-12-02): the Twring guide
- * sends what you say to Anthropic (ADR-052).
+ * sends what you say to Anthropic (ADR-052). v3 (2026-12-07, owner decision): the list also names
+ * Twring's own servers, so everyone sees the consent screen once more.
  */
-export const CONSENT_VERSION = 'v2';
+export const CONSENT_VERSION = 'v3';
 
 export function consentValue(userId: string): string {
   return `${userId}:${CONSENT_VERSION}`;
@@ -57,6 +58,12 @@ export async function loadConsent(userId: string): Promise<boolean> {
 export async function giveConsent(userId: string): Promise<void> {
   set({ userId, value: true });
   await secureStore.setItemAsync(CONSENT_KEY, consentValue(userId)).catch(() => undefined);
+}
+
+/** "Withdraw AI consent" in Settings: the stored answer goes and the app shows the consent screen. */
+export async function withdrawConsent(userId: string): Promise<void> {
+  set({ userId, value: false });
+  await secureStore.deleteItemAsync(CONSENT_KEY).catch(() => undefined);
 }
 
 /** Where a member goes: wait while the answer is read, the consent screen, or the app. */

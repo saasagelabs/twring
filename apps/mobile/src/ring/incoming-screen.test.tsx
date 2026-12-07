@@ -114,6 +114,7 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('@/api', () => ({ twringApi: () => hooks.api }));
+vi.mock('@/call/ai-caption', () => import('../call/ai-caption'));
 vi.mock('@/call/start', () => ({ startCall: vi.fn() }));
 vi.mock('@/agents/ai-app', async () => import('../agents/ai-app'));
 vi.mock('@/agents/agent-cache', () => ({

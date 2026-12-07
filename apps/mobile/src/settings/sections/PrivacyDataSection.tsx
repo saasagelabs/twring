@@ -6,6 +6,8 @@ import { authController, deleteSignInAccount, useAuth } from '@/auth';
 import { appleAuthorizationCode } from '@/auth/apple-sign-in';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { withdrawConsent } from '@/consent/state';
+import { firstRunUser } from '@/onboarding/state';
 import { SettingsGroup, SettingsRow } from '@/components/SettingsGroup';
 import { TextButton } from '@/components/TextButton';
 import {
@@ -35,8 +37,8 @@ type AccountDeletion =
   | { state: 'deleting' }
   | { state: 'failed'; error: ErrorCopy; retryFrom: AccountDeletionStart };
 
-/** Which sheet is open: Delete my data, or the first or second question of Delete account. */
-type Asking = 'data' | 'account' | 'account-final' | undefined;
+/** Which sheet is open: Withdraw, Delete my data, or either question of Delete account. */
+type Asking = 'withdraw' | 'data' | 'account' | 'account-final' | undefined;
 
 export const DELETE_DATA_MESSAGE =
   'Twring deletes all your agents, their saved keys, and your history, and ends any call in ' +
@@ -60,6 +62,13 @@ export function PrivacyDataSection({
 
   function signOut() {
     void authController()?.signOut();
+  }
+
+  // The root reads the consent answer live: once it is false, only the consent screen is open.
+  function withdraw() {
+    setAsking(undefined);
+    const userId = firstRunUser(auth);
+    if (userId !== undefined) void withdrawConsent(userId);
   }
 
   function deleteMyData() {
@@ -153,6 +162,13 @@ export function PrivacyDataSection({
         {PRIVACY_SUMMARY}
       </Text>
       <SettingsRow
+        label="Withdraw AI consent"
+        value="Stop sending your voice and words to the services that run calls"
+        layout="stacked"
+        accessibilityHint="Asks before withdrawing"
+        onPress={busy ? undefined : () => setAsking('withdraw')}
+      />
+      <SettingsRow
         label="Delete my data"
         value={
           deletion.state === 'deleting'
@@ -219,6 +235,15 @@ export function PrivacyDataSection({
         />
       )}
 
+      <ConfirmSheet
+        visible={asking === 'withdraw'}
+        title="Withdraw your OK?"
+        message="Twring can't make calls or send messages without it. You'll see the consent screen again, or you can sign out."
+        confirmLabel="Withdraw"
+        cancelLabel="Cancel"
+        onConfirm={withdraw}
+        onCancel={() => setAsking(undefined)}
+      />
       <ConfirmSheet
         visible={asking === 'data'}
         title="Delete my data?"

@@ -40,15 +40,20 @@ export default function SignInScreen() {
   }
 
   const links = (
-    <View style={styles.links}>
-      <TextButton label="Privacy" onPress={() => router.push('/privacy')} />
-      <TextButton label="Terms" onPress={() => void openTerms()} />
-      <TextButton
-        label={more ? 'Fewer options' : 'More options'}
-        expanded={more}
-        onPress={() => setMore(!more)}
-      />
-    </View>
+    <>
+      <View style={styles.links}>
+        <TextButton label="Privacy" onPress={() => router.push('/privacy')} />
+        <TextButton label="Terms" onPress={() => void openTerms()} />
+        <TextButton
+          label={more ? 'Fewer options' : 'More options'}
+          expanded={more}
+          onPress={() => setMore(!more)}
+        />
+      </View>
+      <Text style={[type.body, styles.adults, { color: palette.textSecondary }]}>
+        For adults 18 and over.
+      </Text>
+    </>
   );
   const options = more && (
     <View style={styles.links}>
@@ -160,6 +165,7 @@ const styles = StyleSheet.create({
   top: { gap: space.lg, paddingTop: space.lg },
   lockup: { alignItems: 'center' },
   wave: { alignItems: 'center', paddingTop: space.xxxl, paddingBottom: space.xl },
+  adults: { textAlign: 'center' },
   links: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: space.lg },
   buttons: { gap: space.md },
   apple: { width: '100%', height: 56 },

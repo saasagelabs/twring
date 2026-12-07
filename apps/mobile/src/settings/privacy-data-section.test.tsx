@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   deleteAccount: vi.fn(),
   leaveServer: vi.fn(),
   forget: vi.fn(),
+  withdrawConsent: vi.fn(),
 }));
 
 vi.mock('react', async (importOriginal) => {
@@ -62,6 +63,8 @@ vi.mock('@/theme/tokens', () => ({
   space: { lg: 16, md: 12 },
   type: new Proxy({}, { get: () => ({}) }),
 }));
+vi.mock('@/consent/state', () => ({ withdrawConsent: mocks.withdrawConsent }));
+vi.mock('@/onboarding/state', () => ({ firstRunUser: () => 'user-a' }));
 vi.mock('@/components/ConfirmSheet', () => ({ ConfirmSheet: 'ConfirmSheet' }));
 vi.mock('@/components/ErrorNotice', () => ({ ErrorNotice: 'ErrorNotice' }));
 vi.mock('@/components/SettingsGroup', () => ({
@@ -123,6 +126,8 @@ beforeEach(() => {
   mocks.leaveServer.mockReset();
   mocks.leaveServer.mockResolvedValue(undefined);
   mocks.forget.mockReset();
+  mocks.withdrawConsent.mockReset();
+  mocks.withdrawConsent.mockResolvedValue(undefined);
 });
 
 describe('Privacy and data', () => {
@@ -205,6 +210,25 @@ describe('Privacy and data', () => {
     await flush();
     expect(mocks.deleteAccount).toHaveBeenCalledTimes(1);
     expect(mocks.deleteAccount.mock.calls[0]?.[1]).toBe('data');
+  });
+
+  it('Withdraw AI consent asks first; Cancel keeps it, Withdraw clears it for this account', () => {
+    row('Withdraw AI consent')?.props.onPress?.();
+    const open = sheet('Withdraw your OK?');
+    expect(open?.props.visible).toBe(true);
+    expect(open?.props.message).toBe(
+      "Twring can't make calls or send messages without it. You'll see the consent screen again, or you can sign out.",
+    );
+    expect(open?.props.confirmLabel).toBe('Withdraw');
+    expect(open?.props.cancelLabel).toBe('Cancel');
+    open?.props.onCancel?.();
+    expect(mocks.withdrawConsent).not.toHaveBeenCalled();
+    expect(sheet('Withdraw your OK?')?.props.visible).toBe(false);
+
+    row('Withdraw AI consent')?.props.onPress?.();
+    sheet('Withdraw your OK?')?.props.onConfirm?.();
+    expect(mocks.withdrawConsent).toHaveBeenCalledWith('user-a');
+    expect(sheet('Withdraw your OK?')?.props.visible).toBe(false);
   });
 
   it('a self-hosted server has no Delete account row', () => {

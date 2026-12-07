@@ -24,6 +24,11 @@ export const NSE_SWIFT = [
 ] as const;
 const NSE_INFO_PLIST = `${NSE_TARGET}-Info.plist`;
 const NSE_ENTITLEMENTS = `${NSE_TARGET}.entitlements`;
+/**
+ * Apple's privacy manifest for the extension: CordSeal.swift reads and writes its own
+ * UserDefaults.standard (reason CA92.1). The app target declares the collected data.
+ */
+export const NSE_PRIVACY = 'PrivacyInfo.xcprivacy';
 /** Read by CordSealKeys (modules/cord-call-service/ios/CordSeal.swift). */
 export const KEYCHAIN_GROUP_KEY = 'TwringKeychainGroup';
 
@@ -65,6 +70,7 @@ export function writeExtensionFiles(
   };
   copyFileSync(join(SOURCES, 'NotificationService.swift'), join(dir, 'NotificationService.swift'));
   for (const name of SHARED_SWIFT) copyFileSync(join(MODULE_IOS, name), join(dir, name));
+  copyFileSync(join(SOURCES, NSE_PRIVACY), join(dir, NSE_PRIVACY));
   writeFileSync(
     join(dir, NSE_INFO_PLIST),
     fill(readFileSync(join(SOURCES, 'Info.plist'), 'utf8'), fields),
@@ -111,7 +117,7 @@ export function addExtensionTarget(xcodeProject: object, appId: string): void {
   const project = xcodeProject as unknown as Pbx;
   // addTarget stores the name quoted.
   if (project.pbxTargetByName(NSE_TARGET) ?? project.pbxTargetByName(`"${NSE_TARGET}"`)) return;
-  const files = [...NSE_SWIFT, NSE_INFO_PLIST, NSE_ENTITLEMENTS];
+  const files = [...NSE_SWIFT, NSE_INFO_PLIST, NSE_ENTITLEMENTS, NSE_PRIVACY];
   const group = project.addPbxGroup(files, NSE_TARGET, NSE_TARGET);
   const objects = project.hash.project.objects;
   const groups = objects.PBXGroup as Record<string, unknown>;
@@ -128,7 +134,7 @@ export function addExtensionTarget(xcodeProject: object, appId: string): void {
 
   const target = project.addTarget(NSE_TARGET, 'app_extension', NSE_TARGET, nseBundleId(appId));
   project.addBuildPhase([...NSE_SWIFT], 'PBXSourcesBuildPhase', 'Sources', target.uuid);
-  project.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', target.uuid);
+  project.addBuildPhase([NSE_PRIVACY], 'PBXResourcesBuildPhase', 'Resources', target.uuid);
   project.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid);
 
   const section = project.pbxXCBuildConfigurationSection() as Section;

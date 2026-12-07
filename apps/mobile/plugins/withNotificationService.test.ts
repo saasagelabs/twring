@@ -3,12 +3,14 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import plist from '@expo/plist';
 import { IOSConfig } from 'expo/config-plugins.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   addExtensionTarget,
   appKeychainGroups,
+  NSE_PRIVACY,
   NSE_TARGET,
   nseBundleId,
   writeExtensionFiles,
@@ -72,6 +74,7 @@ describe('addExtensionTarget', () => {
     expect(once).toContain('NotificationService.swift in Sources');
     expect(once).toContain('CordSeal.swift in Sources');
     expect(once).toContain('CordRingGate.swift in Sources');
+    expect(once).toContain(`${NSE_PRIVACY} in Resources`);
   });
 
   it('matches the app target: bundle id, deployment target, Swift version and team', () => {
@@ -150,6 +153,26 @@ describe('writeExtensionFiles', () => {
     const entitlements = read(`${NSE_TARGET}.entitlements`);
     expect(entitlements.match(/<string>/g)).toHaveLength(1);
     expect(entitlements).toContain('$(AppIdentifierPrefix)com.twring.app.shared');
+
+    const privacy = plist.parse(read(NSE_PRIVACY)) as {
+      NSPrivacyTracking: boolean;
+      NSPrivacyTrackingDomains: unknown[];
+      NSPrivacyCollectedDataTypes: unknown[];
+      NSPrivacyAccessedAPITypes: {
+        NSPrivacyAccessedAPIType: string;
+        NSPrivacyAccessedAPITypeReasons: string[];
+      }[];
+    };
+    expect(privacy.NSPrivacyTracking).toBe(false);
+    expect(privacy.NSPrivacyTrackingDomains).toEqual([]);
+    expect(privacy.NSPrivacyCollectedDataTypes).toEqual([]);
+    // CordSeal.swift uses only UserDefaults.standard, the extension's own defaults.
+    expect(privacy.NSPrivacyAccessedAPITypes).toEqual([
+      {
+        NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryUserDefaults',
+        NSPrivacyAccessedAPITypeReasons: ['CA92.1'],
+      },
+    ]);
   });
 });
 

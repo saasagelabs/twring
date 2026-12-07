@@ -634,6 +634,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
   if (calls !== undefined) {
     startCall = registerCallRoutes(app, {
       ...(userFor !== undefined && { userFor }),
+      ...(profileFor !== undefined && { profileFor }),
       ...calls,
       onError,
       feedback,
