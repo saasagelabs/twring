@@ -157,9 +157,11 @@ describe('public pages', () => {
     // Opt-in transcripts exist, so "nothing to delete" would be false.
     expect(body).not.toMatch(/nothing to delete/i);
     expect(body).toMatch(/not to keep it to train its models/);
-    // The sign-up record is not deleted by the app flows; the page must say so.
-    expect(body).toMatch(/sign-up record[\s\S]*not removed by these steps/);
-    expect(body).toMatch(/Delete my data[\s\S]*except your sign-in account/);
+    // Delete account removes the sign-up record (scope=account); Delete my data keeps it.
+    expect(body).toContain('<li>Your sign-up record: account id, email address');
+    expect(body).toMatch(
+      /Delete my data[\s\S]*except your sign-in account and your sign-up record/,
+    );
   });
 
   it('inserts config values literally, even ones that look like replacement patterns', async () => {

@@ -112,7 +112,7 @@ export function PrivacyDataSection({
         // This phone stops ringing for the account first, while the session still works.
         deleteData: async () => {
           await pushRegistration.signedOut();
-          return api.deleteMyData();
+          return api.deleteMyData(undefined, { account: true });
         },
         deleteAccount: deleteSignInAccount,
         signOut: () => authController()?.signOut() ?? Promise.resolve(),

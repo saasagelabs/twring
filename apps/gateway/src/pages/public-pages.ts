@@ -139,7 +139,8 @@ export function accountDeletionPage(config: PublicPagesConfig): string {
 If you signed in with Apple, Apple asks you to confirm first, and nothing is deleted if you close
 Apple's screen. If deleting the sign-in account fails, the app says so and lets you try again.</p>
 <p>To keep your account but remove everything else, choose <strong>Delete my data</strong> instead.
-It deletes everything listed below except your sign-in account.</p>
+It deletes everything listed below except your sign-in account and your sign-up record, so you
+keep your place.</p>
 
 <h2>Without the app</h2>
 <p>Email ${email} from the address you sign in with, with the subject <strong>Delete my Twring account</strong>.
@@ -150,6 +151,7 @@ request from that address before deleting.</p>
 <ul>
 <li>Your sign-in account: email address, sign-in times, and the name, account id and profile picture
 link from Google or Apple. Twring also asks Apple to end its Sign in with Apple access.</li>
+<li>Your sign-up record: account id, email address, and the time you joined.</li>
 <li>Your agents, their settings, their encrypted keys, and their pictures.</li>
 <li>Your chats: messages, photos and files, voice note transcripts, and any call transcripts you chose to keep.</li>
 <li>Your call summaries, call ratings, and notes you sent from Settings.</li>
@@ -165,8 +167,8 @@ link from Google or Apple. Twring also asks Apple to end its Sign in with Apple 
 <li>Call and voice note audio: Twring never stores it. Deepgram turns it into text for each request,
 and Twring asks Deepgram not to keep it to train its models.</li>
 <li>Daily usage counters (calls and seconds per day): removed within 2 days.</li>
-<li>Your sign-up record (account id, email address, and the time you joined), used to apply the daily
-limit on new people: not removed by these steps. Email us and we remove it.</li>
+<li>If you deleted your account with an older version of the app, your sign-up record may still be
+kept: email us and we remove it.</li>
 <li>Emails already in our support inbox, such as call ratings and notes you sent: email us and we
 delete them.</li>
 <li>Server logs and crash reports, which carry ids and error codes but no transcripts, keys, or

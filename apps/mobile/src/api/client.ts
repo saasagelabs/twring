@@ -241,8 +241,14 @@ export interface TwringApi {
   deleteHistoryItem(id: string, signal?: AbortSignal): Promise<void>;
   /** Removes every Recents entry; chats, rings and daily limits are kept. */
   clearHistory(signal?: AbortSignal): Promise<{ deleted: number }>;
-  /** Deletes every agent, saved key, and call summary of this user; ends their live calls. */
-  deleteMyData(signal?: AbortSignal): Promise<DeleteMyDataResponse>;
+  /**
+   * Deletes everything Twring keeps for this user and ends their live calls. `account: true` is
+   * Delete account: the server also removes the person's place (sign-up record).
+   */
+  deleteMyData(
+    signal?: AbortSignal,
+    options?: { account?: boolean },
+  ): Promise<DeleteMyDataResponse>;
   /** Ends Sign in with Apple before an Apple account is deleted, with a fresh code from Apple. */
   revokeAppleSignIn?(authorizationCode: string, signal?: AbortSignal): Promise<void>;
   /** Today's calling (UTC day) against the daily allowance. */
@@ -976,8 +982,9 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
       return parse(connectorListResponseSchema, await request('GET', '/v1/connectors', { signal }))
         .connectors;
     },
-    async deleteMyData(signal) {
-      return parse(deleteMyDataResponseSchema, await request('DELETE', '/v1/me/data', { signal }));
+    async deleteMyData(signal, options) {
+      const path = options?.account === true ? '/v1/me/data?scope=account' : '/v1/me/data';
+      return parse(deleteMyDataResponseSchema, await request('DELETE', path, { signal }));
     },
     async revokeAppleSignIn(authorizationCode, signal) {
       await request('POST', '/v1/me/apple-revoke', {

@@ -36,7 +36,7 @@ Speech providers: **Deepgram** (speech-to-text and text-to-speech). Some deploym
 - **Linked computers (agents on your computer):** each linked computer's name (as it reports it, e.g. its hostname), the agents it found (such as Claude Code or Codex), whether it is online, and a hashed connection token. Remove a computer in the app to delete these.
 - **Daily usage counters:** how many calls you started and how many seconds you called today (UTC), to apply the daily calling allowance. Kept for two days at most.
 - **Reminder to connect an agent:** the first time you open the app, the time and your account's email address, so that if you have not connected an agent or made a call a day later, we can send you one email showing how (sent through our email provider, ZeptoMail by Zoho). You get at most one (Delete my data clears this record too, so it starts afresh if you open the app again). The email address is removed from this record once the reminder is sent or no longer needed, and after two days at the latest.
-- **Your place:** when you join Twring, your account id, email address and the time you joined, so we can tell who has joined and apply a daily limit on new people. Delete my data and Delete account do not remove this record; email us and we remove it. We keep no waitlist or invite-request emails any more.
+- **Your place:** when you join Twring, your account id, email address and the time you joined, so we can tell who has joined and apply a daily limit on new people. Delete account removes this record; Delete my data keeps it, so you keep your place. We keep no waitlist or invite-request emails any more.
 - **Operational logs:** request and call events with ids and error codes, with credentials, tokens, and URL query strings redacted. Crash reports and performance traces (Sentry) carry the same redacted information: no transcripts, no tokens, no email addresses, and your user id only in hashed form.
 
 The camera is used to scan the code your computer shows when you link it, and to take a photo you choose to send in a chat. A scanned code is read on your phone: the picture is never stored or sent, only the code it contains. A photo you send is handled like any file in a chat (above).
@@ -90,7 +90,7 @@ To remove an app, go to Settings, Connected AI apps, Remove. This deletes its ch
 | Call summaries                   | Last 200 calls per user, or until you delete your data                                   |
 | Daily usage counters             | Two days                                                                                 |
 | Speech counters (voice notes, Listen) | 90 days, or until you delete your data                                              |
-| Your place (email, join time)    | Until you ask us by email to remove it                                                   |
+| Your place (email, join time)    | Until you delete your account                                                            |
 | Reminder to connect an agent     | Email address: until the reminder is sent or not needed, two days at most; the record that it was handled, until you delete your data |
 | Push tokens, notification keys, ring settings | Until you remove the phone (sign out), switch its notifications off (Android), or delete your data |
 | Ring history                     | One day for the ring itself; a missed ring stays with your call summaries                |
@@ -101,7 +101,7 @@ To remove an app, go to Settings, Connected AI apps, Remove. This deletes its ch
 - **Clear chat** (agent info → Clear chat): removes your messages with that agent from Twring. The agent keeps its own memory, which Twring does not control.
 - **Delete an agent** (agent screen → Delete agent): removes its settings, key and chat at once, and ends any call using it.
 - **Delete my data** (Settings → Delete my data): removes all your agents, keys, chats (with their files and any call transcripts you kept), call summaries, call ratings, notes you sent from Settings, linked computers, connected AI apps, your own voice account keys, speech counters, push tokens, notification keys, ring settings, rings, and your private chat devices, approvals and recovery key backup, and ends any call in progress. The app shows what was deleted.
-- **Delete account** (Settings → Delete account): removes all of the above and your sign-in account (email and Google or Apple profile at Supabase), then signs you out. Signing out alone (Settings → Sign out) removes the session from your phone but keeps the account.
+- **Delete account** (Settings → Delete account): removes all of the above, your place, and your sign-in account (email and Google or Apple profile at Supabase), then signs you out. Signing out alone (Settings → Sign out) removes the session from your phone but keeps the account.
 - **Without the app:** the account deletion page (`/account-deletion` on the Twring server) explains how to ask by email; write to {{CONTACT_EMAIL}} from the address you sign in with. We delete within 30 days and reply to confirm.
 
 ## 7. Security

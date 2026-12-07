@@ -21,6 +21,11 @@ export interface PlaceService {
   isIn(userId: string, email: string | undefined): Promise<boolean>;
   ask(userId: string, email: string | undefined, via: 'site' | 'app'): Promise<AskResult>;
   status(): Promise<{ full: boolean; opensAt?: string }>;
+  /**
+   * Delete account: removes the person's place, by account id and by sign-in email (a record
+   * imported by email may never have been linked to the account), and returns how many went.
+   */
+  forget(userId: string, email: string | undefined): Promise<number>;
   /** Counts what it added; addresses that are not valid emails are skipped, never named. */
   importMigrated(emails: readonly string[]): Promise<{ added: number; skipped: number }>;
 }
@@ -95,6 +100,13 @@ export function createPlaceService(options: {
       const at = now();
       const full = takenOn(await options.places.read(), at.toISOString().slice(0, 10)) >= limit;
       return full ? { full, opensAt: nextUtcMidnight(at) } : { full };
+    },
+    async forget(userId, email) {
+      const normalized = normalize(email);
+      return options.places.update<number>((items) => {
+        const kept = items.filter((record) => !matches(record, userId, normalized));
+        return { items: kept, result: items.length - kept.length };
+      });
     },
     async importMigrated(emails) {
       const all = [...new Set(emails.map(normalize).filter((e): e is string => e !== undefined))];
