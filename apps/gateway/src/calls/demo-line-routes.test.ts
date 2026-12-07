@@ -157,6 +157,33 @@ describe('the demo line over the API', () => {
     expect(errorResponseSchema.parse(fourth.json()).error.code).toBe('demo_limit_reached');
   });
 
+  it('matches a reviewer email with spaces and capitals, and counts nothing for them', async () => {
+    const reviewer = setup({ email: '  REVIEW@example.com ', uncounted: [' Review@Example.com'] });
+    for (let i = 0; i <= DEMO_CALLS_PER_DAY; i += 1) {
+      const created = await reviewer.call();
+      expect(created.statusCode).toBe(201);
+      await reviewer.end(created);
+    }
+    // The shared counter was never touched, so nothing leaks to other accounts.
+    for (let i = 0; i < DEMO_CALLS_PER_DAY; i += 1) {
+      expect((await reviewer.counter.admit('user-1')).admitted).toBe(true);
+    }
+  });
+
+  it('counts a reviewer email like any other when no reviewer list is set', async () => {
+    const { call, end } = setup({ email: 'review@example.com' });
+    for (let i = 0; i < DEMO_CALLS_PER_DAY; i += 1) await end(await call());
+    const fourth = await call();
+    expect(fourth.statusCode).toBe(429);
+    expect(errorResponseSchema.parse(fourth.json()).error.code).toBe('demo_limit_reached');
+  });
+
+  it('does not treat an account without an email as a reviewer', async () => {
+    const { call, end } = setup({ uncounted: ['review@example.com'] });
+    for (let i = 0; i < DEMO_CALLS_PER_DAY; i += 1) await end(await call());
+    expect((await call()).statusCode).toBe(429);
+  });
+
   it('refuses a demo call with 404 demo_unavailable when the line is off, counting nothing', async () => {
     const { call, counter } = setup({ demoEnabled: false });
     const refused = await call();
