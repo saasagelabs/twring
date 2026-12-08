@@ -84,3 +84,127 @@ describe('livekit-client media sections renegotiation (patched)', () => {
     expect(logged).toEqual([closed]);
   });
 });
+
+// A call left in the background on Android showed "Reconnecting..." for about 2 s on return although
+// the audio never dropped (Moto g86, 2026-12-08). React Native stops JS timers on Android while the
+// activity is paused, so the signal ping interval sends nothing and the ping timeout cannot fire. On
+// return every overdue timer fires in one batch: one catch-up ping goes out, then the timeout fires
+// before its pong can arrive, and livekit closes a healthy signal connection ("ping timeout"), which
+// the call screen shows as Reconnecting. The patch closes only after pings actually went unanswered.
+
+/**
+ * Timers like React Native's on Android: they fire only when `run` is called, every overdue one in
+ * order of its due time, and an interval fires once and is re-armed from the current time.
+ */
+function rnTimers() {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map();
+  const add = (fn, ms, repeat) => {
+    const id = nextId++;
+    timers.set(id, { fn, ms, repeat, due: now + ms });
+    return id;
+  };
+  const run = (at) => {
+    now = at;
+    for (;;) {
+      const next = [...timers.entries()]
+        .filter(([, timer]) => timer.due <= now)
+        .sort((a, b) => a[1].due - b[1].due)[0];
+      if (next === undefined) return;
+      const [id, timer] = next;
+      if (timer.repeat) timer.due = now + timer.ms;
+      else timers.delete(id);
+      timer.fn();
+    }
+  };
+  return {
+    now: () => now,
+    CriticalTimers: {
+      setTimeout: (fn, ms) => add(fn, ms, false),
+      setInterval: (fn, ms) => add(fn, ms, true),
+      clearTimeout: (id) => timers.delete(id),
+      clearInterval: (id) => timers.delete(id),
+    },
+    /** The app in front until `to`: timers fire on time along the way. */
+    foreground(to) {
+      for (let t = now + 100; t <= to; t += 100) run(t);
+    },
+    /** The app in the background until `at`, then back in front: overdue timers fire in one batch. */
+    background(at) {
+      run(at);
+    },
+  };
+}
+
+/**
+ * The shipped SignalClient ping methods on a fake client: 15 s timeout, 5 s interval. While the
+ * server is `up`, each ping is answered 100 ms later.
+ */
+function shippedPing(timers) {
+  const source = readFileSync(join(dist, 'livekit-client.esm.mjs'), 'utf8');
+  const start = source.indexOf('  resetPingTimeout() {');
+  const end = source.indexOf('  clearPingInterval() {', start);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  class FakeDate {
+    static now() {
+      return timers.now();
+    }
+    toUTCString() {
+      return 'then';
+    }
+  }
+  const Methods = runInNewContext(`(class {\n${source.slice(start, end)}\n})`, {
+    CriticalTimers: timers.CriticalTimers,
+    Date: FakeDate,
+  });
+  const server = { up: true };
+  const closes = [];
+  const client = Object.assign(new Methods(), {
+    pingTimeoutDuration: 15,
+    pingIntervalDuration: 5,
+    log: { warn: () => undefined, debug: () => undefined, info: () => undefined },
+    clearPingInterval: () => undefined,
+    handleOnClose: (reason) => closes.push(reason),
+    sendPing() {
+      if (server.up) timers.CriticalTimers.setTimeout(() => client.resetPingTimeout(), 100);
+    },
+  });
+  return { client, server, closes, timers };
+}
+
+describe('livekit-client ping timeout after Android background (patched)', () => {
+  it('keeps a healthy connection open when timers were frozen in the background', () => {
+    const { client, closes, timers } = shippedPing(rnTimers());
+    client.startPingInterval();
+    timers.foreground(6_000);
+    timers.background(30_000); // 24 s away: no ping went out, the timeout is long overdue
+    timers.foreground(60_000);
+    expect(closes).toEqual([]);
+  });
+
+  it('still closes when the server stopped answering while the app was away', () => {
+    const { client, server, closes, timers } = shippedPing(rnTimers());
+    client.startPingInterval();
+    timers.foreground(6_000);
+    server.up = false;
+    timers.background(30_000);
+    expect(closes).toEqual([]);
+    timers.foreground(44_900);
+    expect(closes).toEqual([]);
+    timers.foreground(45_000); // two pings unanswered since the return
+    expect(closes).toEqual(['ping timeout']);
+  });
+
+  it('closes on time when the app stayed in front', () => {
+    const { client, server, closes, timers } = shippedPing(rnTimers());
+    client.startPingInterval();
+    timers.foreground(6_000); // last pong at 5.1 s
+    server.up = false;
+    timers.foreground(20_000);
+    expect(closes).toEqual([]);
+    timers.foreground(20_100); // 15 s after the last pong, as before the patch
+    expect(closes).toEqual(['ping timeout']);
+  });
+});

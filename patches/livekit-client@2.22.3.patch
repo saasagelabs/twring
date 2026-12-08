@@ -1,5 +1,5 @@
 diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
-index 6cae7d070c48905f43ee7cc1031769fb02b94a0f..c968f28235dc5900ae3780a64a84a52b75d5c47a 100644
+index 6cae7d070c48905f43ee7cc1031769fb02b94a0f..ca30e9296ab2289cc9f84f6b5f620c8c61816937 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
 @@ -14943,7 +14943,8 @@ function getAbortReasonAsString(signal) {
@@ -12,7 +12,39 @@ index 6cae7d070c48905f43ee7cc1031769fb02b94a0f..c968f28235dc5900ae3780a64a84a52b
    }
  }
  function getErrorDescription(error, errorCategory) {
-@@ -25010,7 +25011,10 @@ class RTCEngine extends eventsExports.EventEmitter {
+@@ -19222,11 +19223,23 @@ class SignalClient {
+    */
+   resetPingTimeout() {
+     this.clearPingTimeout();
++    // Twring: pings sent since the server last spoke. React Native stops JS timers on Android while
++    // the app is in the background, so no ping goes out and, on return, this timeout fires before
++    // the pong to the one catch-up ping can arrive. Close only once pings went unanswered.
++    this.unansweredPings = 0;
+     if (!this.pingTimeoutDuration) {
+       this.log.warn('ping timeout duration not set');
+       return;
+     }
+     this.pingTimeout = CriticalTimers.setTimeout(() => {
++      const fitInWindow = this.pingIntervalDuration ? Math.floor(this.pingTimeoutDuration / this.pingIntervalDuration) : 0;
++      if (this.unansweredPings < Math.min(2, fitInWindow)) {
++        this.log.info('ping timeout while pings were paused, waiting a full window from now', {
++          unansweredPings: this.unansweredPings
++        });
++        this.resetPingTimeout();
++        return;
++      }
+       this.log.warn("ping timeout triggered. last pong received at: ".concat(new Date(Date.now() - this.pingTimeoutDuration * 1000).toUTCString()));
+       this.handleOnClose('ping timeout');
+     }, this.pingTimeoutDuration * 1000);
+@@ -19248,6 +19261,7 @@ class SignalClient {
+     }
+     this.log.debug('start ping interval');
+     this.pingInterval = CriticalTimers.setInterval(() => {
++      this.unansweredPings += 1;
+       this.sendPing();
+     }, this.pingIntervalDuration * 1000);
+   }
+@@ -25010,7 +25024,10 @@ class RTCEngine extends eventsExports.EventEmitter {
      };
      this.client.onMediaSectionsRequirement = requirement => {
        this.addMediaSections(requirement.numAudios, requirement.numVideos);
@@ -24,6 +56,53 @@ index 6cae7d070c48905f43ee7cc1031769fb02b94a0f..c968f28235dc5900ae3780a64a84a52b
      };
      this.client.onPublishDataTrackResponse = event => {
        this.emit(EngineEvent.PublishDataTrackResponse, event);
+diff --git a/src/api/SignalClient.ts b/src/api/SignalClient.ts
+index 72f58d684c5d6ca0f2e17e204463d924a53242be..d3c35ef3997ff1383a162c6156b030c1e4f766ff 100644
+--- a/src/api/SignalClient.ts
++++ b/src/api/SignalClient.ts
+@@ -304,6 +304,8 @@ export class SignalClient {
+ 
+   private pingInterval: ReturnType<typeof setInterval> | undefined;
+ 
++  private unansweredPings = 0;
++
+   private closingLock: Mutex;
+ 
+   private machine: SignalMachine;
+@@ -1129,11 +1131,25 @@ export class SignalClient {
+    */
+   private resetPingTimeout() {
+     this.clearPingTimeout();
++    // Twring: pings sent since the server last spoke. React Native stops JS timers on Android while
++    // the app is in the background, so no ping goes out and, on return, this timeout fires before
++    // the pong to the one catch-up ping can arrive. Close only once pings went unanswered.
++    this.unansweredPings = 0;
+     if (!this.pingTimeoutDuration) {
+       this.log.warn('ping timeout duration not set');
+       return;
+     }
+     this.pingTimeout = CriticalTimers.setTimeout(() => {
++      const fitInWindow = this.pingIntervalDuration
++        ? Math.floor(this.pingTimeoutDuration! / this.pingIntervalDuration)
++        : 0;
++      if (this.unansweredPings < Math.min(2, fitInWindow)) {
++        this.log.info('ping timeout while pings were paused, waiting a full window from now', {
++          unansweredPings: this.unansweredPings,
++        });
++        this.resetPingTimeout();
++        return;
++      }
+       this.log.warn(
+         `ping timeout triggered. last pong received at: ${new Date(
+           Date.now() - this.pingTimeoutDuration! * 1000,
+@@ -1161,6 +1177,7 @@ export class SignalClient {
+     }
+     this.log.debug('start ping interval');
+     this.pingInterval = CriticalTimers.setInterval(() => {
++      this.unansweredPings += 1;
+       this.sendPing();
+     }, this.pingIntervalDuration * 1000);
+   }
 diff --git a/src/api/utils.ts b/src/api/utils.ts
 index c3549a077f0ee6264bfcaa54cd5a6fec4c5c45fc..7a9909a3582660ff14222c7d2dddedcbcf694497 100644
 --- a/src/api/utils.ts
