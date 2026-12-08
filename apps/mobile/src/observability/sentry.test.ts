@@ -37,6 +37,7 @@ import {
   reportAudioEvent,
   reportClientError,
   reportInterruptionUnrecovered,
+  reportVoiceAudioReset,
 } from './sentry';
 
 describe('reportClientError', () => {
@@ -61,6 +62,31 @@ describe('reportClientError', () => {
     expect(error.message).toBe('voice_prepare: Error: [path] [email]');
     expect(options.tags).toEqual({ stage: 'voice_prepare', platform: 'ios' });
     expect(error.message).not.toContain('audio.m4a');
+  });
+});
+
+describe('reportVoiceAudioReset (TWRING-APP-G)', () => {
+  beforeEach(() => {
+    sentry.captureException.mockClear();
+    sentry.captureMessage.mockClear();
+  });
+
+  it('another app holding the audio session (561017449) is a warning, not a client error', () => {
+    reportVoiceAudioReset(
+      new Error('The operation couldn’t be completed. (OSStatus error 561017449.)'),
+    );
+    expect(sentry.captureException).not.toHaveBeenCalled();
+    expect(sentry.captureMessage).toHaveBeenCalledWith(
+      'voice_audio_reset_session_busy',
+      expect.objectContaining({ level: 'warning' }),
+    );
+  });
+
+  it('other OSStatus codes stay client errors', () => {
+    reportVoiceAudioReset(new Error('OSStatus error 560557684'));
+    expect(sentry.captureMessage).not.toHaveBeenCalled();
+    const [error] = sentry.captureException.mock.calls[0] as [Error];
+    expect(error.message).toContain('voice_audio_reset');
   });
 });
 

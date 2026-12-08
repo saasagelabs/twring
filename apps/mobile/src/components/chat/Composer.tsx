@@ -14,7 +14,7 @@ import { AttachSheet } from './AttachSheet';
 import { AttachmentTray } from './AttachmentTray';
 import type { PreparedFile } from '@/threads/files';
 import Svg, { Path } from 'react-native-svg';
-import { reportClientError } from '@/observability/sentry';
+import { reportClientError, reportVoiceAudioReset } from '@/observability/sentry';
 
 export { canSend, composerAction, COMPOSER_LIMIT, micPress } from './composer-state';
 /**
@@ -103,7 +103,7 @@ export function Composer({
       active.current = false;
       autoStopped.current = false;
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
-        (error: unknown) => reportClientError('voice_audio_reset', error),
+        (error: unknown) => reportVoiceAudioReset(error),
       );
     }
   };
@@ -206,7 +206,7 @@ export function Composer({
       // A recorder left prepared refuses every later start: release it so "Try again" works.
       if (prepared) await recorder.stop().catch(() => undefined);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
-        (reason: unknown) => reportClientError('voice_audio_reset', reason),
+        (reason: unknown) => reportVoiceAudioReset(reason),
       );
     } finally {
       starting.current = false;

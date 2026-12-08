@@ -129,7 +129,8 @@ export function callController(): CallController | undefined {
   });
   // Route and interruption events are watched for the whole call, screen off included.
   let stopWatching: (() => void) | undefined;
-  const watch = (active: boolean) => {
+  // ended: the call closed normally (hang-up), so a pending interruption is not reported.
+  const watch = (active: boolean, ended = false) => {
     if (active && stopWatching === undefined) {
       const offRoutes = audioRoutePlatform.watch?.(() => void audioRoutes.refresh());
       const offInterruption = callInterruptionPlatform.watch?.((phase) => {
@@ -142,7 +143,7 @@ export function callController(): CallController | undefined {
     } else if (!active && stopWatching !== undefined) {
       stopWatching();
       stopWatching = undefined;
-      interruption.reset();
+      interruption.reset({ reportUnrecovered: !ended });
     }
   };
 
@@ -161,7 +162,7 @@ export function callController(): CallController | undefined {
     const feedback = feedbackFor(previous, next);
     if (feedback !== undefined) playCallFeedback(feedback);
     if (isActive(previous) && !isActive(next)) audioRoutes.reset();
-    watch(isActive(next));
+    watch(isActive(next), next.status === 'ENDED');
     previous = next;
   });
   disposeController = () => {

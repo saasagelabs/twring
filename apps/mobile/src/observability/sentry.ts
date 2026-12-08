@@ -119,6 +119,28 @@ export function reportClientError(stage: string, error: unknown): void {
   });
 }
 
+/** iOS '!pri' (AVAudioSessionErrorCodeInsufficientPriority): another app holds the audio session. */
+const AUDIO_SESSION_BUSY = /(^|\D)561017449(\D|$)/;
+
+/**
+ * Resetting the audio mode after a voice note. iOS refuses it while another app (a phone call,
+ * music) holds the audio session (TWRING-APP-G): that is expected, so it is a warning, not an error.
+ */
+export function reportVoiceAudioReset(error: unknown): void {
+  if (!enabled) return;
+  const message = clientErrorMessage(error);
+  if (!AUDIO_SESSION_BUSY.test(message)) {
+    reportClientError('voice_audio_reset', error);
+    return;
+  }
+  Sentry.addBreadcrumb({ category: 'voice', level: 'warning', message: 'voice_audio_reset_busy' });
+  Sentry.captureMessage('voice_audio_reset_session_busy', {
+    level: 'warning',
+    fingerprint: ['{{ default }}', 'voice_audio_reset_session_busy'],
+    tags: { stage: 'voice_audio_reset', platform: Platform.OS },
+  });
+}
+
 /** iOS's name for the session category a call uses (`.playAndRecord`, CordRing.swift). */
 const CALL_AUDIO_CATEGORY = 'AVAudioSessionCategoryPlayAndRecord';
 
