@@ -21,7 +21,7 @@ import {
   type RemoteParticipant,
 } from 'livekit-client';
 
-import { reportClientError } from '@/observability/sentry';
+import { reportClientError, teardownBreadcrumb } from '@/observability/sentry';
 
 import { prepareSystemCallAudio } from '@/platform/system-call-audio';
 
@@ -292,8 +292,13 @@ export class LiveKitCallTransport implements CallTransport {
     clearInterval(this.downlinkTimer);
     clearInterval(this.levelTimer);
     this.disconnecting ??= (async () => {
+      teardownBreadcrumb('room_disconnect');
       try {
         await this.room.disconnect();
+        teardownBreadcrumb('room_disconnected');
+      } catch (error) {
+        teardownBreadcrumb('room_disconnect_failed');
+        throw error;
       } finally {
         await this.stopAudioSession();
       }
@@ -309,8 +314,20 @@ export class LiveKitCallTransport implements CallTransport {
   private async stopAudioSession(): Promise<void> {
     if (!this.audioSessionStarted) return;
     this.audioSessionStarted = false;
+    let attempt = 0;
     await stopAudioSessionWithRetry(
-      () => AudioSession.stopAudioSession(),
+      async () => {
+        attempt += 1;
+        const data = { attempt };
+        teardownBreadcrumb('audio_stop', data);
+        try {
+          await AudioSession.stopAudioSession();
+        } catch (error) {
+          teardownBreadcrumb('audio_stop_refused', data);
+          throw error;
+        }
+        teardownBreadcrumb('audio_stopped', data);
+      },
       (error) => reportClientError('audio_session_stop', error),
     );
   }
