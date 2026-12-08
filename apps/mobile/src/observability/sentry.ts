@@ -111,6 +111,24 @@ export function callStateBreadcrumb(from: string, to: string): void {
   });
 }
 
+export type TeardownStep =
+  | 'room_disconnect'
+  | 'room_disconnected'
+  | 'room_disconnect_failed'
+  | 'audio_stop'
+  | 'audio_stopped'
+  | 'audio_stop_refused';
+
+/**
+ * One step of a call's native teardown (LiveKit room disconnect, audio session stop), logged
+ * before and after each native call so a crash while WebRTC's audio engine winds down shows
+ * which step was running (TWRING-APP-M). Data is counters only.
+ */
+export function teardownBreadcrumb(step: TeardownStep, data?: Record<string, number>): void {
+  if (!enabled) return;
+  Sentry.addBreadcrumb({ category: 'call', level: 'info', message: `teardown_${step}`, data });
+}
+
 /** Report a client failure: the stage plus the scrubbed native message (no file paths). */
 export function reportClientError(stage: string, error: unknown): void {
   if (!enabled) return;

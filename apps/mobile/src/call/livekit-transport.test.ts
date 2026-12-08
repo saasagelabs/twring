@@ -22,6 +22,7 @@ interface FakeRoomShape {
   remoteParticipants: Map<string, { audioLevel: number }>;
   connectGate: Promise<void>;
   disconnects: number;
+  disconnect: () => Promise<void>;
 }
 
 const audio = vi.hoisted(() => ({
@@ -32,8 +33,11 @@ const audio = vi.hoisted(() => ({
 }));
 
 const reported = vi.hoisted(() => [] as { stage: string; error: unknown }[]);
+const teardown = vi.hoisted(() => [] as string[]);
 vi.mock('@/observability/sentry', () => ({
   reportClientError: (stage: string, error: unknown) => reported.push({ stage, error }),
+  teardownBreadcrumb: (step: string, data?: { attempt?: number }) =>
+    teardown.push(data?.attempt === undefined ? step : `${step}#${data.attempt}`),
 }));
 
 const systemAudio = vi.hoisted(() => ({ owned: false }));
@@ -108,6 +112,7 @@ beforeEach(() => {
   audio.startGate = Promise.resolve();
   audio.stopError = undefined;
   reported.length = 0;
+  teardown.length = 0;
   systemAudio.owned = false;
 });
 afterEach(() => {
@@ -223,6 +228,49 @@ describe('LiveKitCallTransport audio session', () => {
     await vi.advanceTimersByTimeAsync(RETRY_TOTAL_MS);
     expect(audio.stopped).toBe(1 + STOP_RETRY_DELAYS_MS.length);
     expect(reported).toEqual([{ stage: 'audio_session_stop', error: audio.stopError }]);
+  });
+
+  // TWRING-APP-M: a native crash at hang-up must show which teardown step was running.
+  it('logs each teardown step before and after its native call', async () => {
+    const transport = new LiveKitCallTransport();
+    await transport.connect(PARAMS, () => undefined, new AbortController().signal);
+    await transport.disconnect();
+    expect(teardown).toEqual([
+      'room_disconnect',
+      'room_disconnected',
+      'audio_stop#1',
+      'audio_stopped#1',
+    ]);
+  });
+
+  it('logs a refused audio session stop and each retry by attempt', async () => {
+    audio.stopError = new Error('Session deactivation failed');
+    const transport = new LiveKitCallTransport();
+    await transport.connect(PARAMS, () => undefined, new AbortController().signal);
+    await transport.disconnect();
+    audio.stopError = undefined;
+    await vi.advanceTimersByTimeAsync(RETRY_TOTAL_MS);
+    expect(teardown).toEqual([
+      'room_disconnect',
+      'room_disconnected',
+      'audio_stop#1',
+      'audio_stop_refused#1',
+      'audio_stop#2',
+      'audio_stopped#2',
+    ]);
+  });
+
+  it('logs a failed room disconnect and still stops the audio session', async () => {
+    const transport = new LiveKitCallTransport();
+    await transport.connect(PARAMS, () => undefined, new AbortController().signal);
+    rooms[0].disconnect = () => Promise.reject(new Error('closed'));
+    await expect(transport.disconnect()).rejects.toThrow('closed');
+    expect(teardown).toEqual([
+      'room_disconnect',
+      'room_disconnect_failed',
+      'audio_stop#1',
+      'audio_stopped#1',
+    ]);
   });
 
   it('reports nothing when a retry ends the audio session', async () => {
