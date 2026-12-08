@@ -84,7 +84,7 @@ describe('DropWatch', () => {
     expect(t.sent[0]!.text).toContain('Why: 6 stopped answering (a network stall).');
     expect(t.sent[0]!.text).toContain('3 other computers dropped at the same time');
     expect(t.sent[0]!.text).toContain('100 computers are connected now.');
-    expect(t.sent[0]!.text).not.toContain('2014');
+    expect(t.sent[0]!.text).not.toContain(String.fromCharCode(0x2014));
   });
 
   it('6 computers of one person staying offline do not alert', () => {
