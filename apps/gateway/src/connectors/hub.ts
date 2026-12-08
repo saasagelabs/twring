@@ -34,7 +34,7 @@ export interface HubLogger {
 
 export interface ConnectorHubOptions {
   features?: string[];
-  /** Server ping interval; a ping unanswered by the next one ends the socket. */
+  /** Server ping interval; MAX_MISSED_PONGS unanswered pings in a row end the socket. */
   heartbeatMs?: number;
   /** How long a new socket may take to send `connector.hello`. */
   helloTimeoutMs?: number;
@@ -53,14 +53,37 @@ export interface ConnectorHubOptions {
   reconnectGrace?: { windowMs: number; waitMs: number };
   /** Clock and timer for the grace (tests use a manual scheduler). */
   scheduler?: Pick<Scheduler, 'now' | 'setTimeout'>;
+  /**
+   * Hears each computer come and go, at the same moments `connector_connected` and
+   * `connector_disconnected` are logged. A listener that throws never breaks the hub.
+   */
+  onConnectorChange?: (change: ConnectorChange) => void;
 }
 
+/** A computer finished its hello, or a ready computer dropped (reason as logged). */
+export type ConnectorChange =
+  | { type: 'connected'; connectorId: string; userId: string }
+  | {
+      type: 'disconnected';
+      connectorId: string;
+      userId: string;
+      reason: string;
+      onlineMs?: number;
+    };
+
 /**
- * How often the server pings each computer. A ping still unanswered at the next one ends the
- * socket, so a dead link is found within two intervals (30 s); the connector itself gives up
- * after 42 s without traffic.
+ * How often the server pings each computer. A ping still unanswered at the next tick is one miss;
+ * MAX_MISSED_PONGS misses in a row end the socket, so a dead link is cut after 30 to 45 s and a
+ * route blip of 15 to 30 s no longer cuts calls. The connector itself gives up after 42 s without
+ * any traffic, so both ends let go at about the same time.
  */
 export const CONNECTOR_HEARTBEAT_MS = 15_000;
+
+/**
+ * Unanswered heartbeat ticks in a row that end a computer's socket. A pong, or any message from
+ * the computer, resets the count.
+ */
+export const MAX_MISSED_PONGS = 2;
 
 /** Like LiveKit's worker reconnect grace: how long a dropped computer counts as reconnecting. */
 export const RECONNECT_GRACE_WINDOW_MS = 30_000;
@@ -185,6 +208,8 @@ interface LiveConnector extends ConnectorIdentity {
   heartbeat?: ReturnType<typeof setInterval>;
   helloTimer?: ReturnType<typeof setTimeout>;
   awaitingPong: boolean;
+  /** Heartbeat ticks in a row that found the previous ping unanswered. */
+  missedPongs: number;
   /** When the hello finished (scheduler clock): how long the link was up is logged on drop. */
   readyAt?: number;
   /**
@@ -375,6 +400,7 @@ export class ConnectorHub {
       features: new Set(),
       channels: new Map(),
       awaitingPong: false,
+      missedPongs: 0,
     };
     this.live.set(identity.connectorId, entry);
     entry.helloTimer = setTimeout(
@@ -382,6 +408,9 @@ export class ConnectorHub {
       this.helloTimeoutMs,
     );
     ws.on('message', (data: WebSocket.RawData, isBinary: boolean) => {
+      // Any frame from the computer proves the link as well as a pong does.
+      entry.awaitingPong = false;
+      entry.missedPongs = 0;
       try {
         this.onMessage(entry, data, isBinary);
       } catch {
@@ -390,14 +419,18 @@ export class ConnectorHub {
     });
     ws.on('pong', () => {
       entry.awaitingPong = false;
+      entry.missedPongs = 0;
     });
     ws.on('error', () => undefined);
     ws.on('close', (code: number) => this.release(entry, code));
     entry.heartbeat = setInterval(() => {
       if (entry.awaitingPong) {
-        entry.endReason = 'no_pong';
-        ws.terminate();
-        return;
+        entry.missedPongs += 1;
+        if (entry.missedPongs >= MAX_MISSED_PONGS) {
+          entry.endReason = 'no_pong';
+          ws.terminate();
+          return;
+        }
       }
       entry.awaitingPong = true;
       try {
@@ -585,6 +618,22 @@ export class ConnectorHub {
       { event: 'connector_connected', connector_id: entry.connectorId, agents: agents.length },
       'connector connected',
     );
+    this.emitChange({ type: 'connected', connectorId: entry.connectorId, userId: entry.userId });
+  }
+
+  /** How many computers are connected and have said hello. */
+  liveCount(): number {
+    let count = 0;
+    for (const entry of this.live.values()) if (entry.ready) count += 1;
+    return count;
+  }
+
+  private emitChange(change: ConnectorChange): void {
+    try {
+      this.options.onConnectorChange?.(change);
+    } catch {
+      // A listener must never break the hub.
+    }
   }
 
   /** Records a repeated hello's agent list; a connector revoked meanwhile is closed. */
@@ -620,20 +669,30 @@ export class ConnectorHub {
     if (entry.ready) {
       this.dropped.set(entry.connectorId, Date.now());
       this.droppedOnClock.set(entry.connectorId, this.scheduler.now());
+      const reason = entry.endReason ?? 'closed';
+      const onlineMs =
+        entry.readyAt !== undefined
+          ? Math.max(0, Math.round(this.scheduler.now() - entry.readyAt))
+          : undefined;
       // The reason tells a network stall (no_pong) from a computer that closed its end (closed).
       this.options.logger?.info(
         {
           event: 'connector_disconnected',
           connector_id: entry.connectorId,
-          reason: entry.endReason ?? 'closed',
+          reason,
           ...(entry.endReason === undefined && code !== undefined && { code }),
           // A sleeping laptop's brief wake-ups last ~30 s; the owner alert skips those.
-          ...(entry.readyAt !== undefined && {
-            online_ms: Math.max(0, Math.round(this.scheduler.now() - entry.readyAt)),
-          }),
+          ...(onlineMs !== undefined && { online_ms: onlineMs }),
         },
         'connector disconnected',
       );
+      this.emitChange({
+        type: 'disconnected',
+        connectorId: entry.connectorId,
+        userId: entry.userId,
+        reason,
+        ...(onlineMs !== undefined && { onlineMs }),
+      });
     }
   }
 }
