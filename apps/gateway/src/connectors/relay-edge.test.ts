@@ -21,6 +21,7 @@ import { startConnectorGateway, type ConnectorGateway } from './harness';
 import {
   ConnectorHub,
   MAX_MISSED_PONGS,
+  logSafeVersion,
   type ConnectorChange,
   OfflineSocket,
   RelayChannelSocket,
@@ -306,6 +307,43 @@ describe('connector hub: channels', () => {
     await new Promise((resolve) => ws.once('close', resolve));
     // Ping 3 was the fresh start; ping 4 then missed, and the tick after it ended the socket.
     expect(ws.pings).toBe(4);
+  });
+
+  it('logs the connector version from the hello, cleaned, and nothing when there is none', async () => {
+    const logged: Record<string, unknown>[] = [];
+    const logger = {
+      info: (fields: Record<string, unknown>) => logged.push(fields),
+      warn: () => undefined,
+    };
+    const h = hub({ logger });
+    const ws = new ScriptedSocket();
+    h.accept(asWs(ws), IDENTITY);
+    ws.frame({
+      type: 'connector.hello',
+      protocol: RELAY_PROTOCOL,
+      agent_protocol: NATIVE_PROTOCOL,
+      agents: FAKE_AGENTS,
+      version: '0.9.1 <x>',
+    });
+    await tick();
+    expect(logged.find((f) => f.event === 'connector_connected')).toEqual({
+      event: 'connector_connected',
+      connector_id: CONNECTOR,
+      agents: FAKE_AGENTS.length,
+      version: '0.9.1x',
+    });
+
+    logged.length = 0;
+    const plain = hub({ logger });
+    await readyConnector(plain);
+    expect(logged.find((f) => f.event === 'connector_connected')).not.toHaveProperty('version');
+  });
+
+  it('keeps a logged version to letters, digits and . + - _', () => {
+    expect(logSafeVersion('twring-connect/1.2.3+build_4')).toBe('twring-connect1.2.3+build_4');
+    expect(logSafeVersion('<"{}>')).toBeUndefined();
+    expect(logSafeVersion(undefined)).toBeUndefined();
+    expect(logSafeVersion('a'.repeat(40))).toHaveLength(32);
   });
 
   it('says why a computer dropped: no answer to the ping, or the computer closing', async () => {

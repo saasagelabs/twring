@@ -85,6 +85,13 @@ export const CONNECTOR_HEARTBEAT_MS = 15_000;
  */
 export const MAX_MISSED_PONGS = 2;
 
+/** A hello's version as logged: letters, digits and `.+-_` only, or nothing. */
+export function logSafeVersion(version: string | undefined): string | undefined {
+  if (version === undefined) return undefined;
+  const clean = version.replace(/[^\w.+-]/g, '').slice(0, 32);
+  return clean === '' ? undefined : clean;
+}
+
 /** Like LiveKit's worker reconnect grace: how long a dropped computer counts as reconnecting. */
 export const RECONNECT_GRACE_WINDOW_MS = 30_000;
 /**
@@ -210,6 +217,8 @@ interface LiveConnector extends ConnectorIdentity {
   awaitingPong: boolean;
   /** Heartbeat ticks in a row that found the previous ping unanswered. */
   missedPongs: number;
+  /** The connector's own version from its hello, cleaned for the log (older ones send none). */
+  version?: string;
   /** When the hello finished (scheduler clock): how long the link was up is logged on drop. */
   readyAt?: number;
   /**
@@ -563,6 +572,8 @@ export class ConnectorHub {
       clearTimeout(entry.helloTimer);
       entry.agents = message.agents;
       entry.features = new Set(message.features ?? []);
+      const version = logSafeVersion(message.version);
+      if (version !== undefined) entry.version = version;
       void this.greet(entry, message.agents);
       return;
     }
@@ -615,7 +626,13 @@ export class ConnectorHub {
     const waiters = this.helloWaiters.get(entry.connectorId);
     if (waiters !== undefined) for (const wake of [...waiters]) wake();
     this.options.logger?.info(
-      { event: 'connector_connected', connector_id: entry.connectorId, agents: agents.length },
+      {
+        event: 'connector_connected',
+        connector_id: entry.connectorId,
+        agents: agents.length,
+        // Which connector build it runs: tells an old release from a network problem.
+        ...(entry.version !== undefined && { version: entry.version }),
+      },
       'connector connected',
     );
     this.emitChange({ type: 'connected', connectorId: entry.connectorId, userId: entry.userId });
