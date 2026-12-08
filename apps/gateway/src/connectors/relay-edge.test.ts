@@ -18,7 +18,13 @@ import type WebSocket from 'ws';
 import { targetAgentFactory } from '../agents/service';
 
 import { startConnectorGateway, type ConnectorGateway } from './harness';
-import { ConnectorHub, OfflineSocket, RelayChannelSocket } from './hub';
+import {
+  ConnectorHub,
+  MAX_MISSED_PONGS,
+  type ConnectorChange,
+  OfflineSocket,
+  RelayChannelSocket,
+} from './hub';
 import { PairingBook, PAIRING_TTL_MS } from './pairing';
 import { FAKE_AGENTS, startFakeConnector } from './testing';
 
@@ -72,6 +78,10 @@ class ScriptedSocket extends EventEmitter {
 
 const asWs = (socket: ScriptedSocket) => socket as unknown as WebSocket;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+/** Polls every millisecond until `done` holds (heartbeat tests watch the ping count). */
+async function until(done: () => boolean): Promise<void> {
+  while (!done()) await new Promise((resolve) => setTimeout(resolve, 1));
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -256,28 +266,46 @@ describe('connector hub: channels', () => {
     }
   });
 
-  it('a missed heartbeat ends the socket and every channel on it, even mid-turn', async () => {
+  it('a silent link ends the socket and every channel on it after two missed heartbeats', async () => {
     const h = hub({ heartbeatMs: 15 });
     const ws = await readyConnector(h);
     const socket = h.socketFor('alice', CONNECTOR, 'claude-code') as RelayChannelSocket;
-    const closed = new Promise((resolve) => socket.once('close', resolve));
-    // Frames keep flowing, but no pong ever arrives.
-    const flood = setInterval(
-      () =>
-        ws.frame({
-          type: 'channel.message',
-          channel: socket.channel,
-          message: { type: 'text.delta' },
-        }),
-      2,
-    );
-    try {
-      await closed;
-    } finally {
-      clearInterval(flood);
-    }
+    await new Promise((resolve) => socket.once('close', resolve));
     expect(ws.terminated).toBe(true);
     expect(h.isOnline('alice', CONNECTOR)).toBe(false);
+  });
+
+  it('one missed pong keeps the socket; a second in a row ends it as no_pong', async () => {
+    const logged: Record<string, unknown>[] = [];
+    const logger = {
+      info: (fields: Record<string, unknown>) => logged.push(fields),
+      warn: () => undefined,
+    };
+    const h = hub({ heartbeatMs: 20, logger });
+    const ws = await readyConnector(h);
+    // The second ping goes out only after the first one was counted as missed.
+    await until(() => ws.pings >= 2);
+    expect(ws.terminated).toBe(false);
+    expect(h.isOnline('alice', CONNECTOR)).toBe(true);
+    await new Promise((resolve) => ws.once('close', resolve));
+    await tick();
+    expect(ws.pings).toBe(MAX_MISSED_PONGS);
+    expect(logged.filter((f) => f.event === 'connector_disconnected')).toEqual([
+      expect.objectContaining({ reason: 'no_pong' }),
+    ]);
+  });
+
+  it('a message from the computer between pings resets the missed count', async () => {
+    const h = hub({ heartbeatMs: 20 });
+    const ws = await readyConnector(h);
+    const socket = h.socketFor('alice', CONNECTOR, 'claude-code') as RelayChannelSocket;
+    await until(() => ws.pings >= 2);
+    ws.frame({ type: 'channel.message', channel: socket.channel, message: { type: 'text.delta' } });
+    await until(() => ws.pings >= 3);
+    expect(ws.terminated).toBe(false);
+    await new Promise((resolve) => ws.once('close', resolve));
+    // Ping 3 was the fresh start; ping 4 then missed, and the tick after it ended the socket.
+    expect(ws.pings).toBe(4);
   });
 
   it('says why a computer dropped: no answer to the ping, or the computer closing', async () => {
@@ -329,6 +357,30 @@ describe('connector hub: channels', () => {
         online_ms: expect.any(Number) as unknown,
       },
     ]);
+  });
+
+  it('tells a change listener when a computer comes and goes; a throwing listener is harmless', async () => {
+    const changes: ConnectorChange[] = [];
+    const h = hub({
+      onConnectorChange: (change) => {
+        changes.push(change);
+        throw new Error('listener bug');
+      },
+    });
+    expect(h.liveCount()).toBe(0);
+    const ws = await readyConnector(h);
+    expect(h.liveCount()).toBe(1);
+    expect(changes).toEqual([{ type: 'connected', connectorId: CONNECTOR, userId: 'alice' }]);
+    ws.emit('close', 1001, Buffer.from('going away'));
+    await tick();
+    expect(h.liveCount()).toBe(0);
+    expect(changes[1]).toEqual({
+      type: 'disconnected',
+      connectorId: CONNECTOR,
+      userId: 'alice',
+      reason: 'closed',
+      onlineMs: expect.any(Number) as unknown,
+    });
   });
 
   it('a pong keeps the socket alive', async () => {

@@ -66,7 +66,9 @@ import { AppleSignInRevoker } from './apple-signin';
 import { RefusalCounter, refusalRowSchema } from './calls/refusal-counter';
 import { watchConcurrency } from './notify/concurrency-watch';
 import { watchDisk } from './notify/disk-watch';
+import { DropWatch } from './notify/drop-watch';
 import { EventAlerts, WAVE_ONE_RULES } from './notify/event-alerts';
+import { watchEventLoopLag } from './notify/loop-lag';
 import {
   FEEDBACK_DIGEST_EVERY_MS,
   FeedbackDigest,
@@ -219,8 +221,8 @@ const ownerAlert =
         log: pino(createLoggerOptions(env)).child({ component: 'alerts' }),
       })
     : undefined;
-// Failing calls, pushes, server errors and computers dropping together reach the owner by email
-// (wave 1, track 2.2): every log line is counted in 5-minute windows.
+// Failing calls, pushes and server errors reach the owner by email (wave 1, track 2.2): every log
+// line is counted in 5-minute windows. Computers dropping is watched by DropWatch, below.
 const eventAlerts =
   ownerAlert &&
   new EventAlerts({
@@ -292,6 +294,19 @@ const livekitMonth = new LivekitMonth({
 });
 // Computers paired with `cord-connect` dial in here (ADR-023); only with saved agents configured.
 const connectorLogger = pino(createLoggerOptions(env)).child({ component: 'connectors' });
+// Many people's computers dropping and staying offline reach the owner by email; drops that come
+// back by themselves (route blips) only get a summary log line.
+const dropWatch =
+  ownerAlert &&
+  new DropWatch({
+    alert: (subject, text) => void ownerAlert(subject, text, { repeatAfterMs: 60 * 60_000 }),
+    liveCount: () => connectorHub.liveCount(),
+    logger: pino(createLoggerOptions(env)).child({ component: 'alerts' }),
+  });
+// A stalled event loop misses pongs and looks like a network drop; this says which it was.
+const stopLoopLag = watchEventLoopLag({
+  logger: pino(createLoggerOptions(env)).child({ component: 'gateway' }),
+});
 const connectorHub = new ConnectorHub({
   ...(env.THREADS_ENABLED &&
     keys &&
@@ -302,6 +317,7 @@ const connectorHub = new ConnectorHub({
         : ['messages'],
     }),
   logger: connectorLogger,
+  onConnectorChange: (change) => dropWatch?.record(change),
   onHello: async (connectorId, agents) =>
     stores !== undefined &&
     (await stores.connectors.touch(connectorId, agents, new Date())) !== undefined,
@@ -984,6 +1000,8 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       drain: () => {
         // Our own shutdown disconnects every computer: not something to alert about.
         eventAlerts?.stop();
+        dropWatch?.stop();
+        stopLoopLag();
         calls?.registry.drain();
       },
       liveCalls: () => calls?.registry.activeCount ?? 0,
