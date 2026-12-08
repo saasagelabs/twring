@@ -46,3 +46,33 @@ it('every scrolling list in the app hides its scroll bar', () => {
   expect(found).toBeGreaterThan(0);
   expect(missing).toEqual([]);
 });
+
+// A multiline TextInput (directly or through Field) scrolls inside itself once its text outgrows
+// its box. React Native has no prop for that indicator, so on iOS the native side hides it for
+// every RCTUITextView (modules/cord-call-service/ios/CordNoScrollBars.swift); Android's EditText
+// draws none. This keeps that native hider wired up for as long as the app has multiline inputs.
+const MULTILINE_INPUTS = /<(TextInput|Field)(?=[\s/>])/g;
+const NATIVE = join(SRC, '..', 'modules', 'cord-call-service');
+
+it('every multiline text input hides its scroll bar (iOS native hider is wired)', () => {
+  const multiline: string[] = [];
+  for (const file of sources(SRC)) {
+    const text = readFileSync(file, 'utf8');
+    for (const match of text.matchAll(MULTILINE_INPUTS)) {
+      if (/\bmultiline\b/.test(openingTag(text, match.index))) {
+        multiline.push(`${relative(SRC, file)}: ${match[1]}`);
+      }
+    }
+  }
+  expect(multiline.length).toBeGreaterThan(0);
+
+  const config = JSON.parse(readFileSync(join(NATIVE, 'expo-module.config.json'), 'utf8')) as {
+    apple?: { appDelegateSubscribers?: string[] };
+  };
+  expect(config.apple?.appDelegateSubscribers).toContain('CordNoScrollBarsAppDelegateSubscriber');
+  const swift = readFileSync(join(NATIVE, 'ios', 'CordNoScrollBars.swift'), 'utf8');
+  expect(swift).toContain('class CordNoScrollBarsAppDelegateSubscriber');
+  expect(swift).toContain('CordNoScrollBars.install()');
+  expect(swift).toContain('NSClassFromString("RCTUITextView")');
+  expect(swift).toContain('showsVerticalScrollIndicator = false');
+});
