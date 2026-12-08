@@ -135,13 +135,16 @@ export class CallInterruption {
     await this.end('foreground');
   }
 
-  /** Forget the interruption when the call ends; nothing is unmuted or rerouted. */
-  reset(): void {
+  /**
+   * Forget the interruption when the call ends; nothing is unmuted or rerouted. A hang-up while
+   * paused is the caller ending the call, not a failure (TWRING-APP-A): pass reportUnrecovered false.
+   */
+  reset({ reportUnrecovered = true }: { reportUnrecovered?: boolean } = {}): void {
     this.stopStuckWatch();
     this.mutedBefore = false;
     this.weMuted = false;
     if (this.state.paused) {
-      this.callHook(() => this.hooks.onUnrecovered?.());
+      if (reportUnrecovered) this.callHook(() => this.hooks.onUnrecovered?.());
       this.set({ paused: false });
     }
   }

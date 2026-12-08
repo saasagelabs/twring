@@ -246,6 +246,15 @@ describe('CallInterruption.resumeWithoutEnd', () => {
     expect(interruption.getState().paused).toBe(false);
   });
 
+  it('a hang-up while paused ends the interruption without reporting it (TWRING-APP-A)', async () => {
+    const { target, interruption, unrecovered } = setup();
+    await interruption.handle('began');
+    interruption.reset({ reportUnrecovered: false });
+    expect(unrecovered()).toBe(0);
+    expect(interruption.getState().paused).toBe(false);
+    expect(target.calls).toEqual(['mute']);
+  });
+
   it('never lets a failing hook break the call', async () => {
     const target = fakeTarget();
     const interruption = new CallInterruption(target, undefined, {
