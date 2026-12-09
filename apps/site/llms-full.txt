@@ -161,7 +161,7 @@ No. Twring listens only while a call is on, and never records or keeps your audi
 Free while we launch. If that changes, you'll hear it from us first, and nothing is charged without your OK. [Pricing](https://twring.com/pricing/) has the details.
 
 **Can I run Twring on my own server?**
-Yes. One command sets up Twring on your own Linux server, next to your agents, with your own speech account. Your chats and files stay there, and so do your calls unless your server uses Twring's audio service. [Self-hosting](https://twring.com/self-hosting/) explains how, and why it will have a yearly charge (free while we launch).
+Yes. One command sets up Twring on your own Linux server, next to your agents, with your own speech account. Your chats and files stay there, and so do your calls unless your server uses Twring's audio service. [Self-hosting](https://twring.com/self-hosting/) explains how, and why it may have a yearly charge later (free now).
 
 **Can anyone join?**
 Yes. While we grow, new places can run out for the day; the join page tells you when more open.
@@ -725,7 +725,7 @@ There's no phone number to rent and no per-minute phone bill: rings come through
 
 ### Running Twring on your own server
 
-Self-hosting is free while we launch. It will have a yearly charge, paid in the app, for the ring service Twring runs so that locked phones can ring. Before any charge starts, you'll be told in the app and by email, with the price. [Why self-hosting will have a yearly charge.](https://twring.com/self-hosting/#yearly-charge)
+Self-hosting is free now. Twring runs a ring service so that locked phones can ring. If a yearly charge for it ever starts, it will be sold on twring.com only, never inside the apps, with at least 30 days' notice by email and the price. Nothing is charged without your OK. [Why self-hosting may have a yearly charge later.](https://twring.com/self-hosting/#yearly-charge)
 
 ### If prices change
 
@@ -748,7 +748,7 @@ Yes. While Twring is free, each person has a daily amount of calling time, and i
 No. Your agent keeps running on your own account with the company that makes it, so whatever you pay for it today stays the same. Twring handles the calls and chats.
 
 **What does running my own Twring server cost?**
-It's free while we launch. It will have a yearly charge for the ring service that makes locked phones ring, and you'll be told the price in the app and by email before it starts. You also pay for your own server and speech account.
+It's free now. If a yearly charge for the ring service that makes locked phones ring ever starts, it will be sold on twring.com only, never inside the apps, with at least 30 days' notice by email and the price. Nothing is charged without your OK. You also pay for your own server and speech account.
 
 ---
 
@@ -913,17 +913,17 @@ Don't write `sudo TWRING_SPEECH_KEY=... sh`: that puts the key where other peopl
 
 The [server guide](https://twring.com/self-hosting/guide/) covers ports and firewalls, updates, backups, removing people and phones, and what to do when something doesn't work.
 
-### Why self-hosting will have a yearly charge
+### Why self-hosting may have a yearly charge later
 
 When your phone is locked, only Apple and Google can make it ring, and they deliver those rings only to Twring's app, sent with Twring's keys. A server you run yourself can't hold those keys. So rings for every self-hosted server go through a ring service that Twring runs and maintains, together with the app itself.
 
-A yearly charge, paid in the app, pays for that work: keeping the ring service running and keeping the app working with your server.
+If a yearly charge ever starts, it pays for that work: keeping the ring service running and keeping the app working with your server. It will be sold on twring.com only, never inside the apps.
 
 Your server and your chats work without it while the app is open, and so do calls on a server with its own call audio. If your server uses Twring's audio service, calls need the ring service too. What the ring service adds for everyone is your phone ringing when it's locked or the app is closed.
 
 The ring service needs the email address you give at install to be confirmed. If it isn't confirmed within 7 days, rings pause, and so do calls on servers that use Twring's audio service, until you click the link.
 
-Right now it's free while we launch. Before any charge starts, you'll be told in the app and by email, with the price. Nothing is charged without your OK.
+Right now self-hosting is free. If a yearly charge ever starts, you'll get at least 30 days' notice by email, with the price. Nothing is charged without your OK.
 
 ### What Twring receives from your server
 

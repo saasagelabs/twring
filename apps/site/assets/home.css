@@ -77,6 +77,12 @@ h2 + .lead { margin-top: 1.25rem; }
 .nav-links a:hover { color: var(--text); }
 .nav-right { display: flex; align-items: center; gap: 0.6rem; }
 .nav .btn { min-height: 2.75rem; padding: 0 1.1rem; font-size: 0.875rem; }
+/* Star on GitHub: a quiet outline pill beside Get Twring. Icons are Octicons (MIT). */
+.gh-star { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.95rem; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-sec); font: 500 0.875rem/1 var(--body); text-decoration: none; white-space: nowrap; transition: color 0.2s, background-color 0.2s, box-shadow 0.2s; }
+.gh-star svg { flex: none; width: 1rem; height: 1rem; }
+.gh-star:hover { color: var(--text); background: var(--cyan-tint); box-shadow: inset 0 0 0 1px var(--cyan-line); }
+.gh-star:hover .gh-star-icon { color: var(--cyan); }
+.gh-star:focus-visible { color: var(--text); border-radius: 999px; }
 .menu-btn { display: none; width: 2.75rem; height: 2.75rem; border-radius: 0.75rem; border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); background: transparent; cursor: pointer; flex-direction: column; align-items: center; justify-content: center; gap: 0.3rem; }
 .menu-btn span { width: 1rem; height: 1.5px; background: var(--text); transition: transform 0.25s var(--out); }
 .menu-btn[aria-expanded="true"] span:first-child { transform: translateY(0.2rem) rotate(45deg); }
@@ -431,6 +437,8 @@ footer { padding-block: 3.5rem 2.5rem; border-top: 1px solid var(--line); overfl
 }
 @media (max-width: 40rem) {
   .nav .btn { padding: 0 0.95rem; }
+  .gh-star { gap: 0.3rem; padding: 0 0.7rem; }
+  .gh-star-text { display: none; }
   .steps, .trust { grid-template-columns: minmax(0, 1fr); }
   /* The path turns to run down the page. */
   .path { grid-template-columns: minmax(0, 1fr); border-top: 0; border-left: 1px solid var(--line-strong); }

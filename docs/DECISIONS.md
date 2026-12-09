@@ -967,20 +967,25 @@ phone (Apple and Google deliver push only to our app, with our keys).
   | Who | Download | What they pay |
   | --- | --- | --- |
   | Subscription (hosted Twring) | Free | A monthly plan with included voice minutes, then per use |
-  | BYOK (hosted Twring, their own speech keys) | Free | An unlock, plus a smaller monthly platform fee; their speech provider bills them |
-  | Self-hosted (their own server, LiveKit, speech-to-text and voice) | Free | A yearly in-app charge for app upkeep and the ring service; free while we launch (amended 2026-10-29, ADR-034) |
+  | BYOK (hosted Twring, their own speech keys) | Free | Dropped 2026-12-09: own keys are self-host only (ADR-055); no unlock |
+  | Self-hosted (their own server, LiveKit, speech-to-text and voice) | Free | Free now; a possible later yearly charge for app upkeep and the ring service, sold on twring.com only, never in the apps (amended 2026-10-29 and 2026-12-09, ADR-034) |
 
 - **The app is free to download for everyone.** App Store and Play charge one price per app, so the
   difference is an in-app purchase: "Use my own server / my own keys" unlocks self-hosted and BYOK
   modes. Without it the app connects only to Twring's servers. Subscriptions and unlocks are
   digital, so they go through Apple and Google billing (15% for small businesses and on Google
   subscriptions, 30% on Apple above US$1M a year); web payment links only where a store allows them.
+  Amended 2026-12-09 (owner): there is no in-app unlock. "Use my own server" is free in the app,
+  with no purchase, and BYOK on hosted Twring is dropped (own keys are self-host only, ADR-055).
+  Store billing is only for hosted Twring's plans; anything sold for self-hosting is sold on
+  twring.com only, never in the apps, and its notice goes by email only.
 - **BYOK keeps the full app:** calls, rings, chats, files, approvals. Only the speech bill moves.
 - **Limits live in the cloud, never in the code.** Self-hosted chats and approvals, and calls on a
   server's own audio, work without Twring. The natural limit is the **ring relay**: rings and
-  notifications to a locked phone go through a relay Twring runs, covered by the yearly in-app
-  charge (amended 2026-10-29, ADR-034; free while we launch). Calls through Twring's audio service
-  need the relay too. Cloud speech as a fallback for their own engines may be billed by use.
+  notifications to a locked phone go through a relay Twring runs, covered by a possible later
+  yearly charge sold on twring.com only (amended 2026-10-29 and 2026-12-09, ADR-034; free now).
+  Calls through Twring's audio service need the relay too. Cloud speech as a fallback for their own
+  engines may be billed by use.
 - **Self-hosting must feel simple** even if few use it: one `docker compose up` (gateway, LiveKit,
   optional Kokoro or Piper voice and Whisper or Parakeet speech-to-text), the app pairs with the
   server by scanning a QR code, and agents that already run speech models can be pointed to with one
@@ -995,8 +1000,9 @@ phone (Apple and Google deliver push only to our app, with our keys).
   Supabase project, and a server-address setting in the app.
 - The ring relay becomes a product: per-install keys, the yearly charge, abuse limits.
   Amended 2026-10-29 (ADR-034): each install has a relay key with a `paid_until` date and a verified
-  email address; the yearly charge extends `paid_until`. Before any charge starts, self-hosters are
-  told in the app and by email, with the price.
+  email address; the yearly charge extends `paid_until`. Amended 2026-12-09
+  (ADR-034): self-hosting is free now; a future yearly charge is sold only on twring.com, with at
+  least 30 days' notice by email.
 - Speech providers stay swappable behind adapters (ADR-004, ADR-020); BYOK stores each person's speech keys encrypted
   like agent keys and never logs them.
 - Billing arrives with the first paid tier: store subscriptions and the unlock, plus usage metering
@@ -1050,11 +1056,13 @@ only Twring's app keys can do.
   refuses members. Approval prompts during a member's turn are auto-denied: only the person whose
   computer runs the agent can approve its actions. The agent's own memory
   on its computer is shared and is disclosed to operators.
-- **The yearly charge.** Self-hosting has a yearly in-app charge that pays for the ring relay and
-  app upkeep; free while we launch, announced in the app and by email with the price before it
-  starts. It extends the install's `paid_until`. Without it (or without a confirmed email after 7
-  days) rings pause, and so do calls through Twring's audio service; chats and calls on a server's
-  own audio keep working while the app is open.
+- **The yearly charge.** Self-hosting may later have a yearly charge that pays for the ring relay
+  and app upkeep. Amended 2026-12-09 (owner): self-host is free now; a future yearly charge is sold
+  only on twring.com, never in the apps, with at least 30 days' notice by email; no founder or
+  lifetime deal for self-host. Nothing is charged without the person's OK. It extends the install's
+  `paid_until`. Without it (or without a confirmed email after 7 days) rings pause, and so do calls
+  through Twring's audio service; chats and calls on a server's own audio keep working while the
+  app is open.
 - **Ring relay.** Rings and notifications for every self-hosted server go through a relay Twring
   runs (`relay.twring.com`). Each install registers with a server key, gets a relay key (stored
   hashed) and must verify an email; a 7-day grace covers the unverified start. Calls to the relay
@@ -1095,6 +1103,8 @@ only Twring's app keys can do.
   `audio_webhooks_missing`.
 - The app side (pairing, "Use my own server", the yearly charge) is Plan B, coming with the app
   update; the kit is announced when it ships.
+  Amended 2026-12-09 (owner): the app side has no purchase; any yearly charge is sold on
+  twring.com only (see ADR-033).
 
 ### Revisit when
 
