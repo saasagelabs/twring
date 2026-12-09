@@ -96,7 +96,7 @@ firewall-cmd --permanent --add-port={80,443,7881}/tcp --add-port=7882/udp &amp;&
       <h2 id="audio">Call audio</h2>
       <ul>
         <li><strong>Your server:</strong> call audio runs on 7881/tcp and 7882/udp and goes only between your server and the phones.</li>
-        <li><strong>Twring's audio service:</strong> call audio passes through Twring, encrypted in transit, and is never stored. Twring counts minutes, with daily limits, and these calls need the ring service (a confirmed email, and later the yearly charge).</li>
+        <li><strong>Twring's audio service:</strong> call audio passes through Twring, encrypted in transit, and is never stored. Twring counts minutes, with daily limits, and these calls need the ring service (a confirmed email, and, if it ever starts, the yearly charge).</li>
         <li><strong>Automatic</strong> (the default): at install, Twring's ring service checks your server's address. Audio ports open: your server. Closed: Twring's audio service. HTTPS on 443 is needed either way.</li>
       </ul>
       <p><code>twring audio check</code> tells you whether phones can reach your audio. <code>twring audio check --full</code> also checks 7882/udp, and stops call audio for about 10 seconds while it does: don't run it during a call.</p>

@@ -38,7 +38,7 @@ Twring is made by SaaSage Labs. It is free while it launches, and anyone can joi
 - [Server guide](https://twring.com/self-hosting/guide/): install, update, back up and fix a self-hosted server
 - [Support](https://twring.com/support/): installing, calls, rings, account and data questions
 - [Why didn't my phone ring?](https://twring.com/support/phone-did-not-ring/): every check in order: Twring's Calls settings, notifications, quiet hours, same account, limits (6 rings an hour per agent), the computer and hooks
-- [Pricing](https://twring.com/pricing/): free while launching; daily calling-time limit; what you still pay others for; self-hosting charge later
+- [Pricing](https://twring.com/pricing/): free while launching; daily calling-time limit; what you still pay others for; self-hosting free now, any later charge sold on twring.com only
 - [Compare](https://twring.com/compare/): how Twring compares with Remote Control, voice dictation, VoiceMode, call-me plugins, agentring, ntfy and Happy, by job
 - [Twring vs Codex in the ChatGPT app](https://twring.com/vs/codex-chatgpt-mobile/): OpenAI's iPhone app for typing to Codex and approving commands vs talking to the Codex CLI on any phone
 - [Twring vs agentring](https://twring.com/vs/agentring/): both ring an app with no phone number; agentring's voice AI talks for your agent, Twring lets you talk to your agent itself
