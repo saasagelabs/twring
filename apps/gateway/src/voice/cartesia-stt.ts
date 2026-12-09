@@ -14,36 +14,45 @@ import {
 } from './types';
 
 /**
- * Cartesia streaming STT (`ink-whisper`), the last fallback for hearing (ADR-056). Protocol facts,
- * from https://docs.cartesia.ai/api-reference/stt/stt: `wss://api.cartesia.ai/stt/websocket` with
- * `model`, `encoding`, `sample_rate`, `language` and `cartesia_version` query parameters and the
- * `X-API-Key` header; binary PCM frames in; the text frames `finalize` and `close`; `transcript`
- * (`is_final`, `text`), `flush_done`, `done` and `error` messages out.
+ * Cartesia streaming STT (`ink-2` on the Auto endpoint), the last fallback for hearing (ADR-056).
+ * Protocol facts, from https://docs.cartesia.ai/api-reference/stt/turns/websocket:
+ * `wss://api.cartesia.ai/stt/turns/websocket` with `model`, `encoding`, `sample_rate`,
+ * `cartesia_version` (only `2026-08-14`) and turn query parameters, and the `X-API-Key` header;
+ * binary PCM frames in, `{"type":"close"}` to finish; `connected`, `turn.start`, `turn.update`,
+ * `turn.eager_end`, `turn.resume`, `turn.end` and `error` messages out. Turn text is final and
+ * cumulative within a turn.
  *
- * ink-whisper has no end-of-turn model, so Twring ends the turn itself: ENDPOINT_MS without voiced
- * audio, or NO_TEXT_MS without new words (steady noise), sends `finalize`; the finals heard so far
- * become the turn on `flush_done`, or after FLUSH_TIMEOUT_MS. Keyterms are not supported.
+ * Cartesia's turn events are the turn signal: `turn.start` starts a turn, `turn.update` gives its
+ * text, `turn.end` ends it. Twring's own timer is only a safety net: if no `turn.start`, new text or
+ * `turn.resume` arrives for SAFETY_NET_MS in a turn (Cartesia should already have ended it after
+ * TURN_END_TIMEOUT_MS without new text), Twring ends the turn with the text so far and ignores the
+ * rest of Cartesia's turn.
+ *
+ * ink-2 hears CARTESIA_STT_LANGUAGES and detects which one itself: there is no language parameter.
+ * Keyterms are not sent yet.
  */
-export const CARTESIA_STT_MODEL = 'ink-whisper';
+export const CARTESIA_STT_MODEL = 'ink-2';
+/** The languages ink-2 hears (https://docs.cartesia.ai/use-the-api/stt/compare-endpoints). */
+export const CARTESIA_STT_LANGUAGES: readonly SpeakerLanguage[] = ['en', 'es', 'fr', 'hi', 'ja'];
 const SAMPLE_RATE = 16_000;
-/** Silence after speech that ends a turn. */
-export const ENDPOINT_MS = 600;
-/** No new words for this long while speaking ends a turn, even if the audio stays loud. */
-export const NO_TEXT_MS = 1500;
-/** Longest wait for `flush_done` after `finalize`. */
-export const FLUSH_TIMEOUT_MS = 1500;
+/**
+ * Cartesia ends a turn this long after the last new words (`turn_end_timeout_ms`, 640 to 11200,
+ * default 5600; the docs advise 2000 or more), so steady noise cannot hold a turn open for long.
+ */
+export const TURN_END_TIMEOUT_MS = 2000;
+/** Twring ends the turn itself when Cartesia sends nothing new for this long. */
+export const SAFETY_NET_MS = TURN_END_TIMEOUT_MS + 1500;
 const CLOSE_TIMEOUT_MS = 1000;
-/** Frame RMS (16-bit) at or above which audio counts as voiced. Silence keepalives are zeros. */
-export const VOICED_RMS = 500;
 
+const transcript = z.string().max(20_000).catch('');
+const turnId = z.string().max(200).optional().catch(undefined);
 const messageSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('transcript'),
-    is_final: z.boolean().catch(false),
-    text: z.string().max(20_000).catch(''),
-  }),
-  z.object({ type: z.literal('flush_done') }),
-  z.object({ type: z.literal('done') }),
+  z.object({ type: z.literal('connected') }),
+  z.object({ type: z.literal('turn.start'), turn_id: turnId }),
+  z.object({ type: z.literal('turn.update'), turn_id: turnId, transcript }),
+  z.object({ type: z.literal('turn.eager_end'), turn_id: turnId, transcript }),
+  z.object({ type: z.literal('turn.resume'), turn_id: turnId }),
+  z.object({ type: z.literal('turn.end'), turn_id: turnId, transcript }),
   z.object({ type: z.literal('error'), status_code: z.number().optional().catch(undefined) }),
 ]);
 
@@ -56,13 +65,16 @@ const realTimer: Timer = (callback, ms) => {
 
 export interface CartesiaSttOptions {
   apiKey: string;
-  /** The language the person speaks (ADR-036); always sent, as a missing one may translate. */
-  language?: SpeakerLanguage;
   socketFactory?: SocketFactory;
   /** Override for tests; production always uses Cartesia's endpoint. */
   baseUrl?: string;
-  /** Injectable timer for endpointing and the flush and close waits; returns a cancel function. */
+  /** Injectable timer for the safety net and the close wait; returns a cancel function. */
   setTimeout?: Timer;
+}
+
+/** True when ink-2 hears this language; English when unset (ADR-036). */
+export function cartesiaHears(language: SpeakerLanguage | undefined): boolean {
+  return CARTESIA_STT_LANGUAGES.includes(language ?? 'en');
 }
 
 /** A Cartesia status as a Twring error: 401/403 refuse the key, 402/429 are this account's. */
@@ -75,26 +87,18 @@ export function cartesiaSttError(status: number | undefined): VoiceError {
   return { code: 'connection_lost', recoverable: true, ...withStatus };
 }
 
-/** True when a frame's RMS reaches VOICED_RMS. */
-export function isVoiced(samples: Int16Array): boolean {
-  if (samples.length === 0) return false;
-  let sum = 0;
-  for (const sample of samples) sum += sample * sample;
-  return Math.sqrt(sum / samples.length) >= VOICED_RMS;
-}
-
 export function createCartesiaStt(options: CartesiaSttOptions): SttProvider {
   const connect = options.socketFactory ?? wsSocketFactory;
-  const base = options.baseUrl ?? 'wss://api.cartesia.ai/stt/websocket';
+  const base = options.baseUrl ?? 'wss://api.cartesia.ai/stt/turns/websocket';
   return {
-    name: 'cartesia-ink-whisper',
+    name: 'cartesia-ink-2',
     async open(onEvent, signal) {
       const url = new URL(base);
       url.searchParams.set('model', CARTESIA_STT_MODEL);
       url.searchParams.set('encoding', 'pcm_s16le');
       url.searchParams.set('sample_rate', String(SAMPLE_RATE));
-      url.searchParams.set('language', options.language ?? 'en');
       url.searchParams.set('cartesia_version', CARTESIA_API_VERSION);
+      url.searchParams.set('turn_end_timeout_ms', String(TURN_END_TIMEOUT_MS));
       const socket = connect(url.toString(), { 'X-API-Key': options.apiKey });
       try {
         await waitForOpen(socket, signal);
@@ -106,20 +110,18 @@ export function createCartesiaStt(options: CartesiaSttOptions): SttProvider {
   };
 }
 
-type TurnState = 'idle' | 'speaking' | 'finalizing';
+/** `ended`: Twring's safety net ended Cartesia's turn; its late events are ignored until the next. */
+type TurnState = 'idle' | 'speaking' | 'ended';
 
 class CartesiaSttSession implements SttSession {
   private state: TurnState = 'idle';
   private turnIndex = 0;
-  private finals = '';
-  private interim = '';
-  private lastPartial = '';
+  /** The turn's text so far: Cartesia's is final and cumulative, so the latest replaces it. */
+  private text = '';
   private closing: Promise<void> | undefined;
   private errored = false;
   private finished: (() => void) | undefined;
-  private cancelEndpoint: () => void = noop;
-  private cancelNoText: () => void = noop;
-  private cancelFlush: () => void = noop;
+  private cancelSafetyNet: () => void = noop;
 
   constructor(
     private readonly socket: ProviderSocket,
@@ -131,7 +133,7 @@ class CartesiaSttSession implements SttSession {
     });
     socket.onClose((code) => {
       this.finished?.();
-      this.stopTimers();
+      this.cancelSafetyNet();
       if (this.closing === undefined && !this.errored) {
         this.errored = true;
         this.onEvent({ type: 'error', error: closeError(code) });
@@ -149,16 +151,16 @@ class CartesiaSttSession implements SttSession {
         samples.buffer.slice(samples.byteOffset, samples.byteOffset + samples.byteLength),
       ),
     );
-    if (this.state === 'speaking' && isVoiced(samples)) this.armEndpoint();
   }
 
   close(): Promise<void> {
     if (this.closing !== undefined) return this.closing;
-    this.stopTimers();
+    this.cancelSafetyNet();
     if (!this.socket.isOpen) {
       this.closing = Promise.resolve();
       return this.closing;
     }
+    // Cartesia sends no ack for `close`: it turns buffered audio into events and closes the socket.
     this.closing = new Promise<void>((resolve) => {
       const cancel = this.timer(() => this.finished?.(), CLOSE_TIMEOUT_MS);
       this.finished = () => {
@@ -168,39 +170,33 @@ class CartesiaSttSession implements SttSession {
         resolve();
       };
     });
-    this.socket.send('close');
+    this.socket.send(JSON.stringify({ type: 'close' }));
     return this.closing;
   }
 
-  private stopTimers(): void {
-    this.cancelEndpoint();
-    this.cancelNoText();
-    this.cancelFlush();
+  private armSafetyNet(): void {
+    this.cancelSafetyNet();
+    this.cancelSafetyNet = this.timer(() => {
+      this.endTurn(this.text);
+      this.state = 'ended';
+    }, SAFETY_NET_MS);
   }
 
-  private armEndpoint(): void {
-    this.cancelEndpoint();
-    this.cancelEndpoint = this.timer(() => this.finalize(), ENDPOINT_MS);
+  private startTurn(): void {
+    this.state = 'speaking';
+    this.onEvent({ type: 'speech_started', turnIndex: this.turnIndex });
+    this.armSafetyNet();
   }
 
-  private armNoText(): void {
-    this.cancelNoText();
-    this.cancelNoText = this.timer(() => this.finalize(), NO_TEXT_MS);
+  private update(text: string): void {
+    if (text === '' || text === this.text) return;
+    this.text = text;
+    this.armSafetyNet();
+    this.onEvent({ type: 'partial', turnIndex: this.turnIndex, text });
   }
 
-  private finalize(): void {
-    if (this.state !== 'speaking' || this.closing !== undefined || this.errored) return;
-    this.state = 'finalizing';
-    this.cancelEndpoint();
-    this.cancelNoText();
-    if (this.socket.isOpen) this.socket.send('finalize');
-    this.cancelFlush = this.timer(() => this.endTurn(), FLUSH_TIMEOUT_MS);
-  }
-
-  private endTurn(): void {
-    if (this.state !== 'finalizing') return;
-    this.cancelFlush();
-    const text = join(this.finals, this.interim).trim();
+  private endTurn(text: string): void {
+    this.cancelSafetyNet();
     this.onEvent(
       text === ''
         ? { type: 'speech_discarded', turnIndex: this.turnIndex }
@@ -208,15 +204,14 @@ class CartesiaSttSession implements SttSession {
     );
     this.turnIndex += 1;
     this.state = 'idle';
-    this.finals = '';
-    this.interim = '';
-    this.lastPartial = '';
+    this.text = '';
   }
 
-  private handleMessage(text: string): void {
+  private handleMessage(raw: string): void {
+    if (this.closing !== undefined || this.errored) return;
     let json: unknown;
     try {
-      json = JSON.parse(text);
+      json = JSON.parse(raw);
     } catch {
       this.onEvent({ type: 'error', error: { code: 'protocol_error', recoverable: true } });
       return;
@@ -225,19 +220,41 @@ class CartesiaSttSession implements SttSession {
     if (!parsed.success) return; // Future message types are ignored.
     const message = parsed.data;
     switch (message.type) {
-      case 'transcript':
-        this.handleTranscript(message.text.trim(), message.is_final);
+      case 'connected':
         return;
-      case 'flush_done':
-        this.endTurn();
+      case 'turn.start':
+        // A new turn while one is open (a lost turn.end) ends the open one first.
+        if (this.state === 'speaking') this.endTurn(this.text);
+        this.startTurn();
         return;
-      case 'done':
-        this.finished?.();
+      case 'turn.update':
+      case 'turn.eager_end':
+        if (this.state === 'ended') return;
+        if (this.state === 'idle') {
+          if (message.transcript.trim() === '') return;
+          this.startTurn();
+        }
+        this.update(message.transcript.trim());
         return;
+      case 'turn.resume':
+        if (this.state === 'speaking') this.armSafetyNet();
+        return;
+      case 'turn.end': {
+        if (this.state === 'ended') {
+          this.state = 'idle';
+          return;
+        }
+        const text = message.transcript.trim() || this.text;
+        if (this.state === 'idle') {
+          if (text === '') return;
+          this.onEvent({ type: 'speech_started', turnIndex: this.turnIndex });
+        }
+        this.endTurn(text);
+        return;
+      }
       case 'error':
-        if (this.errored || this.closing !== undefined) return;
         this.errored = true;
-        this.stopTimers();
+        this.cancelSafetyNet();
         this.onEvent({ type: 'error', error: cartesiaSttError(message.status_code) });
         return;
       default: {
@@ -246,32 +263,8 @@ class CartesiaSttSession implements SttSession {
       }
     }
   }
-
-  private handleTranscript(piece: string, isFinal: boolean): void {
-    if (piece === '' && this.state === 'idle') return;
-    if (this.state === 'idle') {
-      this.state = 'speaking';
-      this.onEvent({ type: 'speech_started', turnIndex: this.turnIndex });
-      this.armEndpoint();
-    }
-    if (isFinal) {
-      this.finals = join(this.finals, piece);
-      this.interim = '';
-    } else {
-      this.interim = piece;
-    }
-    if (this.state === 'speaking' && piece !== '') this.armNoText();
-    const shown = join(this.finals, this.interim);
-    if (shown === '' || shown === this.lastPartial) return;
-    this.lastPartial = shown;
-    this.onEvent({ type: 'partial', turnIndex: this.turnIndex, text: shown });
-  }
 }
 
 function noop(): void {
   // Nothing armed.
-}
-
-function join(a: string, b: string): string {
-  return a === '' ? b : b === '' ? a : `${a} ${b}`;
 }

@@ -498,8 +498,9 @@ export const gatewayEnvSchema = z
      */
     DEEPGRAM_BACKUP_API_KEY: z.string().min(1).optional(),
     /**
-     * Last fallback for hearing when Deepgram cannot be used (ADR-056): `cartesia` (ink-whisper on
-     * CARTESIA_API_KEY) or `off`. Unset: `cartesia` on hosted servers with a Cartesia key, else off.
+     * Last fallback for hearing when Deepgram cannot be used (ADR-056): `cartesia` (on
+     * CARTESIA_API_KEY: ink-2 for calls in English, Spanish, French, Hindi and Japanese, ink-whisper
+     * for voice notes) or `off`. Unset: `cartesia` on hosted servers with a Cartesia key, else off.
      */
     STT_FALLBACK: z.enum(['cartesia', 'off']).optional(),
     /** Self-hosted: the server's own xAI key for listening and voice (hosted people bring theirs). */

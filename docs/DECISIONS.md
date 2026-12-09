@@ -1901,16 +1901,24 @@ account whose free credit may be withdrawn. The voice (TTS) already fails over (
 
 - Hearing runs through an ordered chain, modelled on livekit/agents `stt/fallback_adapter.py` and
   pipecat `service_switcher.py`: Deepgram on the server key, then Deepgram on
-  `DEEPGRAM_BACKUP_API_KEY` when set, then Cartesia `ink-whisper` on `CARTESIA_API_KEY`.
+  `DEEPGRAM_BACKUP_API_KEY` when set, then Cartesia on `CARTESIA_API_KEY`.
 - A key problem (401, 402, 403, 429) moves to the next link. An outage (no connection, timeout,
   5xx, or three drops in a row with no finished turn) skips the backup Deepgram key and moves to
   Cartesia. A single dropped connection is reopened on the same provider, as before.
 - A call never moves back mid-call. A link that failed is skipped by new calls for 10 minutes
   (key problems) or 60 seconds (outages), and is used again only after a background probe opens it.
-- Cartesia `ink-whisper` has no end-of-turn model, so Twring ends its turns itself: 600 ms without
-  voiced audio (or 1.5 s without new words), then `finalize`. Words to favour (keyterms) are not
-  sent to it.
-- Voice notes follow the same order, with Cartesia batch transcription last.
+- Calls on Cartesia use `ink-2` (owner decision, 2026-12-09) on the Auto endpoint
+  `/stt/turns/websocket` with `cartesia_version=2026-08-14`, the only version it accepts and the
+  one Cartesia TTS already uses. Cartesia's turn events end turns: `turn.start`, `turn.update` and
+  `turn.end` become Twring's `speech_started`, `partial` and `turn_ended` (`speech_discarded` when
+  empty), with `turn_end_timeout_ms=2000`. Twring's own timer is only a safety net: 3.5 s with no
+  new turn event or words ends the turn with the words so far. Keyterms are not sent yet.
+- ink-2 hears English, Spanish, French, Hindi and Japanese and detects which itself. For a person
+  whose language is another (German, Russian, Portuguese, Italian, Dutch) Cartesia is left out of
+  the chain, which ends at Deepgram: a fallback that mishears is worse than none.
+- Voice notes follow the same order, with Cartesia batch transcription last. Cartesia batch
+  (`POST /stt`) supports only `ink-whisper`, so voice notes keep `ink-whisper` with the person's
+  language.
 - `STT_FALLBACK=cartesia|off` (default `cartesia` on hosted servers with a Cartesia key, `off` on
   self-hosted ones). The backup key is optional.
 - A person's own Deepgram key (self-host only, ADR-055) keeps its refusal so the phone says the key
@@ -1921,12 +1929,14 @@ account whose free credit may be withdrawn. The voice (TTS) already fails over (
 
 ### Consequences
 
-- Deepgram Flux stays the first provider. On Cartesia, turn timing is a fixed silence rule rather
-  than Flux's end-of-turn model, so replies may start slightly later or cut a slow speaker, and
-  agent names may be heard less well without keyterms.
+- Deepgram Flux stays the first provider. On Cartesia, ink-2's turn model times turns, and
+  agent names may be heard less well without keyterms. Speakers of the five languages ink-2 does
+  not hear have no third step.
 - Words spoken to a provider just before it failed may be lost. Up to 1.5 s of an unfinished turn
   and the reconnect gap (2 s) are replayed to the next provider.
-- Some hearing minutes may be billed to the backup Deepgram account or to Cartesia. Voice-note
-  usage rows still name Deepgram.
-- Follow-up: Cartesia `ink-2` (turn events, keyterms, fewer languages), and the Deepgram TTS backup
-  voice on the backup key.
+- Some hearing minutes may be billed to the backup Deepgram account or to Cartesia. The owner
+  approved (2026-12-09): voice-note usage rows may still name Deepgram after a fallback for now;
+  production failover spends the main Deepgram account's credit; Deepgram Aura TTS shares the key
+  and already falls back to Cartesia TTS (ADR-037).
+- Follow-up: ink-2 keyterms (sent at open, up to 100 terms and 1,200 characters), and the Deepgram
+  TTS backup voice on the backup key.

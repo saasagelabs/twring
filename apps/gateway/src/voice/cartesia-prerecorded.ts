@@ -1,7 +1,6 @@
 import type { SpeakerLanguage } from '@twring/contracts';
 import { z } from 'zod';
 
-import { CARTESIA_STT_MODEL } from './cartesia-stt';
 import { CARTESIA_API_VERSION } from './cartesia-tts';
 import {
   PrerecordedTranscriptionError,
@@ -9,6 +8,12 @@ import {
   withTranscribeRetry,
 } from './deepgram-prerecorded';
 
+/**
+ * Cartesia batch STT (`POST /stt`) supports only ink-whisper, not ink-2
+ * (https://docs.cartesia.ai/use-the-api/stt/compare-endpoints), so voice notes keep ink-whisper
+ * while calls hear on ink-2 (ADR-056).
+ */
+export const CARTESIA_BATCH_STT_MODEL = 'ink-whisper';
 const responseSchema = z.object({ text: z.string().max(200_000) });
 const TIMEOUT_MS = 30_000;
 
@@ -31,7 +36,7 @@ function extensionFor(contentType: string): string {
 }
 
 /**
- * Cartesia batch transcription (`POST /stt`, ink-whisper), the last fallback for voice notes
+ * Cartesia batch transcription (`POST /stt`, CARTESIA_BATCH_STT_MODEL), the last fallback for voice notes
  * (ADR-056). The language is always sent: the docs warn a missing one may translate. Keyterms are
  * not supported by ink-whisper, so none are sent.
  */
@@ -64,7 +69,7 @@ export function createCartesiaTranscriber(
           new Blob([Buffer.from(audio)], { type: contentType }),
           `note.${extensionFor(contentType)}`,
         );
-        form.append('model', CARTESIA_STT_MODEL);
+        form.append('model', CARTESIA_BATCH_STT_MODEL);
         form.append('language', language);
         const response = await doFetch('https://api.cartesia.ai/stt', {
           method: 'POST',

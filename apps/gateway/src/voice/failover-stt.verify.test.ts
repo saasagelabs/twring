@@ -35,14 +35,15 @@ describe('hearing failover with the real adapters on fake sockets', () => {
     deepgramSockets.sockets[0]!.refuseHandshake(402);
     const session = await opening;
     expect(moves).toEqual(['deepgram>cartesia:open_402']);
-    expect(stt.name).toBe('deepgram-flux→cartesia-ink-whisper');
+    expect(stt.name).toBe('deepgram-flux→cartesia-ink-2');
     const socket = cartesiaSockets.sockets[0]!;
-    socket.receive({ type: 'transcript', is_final: true, text: 'hello' });
-    socket.receive({ type: 'flush_done' });
-    // flush_done before finalize is ignored: the turn ends on Twring's own endpointing.
+    socket.receive({ type: 'turn.start', request_id: 'r' });
+    socket.receive({ type: 'turn.update', request_id: 'r', transcript: 'hello' });
+    socket.receive({ type: 'turn.end', request_id: 'r', transcript: 'hello' });
     expect(events).toEqual([
       { type: 'speech_started', turnIndex: 0 },
       { type: 'partial', turnIndex: 0, text: 'hello' },
+      { type: 'turn_ended', turnIndex: 0, text: 'hello' },
     ]);
     await session.close();
   });

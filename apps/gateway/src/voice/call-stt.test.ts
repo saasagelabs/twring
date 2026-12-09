@@ -102,7 +102,7 @@ describe('createCallStt fallback chain (ADR-056)', () => {
       },
       createCartesia: (options) => {
         keys.push(`cartesia:${options.apiKey}`);
-        return new FakeSttProvider('cartesia-ink-whisper');
+        return new FakeSttProvider('cartesia-ink-2');
       },
     });
     return { sttFor, keys, fakes };
@@ -114,6 +114,19 @@ describe('createCallStt fallback chain (ADR-056)', () => {
     expect(keys).toEqual(['deepgram:twring-dg', 'deepgram:dg-backup', 'cartesia:cart']);
     expect(stt).not.toBeInstanceOf(FakeSttProvider);
     expect(stt.name).toBe('deepgram-flux');
+  });
+
+  it('leaves Cartesia out for a language ink-2 does not hear', () => {
+    const { sttFor, keys } = chain({ backup: 'dg-backup', cartesia: 'cart' });
+    sttFor([], undefined, { deepgram: { apiKey: 'twring-dg', source: 'twring' }, language: 'de' });
+    sttFor([], undefined, { deepgram: { apiKey: 'twring-dg', source: 'twring' }, language: 'hi' });
+    expect(keys).toEqual([
+      'deepgram:twring-dg',
+      'deepgram:dg-backup',
+      'deepgram:twring-dg',
+      'deepgram:dg-backup',
+      'cartesia:cart',
+    ]);
   });
 
   it('returns the bare provider when there is nothing to fall back to', () => {

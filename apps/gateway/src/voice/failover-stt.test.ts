@@ -28,7 +28,7 @@ class RecordingStt extends FakeSttProvider {
 function chain(options: { backup?: boolean; own?: boolean; health?: SttHealth } = {}) {
   const deepgram = new RecordingStt('deepgram-flux');
   const backup = new RecordingStt('deepgram-flux');
-  const cartesia = new RecordingStt('cartesia-ink-whisper');
+  const cartesia = new RecordingStt('cartesia-ink-2');
   const links: SttLink[] = [
     { id: 'deepgram', vendor: 'deepgram', provider: deepgram },
     ...(options.backup === false

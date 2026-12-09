@@ -1,6 +1,6 @@
 import type { AccountKeyterms, DeepgramConfig } from '@twring/config/gateway';
 
-import { createCartesiaStt, type CartesiaSttOptions } from './cartesia-stt';
+import { cartesiaHears, createCartesiaStt, type CartesiaSttOptions } from './cartesia-stt';
 import { createDeepgramStt, type DeepgramSttOptions } from './deepgram-stt';
 import { createFailoverStt, type SttLink } from './failover-stt';
 import type { ResolvedSpeech } from './speech-resolver';
@@ -103,14 +103,13 @@ export function createCallStt(
           ownKey && speech?.cartesia?.source === 'own'
             ? speech.cartesia.apiKey
             : fallback.cartesia?.apiKey;
-        if (cartesiaKey !== undefined)
+        // ink-2 hears five of Twring's languages; for the others the chain ends at Deepgram, as
+        // a fallback that mishears is worse than none.
+        if (cartesiaKey !== undefined && cartesiaHears(language))
           links.push({
             id: 'cartesia',
             vendor: 'cartesia',
-            provider: cartesia({
-              apiKey: cartesiaKey,
-              ...(language !== undefined && { language }),
-            }),
+            provider: cartesia({ apiKey: cartesiaKey }),
           });
         if (links.length === 1) return primary;
         return createFailoverStt(links, {

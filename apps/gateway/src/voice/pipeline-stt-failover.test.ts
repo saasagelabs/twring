@@ -10,7 +10,7 @@ import type { VoiceError } from './types';
 
 async function started(own = false) {
   const deepgram = new FakeSttProvider('deepgram-flux');
-  const cartesia = new FakeSttProvider('cartesia-ink-whisper');
+  const cartesia = new FakeSttProvider('cartesia-ink-2');
   const stt = createFailoverStt(
     [
       { id: 'deepgram', vendor: 'deepgram', provider: deepgram },

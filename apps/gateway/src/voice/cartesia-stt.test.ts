@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  ENDPOINT_MS,
-  FLUSH_TIMEOUT_MS,
-  NO_TEXT_MS,
+  SAFETY_NET_MS,
+  TURN_END_TIMEOUT_MS,
+  cartesiaHears,
   createCartesiaStt,
-  isVoiced,
 } from './cartesia-stt';
 import { CARTESIA_API_VERSION } from './cartesia-tts';
 import { fakeSocketFactory } from './testing';
@@ -41,16 +40,12 @@ function manualTimers() {
   return { setTimeout, advance };
 }
 
-const loud = () => new Int16Array(320).fill(3000);
-const silent = () => new Int16Array(320);
-
 async function openSession() {
   const factory = fakeSocketFactory();
   const timers = manualTimers();
   const events: SttEvent[] = [];
   const stt = createCartesiaStt({
     apiKey: KEY,
-    language: 'en',
     socketFactory: factory,
     setTimeout: timers.setTimeout,
   });
@@ -59,91 +54,97 @@ async function openSession() {
   return { stt, session, socket, events, timers };
 }
 
-describe('Cartesia ink-whisper STT', () => {
-  it('opens with the model, audio format, language and version, and the key header', async () => {
+describe('Cartesia ink-2 STT', () => {
+  it('opens the turns endpoint with the model, audio format, version and turn timeout', async () => {
     const { stt, socket } = await openSession();
     const url = new URL(socket.url);
-    expect(url.origin + url.pathname).toBe('wss://api.cartesia.ai/stt/websocket');
-    expect(url.searchParams.get('model')).toBe('ink-whisper');
+    expect(url.origin + url.pathname).toBe('wss://api.cartesia.ai/stt/turns/websocket');
+    expect(url.searchParams.get('model')).toBe('ink-2');
     expect(url.searchParams.get('encoding')).toBe('pcm_s16le');
     expect(url.searchParams.get('sample_rate')).toBe('16000');
-    expect(url.searchParams.get('language')).toBe('en');
-    expect(url.searchParams.get('cartesia_version')).toBe(CARTESIA_API_VERSION);
+    expect(url.searchParams.get('cartesia_version')).toBe('2026-08-14');
+    expect(CARTESIA_API_VERSION).toBe('2026-08-14');
+    expect(url.searchParams.get('turn_end_timeout_ms')).toBe(String(TURN_END_TIMEOUT_MS));
+    expect(url.searchParams.has('language')).toBe(false);
+    expect(url.searchParams.has('language_hint')).toBe(false);
     expect(socket.headers).toEqual({ 'X-API-Key': KEY });
     expect(socket.url).not.toContain(KEY);
-    expect(stt.name).toBe('cartesia-ink-whisper');
+    expect(stt.name).toBe('cartesia-ink-2');
   });
 
-  it('starts a turn on the first words, dedups partials and keeps finals', async () => {
+  it('hears the five ink-2 languages, English when unset', () => {
+    expect([undefined, 'en', 'es', 'fr', 'hi', 'ja'].every((l) => cartesiaHears(l as never))).toBe(
+      true,
+    );
+    expect(['de', 'ru', 'pt', 'it', 'nl'].some((l) => cartesiaHears(l as never))).toBe(false);
+  });
+
+  it('follows Cartesia turns: start, cumulative updates, end', async () => {
     const { socket, events } = await openSession();
-    socket.receive({ type: 'transcript', is_final: false, text: '' });
-    expect(events).toEqual([]);
-    socket.receive({ type: 'transcript', is_final: false, text: 'hello' });
-    socket.receive({ type: 'transcript', is_final: false, text: 'hello' });
-    socket.receive({ type: 'transcript', is_final: true, text: 'hello there' });
-    socket.receive({ type: 'transcript', is_final: false, text: 'friend' });
+    socket.receive({ type: 'connected', request_id: 'r' });
+    socket.receive({ type: 'turn.start', request_id: 'r', turn_id: 't1' });
+    socket.receive({ type: 'turn.update', request_id: 'r', transcript: 'book a' });
+    socket.receive({ type: 'turn.update', request_id: 'r', transcript: 'book a' });
+    socket.receive({ type: 'turn.update', request_id: 'r', transcript: 'book a table' });
+    socket.receive({ type: 'turn.eager_end', request_id: 'r', transcript: 'book a table' });
+    socket.receive({ type: 'turn.resume', request_id: 'r' });
+    socket.receive({ type: 'turn.update', request_id: 'r', transcript: 'book a table for two' });
+    socket.receive({ type: 'turn.end', request_id: 'r', transcript: 'book a table for two' });
+    socket.receive({ type: 'turn.start', request_id: 'r' });
     expect(events).toEqual([
       { type: 'speech_started', turnIndex: 0 },
-      { type: 'partial', turnIndex: 0, text: 'hello' },
-      { type: 'partial', turnIndex: 0, text: 'hello there' },
-      { type: 'partial', turnIndex: 0, text: 'hello there friend' },
+      { type: 'partial', turnIndex: 0, text: 'book a' },
+      { type: 'partial', turnIndex: 0, text: 'book a table' },
+      { type: 'partial', turnIndex: 0, text: 'book a table for two' },
+      { type: 'turn_ended', turnIndex: 0, text: 'book a table for two' },
+      { type: 'speech_started', turnIndex: 1 },
     ]);
   });
 
-  it('ends a turn on silence: finalize, then flush_done gives the finals', async () => {
-    const { session, socket, events, timers } = await openSession();
-    socket.receive({ type: 'transcript', is_final: true, text: 'book a table' });
-    session.sendAudio(loud());
-    timers.advance(ENDPOINT_MS - 1);
-    session.sendAudio(loud());
-    timers.advance(ENDPOINT_MS - 1);
-    expect(socket.sent).not.toContain('finalize');
-    session.sendAudio(silent());
+  it('discards a turn that ends with no words', async () => {
+    const { socket, events } = await openSession();
+    socket.receive({ type: 'turn.start', request_id: 'r' });
+    socket.receive({ type: 'turn.end', request_id: 'r', transcript: '' });
+    expect(events).toEqual([
+      { type: 'speech_started', turnIndex: 0 },
+      { type: 'speech_discarded', turnIndex: 0 },
+    ]);
+  });
+
+  it('starts a turn on words that arrive without turn.start', async () => {
+    const { socket, events } = await openSession();
+    socket.receive({ type: 'turn.end', request_id: 'r', transcript: 'yes' });
+    expect(events).toEqual([
+      { type: 'speech_started', turnIndex: 0 },
+      { type: 'turn_ended', turnIndex: 0, text: 'yes' },
+    ]);
+  });
+
+  it('ends the turn itself when Cartesia goes quiet, and ignores the late rest', async () => {
+    const { socket, events, timers } = await openSession();
+    socket.receive({ type: 'turn.start', request_id: 'r' });
+    timers.advance(SAFETY_NET_MS - 1);
+    socket.receive({ type: 'turn.update', request_id: 'r', transcript: 'call mum' });
+    timers.advance(SAFETY_NET_MS - 1);
+    expect(events.at(-1)).toEqual({ type: 'partial', turnIndex: 0, text: 'call mum' });
     timers.advance(1);
-    expect(socket.sent).toContain('finalize');
-    socket.receive({ type: 'transcript', is_final: true, text: 'for two' });
-    socket.receive({ type: 'flush_done' });
-    expect(events.at(-1)).toEqual({
-      type: 'turn_ended',
-      turnIndex: 0,
-      text: 'book a table for two',
-    });
-    socket.receive({ type: 'transcript', is_final: false, text: 'next' });
-    expect(events.at(-2)).toEqual({ type: 'speech_started', turnIndex: 1 });
-  });
-
-  it('ends the turn when flush_done never comes', async () => {
-    const { socket, events, timers } = await openSession();
-    socket.receive({ type: 'transcript', is_final: true, text: 'yes' });
-    timers.advance(ENDPOINT_MS + FLUSH_TIMEOUT_MS);
-    expect(events.at(-1)).toEqual({ type: 'turn_ended', turnIndex: 0, text: 'yes' });
-  });
-
-  it('discards a turn with no words', async () => {
-    const { socket, events, timers } = await openSession();
-    socket.receive({ type: 'transcript', is_final: false, text: 'uh' });
-    socket.receive({ type: 'transcript', is_final: false, text: ' ' });
-    timers.advance(ENDPOINT_MS);
-    socket.receive({ type: 'flush_done' });
-    expect(events.at(-1)).toEqual({ type: 'speech_discarded', turnIndex: 0 });
-  });
-
-  it('ends the turn under steady noise once no new words arrive', async () => {
-    const { session, socket, events, timers } = await openSession();
-    socket.receive({ type: 'transcript', is_final: true, text: 'call mum' });
-    for (let t = 0; t < NO_TEXT_MS; t += 100) {
-      session.sendAudio(loud());
-      timers.advance(100);
-    }
-    expect(socket.sent).toContain('finalize');
-    socket.receive({ type: 'flush_done' });
     expect(events.at(-1)).toEqual({ type: 'turn_ended', turnIndex: 0, text: 'call mum' });
+    socket.receive({ type: 'turn.update', request_id: 'r', transcript: 'call mum now' });
+    socket.receive({ type: 'turn.end', request_id: 'r', transcript: 'call mum now' });
+    expect(events).toHaveLength(3);
+    socket.receive({ type: 'turn.start', request_id: 'r' });
+    expect(events.at(-1)).toEqual({ type: 'speech_started', turnIndex: 1 });
   });
 
-  it('does not count silence keepalives as voiced', () => {
-    expect(isVoiced(silent())).toBe(false);
-    expect(isVoiced(loud())).toBe(true);
-    expect(isVoiced(new Int16Array(0))).toBe(false);
+  it('ends an open turn when a new one starts without turn.end', async () => {
+    const { socket, events } = await openSession();
+    socket.receive({ type: 'turn.start', request_id: 'r' });
+    socket.receive({ type: 'turn.update', request_id: 'r', transcript: 'hello' });
+    socket.receive({ type: 'turn.start', request_id: 'r' });
+    expect(events.slice(-2)).toEqual([
+      { type: 'turn_ended', turnIndex: 0, text: 'hello' },
+      { type: 'speech_started', turnIndex: 1 },
+    ]);
   });
 
   it('sends audio as binary frames', async () => {
@@ -175,7 +176,7 @@ describe('Cartesia ink-whisper STT', () => {
       type: 'error',
       error: { code: 'protocol_error', recoverable: true },
     });
-    a.socket.receive({ type: 'error', status_code: 402, message: 'secret text' });
+    a.socket.receive({ type: 'error', status_code: 402, title: 'x', message: 'secret text' });
     expect(a.events.at(-1)).toEqual({
       type: 'error',
       error: { code: 'provider_error', recoverable: true, providerStatus: 402 },
@@ -189,14 +190,22 @@ describe('Cartesia ink-whisper STT', () => {
     });
   });
 
-  it('closes once: sends close and waits for done', async () => {
+  it('closes once: sends close and waits for Cartesia to close the socket', async () => {
     const { session, socket, events } = await openSession();
     const closing = session.close();
     expect(session.close()).toBe(closing);
-    expect(socket.sent.filter((d) => d === 'close')).toHaveLength(1);
-    socket.receive({ type: 'done' });
+    expect(socket.sent.filter((d) => d === '{"type":"close"}')).toHaveLength(1);
+    socket.receive({ type: 'turn.end', request_id: 'r', transcript: 'late words' });
+    socket.drop(1000);
+    await closing;
+    expect(events).toEqual([]);
+  });
+
+  it('closes the socket itself when Cartesia does not', async () => {
+    const { session, socket, timers } = await openSession();
+    const closing = session.close();
+    timers.advance(1000);
     await closing;
     expect(socket.closedWith).toBe(1000);
-    expect(events).toEqual([]);
   });
 });
