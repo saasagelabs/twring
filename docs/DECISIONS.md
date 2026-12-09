@@ -2016,9 +2016,11 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
 - Amended 2026-12-10 (Slice 3): a RevenueCat webhook event only triggers a REST re-read, except a
   top-up, which is credited once per store transaction id taken from the event after the REST
   answer lists that purchase (otherwise the webhook answers 500 and RevenueCat sends it again).
-  Events for ids that are not Twring user ids, or for user ids with no billing account, are
-  answered 200 and change nothing (RevenueCat creates any customer it is asked about). A refunded
-  top-up is logged, not taken back. Sandbox subscriptions in the REST answer count only on staging
+  Events for ids that are not Twring user ids are answered 200 and change nothing (RevenueCat
+  creates any customer it is asked about); a plan event for a user id with no billing account does
+  the same, but a confirmed top-up creates the account so the minutes are never lost. The hourly
+  re-check reads plans that just ended, plans not read for 24 hours, and accounts whose refresh
+  after a purchase failed (at most 50 reads a run). A refunded top-up is logged, not taken back. Sandbox subscriptions in the REST answer count only on staging
   (`REVENUECAT_ACCEPT_SANDBOX`) or for store review logins.
 
 ### Consequences
