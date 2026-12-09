@@ -90,11 +90,21 @@ describe('timeLeftCopy', () => {
   it('plan copy talks about voice minutes, not today', () => {
     expect(timeLeftCopy('five', 'plan')).toBe('About 5 voice minutes left.');
     expect(timeLeftCopy('one', 'plan')).toBe(
+      'About 1 voice minute left. Choose a plan in Settings.',
+    );
+    expect(timeLeftCopy('one', 'paid')).toBe(
       'About 1 voice minute left. Top up or choose a plan in Settings.',
     );
+    expect(timeLeftCopy('five', 'paid')).toBe('About 5 voice minutes left.');
     expect(timeLeftCopy('five', 'daily')).toBe('About 5 minutes of calling left today.');
     expect(timeLeftCopy('one', 'daily')).toBe('About 1 minute of calling left today.');
   });
+  it('offers a top-up only to Plus and Pro; Free and trial can only choose a plan', () => {
+    expect(timeLeftKind({ ...usage(0, 3600), plan: { ...plan, id: 'trial' } })).toBe('plan');
+    expect(timeLeftKind({ ...usage(0, 3600), plan: { ...plan, id: 'plus' } })).toBe('paid');
+    expect(timeLeftKind({ ...usage(0, 3600), plan: { ...plan, id: 'pro' } })).toBe('paid');
+  });
+
   it('picks plan wording only when billing is on', () => {
     expect(timeLeftKind({ ...usage(0, 3600), plan })).toBe('plan');
     expect(timeLeftKind({ ...usage(0, 3600), plan: { ...plan, billing: 'shadow' } })).toBe('daily');

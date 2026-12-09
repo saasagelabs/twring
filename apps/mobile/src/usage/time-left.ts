@@ -7,11 +7,18 @@ export const ONE_MINUTE_SECONDS = 60;
 
 export type TimeLeftNotice = 'five' | 'one';
 
-/** `plan`: the person's voice minutes while billing is on (ADR-057); `daily`: today's allowance. */
-export type TimeLeftKind = 'plan' | 'daily';
+/**
+ * `plan`: the person's voice minutes while billing is on (ADR-057); `paid`: the same on Plus or Pro,
+ * the only plans that can top up; `daily`: today's allowance.
+ */
+export type TimeLeftKind = 'plan' | 'paid' | 'daily';
 
 export const TIME_LEFT_COPY: Record<TimeLeftKind, Record<TimeLeftNotice, string>> = {
   plan: {
+    five: 'About 5 voice minutes left.',
+    one: 'About 1 voice minute left. Choose a plan in Settings.',
+  },
+  paid: {
     five: 'About 5 voice minutes left.',
     one: 'About 1 voice minute left. Top up or choose a plan in Settings.',
   },
@@ -41,7 +48,8 @@ function limitAtConnect(
       : Math.max(0, usage.call_seconds_allowed - usage.call_seconds_used);
   const planSeconds = usage.plan?.billing === 'on' ? usage.plan.seconds_left : null;
   if (planSeconds !== null && (daily === undefined || planSeconds <= daily)) {
-    return { seconds: planSeconds, kind: 'plan' };
+    const paid = usage.plan?.id === 'plus' || usage.plan?.id === 'pro';
+    return { seconds: planSeconds, kind: paid ? 'paid' : 'plan' };
   }
   return daily === undefined ? undefined : { seconds: daily, kind: 'daily' };
 }
