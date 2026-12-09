@@ -10,7 +10,13 @@ import {
   type VoiceError,
 } from './types';
 import { isKeyRefusal } from './key-refusal';
-import { waitForOpen, wsSocketFactory, type ProviderSocket, type SocketFactory } from './socket';
+import {
+  HandshakeRefusedError,
+  waitForOpen,
+  wsSocketFactory,
+  type ProviderSocket,
+  type SocketFactory,
+} from './socket';
 
 /** Flux needs 16 kHz linear16; ~80 ms chunks are its recommended latency/efficiency balance. */
 export const STT_SAMPLE_RATE = 16_000;
@@ -51,11 +57,18 @@ export interface DeepgramSttOptions {
 
 /** Handshake failures surface as errors like "Unexpected server response: 401". */
 export function connectError(error: unknown): VoiceError {
+  const status = handshakeStatus(error);
+  const withStatus = status === undefined ? {} : { providerStatus: status };
+  if (isKeyRefusal(status)) return { code: 'auth_failed', recoverable: false, ...withStatus };
+  return { code: 'connection_lost', recoverable: true, ...withStatus };
+}
+
+/** The HTTP status a refused handshake answered with, so 402 and 429 stay apart. */
+export function handshakeStatus(error: unknown): number | undefined {
+  if (error instanceof HandshakeRefusedError) return error.status;
   const message = error instanceof Error ? error.message : '';
-  const status = /\b(40[123])\b/.exec(message)?.[1];
-  if (status !== undefined && isKeyRefusal(Number(status)))
-    return { code: 'auth_failed', recoverable: false };
-  return { code: 'connection_lost', recoverable: true };
+  const match = /\bUnexpected server response: (\d{3})\b/.exec(message)?.[1];
+  return match === undefined ? undefined : Number(match);
 }
 
 /**

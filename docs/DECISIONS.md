@@ -1885,3 +1885,48 @@ pricing sheet). A second key path on hosted adds plans, support and failover cas
 - Grok voices are unavailable on hosted, since Twring holds no xAI key.
 - Keys people already saved stay sealed and unused; Delete my data still removes them.
 - Marketing, privacy and pricing wording waits for a later owner decision.
+
+## ADR-056: Hearing fails over: Deepgram backup key, then Cartesia (2026-12-09)
+
+**Status:** Accepted (owner decision, 2026-12-09)
+
+### Context
+
+Calls and voice notes heard people only through Deepgram (Flux for calls, nova-3 for voice notes).
+If Deepgram refused the key (401, 403), ran out of credit (402), rate limited (429) or was down,
+calls could not hear the person and ended. Production now runs on a key from a second Deepgram
+account whose free credit may be withdrawn. The voice (TTS) already fails over (ADR-037).
+
+### Decision
+
+- Hearing runs through an ordered chain, modelled on livekit/agents `stt/fallback_adapter.py` and
+  pipecat `service_switcher.py`: Deepgram on the server key, then Deepgram on
+  `DEEPGRAM_BACKUP_API_KEY` when set, then Cartesia `ink-whisper` on `CARTESIA_API_KEY`.
+- A key problem (401, 402, 403, 429) moves to the next link. An outage (no connection, timeout,
+  5xx, or three drops in a row with no finished turn) skips the backup Deepgram key and moves to
+  Cartesia. A single dropped connection is reopened on the same provider, as before.
+- A call never moves back mid-call. A link that failed is skipped by new calls for 10 minutes
+  (key problems) or 60 seconds (outages), and is used again only after a background probe opens it.
+- Cartesia `ink-whisper` has no end-of-turn model, so Twring ends its turns itself: 600 ms without
+  voiced audio (or 1.5 s without new words), then `finalize`. Words to favour (keyterms) are not
+  sent to it.
+- Voice notes follow the same order, with Cartesia batch transcription last.
+- `STT_FALLBACK=cartesia|off` (default `cartesia` on hosted servers with a Cartesia key, `off` on
+  self-hosted ones). The backup key is optional.
+- A person's own Deepgram key (self-host only, ADR-055) keeps its refusal so the phone says the key
+  was refused. On an outage it moves to Cartesia on their own Cartesia key, else the server's, and
+  never to Twring's backup Deepgram key.
+- Every move logs `stt_failover` (from, to, reason code, never words or keys). A link going down
+  logs `stt_link_down`, which sends the owner one alert email a day.
+
+### Consequences
+
+- Deepgram Flux stays the first provider. On Cartesia, turn timing is a fixed silence rule rather
+  than Flux's end-of-turn model, so replies may start slightly later or cut a slow speaker, and
+  agent names may be heard less well without keyterms.
+- Words spoken to a provider just before it failed may be lost. Up to 1.5 s of an unfinished turn
+  and the reconnect gap (2 s) are replayed to the next provider.
+- Some hearing minutes may be billed to the backup Deepgram account or to Cartesia. Voice-note
+  usage rows still name Deepgram.
+- Follow-up: Cartesia `ink-2` (turn events, keyterms, fewer languages), and the Deepgram TTS backup
+  voice on the backup key.

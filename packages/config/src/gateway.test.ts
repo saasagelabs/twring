@@ -336,6 +336,7 @@ describe('loadGatewayEnv', () => {
       SPEECH_KEYS_ENABLED: false,
       SPEECH_KEYS_IGNORED: false,
       SPEECH_KEY_WRITE_RATE_PER_MINUTE: 5,
+      STT_FALLBACK: 'off',
       CORD_PUBLIC_URL: 'http://localhost:8080',
       THREAD_WRITE_RATE_PER_MINUTE: 30,
       THREAD_READ_RATE_PER_MINUTE: 120,
@@ -1227,5 +1228,33 @@ describe('loadGatewayEnv self-hosted mode', () => {
     expect(() => loadGatewayEnv(gatewayEnvFixture({ CORD_ENV: 'staging' }))).toThrow(
       /DEEPGRAM_API_KEY/,
     );
+  });
+});
+
+describe('hearing fallback settings (ADR-056)', () => {
+  const CARTESIA = { CARTESIA_API_KEY: 'fake-cartesia-key-for-tests' };
+  it('reads the backup Deepgram key into the Deepgram settings', () => {
+    const env = loadGatewayEnv(
+      gatewayEnvFixture({ ...DEEPGRAM, DEEPGRAM_BACKUP_API_KEY: 'fake-backup-key' }),
+    );
+    expect(deepgramConfig(env)?.backupApiKey).toBe('fake-backup-key');
+    expect(deepgramConfig(loadGatewayEnv(gatewayEnvFixture(DEEPGRAM)))?.backupApiKey).toBe(
+      undefined,
+    );
+  });
+  it('turns the Cartesia fallback on for hosted servers with a Cartesia key only', () => {
+    expect(loadGatewayEnv(gatewayEnvFixture({ ...DEEPGRAM, ...CARTESIA })).STT_FALLBACK).toBe(
+      'cartesia',
+    );
+    expect(loadGatewayEnv(gatewayEnvFixture(DEEPGRAM)).STT_FALLBACK).toBe('off');
+    expect(
+      loadGatewayEnv(gatewayEnvFixture({ ...DEEPGRAM, ...CARTESIA, STT_FALLBACK: 'off' }))
+        .STT_FALLBACK,
+    ).toBe('off');
+  });
+  it('refuses an explicit Cartesia fallback without a Cartesia key', () => {
+    expect(() =>
+      loadGatewayEnv(gatewayEnvFixture({ ...DEEPGRAM, STT_FALLBACK: 'cartesia' })),
+    ).toThrow(/STT_FALLBACK/);
   });
 });

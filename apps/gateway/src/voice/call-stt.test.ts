@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createCallStt } from './call-stt';
+import { SttHealth } from './stt-health';
 import { FakeSttProvider } from './testing';
 
 const DEEPGRAM = {
@@ -71,5 +72,70 @@ describe('createCallStt', () => {
     const { sttFor, made } = build();
     sttFor([], undefined, { listening: 'xai' });
     expect(made.map((m) => m.provider)).toEqual(['deepgram']);
+  });
+});
+
+describe('createCallStt fallback chain (ADR-056)', () => {
+  const logged: Record<string, unknown>[] = [];
+  const logger = {
+    warn: (fields: Record<string, unknown>) => logged.push(fields),
+    error: (fields: Record<string, unknown>) => logged.push(fields),
+  };
+  function chain(fallback: { backup?: string; cartesia?: string }) {
+    const keys: string[] = [];
+    const fakes: FakeSttProvider[] = [];
+    const sttFor = createCallStt({
+      deepgram: DEEPGRAM,
+      xai: XAI,
+      keyterms: (terms) => [...terms],
+      fallback: {
+        ...(fallback.backup !== undefined && { deepgramBackupApiKey: fallback.backup }),
+        ...(fallback.cartesia !== undefined && { cartesia: { apiKey: fallback.cartesia } }),
+        health: new SttHealth(() => 0),
+        logger,
+      },
+      createDeepgram: (options) => {
+        keys.push(`deepgram:${options.apiKey}`);
+        const fake = new FakeSttProvider('deepgram-flux');
+        fakes.push(fake);
+        return fake;
+      },
+      createCartesia: (options) => {
+        keys.push(`cartesia:${options.apiKey}`);
+        return new FakeSttProvider('cartesia-ink-whisper');
+      },
+    });
+    return { sttFor, keys, fakes };
+  }
+
+  it('chains the server key, the backup key and Cartesia for Twring keys', () => {
+    const { sttFor, keys } = chain({ backup: 'dg-backup', cartesia: 'cart' });
+    const stt = sttFor([], undefined, { deepgram: { apiKey: 'twring-dg', source: 'twring' } });
+    expect(keys).toEqual(['deepgram:twring-dg', 'deepgram:dg-backup', 'cartesia:cart']);
+    expect(stt).not.toBeInstanceOf(FakeSttProvider);
+    expect(stt.name).toBe('deepgram-flux');
+  });
+
+  it('returns the bare provider when there is nothing to fall back to', () => {
+    const { sttFor } = chain({});
+    expect(sttFor([], undefined, undefined)).toBeInstanceOf(FakeSttProvider);
+  });
+
+  it('never gives an own key the backup Deepgram key; Cartesia on their own key first', () => {
+    const { sttFor, keys } = chain({ backup: 'dg-backup', cartesia: 'cart' });
+    sttFor([], undefined, {
+      deepgram: { apiKey: 'own-dg', source: 'own' },
+      cartesia: { apiKey: 'own-cart', source: 'own' },
+    });
+    expect(keys).toEqual(['deepgram:own-dg', 'cartesia:own-cart']);
+  });
+
+  it('keeps an own-key refusal so the phone can say the key was refused', async () => {
+    const { sttFor, fakes } = chain({ cartesia: 'cart' });
+    const stt = sttFor([], undefined, { deepgram: { apiKey: 'own-dg', source: 'own' } });
+    const events: unknown[] = [];
+    await stt.open((e) => events.push(e), new AbortController().signal);
+    fakes[0]!.send({ type: 'error', error: { code: 'auth_failed', recoverable: false } });
+    expect(events).toEqual([{ type: 'error', error: { code: 'auth_failed', recoverable: false } }]);
   });
 });

@@ -1,4 +1,4 @@
-import type { ProviderSocket, SocketFactory } from './socket';
+import { HandshakeRefusedError, type ProviderSocket, type SocketFactory } from './socket';
 import {
   VoiceProviderError,
   type SttEvent,
@@ -77,6 +77,12 @@ export class FakeSocket implements ProviderSocket {
     this.close(1006);
   }
 
+  /** The provider answers the upgrade with an HTTP status, as the real socket reports it. */
+  refuseHandshake(status: number): void {
+    for (const listener of this.listeners.error) listener(new HandshakeRefusedError(status, ''));
+    this.close(1006);
+  }
+
   receive(data: string | object | Uint8Array): void {
     const payload =
       data instanceof Uint8Array || typeof data === 'string' ? data : JSON.stringify(data);
@@ -115,7 +121,7 @@ export function fakeSocketFactory(auto = true): SocketFactory & { sockets: FakeS
 
 /** In-memory STT provider: records audio sent, lets tests emit provider events. */
 export class FakeSttProvider implements SttProvider {
-  readonly name = 'fake-stt';
+  constructor(readonly name = 'fake-stt') {}
   opens = 0;
   failNextOpen: VoiceError | undefined;
   samplesReceived = 0;

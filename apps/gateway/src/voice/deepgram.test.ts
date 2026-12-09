@@ -310,9 +310,30 @@ describe('Deepgram Flux STT', () => {
     });
     const opening = stt.open(() => undefined, signal());
     factory.sockets[0]!.rejectConnection(`Unexpected server response: ${status}`);
-    await expect(opening).rejects.toEqual(
-      new VoiceProviderError({ code: 'auth_failed', recoverable: false }),
-    );
+    await expect(opening).rejects.toBeInstanceOf(VoiceProviderError);
+    const error: unknown = await opening.catch((e: unknown) => e);
+    expect((error as VoiceProviderError).error).toEqual({
+      code: 'auth_failed',
+      recoverable: false,
+      providerStatus: status,
+    });
+  });
+
+  it('keeps a 429 handshake recoverable with its status', async () => {
+    const factory = fakeSocketFactory(false);
+    const stt = createDeepgramStt({
+      apiKey: KEY,
+      model: 'flux-general-en',
+      socketFactory: factory,
+    });
+    const opening = stt.open(() => undefined, signal());
+    factory.sockets[0]!.rejectConnection('Unexpected server response: 429');
+    const error: unknown = await opening.catch((e: unknown) => e);
+    expect((error as VoiceProviderError).error).toEqual({
+      code: 'connection_lost',
+      recoverable: true,
+      providerStatus: 429,
+    });
   });
 
   it('abandons a pending connect when aborted', async () => {

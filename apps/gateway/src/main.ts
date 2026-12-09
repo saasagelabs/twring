@@ -47,8 +47,11 @@ import {
   type LiveKitCalls,
 } from './livekit';
 import { createLoggerOptions, setLogTap } from './logger';
-import { createCallStt } from './voice/call-stt';
-import { createDeepgramStt } from './voice/deepgram-stt';
+import { createCallStt, type SttFallback } from './voice/call-stt';
+import { SttHealth } from './voice/stt-health';
+import { checkSpeechKey } from './voice/key-check';
+import { createCartesiaTranscriber } from './voice/cartesia-prerecorded';
+import { withPrerecordedFallback } from './voice/prerecorded-fallback';
 import { createPrerecordedTranscriber } from './voice/deepgram-prerecorded';
 import { createXaiTranscriber } from './voice/xai-rest';
 import { createDeepgramTts } from './voice/deepgram-tts';
@@ -137,6 +140,15 @@ const livekit = liveKitConfig(env);
 const deepgram = deepgramConfig(env);
 const cartesia = cartesiaConfig(env);
 const callsLogger = pino(createLoggerOptions(env)).child({ component: 'calls' });
+// Hearing's fallback chain (ADR-056): Twring's Deepgram key, then the backup key, then Cartesia.
+const sttHealth = new SttHealth(() => Date.now(), callsLogger);
+const sttFallback: SttFallback = {
+  ...(deepgram?.backupApiKey !== undefined && { deepgramBackupApiKey: deepgram.backupApiKey }),
+  ...(env.STT_FALLBACK === 'cartesia' &&
+    cartesia !== undefined && { cartesia: { apiKey: cartesia.apiKey } }),
+  health: sttHealth,
+  logger: callsLogger,
+};
 const tts =
   deepgram &&
   createTtsRouter({
@@ -181,6 +193,7 @@ const xaiCallVoice =
           stt: createCallStt({
             deepgram: sttSettings,
             xai: xaiSttSettings,
+            fallback: sttFallback,
             keyterms: (agentTerms, agentName, account) =>
               agentSttKeyterms(sttSettings, agentTerms, agentName, account),
           }),
@@ -364,6 +377,25 @@ if (env.SPEECH_KEYS_IGNORED) {
     'SPEECH_KEYS_ENABLED ignored: own speech keys are self-host only',
   );
 }
+// The hearing fallback keys (ADR-056), checked once at startup: ok, refused or unavailable, never
+// the key. The Cartesia check lists voices, so it proves the key, not that it may use STT.
+if (sttFallback.deepgramBackupApiKey !== undefined || sttFallback.cartesia !== undefined) {
+  const backupKey = sttFallback.deepgramBackupApiKey;
+  const cartesiaKey = sttFallback.cartesia?.apiKey;
+  void Promise.all([
+    backupKey === undefined ? undefined : checkSpeechKey('deepgram', backupKey),
+    cartesiaKey === undefined ? undefined : checkSpeechKey('cartesia', cartesiaKey),
+  ]).then(([deepgramBackup, cartesiaStt]) =>
+    callsLogger.info(
+      {
+        event: 'stt_keys_checked',
+        deepgram_backup: deepgramBackup ?? 'unset',
+        cartesia: cartesiaStt ?? 'unset',
+      },
+      'hearing fallback keys checked',
+    ),
+  );
+}
 const speechResolver = createSpeechResolver({
   enabled: env.SPEECH_KEYS_ENABLED,
   languageFor: (userId) => languages.get(userId),
@@ -403,18 +435,18 @@ const calls: LiveKitCalls | undefined =
     ...(deepgram &&
       tts && {
         voice: {
-          stt: createDeepgramStt({
-            apiKey: deepgram.apiKey,
-            model: deepgram.sttModel,
-            languageHints: deepgram.sttLanguageHints,
-            keyterms: deepgram.sttKeyterms,
-            eotThreshold: deepgram.sttEotThreshold,
-            eotTimeoutMs: deepgram.sttEotTimeoutMs,
-          }),
+          // The default hearing (no agent) gets the same fallback chain as agent calls.
+          stt: createCallStt({
+            deepgram,
+            xai: xaiSttSettings,
+            fallback: sttFallback,
+            keyterms: () => [...deepgram.sttKeyterms],
+          })([]),
           tts: createDeepgramTts({ apiKey: deepgram.apiKey, model: deepgram.ttsModel }),
         },
         sttForKeyterms: createCallStt({
           deepgram,
+          fallback: sttFallback,
           xai: {
             endpointingMs: env.XAI_STT_ENDPOINTING_MS,
             ...(env.XAI_STT_SMART_TURN !== undefined && { smartTurn: env.XAI_STT_SMART_TURN }),
@@ -775,7 +807,32 @@ const deepgramNotes =
         ),
       )
     : undefined;
-const voiceNotes = deepgramNotes && (deepgram ? deepgramNotes : ownDeepgramKeyOnly(deepgramNotes));
+// Voice notes on Twring's key fall back like calls (ADR-056): backup key, then Cartesia batch.
+const voiceNotes =
+  deepgramNotes &&
+  (deepgram
+    ? withPrerecordedFallback({
+        primary: deepgramNotes,
+        serverKey: deepgram.apiKey,
+        ...(deepgram.backupApiKey !== undefined && { backupKey: deepgram.backupApiKey }),
+        ...(sttFallback.cartesia !== undefined && {
+          cartesia: createCartesiaTranscriber(sttFallback.cartesia.apiKey),
+        }),
+        health: sttHealth,
+        onFailover: (from, to, reason) =>
+          notifyLog.warn(
+            {
+              event: 'stt_failover',
+              scope: 'voice_note',
+              from,
+              to,
+              reason_code: reason,
+              own_key: false,
+            },
+            'hearing provider failover',
+          ),
+      })
+    : ownDeepgramKeyOnly(deepgramNotes));
 /**
  * add_words during a call (ADR-042): the owner's live calls rebuild their word list and push it to
  * Flux with Configure. Counts only in the log, never the words.

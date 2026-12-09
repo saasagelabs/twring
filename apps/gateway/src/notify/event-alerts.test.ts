@@ -55,6 +55,15 @@ describe('EventAlerts', () => {
     expect(t.sent.map((s) => s.subject)).toEqual(['Twring: server errors']);
   });
 
+  it('a hearing link going down alerts at once, naming the link and reason', () => {
+    const t = setup();
+    t.alerts.record(40, { event: 'stt_failover', from: 'deepgram', to: 'deepgram_backup' });
+    expect(t.sent).toEqual([]);
+    t.alerts.record(40, { event: 'stt_link_down', link: 'deepgram', reason_code: 'open_402' });
+    expect(t.sent.map((s) => s.subject)).toEqual(['Twring: hearing moved to backup']);
+    expect(t.sent[0]!.text).toContain('deepgram:open_402');
+  });
+
   it('computer drops are not a log rule any more (drop-watch.ts watches them)', () => {
     const t = setup();
     for (let n = 0; n < 20; n += 1)
