@@ -69,7 +69,7 @@ export function registerTestRingRoute(app: FastifyInstance, options: TestRingOpt
   app.post('/v1/ring/test', async (request, reply): Promise<TestRingResponse | FastifyReply> => {
     const userId = userFor(request);
     try {
-      const refusal = await options.ring.preflight(userId);
+      const refusal = await options.ring.preflight(userId, { testRing: true });
       if (refusal !== undefined) {
         const [status, message] = REFUSALS[refusal];
         return sendError(reply, status, refusal, message);

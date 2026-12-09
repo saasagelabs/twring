@@ -38,6 +38,7 @@ export type RingRefusal =
   | 'owner_unavailable'
   | 'owner_busy'
   | 'no_ring_phone'
+  | 'no_minutes'
   | 'ring_pending'
   | 'ring_rate_limited';
 
@@ -77,6 +78,11 @@ export interface RingServiceOptions {
    * every record of it carry PRIVATE_RING_REASON, never the agent's own words.
    */
   privateChat?: (userId: string, agentId: string) => Promise<boolean>;
+  /**
+   * Paid plans: whether this person has no voice minutes left (no minutes, no rings). Undefined
+   * while billing is off. A check that fails lets the ring through.
+   */
+  noMinutes?: (userId: string) => Promise<boolean>;
 }
 
 export interface RingTarget {
@@ -197,9 +203,12 @@ export class RingService {
    * checks, in the same order, as the start of `ring()` (the hourly limit is per agent, so not
    * here). A ring placed later can still be refused if things change in between.
    */
-  async preflight(userId: string): Promise<RingRefusal | undefined> {
+  async preflight(
+    userId: string,
+    options: { testRing?: true } = {},
+  ): Promise<RingRefusal | undefined> {
     const now = this.now();
-    const unavailable = await this.unavailability(userId, now);
+    const unavailable = await this.unavailability(userId, now, options.testRing === true);
     if (unavailable !== undefined) return unavailable;
     const pending = (await this.options.stores.invites.list(userId, 'pending')).some(
       (row) => Date.parse(row.expires_at) > now.getTime(),
@@ -208,11 +217,20 @@ export class RingService {
   }
 
   /** Shared by `ring()` and `preflight()` so they cannot drift. */
-  private async unavailability(userId: string, now: Date): Promise<RingRefusal | undefined> {
+  private async unavailability(
+    userId: string,
+    now: Date,
+    testRing: boolean,
+  ): Promise<RingRefusal | undefined> {
     if (ownerUnavailable(await this.options.stores.settings.get(userId), now)) {
       return 'owner_unavailable';
     }
     if (this.options.inCall(userId)) return 'owner_busy';
+    // The app's test ring is the person checking their own phone, not an agent ring.
+    if (!testRing && this.options.noMinutes !== undefined) {
+      const none = await this.options.noMinutes(userId).catch(() => false);
+      if (none) return 'no_minutes';
+    }
     if (
       this.options.requireRingPhone === true &&
       this.options.push !== undefined &&
@@ -235,7 +253,7 @@ export class RingService {
     if (target.agentId === DEMO_AGENT_ID && target.testRing !== true) {
       return { refused: 'agent_not_saved' };
     }
-    const unavailable = await this.unavailability(target.userId, now);
+    const unavailable = await this.unavailability(target.userId, now, target.testRing === true);
     if (unavailable !== undefined) return { refused: unavailable };
     const invite: InviteRecord = {
       id: (this.options.newInviteId ?? newInviteId)(),

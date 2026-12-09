@@ -75,6 +75,7 @@ import {
   envSessionScope,
   ringForTool,
   ringOwner,
+  CONNECTOR_VERSION,
   RING_EXIT,
   sendMessage,
 } from './ring';
@@ -104,7 +105,7 @@ import {
   writeStatus,
 } from './service';
 
-const VERSION = '0.1.0';
+const VERSION = CONNECTOR_VERSION;
 
 const HELP = `${CONNECTOR_CLI_NAME} lets the Twring app on your phone call the AI agents on this computer.
 

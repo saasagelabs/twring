@@ -42,7 +42,13 @@ export const RING_EXIT = {
   declined: 3,
   missed: 4,
   cancelled: 5,
+  /** The owner has no voice minutes left (paid plans): telling them another way beats retrying. */
+  no_minutes: 6,
 } as const;
+
+/** This connector's version, sent on every gateway request (`x-twring-connector-version`). */
+export const CONNECTOR_VERSION = '0.1.0';
+const VERSION_HEADER = { 'x-twring-connector-version': CONNECTOR_VERSION };
 
 export const MESSAGE_EXIT = { sent: 0, error: 1 } as const;
 
@@ -151,6 +157,7 @@ export async function deliverBackgroundResult(
           method: 'POST',
           headers: {
             authorization: `Bearer ${config.token}`,
+            ...VERSION_HEADER,
             'content-type': 'application/json',
             'Idempotency-Key': idempotencyKey,
             ...(!sealed && CAN_SEAL),
@@ -410,6 +417,7 @@ export async function sendMessage(
         method: 'POST',
         headers: {
           authorization: `Bearer ${config.token}`,
+          ...VERSION_HEADER,
           'content-type': 'application/json',
           'Idempotency-Key': sealedBody === undefined ? idempotencyKey : `${idempotencyKey}:sealed`,
           ...(sealedBody === undefined && CAN_SEAL),
@@ -506,6 +514,7 @@ export async function ringOwner(
   const server = checkServerUrl(config.server);
   const headers = {
     authorization: `Bearer ${config.token}`,
+    ...VERSION_HEADER,
     'content-type': 'application/json',
   };
   const agent = pickAgent(config, options.agent);
@@ -551,8 +560,9 @@ export async function ringOwner(
     return RING_EXIT.error;
   }
   if (!res.ok) {
-    const { message } = await errorMessage(res);
+    const { code, message } = await errorMessage(res);
     deps.print(message);
+    if (code === 'no_minutes') return RING_EXIT.no_minutes;
     return res.status === 409 || res.status === 404 ? RING_EXIT.refused : RING_EXIT.error;
   }
   const ring = ringResponseSchema.safeParse(await res.json().catch(() => undefined));
@@ -657,7 +667,7 @@ export async function cancelLastRing(
     const url = apiUrl(server, `/v1/connectors/ring/${inviteId}`);
     res = await doFetch(scope === undefined ? url : `${url}?session_scope=${scope}`, {
       method: 'DELETE',
-      headers: { authorization: `Bearer ${config.token}` },
+      headers: { authorization: `Bearer ${config.token}`, ...VERSION_HEADER },
       redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -704,7 +714,7 @@ export async function ringForTool(
   const lines: string[] = [];
   const code = await ringOwner(config, options, { ...deps, print: (line) => lines.push(line) });
   if (code === RING_EXIT.answered) return options.wait ? 'answered' : 'ringing';
-  if (code === RING_EXIT.refused) {
+  if (code === RING_EXIT.refused || code === RING_EXIT.no_minutes) {
     const reason = lines.at(-1)?.trim();
     return reason ? `refused: ${reason}` : 'refused';
   }

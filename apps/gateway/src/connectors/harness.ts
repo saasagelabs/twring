@@ -146,6 +146,8 @@ export interface ConnectorGatewayOptions {
     requireRingPhone?: boolean;
     /** Platforms that can be rung (production: from the configured push services). */
     ringPlatforms?: ('android' | 'ios')[];
+    /** Paid plans: whether the owner has no voice minutes left. */
+    noMinutes?: (userId: string) => Promise<boolean>;
   };
   threads?: {
     sweepIntervalMs?: number;
@@ -282,6 +284,7 @@ export async function startConnectorGateway(
       ...(options.ring.ringPlatforms !== undefined && {
         ringPlatforms: options.ring.ringPlatforms,
       }),
+      ...(options.ring.noMinutes !== undefined && { noMinutes: options.ring.noMinutes }),
       inCall: (userId) => registry?.hasCallInUse(userId) ?? false,
       scheduler,
       now: () => new Date(clock.ms),

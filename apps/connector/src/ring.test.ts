@@ -32,6 +32,7 @@ import {
 import { RelayClient } from './relay';
 import { AgentPool } from './pool';
 import {
+  CONNECTOR_VERSION,
   firstSentence,
   deliverBackgroundResult,
   RING_EXIT,
@@ -644,6 +645,38 @@ describe('cord-connect ring', () => {
       expect(lines.at(-1)).toBe('Cancelled');
       expect(code).toBe(RING_EXIT.cancelled);
     }
+  });
+});
+
+describe('no minutes, no rings', () => {
+  const NO_MINUTES =
+    "You have no voice minutes left, so your phone won't ring. Minutes come back with a new month, a plan or a top-up in the Twring app.";
+
+  it('says its version on every gateway request', async () => {
+    const gw = gateway(created(), [json(200, { status: 'answered' })]);
+    await ring(gw.fetch, true);
+    expect(gw.calls.length).toBeGreaterThan(1);
+    for (const call of gw.calls) {
+      expect((call.init.headers as Record<string, string>)['x-twring-connector-version']).toBe(
+        CONNECTOR_VERSION,
+      );
+    }
+  });
+
+  it('prints the message and exits with its own code, so the agent does not retry', async () => {
+    const gw = gateway(json(409, { error: { code: 'no_minutes', message: NO_MINUTES } }));
+    const { code, lines } = await ring(gw.fetch, true);
+    expect(code).toBe(RING_EXIT.no_minutes);
+    expect(new Set(Object.values(RING_EXIT)).size).toBe(Object.keys(RING_EXIT).length);
+    expect(lines).toEqual([NO_MINUTES]);
+    expect(gw.calls).toHaveLength(1);
+  });
+
+  it('the ring tool reports it as refused with the reason', async () => {
+    const gw = gateway(json(409, { error: { code: 'no_minutes', message: NO_MINUTES } }));
+    expect(await ringForTool(config(), { reason: 'Done', wait: false }, { fetch: gw.fetch })).toBe(
+      `refused: ${NO_MINUTES}`,
+    );
   });
 });
 
