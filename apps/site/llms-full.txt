@@ -725,7 +725,7 @@ There's no phone number to rent and no per-minute phone bill: rings come through
 
 ### Running Twring on your own server
 
-Self-hosting is free now. If a yearly charge for the ring service Twring runs so that locked phones can ring ever starts, it will be sold on twring.com only, never inside the apps, with at least 30 days' notice by email and the price. Nothing is charged without your OK. [Why self-hosting may have a yearly charge later.](https://twring.com/self-hosting/#yearly-charge)
+Self-hosting is free now. Twring runs a ring service so that locked phones can ring. If a yearly charge for it ever starts, it will be sold on twring.com only, never inside the apps, with at least 30 days' notice by email and the price. Nothing is charged without your OK. [Why self-hosting may have a yearly charge later.](https://twring.com/self-hosting/#yearly-charge)
 
 ### If prices change
 

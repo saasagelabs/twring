@@ -980,7 +980,8 @@ phone (Apple and Google deliver push only to our app, with our keys).
   server's own audio, work without Twring. The natural limit is the **ring relay**: rings and
   notifications to a locked phone go through a relay Twring runs, covered by a possible later
   yearly charge sold on twring.com only (amended 2026-10-29 and 2026-12-09, ADR-034; free now).
-  Calls through Twring's audio service need the relay too. Cloud speech as a fallback for their own engines may be billed by use.
+  Calls through Twring's audio service need the relay too. Cloud speech as a fallback for their own
+  engines may be billed by use.
 - **Self-hosting must feel simple** even if few use it: one `docker compose up` (gateway, LiveKit,
   optional Kokoro or Piper voice and Whisper or Parakeet speech-to-text), the app pairs with the
   server by scanning a QR code, and agents that already run speech models can be pointed to with one
@@ -1053,10 +1054,11 @@ only Twring's app keys can do.
   on its computer is shared and is disclosed to operators.
 - **The yearly charge.** Self-hosting may later have a yearly charge that pays for the ring relay
   and app upkeep. Amended 2026-12-09 (owner): self-host is free now; a future yearly charge is sold
-  only on twring.com, never in the apps, with 30 days' notice; no founder or lifetime deal for
-  self-host. Nothing is charged without the person's OK. It extends the install's `paid_until`.
-  Without it (or without a confirmed email after 7 days) rings pause, and so do calls through Twring's audio service; chats and calls on a server's
-  own audio keep working while the app is open.
+  only on twring.com, never in the apps, with at least 30 days' notice by email; no founder or
+  lifetime deal for self-host. Nothing is charged without the person's OK. It extends the install's
+  `paid_until`. Without it (or without a confirmed email after 7 days) rings pause, and so do calls
+  through Twring's audio service; chats and calls on a server's own audio keep working while the
+  app is open.
 - **Ring relay.** Rings and notifications for every self-hosted server go through a relay Twring
   runs (`relay.twring.com`). Each install registers with a server key, gets a relay key (stored
   hashed) and must verify an email; a 7-day grace covers the unverified start. Calls to the relay
