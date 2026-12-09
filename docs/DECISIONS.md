@@ -2001,6 +2001,17 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
   existing-user backfill are set by the operator's `billing:testers`, `billing:founding` and
   `billing:backfill` commands on the server, with the gateway stopped. Lists are stored only as
   keyed hashes, and a founding or existing claim also marks an account that signs up later.
+- Amended 2026-12-09 (owner): accounts marked existing by the backfill are never blocked by the
+  one-free-account-per-phone rule, and an earlier block on one no longer counts; they still claim a
+  phone nobody holds. Testers are exempt only while `tester_until` is in the future.
+- Amended 2026-12-09 (owner): an account that already holds a phone of its own is not blocked when
+  it signs in on a phone another account holds (a spouse's phone, say), and it does not take that
+  phone's claim. Accounts holding no phone of their own are still blocked there.
+- Amended 2026-12-09 (owner): when billing is enforced and the voice minutes, not the daily or call
+  cap, will end a call, Twring says "About one minute left." once in its own voice about 60 seconds
+  before the cutoff, in a quiet moment (never over the person or the agent's words; given up if no
+  quiet moment comes by 15 seconds before the cutoff). Not sent to the agent or kept in the
+  transcript; not said when the call started with under about 70 seconds of minutes.
 
 ### Consequences
 

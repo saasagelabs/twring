@@ -32,8 +32,17 @@ describe('Twring lines per language', () => {
     expect(isFloorControl(echoWords(line), language)).toBe(false);
   });
 
+  it.each(LANGUAGES)('%s has a short "about one minute left" line', (language) => {
+    const line = LINES[language].minuteLeft;
+    expect(line.trim()).toBe(line);
+    expect(line.length).toBeLessThan(40);
+    if (language !== 'en') expect(line).not.toBe(LINES.en.minuteLeft);
+    expect(isFloorControl(echoWords(line), language)).toBe(false);
+  });
+
   it('keeps English byte-identical and uses the generic progress line elsewhere', () => {
     expect(ackLine(0)).toBe('Okay, one moment.');
+    expect(LINES.en.minuteLeft).toBe('About one minute left.');
     expect(approvalPrompt('Hermes', 'delete_files')).toBe(
       'Hermes wants to delete files. Say yes or no, or tap on your phone.',
     );

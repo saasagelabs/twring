@@ -565,7 +565,7 @@ interface PendingApproval {
 /** A line Twring speaks itself in the agent's voice (ADR-028): never sent to the agent. */
 interface Cue {
   generationId: string;
-  kind: 'progress' | 'stopped' | 'approval' | 'ack' | 'reply_broken';
+  kind: 'progress' | 'stopped' | 'approval' | 'ack' | 'reply_broken' | 'notice';
   /** The working turn a progress line is about. */
   turnId?: string;
 }
@@ -2386,6 +2386,30 @@ export class ConversationController {
   }
 
   /**
+   * Speaks one of Twring's own notices (ADR-057: "About one minute left.") in a quiet moment:
+   * nobody speaking, no agent words playing or waiting, no other Twring line, no approval asked.
+   * False when now is not such a moment; the caller tries again later. Never sent to the agent
+   * and never in the transcript.
+   */
+  sayNotice(kind: 'minuteLeft'): boolean {
+    if (this.closed) return false;
+    const turn = this.turn;
+    if (
+      this.userSpeaking ||
+      this.utterance !== undefined ||
+      this.heldShort !== undefined ||
+      this.cue !== undefined ||
+      this.pendingBargeIn !== undefined ||
+      this.options.speech.callerActive?.() === true ||
+      turn?.generationId !== undefined ||
+      (turn !== undefined && turn.heldSpeech.trim() !== '') ||
+      turn?.approval !== undefined
+    )
+      return false;
+    return this.speakCue(LINES[this.language][kind], 'notice') !== undefined;
+  }
+
+  /**
    * The agent speaks first (an answered ring, ADR-024): `text` goes to the agent as the call's
    * first user turn. Ignored once any turn exists.
    */
@@ -2636,7 +2660,11 @@ export class ConversationController {
   /** Twring's line (not an approval or "Okay, stopped.") is playing and has at most a moment left. */
   private cueAlmostDone(): boolean {
     const cue = this.cue;
-    if (cue === undefined || (cue.kind !== 'ack' && cue.kind !== 'progress')) return false;
+    if (
+      cue === undefined ||
+      (cue.kind !== 'ack' && cue.kind !== 'progress' && cue.kind !== 'notice')
+    )
+      return false;
     const { speech } = this.options;
     const total = speech.totalAudioMs(cue.generationId);
     const played = speech.playedMs(cue.generationId);
