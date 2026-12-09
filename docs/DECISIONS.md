@@ -2013,6 +2013,13 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
   before the cutoff, in a quiet moment (never over the person or the agent's words; given up if no
   quiet moment comes by 15 seconds before the cutoff). Not sent to the agent or kept in the
   transcript; not said when the call started with under about 70 seconds of minutes.
+- Amended 2026-12-10 (Slice 3): a RevenueCat webhook event only triggers a REST re-read, except a
+  top-up, which is credited once per store transaction id taken from the event after the REST
+  answer lists that purchase (otherwise the webhook answers 500 and RevenueCat sends it again).
+  Events for ids that are not Twring user ids, or for user ids with no billing account, are
+  answered 200 and change nothing (RevenueCat creates any customer it is asked about). A refunded
+  top-up is logged, not taken back. Sandbox subscriptions in the REST answer count only on staging
+  (`REVENUECAT_ACCEPT_SANDBOX`) or for store review logins.
 
 ### Consequences
 
