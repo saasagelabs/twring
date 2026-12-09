@@ -61,10 +61,22 @@ describe('remainingAtConnect with a plan (ADR-057)', () => {
       remainingAtConnect({ ...usage(0, null), plan: { ...plan, seconds_left: null } }),
     ).toBeUndefined();
   });
-  it('a plan with unlimited seconds shows nothing even with a daily allowance', () => {
-    expect(
-      remainingAtConnect({ ...usage(0, 3600), plan: { ...plan, seconds_left: null } }),
-    ).toBeUndefined();
+  // A preview user (BILLING_PREVIEW_USERS) or anyone before BILLING_START_AT keeps the daily
+  // seconds while their plan is enforced: the gateway ends the call at whichever runs out first.
+  it('an unlimited plan still warns before a finite daily allowance ends the call', () => {
+    const u = { ...usage(3400, 3600), plan: { ...plan, seconds_left: null } };
+    expect(remainingAtConnect(u)).toBe(200);
+    expect(timeLeftKind(u)).toBe('daily');
+  });
+  it('the daily allowance wins when it runs out before the plan minutes', () => {
+    const u = { ...usage(3500, 3600), plan: { ...plan, seconds_left: 18_000 } };
+    expect(remainingAtConnect(u)).toBe(100);
+    expect(timeLeftKind(u)).toBe('daily');
+  });
+  it('the plan minutes win when they run out first', () => {
+    const u = { ...usage(3000, 3600), plan: { ...plan, seconds_left: 240 } };
+    expect(remainingAtConnect(u)).toBe(240);
+    expect(timeLeftKind(u)).toBe('plan');
   });
   it('keeps the daily allowance while billing is shadow or off', () => {
     for (const billing of ['shadow', 'off'] as const)

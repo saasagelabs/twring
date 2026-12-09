@@ -25,22 +25,40 @@ export function timeLeftCopy(notice: TimeLeftNotice, kind: TimeLeftKind): string
   return TIME_LEFT_COPY[kind][notice];
 }
 
-/** Plan wording only when billing is on; shadow and off keep today's daily wording. */
+/**
+ * What runs out first when the call connects: the plan's voice minutes (billing on only) or
+ * today's allowance. Both can apply at once (a preview user, or anyone before BILLING_START_AT,
+ * keeps the daily seconds while the plan is enforced), and the gateway ends the call at the
+ * earlier one, so the warning follows that one. Undefined when neither limits the call.
+ */
+function limitAtConnect(
+  usage: MeUsageResponse | undefined,
+): { seconds: number; kind: TimeLeftKind } | undefined {
+  if (usage === undefined) return undefined;
+  const daily =
+    usage.call_seconds_allowed === null
+      ? undefined
+      : Math.max(0, usage.call_seconds_allowed - usage.call_seconds_used);
+  const planSeconds = usage.plan?.billing === 'on' ? usage.plan.seconds_left : null;
+  if (planSeconds !== null && (daily === undefined || planSeconds <= daily)) {
+    return { seconds: planSeconds, kind: 'plan' };
+  }
+  return daily === undefined ? undefined : { seconds: daily, kind: 'daily' };
+}
+
+/** Plan wording only when billing is on and the plan runs out first; else today's wording. */
 export function timeLeftKind(usage: MeUsageResponse | undefined): TimeLeftKind {
-  return usage?.plan?.billing === 'on' ? 'plan' : 'daily';
+  return limitAtConnect(usage)?.kind ?? 'daily';
 }
 
 /**
  * Seconds of calling left when the call connected, or undefined when calling is unlimited or the
- * usage could not be read. With billing on, the plan's `seconds_left` (null: unlimited); otherwise
- * today's allowance. The gateway adds a call's seconds only when it finishes
+ * usage could not be read. With billing on, the lower of the plan's `seconds_left` (null:
+ * unlimited) and today's allowance; otherwise today's allowance. The gateway adds a call's seconds only when it finishes
  * (DailyLimits.addCallSeconds), so `call_seconds_used` never includes the call in progress.
  */
 export function remainingAtConnect(usage: MeUsageResponse | undefined): number | undefined {
-  if (usage === undefined) return undefined;
-  if (usage.plan?.billing === 'on') return usage.plan.seconds_left ?? undefined;
-  if (usage.call_seconds_allowed === null) return undefined;
-  return Math.max(0, usage.call_seconds_allowed - usage.call_seconds_used);
+  return limitAtConnect(usage)?.seconds;
 }
 
 /** Which notice to show, if any, `elapsedMs` into a call that started with `remainingSeconds`. */

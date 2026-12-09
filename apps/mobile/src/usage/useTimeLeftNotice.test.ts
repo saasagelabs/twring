@@ -122,6 +122,17 @@ describe('useTimeLeftNotice', () => {
     expect(h.announce).toHaveBeenLastCalledWith(one);
   });
 
+  it('with billing on, warns in daily wording when the daily allowance ends the call first', async () => {
+    h.usage.mockResolvedValue({
+      ...usage(3600 - 250, 3600),
+      plan: { billing: 'on', seconds_left: 18_000 },
+    });
+    render(1000, 1000);
+    await flush();
+    expect(render(1000, 2000)).toBe('About 5 minutes of calling left today.');
+    expect(h.announce).toHaveBeenLastCalledWith('About 5 minutes of calling left today.');
+  });
+
   it('shows nothing for unlimited calling, a failed fetch, or no api', async () => {
     h.usage.mockResolvedValue(usage(0, null));
     render(1, 1);
