@@ -21,6 +21,7 @@ import { savedAgentResolver } from '../agents/routes';
 import { peopleSpace, sessionScopeKey, SharedAgents, threadAgentAccess } from '../agents/shared';
 import { buildApp } from '../app';
 import { AuthError, createRequestAuth, SELFHOST_PUBLIC_ROUTES } from '../auth';
+import type { RevenueCatWebhookOptions } from '../billing/revenuecat-webhook';
 import type { BillingService } from '../billing/service';
 import { buildAdminServer } from '../selfhost/admin';
 import { pairingAuthenticator } from '../selfhost/auth';
@@ -167,6 +168,8 @@ export interface ConnectorGatewayOptions {
   env?: Record<string, string>;
   /** Paid plans (ADR-057); absent = BILLING_MODE off. */
   billing?: BillingService;
+  /** RevenueCat's webhook, mounted with `billing`. */
+  revenueCatWebhook?: RevenueCatWebhookOptions;
   /** Private chat pairing claims per account per minute. */
   e2eClaimRatePerMinute?: number;
   e2eLookupRatePerMinute?: number;
@@ -338,7 +341,14 @@ export async function startConnectorGateway(
       },
     }),
     onError: () => undefined,
-    ...(options.billing !== undefined && { billing: { service: options.billing } }),
+    ...(options.billing !== undefined && {
+      billing: {
+        service: options.billing,
+        ...(options.revenueCatWebhook !== undefined && {
+          revenueCatWebhook: options.revenueCatWebhook,
+        }),
+      },
+    }),
     ...(shared && { sharedAgents: shared }),
     ...(files && {
       files: { service: files, agents: stores.agents, readRatePerMinute: 1000 },

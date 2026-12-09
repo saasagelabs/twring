@@ -1245,6 +1245,9 @@ describe('loadGatewayEnv self-hosted mode', () => {
     ['BILLING_PREVIEW_USERS', 'review-1'],
     ['PLAN_ERRORS_MIN_BUILD_ANDROID', '60'],
     ['PLAN_ERRORS_MIN_BUILD_IOS', '60'],
+    ['REVENUECAT_WEBHOOK_AUTH', 'w'.repeat(32)],
+    ['REVENUECAT_SECRET_KEY', 'sk_test'],
+    ['REVENUECAT_ACCEPT_SANDBOX', 'false'],
   ])('forbids the billing setting %s and names it', (key, value) => {
     expect(() => selfhost({ [key]: value })).toThrow(new RegExp(`${key}: .*self-hosted`));
   });
@@ -1286,6 +1289,22 @@ describe('paid plans settings (ADR-057)', () => {
     expect(env.PLAN_ERRORS_MIN_BUILD_ANDROID).toBe(60);
     expect(env.PLAN_ERRORS_MIN_BUILD_IOS).toBe(61);
     expect(env.TESTER_MONTH_ENDS_AT).toEqual(new Date('2027-03-05T23:59:59Z'));
+  });
+  it('reads the RevenueCat settings and refuses a short webhook value or a non-secret key', () => {
+    const env = load({
+      REVENUECAT_WEBHOOK_AUTH: 'w'.repeat(32),
+      REVENUECAT_SECRET_KEY: 'sk_abc',
+      REVENUECAT_ACCEPT_SANDBOX: 'true',
+    });
+    expect(env.REVENUECAT_WEBHOOK_AUTH).toBe('w'.repeat(32));
+    expect(env.REVENUECAT_SECRET_KEY).toBe('sk_abc');
+    expect(env.REVENUECAT_ACCEPT_SANDBOX).toBe(true);
+    expect(load().REVENUECAT_ACCEPT_SANDBOX).toBeUndefined();
+    expect(() => load({ REVENUECAT_WEBHOOK_AUTH: 'short' })).toThrow(/REVENUECAT_WEBHOOK_AUTH/);
+    expect(() => load({ REVENUECAT_SECRET_KEY: 'goog_public' })).toThrow(/REVENUECAT_SECRET_KEY/);
+    expect(() => load({ REVENUECAT_WEBHOOK_AUTH: 'w'.repeat(32) })).toThrow(
+      /REVENUECAT_SECRET_KEY/,
+    );
   });
   it('treats an empty user list as unset', () => {
     expect(load({ BILLING_PREVIEW_USERS: ' , ' }).BILLING_PREVIEW_USERS).toBeUndefined();
