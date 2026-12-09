@@ -180,6 +180,8 @@ const REFUSED_NOTES: Partial<Record<ErrorCode, string>> = {
   capacity_exceeded: "Couldn't connect: all lines busy",
   call_in_progress: "Couldn't connect: already on a call",
   no_minutes: "Couldn't ring: no voice minutes left",
+  // Minutes ran out between the ring and the answer: the call route refuses with this code.
+  minutes_used_up: "Couldn't connect: no voice minutes left",
 };
 
 /** What the agent hears when its owner answered but the call could not start. */
