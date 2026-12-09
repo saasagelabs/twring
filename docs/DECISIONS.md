@@ -967,7 +967,7 @@ phone (Apple and Google deliver push only to our app, with our keys).
   | Who | Download | What they pay |
   | --- | --- | --- |
   | Subscription (hosted Twring) | Free | A monthly plan with included voice minutes, then per use |
-  | BYOK (hosted Twring, their own speech keys) | Free | An unlock, plus a smaller monthly platform fee; their speech provider bills them |
+  | BYOK (hosted Twring, their own speech keys) | Free | Dropped 2026-12-09: own keys are self-host only (ADR-055); no unlock |
   | Self-hosted (their own server, LiveKit, speech-to-text and voice) | Free | Free now; a possible later yearly charge for app upkeep and the ring service, sold on twring.com only, never in the apps (amended 2026-10-29 and 2026-12-09, ADR-034) |
 
 - **The app is free to download for everyone.** App Store and Play charge one price per app, so the
@@ -975,6 +975,10 @@ phone (Apple and Google deliver push only to our app, with our keys).
   modes. Without it the app connects only to Twring's servers. Subscriptions and unlocks are
   digital, so they go through Apple and Google billing (15% for small businesses and on Google
   subscriptions, 30% on Apple above US$1M a year); web payment links only where a store allows them.
+  Amended 2026-12-09 (owner): there is no in-app unlock. "Use my own server" is free in the app,
+  with no purchase, and BYOK on hosted Twring is dropped (own keys are self-host only, ADR-055).
+  Store billing is only for hosted Twring's plans; anything sold for self-hosting is sold on
+  twring.com only, never in the apps, and its notice goes by email only.
 - **BYOK keeps the full app:** calls, rings, chats, files, approvals. Only the speech bill moves.
 - **Limits live in the cloud, never in the code.** Self-hosted chats and approvals, and calls on a
   server's own audio, work without Twring. The natural limit is the **ring relay**: rings and
@@ -1099,6 +1103,8 @@ only Twring's app keys can do.
   `audio_webhooks_missing`.
 - The app side (pairing, "Use my own server", the yearly charge) is Plan B, coming with the app
   update; the kit is announced when it ships.
+  Amended 2026-12-09 (owner): the app side has no purchase; any yearly charge is sold on
+  twring.com only (see ADR-033).
 
 ### Revisit when
 
