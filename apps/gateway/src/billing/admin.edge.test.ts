@@ -70,6 +70,7 @@ describe('billing lists: the service sees what the commands wrote', () => {
     expect(await b.startTrial('fresh', 'Carol+again@GoogleMail.com', 'android-0001')).toEqual({
       started: false,
       reason: 'not_new',
+      plan: 'free',
     });
     expect(await b.trialAvailable('old-user', 'someone@example.com')).toBe(false);
     expect(await b.trialAvailable('stranger', 'dan@example.com')).toBe(true);

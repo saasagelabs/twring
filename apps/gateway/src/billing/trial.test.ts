@@ -52,6 +52,7 @@ describe('trial start', () => {
     expect(await b.startTrial('u1', 'alice@gmail.com', DEV1)).toEqual({
       started: false,
       reason: 'not_new',
+      plan: 'trial',
     });
   });
 
@@ -95,6 +96,7 @@ describe('trial start', () => {
     expect(await b.startTrial('old', 'old@x.com', DEV4)).toEqual({
       started: false,
       reason: 'not_new',
+      plan: 'free',
     });
   });
 
@@ -117,6 +119,7 @@ describe('trial start', () => {
     expect(await later.startTrial('u1', 'a@x.com', DEV1)).toEqual({
       started: false,
       reason: 'not_new',
+      plan: 'free',
     });
     expect((await b.startTrial('u2', 'b@x.com', DEV2)).started).toBe(true);
   });
@@ -163,6 +166,42 @@ describe('one free account per phone', () => {
     await accounts.ensure('t');
     await accounts.update('t', (a) => ({ ...a, tester_until: '2027-03-01T00:00:00.000Z' }));
     expect(await b.registerDevice('t', DEV1)).toEqual({ freeBlocked: false });
+  });
+
+  it('an expired tester is blocked like anyone else (owner, 2026-12-09)', async () => {
+    const { b, accounts } = setup();
+    await b.registerDevice('u1', DEV1);
+    await accounts.ensure('t');
+    await accounts.update('t', (a) => ({ ...a, tester_until: '2027-02-01T00:00:00.000Z' }));
+    expect(await b.registerDevice('t', DEV1)).toEqual({ freeBlocked: true });
+  });
+
+  it('an existing account is never blocked, and an old block no longer counts (owner D1)', async () => {
+    const { b, accounts } = setup();
+    await b.registerDevice('u1', DEV1);
+    await accounts.ensure('old');
+    await accounts.update('old', (a) => ({ ...a, existing: true }));
+    expect(await b.registerDevice('old', DEV1)).toEqual({ freeBlocked: false });
+    expect((await b.standing('old')).secondsLeft).toBe(900);
+    // An existing account still takes a phone nobody holds.
+    expect(await b.registerDevice('old', DEV2)).toEqual({ freeBlocked: false });
+    expect(await b.registerDevice('u9', DEV2)).toEqual({ freeBlocked: true });
+    // A block recorded before the account was marked existing is ignored.
+    await accounts.ensure('late');
+    await accounts.update('late', (a) => ({ ...a, free_blocked: true, existing: true }));
+    expect(await b.registerDevice('late', DEV1)).toEqual({ freeBlocked: false });
+    expect((await b.standing('late')).secondsLeft).toBe(900);
+  });
+
+  it("an account with its own phone is not blocked on another account's phone, and does not take it (owner D2)", async () => {
+    const { b } = setup();
+    await b.registerDevice('u1', DEV1);
+    await b.registerDevice('u2', DEV2);
+    expect(await b.registerDevice('u2', DEV1)).toEqual({ freeBlocked: false });
+    expect((await b.standing('u2')).secondsLeft).toBe(900);
+    // DEV1 is still u1's: a third account there is blocked, u1 is not.
+    expect(await b.registerDevice('u3', DEV1)).toEqual({ freeBlocked: true });
+    expect(await b.registerDevice('u1', DEV1)).toEqual({ freeBlocked: false });
   });
 
   it('shadow records the claim (so reports show it) but never refuses', async () => {

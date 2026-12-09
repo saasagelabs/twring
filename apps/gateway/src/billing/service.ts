@@ -26,7 +26,15 @@ export type CallAdmission =
     };
 
 export type TrialRefusal = 'not_new' | 'used_email' | 'used_phone' | 'not_on';
-export type TrialStart = { started: true; endsAt: Date } | { started: false; reason: TrialRefusal };
+export type TrialStart =
+  | { started: true; endsAt: Date }
+  | {
+      started: false;
+      reason: TrialRefusal;
+      /** With `not_new`: the plan the person is on, so the refusal names it (absent if unreadable). */
+      plan?: PlanId;
+      freeBlocked?: boolean;
+    };
 
 const DAY_MS = 86_400_000;
 
@@ -113,6 +121,8 @@ export class BillingService {
     await this.registerDevice(userId, deviceId);
     const emailHash = this.emailHash(email);
     const refusal = await this.trialRefusal(userId, emailHash);
+    if (refusal === 'not_new')
+      return { started: false, reason: refusal, ...(await this.planOf(userId)) };
     if (refusal !== undefined) return { started: false, reason: refusal };
     const deviceHash = identityHash(this.opts.hashKey, 'device', deviceId);
     const { accounts } = this.opts;
@@ -137,6 +147,15 @@ export class BillingService {
     const at = this.now();
     await accounts.update(userId, (a) => ({ ...a, trial_started_at: at.toISOString() }));
     return { started: true, endsAt: new Date(at.getTime() + TRIAL_DAYS * DAY_MS) };
+  }
+
+  private async planOf(userId: string): Promise<{ plan?: PlanId; freeBlocked?: boolean }> {
+    try {
+      const { plan } = await this.opts.meter.standing(userId);
+      return { plan: plan.id, ...(plan.freeBlocked === true && { freeBlocked: true }) };
+    } catch {
+      return {};
+    }
   }
 
   private emailHash(email: string | undefined): string | undefined {
@@ -175,8 +194,9 @@ export class BillingService {
   /**
    * One free account per phone (card): the first account seen on a phone holds its free minutes;
    * a later different account there gets a 0-second Free bucket (it can still subscribe, and
-   * bought top-up still works). Store review logins, complimentary and tester accounts are never
-   * blocked. Recorded in shadow too (shadow never refuses). Never throws: a failure is logged.
+   * bought top-up still works). Store review logins, existing (pre-launch), complimentary and
+   * current tester accounts are never blocked, nor is an account that holds a phone of its own.
+   * Recorded in shadow too (shadow never refuses). Never throws: a failure is logged.
    */
   async registerDevice(userId: string, deviceId: string): Promise<{ freeBlocked: boolean }> {
     if (this.opts.mode === 'off' || this.opts.previewUsers?.has(userId) === true) {
@@ -185,14 +205,25 @@ export class BillingService {
     try {
       const { accounts } = this.opts;
       const account = await accounts.ensure(userId);
-      if (account.free_blocked === true) return { freeBlocked: true };
-      // Testers and complimentary accounts are never blocked, but a phone they were first on is
-      // still theirs, so a later account there gets no free minutes.
+      // Accounts from before launch are never blocked (owner, 2026-12-09), so an old mark is ignored.
+      if (account.free_blocked === true && !account.existing) return { freeBlocked: true };
+      // Existing, tester (while the month lasts) and complimentary accounts are never blocked, but
+      // a phone they were first on is still theirs, so a later account there gets no free minutes.
       const exempt =
-        account.tester_until !== undefined ||
+        account.existing ||
+        (account.tester_until !== undefined &&
+          Date.parse(account.tester_until) > this.now().getTime()) ||
         (await this.opts.meter.standing(userId)).plan.id === 'complimentary';
       const hash = identityHash(this.opts.hashKey, 'device', deviceId);
-      if ((await accounts.claim(hash, 'free_device', userId)) || exempt) {
+      if (exempt) {
+        await accounts.claim(hash, 'free_device', userId);
+        return { freeBlocked: false };
+      }
+      // An account that holds a phone of its own (one sign-in on a spouse's phone) is not blocked
+      // and does not take that phone's claim (owner, 2026-12-09).
+      if (!(await accounts.claimFree(hash, 'free_device', userId))) {
+        if (await accounts.holdsAny(userId, 'free_device')) return { freeBlocked: false };
+      } else if (await accounts.claim(hash, 'free_device', userId)) {
         return { freeBlocked: false };
       }
       await accounts.update(userId, (a) => ({ ...a, free_blocked: true }));

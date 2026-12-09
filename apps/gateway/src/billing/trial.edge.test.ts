@@ -183,6 +183,7 @@ describe('trial: BILLING_START_AT and mode', () => {
     expect(await later.b.startTrial('before', 'x@example.com', DEV1)).toEqual({
       started: false,
       reason: 'not_new',
+      plan: 'free',
     });
     expect((await later.b.startTrial('at', 'y@example.com', DEV2)).started).toBe(true);
   });

@@ -64,7 +64,8 @@ export function resolvePlan(
   return {
     id: 'free',
     period: freePeriod(now),
-    ...(account.free_blocked === true && { freeBlocked: true }),
+    // An account from before launch is never blocked, even by a mark made before the backfill.
+    ...(account.free_blocked === true && !account.existing && { freeBlocked: true }),
   };
 }
 

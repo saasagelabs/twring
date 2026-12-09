@@ -55,7 +55,17 @@ export function registerBillingRoutes(app: FastifyInstance, options: BillingRout
     const email = options.profileFor?.(request).email;
     const result = await options.billing.startTrial(userFor(request), email, parsed.data.device_id);
     if (!result.started) {
-      return sendError(reply, 409, 'trial_unavailable', trialRefusedMessage(result.reason));
+      return sendError(
+        reply,
+        409,
+        'trial_unavailable',
+        trialRefusedMessage(
+          result.reason,
+          result.plan === undefined
+            ? undefined
+            : { plan: result.plan, freeBlocked: result.freeBlocked },
+        ),
+      );
     }
     return { ends_at: result.endsAt.toISOString() };
   });

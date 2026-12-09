@@ -158,6 +158,13 @@ export class BillingAccounts {
     return (await this.claims.read()).some((claim) => claim.hash === hash && claim.kind === kind);
   }
 
+  /** True when `userId` holds at least one claim of `kind` (for example a phone of its own). */
+  async holdsAny(userId: string, kind: ClaimKind): Promise<boolean> {
+    return (await this.claims.read()).some(
+      (claim) => claim.user_id === userId && claim.kind === kind,
+    );
+  }
+
   /** True when nobody else holds `kind` for `hash` (a deleted account's claim counts as someone else). */
   async claimFree(hash: string, kind: ClaimKind, userId: string): Promise<boolean> {
     const found = (await this.claims.read()).find(

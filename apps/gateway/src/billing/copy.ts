@@ -49,7 +49,10 @@ export function minutesUsedUpBody(
 }
 
 /** What a person reads when `POST /v1/me/trial` is refused (409 `trial_unavailable`). */
-export function trialRefusedMessage(reason: TrialRefusal): string {
+export function trialRefusedMessage(
+  reason: TrialRefusal,
+  standing?: { plan: PlanId; freeBlocked?: boolean | undefined },
+): string {
   switch (reason) {
     case 'used_email':
       return "This phone or email already had a Twring trial. You're on Free: 15 voice minutes a month.";
@@ -57,8 +60,30 @@ export function trialRefusedMessage(reason: TrialRefusal): string {
       // A second account on a phone has a 0-minute Free bucket (owner, Q3), so no "15 minutes".
       return 'This phone already has a free Twring account. You can still choose a plan in Settings.';
     case 'not_new':
-      return "Trials are for new accounts. You're on Free: 15 voice minutes a month.";
+      return notNewMessage(standing);
     case 'not_on':
       return 'Trials are not open yet. Try again later.';
+  }
+}
+
+/** `not_new` names only the plan the person is really on (owner, 2026-12-09). */
+function notNewMessage(standing?: { plan: PlanId; freeBlocked?: boolean | undefined }): string {
+  const lead = 'Trials are for new accounts.';
+  switch (standing?.plan) {
+    case undefined:
+    case 'complimentary':
+      return lead;
+    case 'free':
+      return standing.freeBlocked === true
+        ? `${lead} You can still choose a plan in Settings.`
+        : `${lead} You're on Free: 15 voice minutes a month.`;
+    case 'trial':
+      return "You're already on your Twring trial.";
+    case 'plus':
+      return `${lead} You're already on Plus.`;
+    case 'pro':
+      return `${lead} You're already on Pro.`;
+    case 'tester':
+      return `${lead} You're on the testers' month.`;
   }
 }
