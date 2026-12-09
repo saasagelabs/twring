@@ -112,6 +112,16 @@ describe('useTimeLeftNotice', () => {
     expect(h.usage).toHaveBeenCalledTimes(1);
   });
 
+  it('talks about voice minutes when billing is on (ADR-057)', async () => {
+    h.usage.mockResolvedValue({ ...usage(0, 3600), plan: { billing: 'on', seconds_left: 70 } });
+    render(1000, 1000);
+    await flush();
+    expect(render(1000, 2000)).toBe('About 5 voice minutes left.');
+    const one = 'About 1 voice minute left. Top up or choose a plan in Settings.';
+    expect(render(1000, 1000 + 15_000)).toBe(one);
+    expect(h.announce).toHaveBeenLastCalledWith(one);
+  });
+
   it('shows nothing for unlimited calling, a failed fetch, or no api', async () => {
     h.usage.mockResolvedValue(usage(0, null));
     render(1, 1);

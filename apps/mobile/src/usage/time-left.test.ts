@@ -1,7 +1,13 @@
-import type { MeUsageResponse } from '@twring/contracts';
+import type { MeUsagePlan, MeUsageResponse } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { remainingAtConnect, timeLeftNotice, TIME_LEFT_COPY } from './time-left';
+import {
+  remainingAtConnect,
+  timeLeftCopy,
+  timeLeftKind,
+  timeLeftNotice,
+  TIME_LEFT_COPY,
+} from './time-left';
 
 const usage = (used: number, allowed: number | null): MeUsageResponse => ({
   day: '2026-11-23',
@@ -24,6 +30,64 @@ describe('remainingAtConnect', () => {
   });
   it('is undefined when the fetch failed', () => {
     expect(remainingAtConnect(undefined)).toBeUndefined();
+  });
+});
+
+const plan: MeUsagePlan = {
+  billing: 'on',
+  id: 'free',
+  period_seconds_allowed: 900,
+  period_seconds_used: 0,
+  period_resets_at: '2027-03-01T00:00:00.000Z',
+  day_seconds_allowed: null,
+  day_seconds_used: 0,
+  topup_seconds: 0,
+  seconds_left: 900,
+  offering: 'default',
+  can_buy_topup: false,
+  paywall: true,
+  storage_bytes_allowed: 104857600,
+  trial_available: false,
+};
+
+describe('remainingAtConnect with a plan (ADR-057)', () => {
+  it('uses plan minutes when billing is on', () => {
+    expect(remainingAtConnect({ ...usage(0, 3600), plan: { ...plan, seconds_left: 240 } })).toBe(
+      240,
+    );
+  });
+  it('unlimited plan shows nothing', () => {
+    expect(
+      remainingAtConnect({ ...usage(0, null), plan: { ...plan, seconds_left: null } }),
+    ).toBeUndefined();
+  });
+  it('a plan with unlimited seconds shows nothing even with a daily allowance', () => {
+    expect(
+      remainingAtConnect({ ...usage(0, 3600), plan: { ...plan, seconds_left: null } }),
+    ).toBeUndefined();
+  });
+  it('keeps the daily allowance while billing is shadow or off', () => {
+    for (const billing of ['shadow', 'off'] as const)
+      expect(
+        remainingAtConnect({ ...usage(600, 3600), plan: { ...plan, billing, seconds_left: 10 } }),
+      ).toBe(3000);
+  });
+});
+
+describe('timeLeftCopy', () => {
+  it('plan copy talks about voice minutes, not today', () => {
+    expect(timeLeftCopy('five', 'plan')).toBe('About 5 voice minutes left.');
+    expect(timeLeftCopy('one', 'plan')).toBe(
+      'About 1 voice minute left. Top up or choose a plan in Settings.',
+    );
+    expect(timeLeftCopy('five', 'daily')).toBe('About 5 minutes of calling left today.');
+    expect(timeLeftCopy('one', 'daily')).toBe('About 1 minute of calling left today.');
+  });
+  it('picks plan wording only when billing is on', () => {
+    expect(timeLeftKind({ ...usage(0, 3600), plan })).toBe('plan');
+    expect(timeLeftKind({ ...usage(0, 3600), plan: { ...plan, billing: 'shadow' } })).toBe('daily');
+    expect(timeLeftKind(usage(0, 3600))).toBe('daily');
+    expect(timeLeftKind(undefined)).toBe('daily');
   });
 });
 
@@ -53,6 +117,7 @@ describe('timeLeftNotice', () => {
     expect(timeLeftNotice(undefined, 999_999_000)).toBeUndefined();
   });
   it('copy has no em dash', () => {
-    for (const line of Object.values(TIME_LEFT_COPY)) expect(line).not.toContain('\u2014');
+    for (const kind of Object.values(TIME_LEFT_COPY))
+      for (const line of Object.values(kind)) expect(line).not.toContain('\u2014');
   });
 });
