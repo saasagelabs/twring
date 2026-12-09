@@ -246,6 +246,27 @@ describe('usage plan block (ADR-057)', () => {
     ).toBe(false);
   });
 
+  it('an old schema copy (no plan key) still reads an answer that carries a plan block', () => {
+    const oldSchema = meUsageResponseSchema.omit({ plan: true });
+    expect(oldSchema.parse({ ...oldUsageFixture, plan })).toEqual(oldUsageFixture);
+  });
+
+  it('refuses a plan block with a missing field, a fractional counter, or a bad date', () => {
+    const missing: Record<string, unknown> = { ...plan };
+    delete missing.trial_available;
+    for (const bad of [
+      missing,
+      { ...plan, seconds_left: 1.5 },
+      { ...plan, period_resets_at: '2027-03-01' },
+      { ...plan, billing: 'maybe' },
+      { ...plan, offering: 'gold' },
+    ]) {
+      expect(meUsageResponseSchema.safeParse({ ...oldUsageFixture, plan: bad }).success).toBe(
+        false,
+      );
+    }
+  });
+
   it('knows the two new error codes', () => {
     expect(errorCodeSchema.parse('minutes_used_up')).toBe('minutes_used_up');
     expect(errorCodeSchema.parse('no_minutes')).toBe('no_minutes');

@@ -28,6 +28,22 @@ describe('supportsPlanErrors', () => {
     );
   });
 
+  it('counts a build exactly at the minimum as new on both platforms', () => {
+    expect(supportsPlanErrors(req({ 'x-app-version': '0.1.0 (70) ios' }), min)).toBe(true);
+    expect(supportsPlanErrors(req({ 'x-app-version': '0.1.0 (69) ios' }), min)).toBe(false);
+    expect(supportsPlanErrors(req({ 'x-app-version': '0.1.0 (080) android' }), min)).toBe(true);
+    expect(supportsPlanErrors(req({ 'x-app-version': '1.0.0 (80) android' }), min)).toBe(true);
+  });
+
+  it('lets the connector header win over an old app version', () => {
+    expect(
+      supportsPlanErrors(
+        req({ 'x-app-version': '0.1.0 (1) android', 'x-twring-connector-version': '0.9.0' }),
+        min,
+      ),
+    ).toBe(true);
+  });
+
   it('treats anything malformed as old', () => {
     for (const value of [
       '',
