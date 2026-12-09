@@ -34,7 +34,7 @@ afterEach(async () => {
 });
 
 /** Billing on and enforcing since before NOW, on memory stores. */
-function billing() {
+function billing(mode: 'shadow' | 'on' = 'on', startAt = new Date('2027-01-01T00:00:00Z')) {
   const clock = () => NOW;
   const accounts = new BillingAccounts(
     new MemoryCollection<BillingAccount>(),
@@ -45,8 +45,8 @@ function billing() {
     complimentary: () => false,
   });
   const service = new BillingService({
-    mode: 'on',
-    startAt: new Date('2027-01-01T00:00:00Z'),
+    mode,
+    startAt,
     meter,
     accounts,
     hashKey: 'k'.repeat(32),
@@ -155,10 +155,14 @@ async function voiceNotes(service: BillingService) {
     billing: { service, planErrorMins: { android: 900 } },
   });
   closers.push(() => app.close());
-  const send = (ms: number, headers: Record<string, string> = NEW_APP) =>
+  const send = (
+    ms: number,
+    headers: Record<string, string> = NEW_APP,
+    clientId: string = randomUUID(),
+  ) =>
     app.inject({
       method: 'POST',
-      url: `/v1/agents/${agentId}/voice-notes?client_id=${randomUUID()}&duration_ms=${ms}`,
+      url: `/v1/agents/${agentId}/voice-notes?client_id=${clientId}&duration_ms=${ms}`,
       headers: { 'content-type': 'audio/mp4', ...headers },
       payload: Buffer.from([1, 2, 3]),
     });
@@ -257,5 +261,128 @@ describe('testers', () => {
     const standing = await service.standing('alice');
     expect(standing.plan.id).toBe('tester');
     expect(standing.dayUsed).toBe(3600);
+  });
+});
+
+describe('edge cases (verifier)', () => {
+  it('a voice note sent again with the same client id is neither transcribed nor debited twice', async () => {
+    const { service } = billing();
+    const notes = await voiceNotes(service);
+    const clientId = randomUUID();
+    expect((await notes.send(30_000, NEW_APP, clientId)).statusCode).toBe(201);
+    await leftAfterDebits(service, 'alice', 870);
+    expect((await notes.send(30_000, NEW_APP, clientId)).statusCode).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(notes.transcribe).toHaveBeenCalledTimes(1);
+    expect((await service.standing('alice')).secondsLeft).toBe(870);
+  });
+
+  it('two voice notes with the same client id at once are debited once', async () => {
+    const { service } = billing();
+    const notes = await voiceNotes(service);
+    const clientId = randomUUID();
+    const [a, b] = await Promise.all([
+      notes.send(30_000, NEW_APP, clientId),
+      notes.send(30_000, NEW_APP, clientId),
+    ]);
+    expect([a.statusCode, b.statusCode].sort()).toEqual([200, 201]);
+    await leftAfterDebits(service, 'alice', 870);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(notes.transcribe).toHaveBeenCalledTimes(1);
+    expect((await service.standing('alice')).secondsLeft).toBe(870);
+  });
+
+  it('a failed transcription is not debited', async () => {
+    const { service } = billing();
+    const notes = await voiceNotes(service);
+    notes.transcribe.mockRejectedValueOnce(new Error('provider down'));
+    expect((await notes.send(30_000)).statusCode).toBeGreaterThanOrEqual(400);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await service.standing('alice')).secondsLeft).toBe(900);
+  });
+
+  it('a voice note with exactly 1 second left is admitted', async () => {
+    const { service } = billing();
+    await service.debit('alice', 899, 'call');
+    const notes = await voiceNotes(service);
+    expect((await notes.send(30_000)).statusCode).toBe(201);
+    await leftAfterDebits(service, 'alice', 0);
+  });
+
+  it('two Listens of the same reply at once synthesize and debit once', async () => {
+    const { service } = billing();
+    const { app, fetcher } = listen({ service, text: 'x'.repeat(900) });
+    const [a, b] = await Promise.all([
+      app.inject({ method: 'GET', url: speechUrl, headers: NEW_APP }),
+      app.inject({ method: 'GET', url: speechUrl, headers: NEW_APP }),
+    ]);
+    expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await leftAfterDebits(service, 'alice', 840);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await service.standing('alice')).secondsLeft).toBe(840);
+  });
+
+  it('a failed synthesis is not debited and a refusal is not cached', async () => {
+    const { service } = billing();
+    const { app, fetcher } = listen({ service, text: 'x'.repeat(900) });
+    fetcher.mockImplementation(() => Promise.resolve(new Response('no', { status: 500 })));
+    expect(
+      (await app.inject({ method: 'GET', url: speechUrl, headers: NEW_APP })).statusCode,
+    ).toBeGreaterThanOrEqual(500);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await service.standing('alice')).secondsLeft).toBe(900);
+  });
+
+  it('a refusal is not left in flight: the next Listen is checked again', async () => {
+    const { service } = billing();
+    await service.debit('alice', 900, 'call');
+    const { app } = listen({ service, text: 'x'.repeat(90) });
+    expect((await app.inject({ method: 'GET', url: speechUrl, headers: NEW_APP })).statusCode).toBe(
+      429,
+    );
+    expect((await app.inject({ method: 'GET', url: speechUrl, headers: NEW_APP })).statusCode).toBe(
+      429,
+    );
+  });
+
+  it('when billing cannot be read, Listen is admitted', async () => {
+    const broken = billing().service;
+    // A meter that throws: admitSpeech logs and admits.
+    vi.spyOn(
+      (broken as unknown as { opts: { meter: MinuteMeter } }).opts.meter,
+      'standing',
+    ).mockRejectedValue(new Error('disk'));
+    const { app } = listen({ service: broken, text: 'x'.repeat(90) });
+    expect((await app.inject({ method: 'GET', url: speechUrl, headers: NEW_APP })).statusCode).toBe(
+      200,
+    );
+  });
+});
+
+describe('shadow (verifier)', () => {
+  it('shadow never refuses Listen or voice notes but still debits them', async () => {
+    const { service } = billing('shadow');
+    await service.debit('alice', 900, 'call');
+    const { app } = listen({ service, text: 'x'.repeat(900) });
+    expect((await app.inject({ method: 'GET', url: speechUrl, headers: NEW_APP })).statusCode).toBe(
+      200,
+    );
+    const notes = await voiceNotes(service);
+    expect((await notes.send(30_000)).statusCode).toBe(201);
+    await vi.waitFor(async () => {
+      expect((await service.standing('alice')).periodUsed).toBe(900 + 60 + 30);
+    });
+  });
+
+  it('mode on before BILLING_START_AT behaves like shadow', async () => {
+    const { service } = billing('on', new Date('2027-06-01T00:00:00Z'));
+    await service.debit('alice', 900, 'call');
+    const { app } = listen({ service, text: 'x'.repeat(90) });
+    expect((await app.inject({ method: 'GET', url: speechUrl, headers: NEW_APP })).statusCode).toBe(
+      200,
+    );
+    const notes = await voiceNotes(service);
+    expect((await notes.send(5_000)).statusCode).toBe(201);
   });
 });
