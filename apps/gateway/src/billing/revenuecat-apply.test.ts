@@ -181,6 +181,51 @@ describe('applying RevenueCat events', () => {
     expect((await accounts.get(USER))!.topup_seconds).toBe(6000);
   });
 
+  it('a top-up for a person with no billing row yet creates the row and credits it', async () => {
+    const { rest, sync, accounts } = await setup();
+    const NEW = '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f';
+    rest.set(NEW, {
+      ...emptyTruth(),
+      non_subscriptions: { twring_topup_minutes: [{ id: 'a', is_sandbox: false }] },
+    });
+    const outcome = await sync.apply(
+      ev('NON_RENEWING_PURCHASE', {
+        app_user_id: NEW,
+        product_id: 'twring_topup_minutes',
+        transaction_id: 'GPA.9',
+      }),
+    );
+    expect(outcome).toBe('applied');
+    expect((await accounts.get(NEW))!.topup_seconds).toBe(6000);
+  });
+
+  it('a second top-up is not confirmed by the first purchase when RevenueCat lists no store ids', async () => {
+    const { rest, sync, accounts } = await setup();
+    rest.set(USER, {
+      ...emptyTruth(),
+      non_subscriptions: { twring_topup_minutes: [{ id: 'a', is_sandbox: false }] },
+    });
+    const first = ev('NON_RENEWING_PURCHASE', {
+      product_id: 'twring_topup_minutes',
+      transaction_id: 'GPA.1',
+    });
+    await sync.apply(first);
+    await expect(
+      sync.apply({ ...first, id: 'second', transaction_id: 'GPA.2' }),
+    ).rejects.toMatchObject({ code: 'revenuecat_topup_unconfirmed' });
+    rest.set(USER, {
+      ...emptyTruth(),
+      non_subscriptions: {
+        twring_topup_minutes: [
+          { id: 'a', is_sandbox: false },
+          { id: 'b', is_sandbox: false },
+        ],
+      },
+    });
+    await sync.apply({ ...first, id: 'second', transaction_id: 'GPA.2' });
+    expect((await accounts.get(USER))!.topup_seconds).toBe(12000);
+  });
+
   it('a top-up whose store transaction RevenueCat lists differently is not credited', async () => {
     const { rest, sync, accounts } = await setup();
     rest.set(USER, {

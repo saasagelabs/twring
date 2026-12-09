@@ -248,6 +248,7 @@ export class RevenueCatSync {
     const checkedAt = this.now().toISOString();
     await this.opts.accounts.update(userId, (a) => {
       const next = { ...a };
+      delete next.plan_check_due;
       if (found === undefined) delete next.entitlement;
       else next.entitlement = { ...found, checked_at: checkedAt };
       return next;
@@ -265,20 +266,23 @@ export class RevenueCatSync {
   async apply(event: RevenueCatEvent): Promise<ApplyOutcome> {
     if (event.type === 'TRANSFER') return this.transfer(event);
     const userId = event.app_user_id;
-    if (
-      userId === null ||
-      userId === undefined ||
-      !isTwringUserId(userId) ||
-      (await this.opts.accounts.get(userId)) === undefined
-    ) {
-      return 'unknown_user';
-    }
+    if (userId === null || userId === undefined || !isTwringUserId(userId)) return 'unknown_user';
     const product =
       event.product_id === null || event.product_id === undefined
         ? undefined
         : productFor(event.product_id);
+    const buysTopup =
+      product?.kind === 'topup' &&
+      (event.type === 'NON_RENEWING_PURCHASE' || event.type === 'INITIAL_PURCHASE');
+    if (buysTopup) {
+      // A top-up can arrive before anything made the buyer's billing row, and nothing re-reads
+      // top-ups later, so the row is made here. The REST check below proves the purchase is real.
+      await this.opts.accounts.ensure(userId);
+    } else if ((await this.opts.accounts.get(userId)) === undefined) {
+      return 'unknown_user';
+    }
     if (product?.kind === 'topup') {
-      if (event.type === 'NON_RENEWING_PURCHASE' || event.type === 'INITIAL_PURCHASE') {
+      if (buysTopup) {
         return this.creditTopup(userId, event.product_id!, event.transaction_id, product.seconds);
       }
       if (event.type === 'CANCELLATION') {
@@ -325,13 +329,22 @@ export class RevenueCatSync {
     if (account?.credited_transactions.includes(transactionId) === true) return 'applied';
     const truth = await this.opts.fetchSubscriber(userId);
     const acceptSandbox = this.opts.acceptSandbox(userId);
-    const confirmed = (truth.non_subscriptions[productId] ?? []).some(
-      (purchase) =>
-        (acceptSandbox || purchase.is_sandbox !== true) &&
-        (purchase.store_transaction_id === null ||
-          purchase.store_transaction_id === undefined ||
-          purchase.store_transaction_id === transactionId),
+    const purchases = (truth.non_subscriptions[productId] ?? []).filter(
+      (purchase) => acceptSandbox || purchase.is_sandbox !== true,
     );
+    // RevenueCat may list a purchase without its store id. Then an untagged purchase counts only
+    // when there are more of them than credited transactions it cannot already account for, so an
+    // earlier top-up never confirms a later one.
+    const tagged = new Set(
+      purchases.flatMap((purchase) =>
+        typeof purchase.store_transaction_id === 'string' ? [purchase.store_transaction_id] : [],
+      ),
+    );
+    const untagged = purchases.length - tagged.size;
+    const creditedUntagged = (account?.credited_transactions ?? []).filter(
+      (id) => !tagged.has(id),
+    ).length;
+    const confirmed = tagged.has(transactionId) || untagged > creditedUntagged;
     if (!confirmed) throw new RevenueCatError('revenuecat_topup_unconfirmed');
     await this.opts.accounts.update(userId, (a) => {
       if (a.credited_transactions.includes(transactionId)) return a;

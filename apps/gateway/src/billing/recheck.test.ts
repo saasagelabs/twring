@@ -117,6 +117,22 @@ describe('RevenueCat re-check', () => {
     );
   });
 
+  it('re-reads a person whose plan refresh failed, so a missed purchase webhook is caught', async () => {
+    const now = new Date('2027-02-20T00:00:00Z');
+    const { accounts, rest, billing } = setup(now);
+    rest.set(
+      USER,
+      subscribed('plus', { purchase: '2027-02-19T00:00:00Z', expires: '2027-03-19T00:00:00Z' }),
+    );
+    rest.failNext(1);
+    await expect(billing.refreshPlan(USER)).rejects.toBeDefined();
+    expect((await accounts.get(USER))!.entitlement).toBeUndefined();
+    expect(await billing.recheckStale(DAY_MS)).toBe(1);
+    expect((await accounts.get(USER))!.entitlement).toMatchObject({ plan: 'plus' });
+    expect((await accounts.get(USER))!.plan_check_due).toBeUndefined();
+    expect(await billing.recheckStale(DAY_MS)).toBe(0);
+  });
+
   it('does nothing without REVENUECAT_SECRET_KEY', async () => {
     const now = new Date('2027-02-20T00:00:00Z');
     const { accounts, billing, rest } = setup(now, false);

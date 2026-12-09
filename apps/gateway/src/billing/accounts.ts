@@ -31,6 +31,8 @@ export const billingAccountSchema = z.object({
   /** Bought minutes, in seconds. They never expire. */
   topup_seconds: z.number().int().nonnegative(),
   entitlement: entitlementSchema.optional(),
+  /** Set when an app-asked plan refresh failed; the hourly re-check reads the person again. */
+  plan_check_due: z.boolean().optional(),
   credited_transactions: z.array(z.string().max(200)).max(MAX_CREDITED_TRANSACTIONS),
   updated_at: z.iso.datetime(),
 });

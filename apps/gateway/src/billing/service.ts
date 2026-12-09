@@ -325,12 +325,16 @@ export class BillingService {
   async refreshPlan(userId: string, email?: string): Promise<boolean> {
     if (this.opts.revenueCat === undefined) return false;
     await this.opts.accounts.ensure(userId, this.emailHash(email));
+    // Marked first and cleared by a successful read, so a failed read (and a purchase webhook
+    // that also went missing) is picked up by the hourly re-check.
+    await this.opts.accounts.update(userId, (a) => ({ ...a, plan_check_due: true }));
     return (await this.opts.revenueCat.refresh(userId)) === 'updated';
   }
 
   /**
-   * Catches missed webhooks: re-reads accounts whose store plan ended less than 3 days ago or was
-   * last checked more than `maxAgeMs` ago, oldest check first, at most 50 a run. Returns how many
+   * Catches missed webhooks: re-reads accounts whose app-asked refresh failed (first), and those
+   * whose store plan ended less than 3 days ago or was last checked more than `maxAgeMs` ago,
+   * oldest check first, at most 50 a run. Returns how many
    * were read. A failed read is logged and the run goes on.
    */
   async recheckStale(maxAgeMs: number): Promise<number> {
@@ -339,13 +343,14 @@ export class BillingService {
     const now = this.now().getTime();
     const due = (await this.opts.accounts.list())
       .filter((account) => {
+        if (account.plan_check_due === true) return true;
         const ent = account.entitlement;
         if (ent === undefined) return false;
         const expires = Date.parse(ent.expires_at);
         const ended = expires <= now && now - expires < RECHECK_EXPIRED_WINDOW_MS;
         return ended || now - Date.parse(ent.checked_at) > maxAgeMs;
       })
-      .sort((a, b) => Date.parse(a.entitlement!.checked_at) - Date.parse(b.entitlement!.checked_at))
+      .sort((a, b) => checkedAt(a) - checkedAt(b))
       .slice(0, RECHECK_MAX_READS);
     for (const account of due) {
       try {
@@ -409,4 +414,10 @@ function refusalResetsAt(standing: Standing, now: Date): Date | undefined {
     case 'complimentary':
       return undefined;
   }
+}
+
+/** When the plan was last read; a pending check sorts first. */
+function checkedAt(account: BillingAccount): number {
+  if (account.plan_check_due === true || account.entitlement === undefined) return 0;
+  return Date.parse(account.entitlement.checked_at);
 }
