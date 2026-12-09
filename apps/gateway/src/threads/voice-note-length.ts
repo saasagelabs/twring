@@ -5,6 +5,13 @@ const NOTE_CAP_S = 120;
  * bound on the length for anything the app records.
  */
 const ESTIMATE_BITS_PER_S = 16_000;
+/**
+ * The header is written by the phone, so it is believed only when the bytes could hold it: a note
+ * needing more than four times the app's 32 kbps (beyond a little container overhead) for its
+ * stated length is a forged or broken header, and the size estimate applies instead.
+ */
+const MAX_PLAUSIBLE_BITS_PER_S = 128_000;
+const CONTAINER_OVERHEAD_BYTES = 16_000;
 
 /**
  * The note's length from its MP4 movie header (`moov`/`mvhd`), in seconds; undefined when the bytes
@@ -64,12 +71,15 @@ function findBox(
 
 /**
  * The whole seconds a voice note costs (ADR-057): the length its MP4 header gives, measured on the
- * server. When that cannot be read, the larger of the phone's figure and a size-based upper
- * estimate (stopping at the note cap), so a note is never charged less than the phone declared.
+ * server. When that cannot be read, or is shorter than the bytes allow, the larger of the phone's
+ * figure and a size-based upper estimate (stopping at the note cap), so such a note is never
+ * charged less than the phone declared.
  */
 export function voiceNoteBilledSeconds(audio: Buffer, clientMs: number): number {
   const measured = mp4DurationS(audio);
-  if (measured !== undefined) return Math.ceil(measured);
+  const shortestS =
+    (Math.max(0, audio.length - CONTAINER_OVERHEAD_BYTES) * 8) / MAX_PLAUSIBLE_BITS_PER_S;
+  if (measured !== undefined && measured >= shortestS) return Math.ceil(measured);
   const estimateS = Math.min(NOTE_CAP_S, (audio.length * 8) / ESTIMATE_BITS_PER_S);
   return Math.ceil(Math.max(clientMs / 1_000, estimateS));
 }

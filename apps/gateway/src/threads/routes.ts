@@ -565,21 +565,24 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
             source: (xai ?? deepgram)?.source ?? 'twring',
             audio_s: Math.round(durationMs / 100) / 10,
           });
-          // Voice minutes, on Twring's key only; never awaited (a failed debit is logged).
-          if (((xai ?? deepgram)?.source ?? 'twring') === 'twring') {
-            // Measured on the server from the audio, never only the phone's figure (ADR-057).
-            const seconds = voiceNoteBilledSeconds(audio, durationMs);
-            void options.billing?.debit(userId, seconds, 'voice_note');
-          }
           const text = transcript.slice(0, MAX_USER_MESSAGE_CHARS);
           if (!text.trim()) throw new PrerecordedTranscriptionError('empty');
-          return options.service.send(userId, agentId, {
+          const sent = await options.service.send(userId, agentId, {
             clientId,
             text,
             voice: { duration_s: Math.min(120, Math.round(durationMs / 1_000)) },
             ...(replyTo !== undefined && { replyTo }),
             ...(serverReadable && { serverReadable }),
           });
+          // Voice minutes, on Twring's key only, once the note is saved (never for one heard as
+          // nothing or refused, never twice for one already saved); never awaited (a failed
+          // debit is logged).
+          if (sent.created && ((xai ?? deepgram)?.source ?? 'twring') === 'twring') {
+            // Measured on the server from the audio, never only the phone's figure (ADR-057).
+            const seconds = voiceNoteBilledSeconds(audio, durationMs);
+            void options.billing?.debit(userId, seconds, 'voice_note');
+          }
+          return sent;
         })();
         sends.set(sendKey, work);
         try {

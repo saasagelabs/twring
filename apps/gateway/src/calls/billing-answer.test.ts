@@ -1,4 +1,4 @@
-import { FakeAgentAdapter, type TwringAgentAdapter } from '@twring/agent-adapter';
+import { AdapterError, FakeAgentAdapter, type TwringAgentAdapter } from '@twring/agent-adapter';
 import { loadGatewayEnv } from '@twring/config/gateway';
 import { gatewayEnvFixture } from '@twring/test-fixtures';
 import { describe, expect, it } from 'vitest';
@@ -131,5 +131,44 @@ describe('voice minutes count from when the agent answers (ADR-057 amendment)', 
     const { transports, advance } = await startCall({}, 60);
     await advance(120_000);
     expect(transports[0]?.endReasons).toEqual([]);
+  });
+});
+
+describe('voice minutes from the answer: more edges (verifier)', () => {
+  it('a restart mid-call still debits the seconds from the answer, and only once', async () => {
+    const gated = gatedAgent();
+    const { debits, advance, registry, hangUp } = await startCall({
+      createAgent: gated.createAgent,
+      openingTurn: 'hello',
+    });
+    await advance(5_000);
+    gated.answer();
+    await flushMicrotasks();
+    await advance(20_000);
+    await registry.shutdown();
+    await hangUp();
+    expect(debits).toEqual([{ seconds: 20, startedAt: new Date(START) }]);
+  });
+
+  it('an agent whose computer is offline debits 0 minutes', async () => {
+    const offline: TwringAgentAdapter = {
+      name: 'offline',
+      capabilities: new FakeAgentAdapter({ publicDemo: true }).capabilities,
+      connect: () => Promise.reject(new AdapterError('agent_offline', { retryable: false })),
+      // eslint-disable-next-line require-yield -- never reached: connect fails first
+      async *sendTurn() {
+        await Promise.resolve();
+        throw new Error('not reached');
+      },
+      close: () => Promise.resolve(),
+    };
+    const { debits, transports, advance, hangUp } = await startCall({
+      createAgent: () => Promise.resolve(offline),
+      openingTurn: 'hello',
+    });
+    await advance(15_000);
+    await hangUp();
+    expect(transports[0]?.endReasons.length).toBeLessThanOrEqual(1);
+    expect(debits).toEqual([{ seconds: 0, startedAt: new Date(START) }]);
   });
 });

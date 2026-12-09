@@ -61,4 +61,18 @@ describe('voiceNoteBilledSeconds', () => {
   it('the size estimate stops at the note cap', () => {
     expect(voiceNoteBilledSeconds(Buffer.alloc(2_000_000), 2_000)).toBe(120);
   });
+
+  it("trusts the header for the app's own notes (32 kbps), short and long", () => {
+    // 1 s and 120 s of 32 kbps AAC: 4 kB and 480 kB of media.
+    expect(voiceNoteBilledSeconds(mp4Of(1, 0, 4_000), 1_000)).toBe(1);
+    expect(voiceNoteBilledSeconds(mp4Of(120, 0, 480_000), 1_000)).toBe(120);
+    // Even a phone that ignored the 32 kbps setting and wrote 128 kbps is still believed.
+    expect(voiceNoteBilledSeconds(mp4Of(60, 0, 960_000), 1_000)).toBe(60);
+  });
+
+  it('does not trust a header far shorter than the audio size allows (a forged MP4)', () => {
+    // 480 kB is two minutes of the app's audio; a header saying 1 s is a lie: the size rules.
+    expect(voiceNoteBilledSeconds(mp4Of(1, 0, 480_000), 1_000)).toBe(120);
+    expect(voiceNoteBilledSeconds(mp4Of(1, 1, 480_000), 1_000)).toBe(120);
+  });
 });

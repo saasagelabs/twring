@@ -1971,7 +1971,8 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
   first event of the call); a call that never reaches the agent uses none, and the minutes cutoff
   counts from the same moment. The daily allowance still counts from the call's start.
 - Amended 2026-12-09 (owner): a voice note is charged by its length measured on the server (its
-  MP4 header); when that cannot be read, by the larger of the phone's figure and a size estimate.
+  MP4 header); when that cannot be read or is shorter than the file's size allows, by the larger
+  of the phone's figure and a size estimate. Only a note that is saved is charged.
 
 ### Consequences
 

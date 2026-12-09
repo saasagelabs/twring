@@ -313,6 +313,15 @@ describe('edge cases (verifier)', () => {
     expect((await service.standing('alice')).secondsLeft).toBe(900);
   });
 
+  it('a note heard as nothing (empty transcript) is not saved and not debited', async () => {
+    const { service } = billing();
+    const notes = await voiceNotes(service);
+    notes.transcribe.mockResolvedValueOnce('   ');
+    expect((await notes.send(30_000)).statusCode).toBeGreaterThanOrEqual(400);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await service.standing('alice')).secondsLeft).toBe(900);
+  });
+
   it('a voice note with exactly 1 second left is admitted', async () => {
     const { service } = billing();
     await service.debit('alice', 899, 'call');
