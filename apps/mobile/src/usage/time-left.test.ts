@@ -105,6 +105,16 @@ describe('timeLeftCopy', () => {
     expect(timeLeftKind({ ...usage(0, 3600), plan: { ...plan, id: 'pro' } })).toBe('paid');
   });
 
+  it('never sends a tester (paywall hidden) to choose a plan or top up', () => {
+    const tester = {
+      ...usage(0, null),
+      plan: { ...plan, id: 'tester' as const, paywall: false, offering: 'none' as const },
+    };
+    const kind = timeLeftKind(tester);
+    expect(timeLeftCopy('one', kind)).toBe('About 1 voice minute left.');
+    expect(timeLeftCopy('five', kind)).toBe('About 5 voice minutes left.');
+  });
+
   it('picks plan wording only when billing is on', () => {
     expect(timeLeftKind({ ...usage(0, 3600), plan })).toBe('plan');
     expect(timeLeftKind({ ...usage(0, 3600), plan: { ...plan, billing: 'shadow' } })).toBe('daily');

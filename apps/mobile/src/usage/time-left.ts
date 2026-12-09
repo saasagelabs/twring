@@ -9,14 +9,19 @@ export type TimeLeftNotice = 'five' | 'one';
 
 /**
  * `plan`: the person's voice minutes while billing is on (ADR-057); `paid`: the same on Plus or Pro,
- * the only plans that can top up; `daily`: today's allowance.
+ * the only plans that can top up; `noPaywall`: the same where the app hides the paywall (the
+ * testers' month), so it names no plan or top-up; `daily`: today's allowance.
  */
-export type TimeLeftKind = 'plan' | 'paid' | 'daily';
+export type TimeLeftKind = 'plan' | 'paid' | 'noPaywall' | 'daily';
 
 export const TIME_LEFT_COPY: Record<TimeLeftKind, Record<TimeLeftNotice, string>> = {
   plan: {
     five: 'About 5 voice minutes left.',
     one: 'About 1 voice minute left. Choose a plan in Settings.',
+  },
+  noPaywall: {
+    five: 'About 5 voice minutes left.',
+    one: 'About 1 voice minute left.',
   },
   paid: {
     five: 'About 5 voice minutes left.',
@@ -46,10 +51,16 @@ function limitAtConnect(
     usage.call_seconds_allowed === null
       ? undefined
       : Math.max(0, usage.call_seconds_allowed - usage.call_seconds_used);
-  const planSeconds = usage.plan?.billing === 'on' ? usage.plan.seconds_left : null;
-  if (planSeconds !== null && (daily === undefined || planSeconds <= daily)) {
-    const paid = usage.plan?.id === 'plus' || usage.plan?.id === 'pro';
-    return { seconds: planSeconds, kind: paid ? 'paid' : 'plan' };
+  const plan = usage.plan?.billing === 'on' ? usage.plan : undefined;
+  const planSeconds = plan?.seconds_left ?? null;
+  if (plan !== undefined && planSeconds !== null && (daily === undefined || planSeconds <= daily)) {
+    const kind: TimeLeftKind =
+      plan.paywall === false
+        ? 'noPaywall'
+        : plan.id === 'plus' || plan.id === 'pro'
+          ? 'paid'
+          : 'plan';
+    return { seconds: planSeconds, kind };
   }
   return daily === undefined ? undefined : { seconds: daily, kind: 'daily' };
 }
