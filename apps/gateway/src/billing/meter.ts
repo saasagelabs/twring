@@ -131,6 +131,31 @@ export class MinuteMeter {
     return { plan, periodUsed, dayUsed, topup, secondsLeft: Math.floor(left + topup) };
   }
 
+  /**
+   * Support and staging only (`billing:grant --used-seconds`): sets the plan seconds used in the
+   * current period, and today, to `seconds`. Does nothing for a complimentary account.
+   */
+  async setUsed(userId: string, seconds: number): Promise<void> {
+    const now = this.now();
+    const account = await this.accounts.ensure(userId);
+    const plan = resolvePlan(account, now, this.opts.complimentary(userId));
+    if (plan.id === 'complimentary') return;
+    const key = plan.period?.key ?? dayPeriodKey(plan.id);
+    await this.rows.update((items) => {
+      const next: UsageRow = {
+        user_id: userId,
+        period: key,
+        period_seconds: seconds,
+        day: utcDay(now),
+        day_seconds: seconds,
+        ...(plan.period !== null &&
+          key.startsWith(STORE_PERIOD_PREFIX) && { ends_at: plan.period.endsAt.toISOString() }),
+      };
+      const kept = items.filter((r) => !(r.user_id === userId && r.period === key));
+      return { items: [...kept, next], result: undefined };
+    });
+  }
+
   /** Removes every minute row of the user (Delete my data). */
   async deleteAllForUser(userId: string): Promise<void> {
     await this.rows.update((items) => ({
