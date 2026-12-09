@@ -183,7 +183,8 @@ export interface CallCreateLimits {
   /** How the phone is told the minutes ran out: old apps know only `daily_limit`. */
   minutesEndReason?: 'minutes_used_up' | 'daily_limit';
   /**
-   * Takes the finished call's seconds off the owner's voice minutes, from its start. Only for
+   * Takes the finished call's seconds off the owner's voice minutes, counted from the agent's
+   * answer (0 if it never answered) and charged to the period of `startedAt`. Only for
    * calls that count (never the demo line or the test ring). Never throws or rejects; a graceful
    * shutdown waits (bounded) for it like the daily usage write.
    */
@@ -210,6 +211,8 @@ interface CallRecord {
   minutesLeft?: number;
   minutesEndReason?: 'minutes_used_up' | 'daily_limit';
   billingDebit?: (seconds: number, startedAt: Date) => Promise<void>;
+  /** When the agent first answered (its first event); voice minutes count from here (ADR-057). */
+  answeredAt?: Date;
   /** The call's keys, only until its providers are built; cleared so no key outlives the start. */
   speech?: ResolvedSpeech;
   /** Whose key each provider used, for history. Never the key. */
@@ -682,13 +685,15 @@ export class CallRegistry {
       ...(createAgent && { createAgent }),
       ...(env.DEBUG_AUDIO_CAPTURE_DIR !== undefined && { captureDir: env.DEBUG_AUDIO_CAPTURE_DIR }),
       ...(ownKeyProviders && { ownKeyProviders }),
-      maxDurationMs: Math.min(callCapMs, dailyCapMs, minutesCapMs),
-      maxDurationReason:
-        minutesCapMs <= Math.min(callCapMs, dailyCapMs)
-          ? (record.minutesEndReason ?? 'minutes_used_up')
-          : dailyCapMs < callCapMs
-            ? 'daily_limit'
-            : 'max_duration',
+      maxDurationMs: Math.min(callCapMs, dailyCapMs),
+      maxDurationReason: dailyCapMs < callCapMs ? 'daily_limit' : 'max_duration',
+      // Plan minutes count from the agent's answer, so a call that never connects uses none.
+      ...(minutesCapMs < Math.min(callCapMs, dailyCapMs) && {
+        minutes: { ms: minutesCapMs, reason: record.minutesEndReason ?? 'minutes_used_up' },
+      }),
+      onAgentAnswered: () => {
+        record.answeredAt ??= this.now();
+      },
       agentTurnMaxMs: env.AGENT_TURN_MAX_S * 1000,
       usageRates: usageRates(env),
       ...(agent?.openingTurn !== undefined && { openingTurn: agent.openingTurn }),
@@ -793,21 +798,25 @@ export class CallRegistry {
   }
 
   /**
-   * Reports the call's length for the daily allowance and the voice minutes (the same seconds,
-   * from the same start). Never blocks or fails the hang-up.
+   * Reports the call's length for the daily allowance (from its start) and the voice minutes (from
+   * the agent's answer, ADR-057). Never blocks or fails the hang-up.
    */
   private recordFinished(record: CallRecord): void {
     const { ownerId, endedAt } = record;
     const { onCallFinished, logger } = this.options;
     if (endedAt === undefined) return;
     const durationS = Math.max(0, (endedAt.getTime() - record.createdAt.getTime()) / 1000);
+    // Voice minutes: only from the agent's answer (0 when it never answered), to the start's period.
+    const answeredAt = record.answeredAt;
+    const answeredS =
+      answeredAt === undefined ? 0 : Math.max(0, (endedAt.getTime() - answeredAt.getTime()) / 1000);
     // Once only: the debit hook is dropped as it runs.
     const { billingDebit } = record;
     record.billingDebit = undefined;
     if (billingDebit !== undefined) {
       // Tracked so a restart's shutdown waits for it: otherwise every live call's minutes are lost.
       const debit = Promise.resolve()
-        .then(() => billingDebit(durationS, record.createdAt))
+        .then(() => billingDebit(answeredS, record.createdAt))
         .catch(() => undefined)
         .finally(() => this.pendingHistory.delete(debit));
       this.pendingHistory.add(debit);

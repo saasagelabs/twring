@@ -1967,6 +1967,9 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
 - A self-hosted server cannot turn billing on and never shows a price: the config refuses every
   billing setting when `TWRING_MODE=selfhost`.
 - Emails and phone ids are kept only as keyed hashes (HMAC-SHA256 with `BILLING_HASH_KEY`).
+- Amended 2026-12-09 (owner): a call's voice minutes count only from when the agent answers (its
+  first event of the call); a call that never reaches the agent uses none, and the minutes cutoff
+  counts from the same moment. The daily allowance still counts from the call's start.
 
 ### Consequences
 

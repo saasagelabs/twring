@@ -141,6 +141,13 @@ export interface CallRuntimeOptions {
    * `minutes_used_up` when the owner's plan minutes set it.
    */
   maxDurationReason?: 'max_duration' | 'daily_limit' | 'minutes_used_up';
+  /**
+   * The owner's plan minutes (ADR-057): the call ends with `minutes.reason` once `minutes.ms` have
+   * passed since the agent answered. A call the agent never answers is never cut by them.
+   */
+  minutes?: { ms: number; reason: 'minutes_used_up' | 'daily_limit' };
+  /** The agent sent its first event (it was reached); once per call. */
+  onAgentAnswered?: (at: number) => void;
   scheduler: Scheduler;
   logger: CallLogger;
   /** Speech providers; required when `audioMode` is `agent` or `repeat`. */
@@ -312,6 +319,16 @@ export class CallRuntime {
     if (status === 'decided') return 'decided';
     if (status === 'unknown') return 'unknown';
     return this.conversation?.resolveApproval(id, decision, 'tap') ? 'applied' : 'decided';
+  }
+
+  /** The agent was reached: the plan minutes start counting now. */
+  private agentAnswered(): void {
+    if (this.ending !== undefined) return;
+    const { minutes, scheduler } = this.options;
+    if (minutes !== undefined) {
+      this.timer('minutes', minutes.ms, () => void this.end(minutes.reason));
+    }
+    this.options.onAgentAnswered?.(scheduler.now());
   }
 
   /** Resolves once the gateway is in the room and ready; failures end the call instead. */
@@ -746,6 +763,7 @@ export class CallRuntime {
         void this.end('agent_unavailable');
       },
       onAgentHangup: () => void this.end('agent_hangup'),
+      onAgentAnswered: () => this.agentAnswered(),
       ...(this.options.agentName !== undefined && { agentName: this.options.agentName }),
       ...(this.options.language !== undefined && { language: this.options.language }),
       presenceCues: this.options.presenceCues === true,

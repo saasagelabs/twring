@@ -5,6 +5,7 @@ import {
   DEMO_CALLS_PER_DAY,
   errorResponseSchema,
 } from '@twring/contracts';
+import { FakeAgentAdapter } from '@twring/agent-adapter';
 import { gatewayEnvFixture } from '@twring/test-fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,9 +15,12 @@ import { MinuteMeter, type UsageRow } from '../billing/meter';
 import { BillingService, type BillingMode } from '../billing/service';
 import type { RoomService } from '../livekit/rooms';
 import { MemoryCollection } from '../store/collection';
+import { FakeSttProvider, FakeTtsProvider } from '../voice/testing';
 
 import { DailyLimits, utcDay, type DailyUsageRow } from './daily-limits';
+import { demoLineCall } from './demo-line';
 import { CallRegistry } from './registry';
+import { OPENING_AUDIO_WAIT_MS } from './runtime';
 import { FakeTransport, ManualScheduler, flushMicrotasks, recordingLogger } from './testing';
 
 const rooms: RoomService = {
@@ -78,11 +82,26 @@ function setup(options: { mode?: BillingMode | 'absent' } = {}) {
       transports.push(transport);
       return transport;
     },
+    voice: { stt: new FakeSttProvider(), tts: new FakeTtsProvider() },
+    sttForKeyterms: () => new FakeSttProvider(),
+    ttsForVoice: () => new FakeTtsProvider(),
     scheduler,
     logger: recordingLogger(),
     now,
     onCallFinished: ({ ownerId, startedAt, durationS }) =>
       daily.addCallSeconds(ownerId, utcDay(startedAt), durationS),
+  });
+  // A plain call gets an agent that answers its opening turn, so voice minutes start (ADR-057).
+  const create = registry.create.bind(registry);
+  vi.spyOn(registry, 'create').mockImplementation((agent, ...rest) => {
+    if (agent !== undefined) return create(agent, ...rest);
+    const answering = {
+      ...demoLineCall('dev-user'),
+      createAgent: () =>
+        Promise.resolve(new FakeAgentAdapter({ publicDemo: true, sleep: () => Promise.resolve() })),
+    };
+    delete answering.maxDurationS;
+    return create(answering, ...rest);
   });
   const app = buildApp({
     env,
@@ -110,6 +129,12 @@ function setup(options: { mode?: BillingMode | 'absent' } = {}) {
   const useUp = async (seconds: number) => {
     await meter.debit('dev-user', seconds, 'call');
   };
+  /** Lets the opening turn go out and the agent answer. */
+  const answer = async () => {
+    await flushMicrotasks();
+    scheduler.advance(OPENING_AUDIO_WAIT_MS);
+    await flushMicrotasks();
+  };
   const secondsLeft = async () => (await meter.standing('dev-user')).secondsLeft;
   return {
     app,
@@ -122,6 +147,7 @@ function setup(options: { mode?: BillingMode | 'absent' } = {}) {
     secondsLeft,
     admitSpy,
     usageRows,
+    answer,
   };
 }
 
@@ -151,11 +177,11 @@ describe('voice minutes at call admission', () => {
   });
 
   it('caps the call at the minutes left, ends it as minutes_used_up, and debits it at its end', async () => {
-    const { createCall, useUp, scheduler, transports, registry, secondsLeft } = setup();
+    const { createCall, useUp, scheduler, transports, registry, secondsLeft, answer } = setup();
     await useUp(840);
     const res = await createCall(NEW_APP);
     expect(res.statusCode).toBe(201);
-    await flushMicrotasks();
+    await answer();
     scheduler.advance(59_000);
     await flushMicrotasks();
     expect(transports[0]?.endReasons).toEqual([]);
@@ -168,10 +194,10 @@ describe('voice minutes at call admission', () => {
   });
 
   it('an old app hears the daily_limit ending when its minutes run out mid-call', async () => {
-    const { createCall, useUp, scheduler, transports } = setup();
+    const { createCall, useUp, scheduler, transports, answer } = setup();
     await useUp(840);
     expect((await createCall()).statusCode).toBe(201);
-    await flushMicrotasks();
+    await answer();
     scheduler.advance(60_000);
     await flushMicrotasks();
     expect(transports[0]?.endReasons).toEqual(['daily_limit']);
@@ -191,13 +217,12 @@ describe('voice minutes at call admission', () => {
   });
 
   it('shadow: admits, never cuts, but debits the call', async () => {
-    const { createCall, useUp, scheduler, transports, registry, admitSpy, secondsLeft } = setup({
-      mode: 'shadow',
-    });
+    const { createCall, useUp, scheduler, transports, registry, admitSpy, secondsLeft, answer } =
+      setup({ mode: 'shadow' });
     await useUp(840);
     expect((await createCall(NEW_APP)).statusCode).toBe(201);
     expect(admitSpy).not.toHaveBeenCalled();
-    await flushMicrotasks();
+    await answer();
     scheduler.advance(120_000);
     await flushMicrotasks();
     expect(transports[0]?.endReasons).toEqual([]);
@@ -224,10 +249,10 @@ describe('voice minutes at call admission', () => {
 
 describe('voice minutes on a graceful shutdown (verifier)', () => {
   it('a call ended by a restart has its minutes debited before shutdown resolves', async () => {
-    const { createCall, useUp, scheduler, registry, secondsLeft, usageRows } = setup();
+    const { createCall, useUp, scheduler, registry, secondsLeft, usageRows, answer } = setup();
     await useUp(840);
     expect((await createCall(NEW_APP)).statusCode).toBe(201);
-    await flushMicrotasks();
+    await answer();
     scheduler.advance(30_000);
     await flushMicrotasks();
     // A real file write takes a moment; the process exits right after shutdown resolves.

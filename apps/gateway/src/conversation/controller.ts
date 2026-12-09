@@ -397,6 +397,11 @@ export interface ConversationOptions {
    * stayed quiet for AGENT_HANGUP_LINGER_MS: the runtime ends the call as `agent_hangup`.
    */
   onAgentHangup?: () => void;
+  /**
+   * The agent sent its first event of the call (the first proof it was reached). Once per call;
+   * voice minutes count from here (ADR-057).
+   */
+  onAgentAnswered?: () => void;
   /** The agent's display name: "Hermes, stop" is still only a stop request (ADR-028). */
   agentName?: string;
   /** The language the owner speaks: Twring's own lines and spoken answers use it. Default 'en'. */
@@ -1859,7 +1864,10 @@ export class ConversationController {
   private onAgentEvent(turn: Turn, event: AgentEvent): void {
     if (!turn.firstEventLogged) {
       turn.firstEventLogged = true;
-      this.agentAnswered = true;
+      if (!this.agentAnswered) {
+        this.agentAnswered = true;
+        this.options.onAgentAnswered?.();
+      }
       this.log('agent_first_event', { turn_id: turn.id, duration_ms: this.since(turn) });
       this.noticeIfNotStreaming();
     }
