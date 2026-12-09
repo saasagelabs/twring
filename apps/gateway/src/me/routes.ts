@@ -46,6 +46,8 @@ export interface MeRoutesOptions {
   language?: { deleteAllForUser(userId: string): Promise<number> };
   /** Daily voice note and Listen counters (pricing). */
   speechUsage?: { deleteAllForUser(userId: string): Promise<number> };
+  /** Voice minutes (ADR-057): the billing account and minute rows; hashed claims stay. */
+  billing?: { deleteAllForUser(userId: string): Promise<void> };
   /** The one reminder to connect an agent: the person is forgotten. */
   agentReminder?: { deleteAllForUser(userId: string): Promise<number> };
   /** Sign in with Apple revocation (S3); undefined when no key is configured: 503. */
@@ -257,6 +259,7 @@ export function createUserDataDeleter(
     await options.feedback?.deleteAllForUser(userId);
     await options.notes?.deleteAllForUser(userId);
     await options.speechUsage?.deleteAllForUser(userId);
+    await options.billing?.deleteAllForUser(userId);
     // Last of the hosted stores: a Delete account whose sign-in step then fails leaves a working
     // account, which simply asks for a place again (subject to the daily limit).
     const places =

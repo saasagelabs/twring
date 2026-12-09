@@ -131,6 +131,14 @@ export class MinuteMeter {
     return { plan, periodUsed, dayUsed, topup, secondsLeft: Math.floor(left + topup) };
   }
 
+  /** Removes every minute row of the user (Delete my data). */
+  async deleteAllForUser(userId: string): Promise<void> {
+    await this.rows.update((items) => ({
+      items: items.filter((row) => row.user_id !== userId),
+      result: undefined,
+    }));
+  }
+
   /**
    * Takes `seconds` of `kind` from the user's allowance. A call passes `at` (its start) so it counts
    * in the period in force when it began, even if the store renewed the plan mid-call.

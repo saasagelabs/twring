@@ -415,3 +415,69 @@ describe('sealed blobs count against the limits', () => {
     await store.close();
   });
 });
+
+describe('plan-aware storage (ADR-057)', () => {
+  it("uses the person's plan allowance when one is given, else the store quota", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'twring-plan-quota-'));
+    dirs.push(dir);
+    const store = new SqliteThreadStore(
+      ':memory:',
+      new CredentialCipher(messageKeys(TEST_KEYS)),
+      () => new Date('2026-11-26T10:00:00Z'),
+      { quotaBytes: 100, perDay: 20 },
+    );
+    const files = new FileService(
+      store,
+      new FileBlobStore(dir),
+      TEST_KEYS,
+      'http://localhost',
+      { warn: () => undefined },
+      { quotaBytesFor: (userId) => Promise.resolve(userId === 'plus' ? 300 : undefined) },
+    );
+    const upload = (userId: string, size: number) =>
+      files.upload({
+        userId,
+        agentId: `agt_${'a'.repeat(20)}`,
+        clientId: randomUUID(),
+        name: 'ignored.png',
+        bytes: blob(size),
+        sealed: true,
+      });
+    await upload('plus', 250);
+    await expect(upload('plus', 60)).rejects.toMatchObject({ code: 'storage_full' });
+    await upload('free', 60);
+    await expect(upload('free', 60)).rejects.toMatchObject({ code: 'storage_full' });
+    await store.close();
+  });
+
+  it('keeps the store quota when the plan lookup fails', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'twring-plan-quota-'));
+    dirs.push(dir);
+    const store = new SqliteThreadStore(
+      ':memory:',
+      new CredentialCipher(messageKeys(TEST_KEYS)),
+      () => new Date('2026-11-26T10:00:00Z'),
+      { quotaBytes: 100, perDay: 20 },
+    );
+    const files = new FileService(
+      store,
+      new FileBlobStore(dir),
+      TEST_KEYS,
+      'http://localhost',
+      { warn: () => undefined },
+      { quotaBytesFor: () => Promise.reject(new Error('disk')) },
+    );
+    const upload = (size: number) =>
+      files.upload({
+        userId: 'u1',
+        agentId: `agt_${'a'.repeat(20)}`,
+        clientId: randomUUID(),
+        name: 'ignored.png',
+        bytes: blob(size),
+        sealed: true,
+      });
+    await upload(60);
+    await expect(upload(60)).rejects.toMatchObject({ code: 'storage_full' });
+    await store.close();
+  });
+});

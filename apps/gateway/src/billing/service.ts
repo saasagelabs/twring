@@ -3,9 +3,10 @@ import type { PlanId } from '@twring/contracts';
 import { nextUtcMidnight } from '../calls/daily-limits';
 import { toSafeError } from '../redact';
 
-import type { BillingAccounts } from './accounts';
+import type { BillingAccount, BillingAccounts } from './accounts';
 import { identityHash, normalizeEmail } from './identity';
 import type { DebitKind, MinuteMeter, Standing } from './meter';
+import { PLAN_RULES } from './plans';
 
 /** BILLING_MODE (ADR-057): off is today's behaviour, shadow meters only, on enforces from the start. */
 export type BillingMode = 'off' | 'shadow' | 'on';
@@ -23,6 +24,19 @@ export type CallAdmission =
       /** When the minutes come back; absent when only a plan or top-up brings them back. */
       resetsAt?: Date;
     };
+
+/** Thrown when a Listen or voice note is refused for voice minutes; routes map it to 429. */
+export class MinutesUsedUpError extends Error {
+  readonly code = 'minutes_used_up';
+
+  constructor(
+    readonly plan: PlanId,
+    readonly resetsAt?: Date,
+  ) {
+    super('voice minutes used up');
+    this.name = 'MinutesUsedUpError';
+  }
+}
 
 export interface BillingServiceOptions {
   mode: BillingMode;
@@ -72,11 +86,26 @@ export class BillingService {
   }
 
   /** Whether a new call may start, and how long it may run. Always admits when not enforcing. */
-  async admitCall(userId: string): Promise<CallAdmission> {
+  admitCall(userId: string): Promise<CallAdmission> {
+    return this.admit(userId, 'call');
+  }
+
+  /**
+   * Whether a Listen or voice note may run. As for calls, except a plan whose bucket counts calls
+   * only (the testers' month, complimentary) always admits speech.
+   */
+  admitSpeech(userId: string): Promise<CallAdmission> {
+    return this.admit(userId, 'speech');
+  }
+
+  private async admit(userId: string, kind: 'call' | 'speech'): Promise<CallAdmission> {
     if (!this.enforcing(userId)) return { admitted: true };
     try {
       const standing = await this.opts.meter.standing(userId);
       if (standing.secondsLeft === null) return { admitted: true };
+      if (kind === 'speech' && !PLAN_RULES[standing.plan.id].countsSpeech) {
+        return { admitted: true };
+      }
       if (standing.secondsLeft < 1) {
         const resetsAt = refusalResetsAt(standing, this.now());
         return {
@@ -102,6 +131,35 @@ export class BillingService {
   /** No minutes, no rings (card): true only when enforcing and nothing is left. */
   async noMinutes(userId: string): Promise<boolean> {
     return !(await this.canSpend(userId));
+  }
+
+  /**
+   * The person's file storage allowance while their plan is enforced; undefined otherwise (and when
+   * billing cannot be read), so the store keeps today's quota. Downgrading never deletes files.
+   */
+  async storageBytes(userId: string): Promise<number | undefined> {
+    if (!this.enforcing(userId)) return undefined;
+    try {
+      const standing = await this.opts.meter.standing(userId);
+      return PLAN_RULES[standing.plan.id].storageBytes;
+    } catch (error) {
+      this.opts.logger.warn(
+        { event: 'billing_unavailable', err: toSafeError(error) },
+        'billing could not be checked; default storage quota',
+      );
+      return undefined;
+    }
+  }
+
+  /** The person's billing row, if they have one (founding offer, store of the subscription). */
+  account(userId: string): Promise<BillingAccount | undefined> {
+    return this.opts.accounts.get(userId);
+  }
+
+  /** Delete my data: the billing account and minute rows go; hashed claims stay, unnamed. */
+  async deleteAllForUser(userId: string): Promise<void> {
+    await this.opts.accounts.erase(userId);
+    await this.opts.meter.deleteAllForUser(userId);
   }
 
   /**

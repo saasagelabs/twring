@@ -214,3 +214,51 @@ describe('BillingService', () => {
     expect(logged).not.toContain(HASH_KEY);
   });
 });
+
+describe('BillingService speech, storage and deletion', () => {
+  const enforced = { mode: 'on' as const, startAt: new Date('2027-01-01T00:00:00Z') };
+
+  it('admitSpeech refuses an empty plan that counts speech', async () => {
+    const s = service(enforced);
+    await s.debit('u', 900, 'call');
+    expect(await s.admitSpeech('u')).toMatchObject({ admitted: false, plan: 'free' });
+  });
+
+  it("admitSpeech admits the testers' month even with no call seconds left", async () => {
+    const s = service(enforced);
+    const accounts = new BillingAccounts(s.stores.accounts, s.stores.claims, () => new Date());
+    await accounts.ensure('u');
+    await accounts.update('u', (a) => ({ ...a, tester_until: '2027-03-01T00:00:00.000Z' }));
+    await s.debit('u', 3600, 'call');
+    expect(await s.admitCall('u')).toMatchObject({ admitted: false });
+    expect(await s.admitSpeech('u')).toEqual({ admitted: true });
+  });
+
+  it('admitSpeech always admits when not enforcing', async () => {
+    const s = service({ mode: 'shadow' });
+    await s.debit('u', 900, 'call');
+    expect(await s.admitSpeech('u')).toEqual({ admitted: true });
+  });
+
+  it("storageBytes is the plan's only while enforcing, and undefined when billing is broken", async () => {
+    expect(await service(enforced).storageBytes('u')).toBeGreaterThan(0);
+    expect(await service({ mode: 'shadow' }).storageBytes('u')).toBeUndefined();
+    const warn = vi.fn();
+    expect(
+      await service({ ...enforced, brokenStore: true, warn }).storageBytes('u'),
+    ).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'billing_unavailable' }),
+      expect.any(String),
+    );
+  });
+
+  it('deleteAllForUser removes only that person', async () => {
+    const s = service(enforced);
+    await s.debit('u', 60, 'call');
+    await s.debit('v', 60, 'call');
+    await s.deleteAllForUser('u');
+    expect((await s.stores.rows.read()).map((r) => r.user_id)).toEqual(['v']);
+    expect((await s.stores.accounts.read()).map((a) => a.user_id)).toEqual(['v']);
+  });
+});

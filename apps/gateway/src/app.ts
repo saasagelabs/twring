@@ -20,6 +20,8 @@ import { visibleAgents, type SharedAgents } from './agents/shared';
 import { registerVoiceSampleRoutes, type VoiceSampleRoutesOptions } from './agents/voice-samples';
 import type { RequestAuth, UserResolver } from './auth';
 import { devUserResolver } from './auth';
+import type { PlanErrorsMinBuild } from './billing/client-version';
+import type { BillingService } from './billing/service';
 import { registerCallRoutes, type CallRoutesOptions, type CallStarter } from './calls/routes';
 import { FeedbackStore, feedbackRecordSchema } from './calls/feedback-store';
 import { appNoteSchema, NoteStore } from './me/notes';
@@ -134,6 +136,11 @@ export interface BuildAppOptions {
    * speech-usage.json in CORD_DATA_DIR.
    */
   speechUsage?: SpeechUsageStore;
+  /**
+   * Voice minutes (ADR-057) for Listen, voice notes, files, usage and Delete my data. Absent while
+   * BILLING_MODE is off: every route behaves as before. Calls get theirs through `calls`.
+   */
+  billing?: { service: BillingService; planErrorMins?: PlanErrorsMinBuild };
   /** Mounts the public GET /privacy and GET /account-deletion pages when provided. */
   publicPages?: PublicPagesConfig;
   /**
@@ -263,7 +270,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     files,
     selfhost,
     e2e,
+    billing,
   } = options;
+  const planErrors = billing?.planErrorMins !== undefined && {
+    planErrorMins: billing.planErrorMins,
+  };
   const userFor = auth?.userFor ?? options.userFor;
   const profileFor = auth?.profileFor;
   // One book for the routes and for deleting a user's data.
@@ -484,6 +495,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         feedback,
         notes,
         speechUsage,
+        ...(billing !== undefined && { billing: billing.service }),
         ...(profileFor !== undefined && { profileFor }),
         ...(mcpContacts && { connectedApps: mcpContacts }),
         ...(liveCalls !== undefined && { liveCalls }),
@@ -528,6 +540,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         onError,
         recordUsage,
         ...threads,
+        ...(billing !== undefined && { billing: billing.service, ...planErrors }),
         filesEnabled: env.FILES_ENABLED,
         agents: visibleAgents(stores.agents, sharedAgents),
         ...(sharedAgents !== undefined && {
@@ -549,6 +562,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
           agents: visibleAgents(stores.agents, sharedAgents),
           recordUsage,
           ...messageSpeech,
+          ...(billing !== undefined && { billing: billing.service, ...planErrors }),
           ...(userFor !== undefined && { userFor }),
         });
     }
@@ -691,7 +705,12 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       ...(userFor !== undefined && { userFor }),
     });
   if (usage !== undefined) {
-    registerUsageRoutes(app, { ...(userFor !== undefined && { userFor }), ...usage });
+    registerUsageRoutes(app, {
+      ...(userFor !== undefined && { userFor }),
+      ...(profileFor !== undefined && { profileFor }),
+      ...usage,
+      ...(billing !== undefined && { billing: billing.service }),
+    });
   }
   if (selfhost !== undefined) {
     // Removing a person shuts their computers, ring phones, calls and phone socket out at once

@@ -427,7 +427,13 @@ export class SqliteThreadStore {
     };
   }
 
-  insertFile(input: Omit<FileRow, 'messageId' | 'createdAt' | 'sealed'> & { sealed?: true }): {
+  insertFile(
+    input: Omit<FileRow, 'messageId' | 'createdAt' | 'sealed'> & {
+      sealed?: true;
+      /** This person's storage allowance (their plan's, ADR-057); the store's quota when absent. */
+      quotaBytes?: number;
+    },
+  ): {
     file: FileRow;
     created: boolean;
   } {
@@ -444,7 +450,7 @@ export class SqliteThreadStore {
       const used = this.db
         .prepare('SELECT COALESCE(sum(size_bytes),0) AS n FROM files WHERE user_id=?')
         .get(input.userId) as { n: number };
-      if (used.n + input.size_bytes > this.fileLimits.quotaBytes)
+      if (used.n + input.size_bytes > (input.quotaBytes ?? this.fileLimits.quotaBytes))
         throw new FileStoreError('storage_full');
       const day = this.now().toISOString().slice(0, 10);
       const daily = this.db

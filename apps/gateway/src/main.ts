@@ -289,6 +289,13 @@ const billing = (() => {
     logger: pino(createLoggerOptions(env)).child({ component: 'billing' }),
   });
 })();
+// The lowest app builds that understand the plan error codes; older apps get the daily ones.
+const planErrorMins = {
+  ...(env.PLAN_ERRORS_MIN_BUILD_ANDROID !== undefined && {
+    android: env.PLAN_ERRORS_MIN_BUILD_ANDROID,
+  }),
+  ...(env.PLAN_ERRORS_MIN_BUILD_IOS !== undefined && { ios: env.PLAN_ERRORS_MIN_BUILD_IOS }),
+};
 // Per-user daily allowance, counted in its own file (needs no credentials key), and the
 // service-wide daily cap that guards cost (SERVICE_DAILY_CALL_SECONDS).
 // The built-in demo line's own per-day count (redesign spec 5.4), shared by calls and usage.
@@ -671,6 +678,10 @@ const fileService =
         keys,
         env.CORD_PUBLIC_URL,
         pino(createLoggerOptions(env)).child({ component: 'files' }),
+        // A plan's storage applies only while it is enforced; otherwise today's quota (ADR-057).
+        billing === undefined
+          ? {}
+          : { quotaBytesFor: (userId: string) => billing.storageBytes(userId) },
       )
     : undefined;
 const phoneSocketHub = threadStore
@@ -918,12 +929,7 @@ const app = buildApp({
     allowTestLine: env.CORD_ENV !== 'production',
     dailyLimits,
     ...(billing !== undefined && { billing }),
-    planErrorMins: {
-      ...(env.PLAN_ERRORS_MIN_BUILD_ANDROID !== undefined && {
-        android: env.PLAN_ERRORS_MIN_BUILD_ANDROID,
-      }),
-      ...(env.PLAN_ERRORS_MIN_BUILD_IOS !== undefined && { ios: env.PLAN_ERRORS_MIN_BUILD_IOS }),
-    },
+    planErrorMins,
     // The built-in demo line every account can call (redesign spec 5.4), counted in its own file.
     demoLine: {
       enabled: env.DEMO_LINE_ENABLED,
@@ -1017,6 +1023,8 @@ const app = buildApp({
         ...(ownSpeech && { speech: ownSpeech }),
       },
     }),
+  // Listen, voice notes, usage and Delete my data; absent (BILLING_MODE off): all as before.
+  ...(billing !== undefined && { billing: { service: billing, planErrorMins } }),
   me: {
     deleteRatePerMinute: env.DATA_DELETE_RATE_PER_MINUTE,
     ...(appleRevoker !== undefined && { appleRevoker }),
