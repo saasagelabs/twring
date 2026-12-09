@@ -144,3 +144,98 @@ describe('billing admin commands', () => {
     await expect(runAdmin(stores, ['billing:show'])).rejects.toThrow(/Usage/);
   });
 });
+
+describe('billing admin commands: edge cases', () => {
+  it('--used-seconds on a complimentary account says nothing was set', async () => {
+    const { stores, rows } = setup(['owner']);
+    const text = await runAdmin(stores, ['billing:grant', 'owner', '--used-seconds', '840']);
+    expect(await rows.read()).toEqual([]);
+    expect(text).not.toMatch(/used 840 s/);
+    expect(text).toMatch(/complimentary/);
+  });
+
+  it('--used-seconds after a paid grant lands in the granted period', async () => {
+    const { stores } = setup();
+    await runAdmin(stores, [
+      'billing:grant',
+      'u',
+      '--plan',
+      'plus',
+      '--days',
+      '30',
+      '--used-seconds',
+      '7140',
+    ]);
+    const standing = await stores.meter.standing('u');
+    expect(standing.plan.id).toBe('plus');
+    expect(standing.secondsLeft).toBe(60);
+  });
+
+  it('a debit after --used-seconds adds to the set usage (no reset, no double count)', async () => {
+    const { stores } = setup();
+    await runAdmin(stores, ['billing:grant', 'u', '--used-seconds', '800']);
+    await stores.meter.debit('u', 50, 'call');
+    expect((await stores.meter.standing('u')).periodUsed).toBe(850);
+    await runAdmin(stores, ['billing:grant', 'u', '--used-seconds', '800']);
+    expect((await stores.meter.standing('u')).periodUsed).toBe(800);
+  });
+
+  it('refuses odd number forms and repeated or dangling flags without writing', async () => {
+    const { stores } = setup();
+    for (const bad of [
+      ['--topup-minutes', '+5'],
+      ['--topup-minutes', ' 5'],
+      ['--topup-minutes', '1e3'],
+      ['--topup-minutes', '99999999999999999999'],
+      ['--topup-minutes', '5', '--topup-minutes', '5'],
+      ['--topup-minutes'],
+      ['--plan', '--days', '30'],
+      ['--plan', 'PLUS', '--days', '30'],
+      ['--plan', 'plus', '--days', '367'],
+      ['topup-minutes', '5'],
+    ]) {
+      await expect(runAdmin(stores, ['billing:grant', 'u', ...bad])).rejects.toBeInstanceOf(
+        BillingAdminUsageError,
+      );
+    }
+    await expect(runAdmin(stores, ['billing:grant', '--plan', 'plus'])).rejects.toBeInstanceOf(
+      BillingAdminUsageError,
+    );
+    await expect(runAdmin(stores, ['billing:show', 'u', 'extra'])).rejects.toBeInstanceOf(
+      BillingAdminUsageError,
+    );
+    expect(await stores.accounts.get('u')).toBeUndefined();
+  });
+
+  it('errors carry the stable machine code', async () => {
+    const { stores } = setup();
+    await expect(runAdmin(stores, [])).rejects.toMatchObject({ code: 'billing_admin_usage' });
+  });
+
+  it('two grants at once both land (no lost top-up)', async () => {
+    const { stores } = setup();
+    await Promise.all([
+      runAdmin(stores, ['billing:grant', 'u', '--topup-minutes', '10']),
+      runAdmin(stores, ['billing:grant', 'u', '--topup-minutes', '20']),
+    ]);
+    expect((await stores.accounts.get('u'))!.topup_seconds).toBe(1800);
+  });
+
+  it('billing:show for an expired grant shows Free and the old entitlement date', async () => {
+    let now = new Date(NOW);
+    const clock = () => now;
+    const rows = new MemoryCollection<UsageRow>();
+    const accounts = new BillingAccounts(
+      new MemoryCollection<BillingAccount>(),
+      new MemoryCollection<Claim>(),
+      clock,
+    );
+    const meter = new MinuteMeter(rows, accounts, clock, { complimentary: () => false });
+    const stores = { accounts, meter, now: clock };
+    await runAdmin(stores, ['billing:grant', 'u', '--plan', 'pro', '--days', '1']);
+    now = new Date(Date.parse(NOW) + 86_400_000);
+    const text = await runAdmin(stores, ['billing:show', 'u']);
+    expect(text).toContain('plan: free');
+    expect(text).toContain('until 2027-02-11T12:00:00.000Z');
+  });
+});

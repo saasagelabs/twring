@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { access, chmod, rename, writeFile } from 'node:fs/promises';
+import { access, chmod, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -206,6 +206,15 @@ async function runBilling(
   const dir = env.CORD_DATA_DIR;
   if (dir === undefined) {
     out('CORD_DATA_DIR is not set.');
+    return 2;
+  }
+  // A mistyped folder must not get a fresh, empty billing file the gateway never reads.
+  const isFolder = await stat(dir).then(
+    (found) => found.isDirectory(),
+    () => false,
+  );
+  if (!isFolder) {
+    out(`CORD_DATA_DIR does not exist: ${dir}`);
     return 2;
   }
   const now = () => new Date();

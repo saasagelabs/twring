@@ -155,8 +155,11 @@ async function grant(
   }
   if (usedSeconds !== undefined) {
     // After the plan change, so the usage lands in the period of the plan just granted.
-    await stores.meter.setUsed(userId, usedSeconds);
-    done.push(`used ${usedSeconds} s`);
+    done.push(
+      (await stores.meter.setUsed(userId, usedSeconds))
+        ? `used ${usedSeconds} s`
+        : 'usage not set (complimentary, never counted)',
+    );
   }
   return `${userId}: ${done.join(', ')}`;
 }
