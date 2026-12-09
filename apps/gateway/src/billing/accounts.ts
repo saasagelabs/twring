@@ -99,8 +99,8 @@ export class BillingAccounts {
   }
 
   /**
-   * Applies `change` to the user's account under the store lock. The result is validated before
-   * it is saved, so a bad change throws and leaves the stored row as it was.
+   * Applies `change` to a copy of the user's account under the store lock. The result is validated
+   * before it is saved, so a bad change throws and leaves the stored row as it was.
    */
   update(
     userId: string,
@@ -109,8 +109,10 @@ export class BillingAccounts {
     return this.accounts.update((items) => {
       const index = items.findIndex((account) => account.user_id === userId);
       if (index === -1) throw new BillingAccountMissingError();
+      // The change gets a copy, so one that edits the row in place and then fails (or whose save
+      // fails) cannot alter the stored row.
       const changed = billingAccountSchema.parse({
-        ...change(items[index]!),
+        ...change(structuredClone(items[index]!)),
         updated_at: this.now().toISOString(),
       });
       if (changed.user_id !== userId) throw new Error('billing account update changed user_id');
