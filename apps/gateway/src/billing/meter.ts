@@ -14,6 +14,8 @@ export const usageRowSchema = z.object({
   period_seconds: z.number().nonnegative(),
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   day_seconds: z.number().nonnegative(),
+  /** Store periods (`p:` rows) only: when that period ends, so a late debit can tell it held the call. */
+  ends_at: z.iso.datetime().optional(),
 });
 export type UsageRow = z.infer<typeof usageRowSchema>;
 
@@ -78,7 +80,11 @@ function planSecondsLeft(rules: PlanRules, periodUsed: number, dayUsed: number):
   return Math.max(0, Math.min(byPeriod, byDay));
 }
 
-/** The store period that held `when`: the newest earlier `p:` row of this user that started by then. */
+/**
+ * The store period that held `when`: the newest earlier `p:` row of this user that started by then
+ * and had not yet ended. A row without an end (or one that ended before `when`, as for a lapsed
+ * subscription) never matches, so a call made on Free is not charged to an old, used-up period.
+ */
 function earlierStorePeriodKey(
   rows: readonly UsageRow[],
   userId: string,
@@ -89,6 +95,7 @@ function earlierStorePeriodKey(
     if (row.user_id !== userId || !row.period.startsWith(STORE_PERIOD_PREFIX)) continue;
     const startsAt = Date.parse(row.period.slice(STORE_PERIOD_PREFIX.length));
     if (!Number.isFinite(startsAt) || startsAt > when.getTime()) continue;
+    if (row.ends_at === undefined || Date.parse(row.ends_at) <= when.getTime()) continue;
     if (best === undefined || startsAt > best.startsAt) best = { key: row.period, startsAt };
   }
   return best?.key;
@@ -150,12 +157,17 @@ export class MinuteMeter {
       const periodUsed = row?.period_seconds ?? 0;
       const dayUsed = row !== undefined && row.day === today ? row.day_seconds : 0;
       const left = planSecondsLeft(rules, periodUsed, dayUsed);
+      const endsAt =
+        plan.period !== null && key === plan.period.key
+          ? plan.period.endsAt.toISOString()
+          : row?.ends_at;
       const next: UsageRow = {
         user_id: userId,
         period: key,
         period_seconds: periodUsed + seconds,
         day: today,
         day_seconds: dayUsed + seconds,
+        ...(key.startsWith(STORE_PERIOD_PREFIX) && endsAt !== undefined && { ends_at: endsAt }),
       };
       const kept = items.filter(
         (r) => !(r.user_id === userId && r.period === key) && keepRow(r, now),
