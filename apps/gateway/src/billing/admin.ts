@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import type { Entitlement, BillingAccounts } from './accounts';
 import { identityHash, normalizeEmail } from './identity';
 import type { MinuteMeter } from './meter';
@@ -184,6 +186,7 @@ async function grant(
   return `${userId}: ${done.join(', ')}`;
 }
 
+const UNTIL_SCHEMA = z.iso.datetime({ offset: true });
 const TESTERS_USAGE = 'Usage: billing:testers --file <csv> --until <ISO time>';
 const FOUNDING_USAGE = 'Usage: billing:founding --file <txt> | --user <userId>';
 const BACKFILL_USAGE = 'Usage: billing:backfill --emails <txt> --users <txt>';
@@ -194,10 +197,14 @@ async function testers(stores: BillingAdminStores, args: readonly string[]): Pro
   const untilText = flags.get('until');
   if (path === undefined || untilText === undefined)
     throw new BillingAdminUsageError(TESTERS_USAGE);
-  const until = Date.parse(untilText);
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(untilText) || Number.isNaN(until)) {
-    throw new BillingAdminUsageError('--until must be an ISO time, like 2027-03-02T23:59:59Z.');
+  // A Z or an offset is required: a bare time would be read in the machine's time zone, and Date
+  // alone rolls a day that does not exist (30 February) into the next month.
+  if (!UNTIL_SCHEMA.safeParse(untilText).success) {
+    throw new BillingAdminUsageError(
+      '--until must be an ISO time with Z or an offset, like 2027-03-02T23:59:59Z.',
+    );
   }
+  const until = Date.parse(untilText);
   const [header, ...rows] = (await readLines(stores, path)).map((line) => line.split(','));
   const column = header?.map((cell) => cell.trim()).indexOf('user_id') ?? -1;
   if (column === -1) throw new BillingAdminUsageError('The tester CSV needs a user_id column.');
