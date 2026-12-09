@@ -78,11 +78,27 @@ export class BillingAccounts {
     return (await this.accounts.read()).find((account) => account.user_id === userId);
   }
 
-  /** Returns the user's account, creating it on first sight. A later email hash never replaces the first. */
+  /**
+   * Returns the user's account, creating it on first sight. An account first made without an email
+   * (a call debit, an admission check) takes the first email hash it is given; a later email hash
+   * never replaces the first.
+   */
   ensure(userId: string, emailHash?: string): Promise<BillingAccount> {
     return this.accounts.update((items) => {
-      const found = items.find((account) => account.user_id === userId);
-      if (found !== undefined) return { items, result: found };
+      const index = items.findIndex((account) => account.user_id === userId);
+      const found = items[index];
+      if (found !== undefined) {
+        if (emailHash === undefined || found.email_hash !== undefined)
+          return { items, result: found };
+        const filled: BillingAccount = {
+          ...found,
+          email_hash: emailHash,
+          updated_at: this.now().toISOString(),
+        };
+        const next = items.slice();
+        next[index] = filled;
+        return { items: next, result: filled };
+      }
       const at = this.now().toISOString();
       const created: BillingAccount = {
         user_id: userId,

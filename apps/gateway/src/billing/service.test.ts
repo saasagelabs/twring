@@ -262,3 +262,23 @@ describe('BillingService speech, storage and deletion', () => {
     expect((await s.stores.accounts.read()).map((a) => a.user_id)).toEqual(['v']);
   });
 });
+
+describe('BillingService email hash (whole-slice review)', () => {
+  it('an account first made by a call debit (no email) gets its hash when the email is first seen', async () => {
+    const s = service({ mode: 'shadow' });
+    // Shadow: a call ends before the app ever asked for usage, so the account has no email yet.
+    await s.debit('u', 60, 'call');
+    expect((await s.stores.accounts.read())[0]?.email_hash).toBeUndefined();
+    await s.standing('u', 'a.person@gmail.com');
+    const [account] = await s.stores.accounts.read();
+    expect(account?.email_hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('a later, different email never replaces the first hash', async () => {
+    const s = service({ mode: 'shadow' });
+    await s.standing('u', 'first@example.com');
+    const first = (await s.stores.accounts.read())[0]?.email_hash;
+    await s.standing('u', 'second@example.com');
+    expect((await s.stores.accounts.read())[0]?.email_hash).toBe(first);
+  });
+});

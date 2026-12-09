@@ -1958,7 +1958,8 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
   length. Calls, Listen, voice notes and agent rings ask it before spending; with no minutes
   nothing rings.
 - Plan state is set only from RevenueCat's REST answer, read with a server-only secret, never from
-  the app or the webhook body.
+  the app or the webhook body. The one exception is support: the operator's `billing:grant`
+  command on the server can grant a plan for some days, top-up minutes or set usage by hand.
 - Everything sits behind `BILLING_MODE` (`off` by default, `shadow`, `on`) and `BILLING_START_AT`.
   `off` keeps today's behaviour exactly. `shadow` meters and reports but never refuses. `on`
   enforces from `BILLING_START_AT` and behaves like `shadow` before it. `shadow` and `on` need
