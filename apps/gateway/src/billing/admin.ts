@@ -14,7 +14,8 @@ import type { MinuteMeter } from './meter';
  * days; `--plan free` removes the entitlement. `--topup-minutes` adds bought minutes (store review
  * accounts get 300). `--used-seconds` sets this period's usage, for testing a run-out on staging.
  *
- *   billing:testers --file <csv> --until <ISO time>   csv has a `user_id` column; sets tester_until
+ *   billing:testers --file <csv> [--until <ISO time>] csv has a `user_id` column; sets tester_until
+ *                                                     (default: TESTER_MONTH_ENDS_AT)
  *   billing:founding --file <txt>                     one email per line; founding claims (hashes only)
  *   billing:founding --user <userId>                  one founder whose email cannot match the list
  *   billing:backfill --emails <txt> --users <txt>     people from before paid plans: never a trial
@@ -32,6 +33,8 @@ export interface BillingAdminStores {
   hashKey?: string;
   /** Reads a list file; the CLI reads from disk. */
   readText?: (path: string) => Promise<string>;
+  /** TESTER_MONTH_ENDS_AT: the testers' month end when `--until` is not given. */
+  testerUntil?: string;
 }
 
 /** A command or flag the admin typed wrong. Nothing has been written when this is thrown. */
@@ -187,21 +190,22 @@ async function grant(
 }
 
 const UNTIL_SCHEMA = z.iso.datetime({ offset: true });
-const TESTERS_USAGE = 'Usage: billing:testers --file <csv> --until <ISO time>';
+const TESTERS_USAGE =
+  'Usage: billing:testers --file <csv> --until <ISO time> (or set TESTER_MONTH_ENDS_AT)';
 const FOUNDING_USAGE = 'Usage: billing:founding --file <txt> | --user <userId>';
 const BACKFILL_USAGE = 'Usage: billing:backfill --emails <txt> --users <txt>';
 
 async function testers(stores: BillingAdminStores, args: readonly string[]): Promise<string> {
   const flags = parseFlags(args, new Set(['file', 'until']), TESTERS_USAGE);
   const path = flags.get('file');
-  const untilText = flags.get('until');
+  const untilText = flags.get('until') ?? stores.testerUntil;
   if (path === undefined || untilText === undefined)
     throw new BillingAdminUsageError(TESTERS_USAGE);
   // A Z or an offset is required: a bare time would be read in the machine's time zone, and Date
   // alone rolls a day that does not exist (30 February) into the next month.
   if (!UNTIL_SCHEMA.safeParse(untilText).success) {
     throw new BillingAdminUsageError(
-      '--until must be an ISO time with Z or an offset, like 2027-03-02T23:59:59Z.',
+      '--until (or TESTER_MONTH_ENDS_AT) must be an ISO time with Z or an offset, like 2027-03-02T23:59:59Z.',
     );
   }
   const until = Date.parse(untilText);

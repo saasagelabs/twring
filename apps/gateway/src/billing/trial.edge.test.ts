@@ -107,6 +107,26 @@ describe('trial: one person, many identities', () => {
     expect((await b.startTrial('c', 'b@example.com', DEV2)).started).toBe(true);
   });
 
+  it('a refused trial on a phone another account holds records the phone: no free minutes there', async () => {
+    // B denied notifications, so the phone never registered for rings under B: the trial request
+    // is the one place the server sees B on A's phone.
+    const { b } = setup();
+    await b.registerDevice('a', DEV1);
+    expect(await b.startTrial('b', 'b@example.com', DEV1)).toEqual({
+      started: false,
+      reason: 'used_phone',
+    });
+    expect((await b.standing('b')).secondsLeft).toBe(0);
+    expect((await b.standing('a')).secondsLeft).toBe(900);
+  });
+
+  it('a refused trial on a phone that had a trial also gives no free minutes there', async () => {
+    const { b } = setup();
+    expect((await b.startTrial('a', 'a@example.com', DEV1)).started).toBe(true);
+    expect((await b.startTrial('b', 'b@example.com', DEV1)).started).toBe(false);
+    expect((await b.standing('b')).secondsLeft).toBe(0);
+  });
+
   it('the account that holds the phone may still trial there', async () => {
     const { b } = setup();
     await b.registerDevice('a', DEV1);

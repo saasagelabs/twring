@@ -245,6 +245,9 @@ async function runBilling(
           meter,
           now,
           ...(env.BILLING_HASH_KEY === undefined ? {} : { hashKey: env.BILLING_HASH_KEY }),
+          ...(env.TESTER_MONTH_ENDS_AT === undefined
+            ? {}
+            : { testerUntil: env.TESTER_MONTH_ENDS_AT }),
           readText: (path) => readFile(path, 'utf8'),
         },
         argv,

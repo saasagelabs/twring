@@ -64,6 +64,17 @@ describe('POST /v1/me/trial', () => {
     expect(error.message).toContain('already had a Twring trial');
   });
 
+  it('a second account on a phone reads the phone message, never a false 15 free minutes', async () => {
+    const server = app();
+    await post(server, 'u1', 'alice@gmail.com', { device_id: 'android-0001' });
+    const res = await post(server, 'u2', 'bob@example.com', { device_id: 'android-0001' });
+    expect(res.statusCode).toBe(409);
+    const { error } = errorResponseSchema.parse(res.json());
+    expect(error.code).toBe('trial_unavailable');
+    expect(error.message).toContain('This phone already has a free Twring account');
+    expect(error.message).not.toContain('15 voice minutes');
+  });
+
   it('rejects a bad device id with 400', async () => {
     const res = await post(app(), 'u1', 'a@x.com', { device_id: 'x' });
     expect(res.statusCode).toBe(400);

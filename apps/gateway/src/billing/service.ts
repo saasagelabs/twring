@@ -100,13 +100,17 @@ export class BillingService {
   /**
    * Starts the one 7-day trial (card): only while enforcing for this person, for a new account,
    * and when neither the normalized email nor the phone had a trial before (even on a deleted
-   * account). Both claims are taken only when the trial starts.
+   * account). Both trial claims are taken only when the trial starts.
    */
   async startTrial(
     userId: string,
     email: string | undefined,
     deviceId: string,
   ): Promise<TrialStart> {
+    // The request carries the phone id, so it records the phone's free minutes as a ring
+    // registration does: a second account there that never registered for rings (Android sends
+    // that only with notifications on) gets no free minutes either. It can only block this account.
+    await this.registerDevice(userId, deviceId);
     const emailHash = this.emailHash(email);
     const refusal = await this.trialRefusal(userId, emailHash);
     if (refusal !== undefined) return { started: false, reason: refusal };

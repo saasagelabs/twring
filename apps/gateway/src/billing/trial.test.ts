@@ -65,15 +65,17 @@ describe('trial start', () => {
     });
   });
 
-  it('the same phone cannot start a second trial, and a refused try claims nothing', async () => {
+  it('the same phone cannot start a second trial, and a refused try claims no email', async () => {
     const { b } = setup();
     await b.startTrial('u1', 'alice@gmail.com', DEV1);
     expect(await b.startTrial('u3', 'bob@example.com', DEV1)).toEqual({
       started: false,
       reason: 'used_phone',
     });
-    // bob's email was not claimed by the refused try, so bob can still trial on another phone.
-    expect((await b.startTrial('u3', 'bob@example.com', DEV2)).started).toBe(true);
+    // u3 is a second account on u1's phone, so it has no free minutes and no trial anywhere.
+    expect((await b.startTrial('u3', 'bob@example.com', DEV2)).started).toBe(false);
+    // bob's email was not claimed by the refused try: a new account with it can trial elsewhere.
+    expect((await b.startTrial('u4', 'bob@example.com', DEV2)).started).toBe(true);
   });
 
   it('a deleted and re-created account cannot trial again', async () => {

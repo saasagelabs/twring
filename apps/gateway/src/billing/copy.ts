@@ -52,8 +52,10 @@ export function minutesUsedUpBody(
 export function trialRefusedMessage(reason: TrialRefusal): string {
   switch (reason) {
     case 'used_email':
-    case 'used_phone':
       return "This phone or email already had a Twring trial. You're on Free: 15 voice minutes a month.";
+    case 'used_phone':
+      // A second account on a phone has a 0-minute Free bucket (owner, Q3), so no "15 minutes".
+      return 'This phone already has a free Twring account. You can still choose a plan in Settings.';
     case 'not_new':
       return "Trials are for new accounts. You're on Free: 15 voice minutes a month.";
     case 'not_on':

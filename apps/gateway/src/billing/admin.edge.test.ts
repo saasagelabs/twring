@@ -254,6 +254,27 @@ describe('billing lists through the CLI, on disk', () => {
     expect(readFileSync(accountsFile, 'utf8')).toBe(accountsMid);
   });
 
+  it('billing:testers without --until ends the month at TESTER_MONTH_ENDS_AT', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'billing-lists-'));
+    const csv = join(dir, 'testers.csv');
+    writeFileSync(csv, 'user_id\nt1\n');
+    const env = { CORD_DATA_DIR: dir, TESTER_MONTH_ENDS_AT: '2027-03-05T23:59:59Z' };
+    const result = await run(['billing:testers', '--file', csv], env);
+    expect(result).toEqual({ code: 0, text: 'testers: 1 accounts until 2027-03-05T23:59:59.000Z' });
+    // Without either, nothing is guessed and nothing is written.
+    const none = await run(['billing:testers', '--file', csv], { CORD_DATA_DIR: dir });
+    expect(none.code).toBe(2);
+    // A bad value in the env is refused like a bad --until.
+    const bad = await run(['billing:testers', '--file', csv], {
+      CORD_DATA_DIR: dir,
+      TESTER_MONTH_ENDS_AT: '2027-03-05T23:59:59',
+    });
+    expect(bad.code).toBe(2);
+    expect(readFileSync(join(dir, 'billing-accounts.json'), 'utf8')).toContain(
+      '2027-03-05T23:59:59.000Z',
+    );
+  });
+
   it('a damaged claims file exits 1 and is left as it was', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'billing-lists-'));
     const emails = join(dir, 'emails.txt');
