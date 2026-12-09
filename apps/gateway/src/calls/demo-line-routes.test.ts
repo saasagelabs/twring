@@ -338,6 +338,37 @@ describe('the demo line month (paid plans)', () => {
     expect(month.refund).not.toHaveBeenCalled();
     expect((await daily.usage('user-1')).calls_used).toBe(1);
   });
+
+  it('a broken daily counter still leaves the month count in force (on refuses, shadow admits)', async () => {
+    const brokenDaily = {
+      admit: () => Promise.reject(new Error('disk')),
+      refund: vi.fn(() => Promise.resolve()),
+    };
+    const fullMonth = async () => {
+      const m = monthCounter();
+      for (let i = 0; i < DEMO_CALLS_PER_MONTH; i += 1) await m.admit('user-1');
+      return m;
+    };
+    const on = setup({ billing: 'on', demoLimits: brokenDaily, month: await fullMonth() });
+    const refused = await on.call();
+    expect(refused.statusCode).toBe(429);
+    expect(errorResponseSchema.parse(refused.json()).error.message).toContain("this month's 10");
+    expect(brokenDaily.refund).not.toHaveBeenCalled();
+
+    const shadow = setup({ billing: 'shadow', demoLimits: brokenDaily, month: await fullMonth() });
+    expect((await shadow.call()).statusCode).toBe(201);
+  });
+
+  it('a call that fails after both counts gives each back exactly once', async () => {
+    const daily = roomyDaily();
+    const month = monthCounter();
+    const refund = vi.spyOn(month, 'refund');
+    const { call, registry } = setup({ billing: 'on', demoLimits: daily, month });
+    Object.defineProperty(registry, 'activeCount', { get: () => 999 });
+    expect((await call()).statusCode).toBe(503);
+    expect(refund).toHaveBeenCalledTimes(1);
+    expect((await daily.usage('user-1')).calls_used).toBe(0);
+  });
 });
 
 describe('an answered test ring', () => {
