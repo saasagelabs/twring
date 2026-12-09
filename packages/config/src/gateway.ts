@@ -80,6 +80,18 @@ function isProxyAddress(entry: string): boolean {
   return prefix === undefined || (/^\d{1,3}$/.test(prefix) && Number(prefix) <= bits);
 }
 
+/** Comma-separated account ids; an empty list is unset. */
+const userIdList = z
+  .string()
+  .optional()
+  .transform((value) => {
+    const ids = (value ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter((id) => id !== '');
+    return ids.length === 0 ? undefined : ids;
+  });
+
 /** `true`/`false`, or the proxy addresses to trust (comma-separated IPs or CIDRs). */
 const trustProxy = z.string().transform((value, ctx): boolean | string[] => {
   const text = value.trim();
@@ -115,6 +127,13 @@ const SELFHOST_FORBIDDEN = [
   'EMAIL_API_KEY',
   'WAITLIST_NOTIFY_TO',
   'WAITLIST_NOTIFY_FROM',
+  // Paid plans (ADR-057): a self-hosted server never sells or limits anything.
+  'BILLING_START_AT',
+  'BILLING_HASH_KEY',
+  'BILLING_COMPLIMENTARY_USERS',
+  'BILLING_PREVIEW_USERS',
+  'PLAN_ERRORS_MIN_BUILD_ANDROID',
+  'PLAN_ERRORS_MIN_BUILD_IOS',
 ] as const;
 
 const SELFHOST_REQUIRED = [
@@ -147,19 +166,19 @@ function emailApiKey(env: {
 
 /** The cross-field rules of `TWRING_MODE=selfhost`; `env` is the parsed object. */
 function validateSelfhost(
-  env: Partial<
-    Record<
-      | (typeof SELFHOST_FORBIDDEN)[number]
-      | (typeof SELFHOST_REQUIRED)[number]
-      | (typeof LIVEKIT_KEYS)[number]
-      | 'AUTH_MODE'
-      | 'CORD_ENV'
-      | 'CORD_PUBLIC_URL'
-      | 'DEEPGRAM_API_KEY'
-      | 'XAI_API_KEY',
-      string
-    >
-  > & { CALL_MAX_DURATION_S?: number },
+  env: Partial<Record<(typeof SELFHOST_FORBIDDEN)[number], unknown>> &
+    Partial<
+      Record<
+        | (typeof SELFHOST_REQUIRED)[number]
+        | (typeof LIVEKIT_KEYS)[number]
+        | 'AUTH_MODE'
+        | 'CORD_ENV'
+        | 'CORD_PUBLIC_URL'
+        | 'DEEPGRAM_API_KEY'
+        | 'XAI_API_KEY',
+        string
+      >
+    > & { CALL_MAX_DURATION_S?: number; BILLING_MODE?: string },
   ctx: z.RefinementCtx,
 ): void {
   const issue = (key: string, message: string) =>
@@ -172,6 +191,11 @@ function validateSelfhost(
     if (env[key] !== undefined)
       issue(key, 'is a hosted setting and is not allowed on a self-hosted server');
   }
+  if (env.BILLING_MODE !== undefined && env.BILLING_MODE !== 'off')
+    issue(
+      'BILLING_MODE',
+      'must be off: paid plans are a hosted setting, not for a self-hosted server',
+    );
   if (env.DEEPGRAM_API_KEY === undefined && env.XAI_API_KEY === undefined) {
     issue('DEEPGRAM_API_KEY', 'or XAI_API_KEY is required when TWRING_MODE=selfhost');
   }
@@ -443,6 +467,33 @@ export const gatewayEnvSchema = z
      * are refused with `service_busy`; calls in progress finish. 80% sends the owner an alert.
      */
     SERVICE_DAILY_CALL_SECONDS: z.coerce.number().int().min(0).max(10_000_000).default(0),
+    /**
+     * Paid plans (ADR-057). off: today's daily limits only. shadow: meter and report, never
+     * refuse. on: enforce from BILLING_START_AT. A self-hosted server is always off.
+     */
+    BILLING_MODE: z.enum(['off', 'shadow', 'on']).default('off'),
+    /** When `on` starts enforcing (ISO 8601). Before it, `on` behaves like `shadow`. */
+    BILLING_START_AT: z.iso
+      .datetime({ offset: true })
+      .transform((value) => new Date(value))
+      .optional(),
+    /** Server secret for hashing emails and phone ids (HMAC-SHA256). Never logged. */
+    BILLING_HASH_KEY: z.string().min(32).optional(),
+    /** Accounts never limited or charged (the owner only; never a store review login). Ids. */
+    BILLING_COMPLIMENTARY_USERS: userIdList,
+    /**
+     * Store review logins: billing is enforced for them as soon as the mode is not off, so review
+     * sees the paywall, and their sandbox purchases count. Comma-separated ids.
+     */
+    BILLING_PREVIEW_USERS: userIdList,
+    /** First app builds that understand the plan error codes; set per server (builds differ). */
+    PLAN_ERRORS_MIN_BUILD_ANDROID: z.coerce.number().int().positive().optional(),
+    PLAN_ERRORS_MIN_BUILD_IOS: z.coerce.number().int().positive().optional(),
+    /** The testers' free month ends here (card: 1 February to 2 March 2027). */
+    TESTER_MONTH_ENDS_AT: z.iso
+      .datetime({ offset: true })
+      .default('2027-03-02T23:59:59Z')
+      .transform((value) => new Date(value)),
     /**
      * The LiveKit plan's participant minutes a UTC month (0 = off). Calls are never refused for it
      * (LiveKit's free plan does that itself at the cap); the owner hears at 70%, 90% and 100%.
@@ -737,6 +788,21 @@ export const gatewayEnvSchema = z
         code: 'custom',
         path: ['AUTH_MODE'],
         message: 'pairing needs TWRING_MODE=selfhost',
+      });
+    }
+    // Paid plans (ADR-057); the self-host refusals live in validateSelfhost.
+    if (!selfhost && env.BILLING_MODE !== 'off' && env.BILLING_HASH_KEY === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BILLING_HASH_KEY'],
+        message: `is required when BILLING_MODE=${env.BILLING_MODE}`,
+      });
+    }
+    if (!selfhost && env.BILLING_MODE === 'on' && env.BILLING_START_AT === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BILLING_START_AT'],
+        message: 'is required when BILLING_MODE=on',
       });
     }
     if (env.STT_FALLBACK === 'cartesia' && env.CARTESIA_API_KEY === undefined) {

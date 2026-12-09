@@ -3,6 +3,7 @@ export * from './access';
 export * from './agents';
 export * from './app-guide';
 export * from './approval-sas';
+export * from './billing';
 export * from './call-state';
 export * from './calls';
 export * from './connectors';
