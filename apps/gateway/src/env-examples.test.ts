@@ -29,6 +29,7 @@ const SECRET_KEYS = [
   'SENTRY_AUTH_TOKEN',
   'CORD_CREDENTIALS_KEY',
   'CORD_CREDENTIALS_OLD_KEYS',
+  'BILLING_HASH_KEY',
 ];
 
 function assignments(text: string): Map<string, string> {

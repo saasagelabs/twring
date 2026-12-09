@@ -6,6 +6,7 @@ import type { CredentialKeys } from '@twring/config/gateway';
 import type { FileBlobStore } from './blobs';
 import { fileAad, fileKeys, fileLinkKey, openBlob, sealBlob } from './cipher';
 import type { FileRow, SqliteThreadStore } from '../threads/store';
+import { toSafeError } from '../redact';
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
 const newId = () => `fil_${[...randomBytes(20)].map((byte) => ALPHABET[byte & 31]).join('')}`;
@@ -53,9 +54,31 @@ export class FileService {
     keys: CredentialKeys,
     private readonly publicUrl: string,
     private readonly log?: { warn(obj: Record<string, unknown>, message: string): void },
+    private readonly limits: {
+      /**
+       * The person's storage allowance from their plan (ADR-057); undefined keeps the store's
+       * quota. Absent while BILLING_MODE is off. Over quota only blocks new uploads.
+       */
+      quotaBytesFor?: (userId: string) => Promise<number | undefined>;
+    } = {},
   ) {
     this.keys = fileKeys(keys);
     this.linkKey = fileLinkKey(keys);
+  }
+
+  /** The plan's allowance, or undefined for the store's quota (also when the lookup fails). */
+  private async quotaBytesFor(userId: string): Promise<number | undefined> {
+    const lookup = this.limits.quotaBytesFor;
+    if (lookup === undefined) return undefined;
+    try {
+      return await lookup(userId);
+    } catch (error) {
+      this.log?.warn(
+        { event: 'storage_quota_unavailable', err: toSafeError(error) },
+        'plan storage unavailable; default quota',
+      );
+      return undefined;
+    }
   }
 
   async upload(input: {
@@ -81,9 +104,11 @@ export class FileService {
       input.bytes,
       fileAad(input.userId, id),
     );
+    const quotaBytes = await this.quotaBytesFor(input.userId);
     const staged = await this.blobs.stage(id, sealed);
     try {
       const result = this.store.insertFile({
+        ...(quotaBytes !== undefined && { quotaBytes }),
         id,
         userId: input.userId,
         agentId: input.agentId,

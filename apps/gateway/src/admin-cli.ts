@@ -1,15 +1,19 @@
 import { randomBytes } from 'node:crypto';
-import { access, chmod, rename, writeFile } from 'node:fs/promises';
+import { access, chmod, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import QRCode from 'qrcode';
 import { buildPairLink } from '@twring/contracts';
 
+import { BillingAccounts, billingAccountSchema, claimSchema } from './billing/accounts';
+import { BillingAdminUsageError, runAdmin as runBillingAdmin } from './billing/admin';
+import { MinuteMeter, usageRowSchema } from './billing/meter';
 import { readRows } from './report/read-rows';
 import { usageReport } from './report/usage';
 import { livekitMonthRowSchema } from './calls/livekit-month';
 import { ADMIN_HOST, ADMIN_PORT } from './selfhost/admin';
+import { JsonFileCollection } from './store/collection';
 import { historyRecordSchema } from './store/repositories';
 import { speechUsageRowSchema } from './threads/speech-usage';
 import { loadServerIdentity } from './selfhost/identity';
@@ -35,6 +39,10 @@ import {
  * `usage [days]` (default 30, at most 90) reads the data folder (`CORD_DATA_DIR`) read-only, so it
  * works on hosted Twring too, which has no admin listener and needs no token. It prints JSON
  * aggregates for pricing (calls, minutes, providers, voice notes, Listen), never an id or a name.
+ *
+ * `billing:show <user id>` and `billing:grant <user id> ...` (hosted only, paid plans, ADR-057)
+ * also work on the data folder; see `billing/admin.ts`. The running gateway keeps these files in
+ * memory, so a grant is made with the gateway stopped: stop it, grant, start it.
  *
  * Offline commands talk to Twring's relay, not the admin listener, so the installer can run them
  * with `docker run` before the server starts (Ruling R3). They read `TWRING_RELAY_URL`,
@@ -66,6 +74,7 @@ export async function runAdminCli(
   const out = deps.out ?? ((text: string) => process.stdout.write(`${text}\n`));
   if (OFFLINE.has(argv[0] ?? '')) return runOffline(argv, { ...deps, out });
   if (argv[0] === 'usage') return printUsage(argv[1], deps.env ?? process.env, out);
+  if (argv[0]?.startsWith('billing:')) return runBilling(argv, deps.env ?? process.env, out);
   if (deps.token === undefined) {
     out('TWRING_ADMIN_TOKEN is not set.');
     return 2;
@@ -115,7 +124,7 @@ export async function runAdminCli(
       break;
     default:
       out(
-        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], ip, register, address, probe, unregister',
+        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], billing:show <id>, billing:grant <id>, ip, register, address, probe, unregister',
       );
       return 2;
   }
@@ -181,6 +190,62 @@ async function printUsage(
   } catch (error) {
     // readRows never echoes file contents.
     out(error instanceof Error ? error.message : 'Could not read the data folder.');
+    return 1;
+  }
+}
+
+async function runBilling(
+  argv: readonly string[],
+  env: Record<string, string | undefined>,
+  out: (text: string) => void,
+): Promise<number> {
+  if (env.TWRING_MODE === 'selfhost') {
+    out('Self-host has no paid plans.');
+    return 2;
+  }
+  const dir = env.CORD_DATA_DIR;
+  if (dir === undefined) {
+    out('CORD_DATA_DIR is not set.');
+    return 2;
+  }
+  // A mistyped folder must not get a fresh, empty billing file the gateway never reads.
+  const isFolder = await stat(dir).then(
+    (found) => found.isDirectory(),
+    () => false,
+  );
+  if (!isFolder) {
+    out(`CORD_DATA_DIR does not exist: ${dir}`);
+    return 2;
+  }
+  const now = () => new Date();
+  // The same list the gateway reads (comma separated user ids).
+  const complimentary = new Set(
+    (env.BILLING_COMPLIMENTARY_USERS ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter((id) => id !== ''),
+  );
+  const accounts = new BillingAccounts(
+    new JsonFileCollection(join(dir, 'billing-accounts.json'), billingAccountSchema),
+    new JsonFileCollection(join(dir, 'billing-claims.json'), claimSchema),
+    now,
+  );
+  const meter = new MinuteMeter(
+    new JsonFileCollection(join(dir, 'minute-usage.json'), usageRowSchema),
+    accounts,
+    now,
+    { complimentary: (userId) => complimentary.has(userId) },
+  );
+  try {
+    out(await runBillingAdmin({ accounts, meter, now }, argv));
+    return 0;
+  } catch (error) {
+    if (error instanceof BillingAdminUsageError) {
+      out(error.message);
+      return 2;
+    }
+    // Store errors name the file only, never its contents.
+    out(error instanceof Error ? error.message : 'Could not update the data folder.');
     return 1;
   }
 }

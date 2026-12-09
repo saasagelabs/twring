@@ -11,6 +11,10 @@ import {
 } from '../agents/voices';
 import type { GatewayErrorCode } from '../e2e/guard';
 import { devUserResolver, type UserResolver } from '../auth';
+import { supportsPlanErrors, type PlanErrorsMinBuild } from '../billing/client-version';
+import { minutesUsedUpBody } from '../billing/copy';
+import { listenSeconds } from '../billing/plans';
+import { MinutesUsedUpError, type BillingService } from '../billing/service';
 import { SpeechTextFilter } from '../conversation/speech-text';
 import { FixedWindowLimiter } from '../rate-limit';
 import { StoreCorruptError } from '../store/collection';
@@ -44,6 +48,13 @@ export interface MessageSpeechOptions {
   onError?: (error: Error, context: { requestId: string }) => void;
   /** Counts each reply actually synthesized (pricing); never cache hits or joined requests. */
   recordUsage?: SpeechUsageRecorder;
+  /**
+   * Voice minutes (ADR-057): Listen on Twring's key spends them. Absent while BILLING_MODE is off
+   * (and on self-hosted servers): Listen is exactly as before.
+   */
+  billing?: Pick<BillingService, 'enforcing' | 'admitSpeech' | 'debit'>;
+  /** The lowest app builds that understand `minutes_used_up`; older apps get `daily_limit_reached`. */
+  planErrorMins?: PlanErrorsMinBuild;
   userFor?: UserResolver;
   fetch?: typeof fetch;
   now?: () => number;
@@ -105,7 +116,8 @@ export class MessageSpeech {
     }
     const pending = this.inFlight.get(key);
     if (pending) return pending;
-    const work = this.keysFor(userId)
+    const work = this.admit(userId)
+      .then(() => this.keysFor(userId))
       .then((keys) => {
         // A saved voice no longer on the list (Cartesia deleted Devansh, 2026-11-16) speaks
         // Twring's default voice, as calls already do.
@@ -143,6 +155,10 @@ export class MessageSpeech {
         } catch {
           // Metering never fails Listen.
         }
+        // Spent on Twring's key only; a cache hit or a joined request is never debited again.
+        if (source === 'twring') {
+          void this.options.billing?.debit(userId, listenSeconds(text.length), 'listen');
+        }
         while ([...this.cache.values()].filter((entry) => entry.userId === userId).length > 3) {
           const oldest = [...this.cache].find(([, entry]) => entry.userId === userId);
           if (oldest) this.cache.delete(oldest[0]);
@@ -153,6 +169,14 @@ export class MessageSpeech {
       .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, work);
     return work;
+  }
+
+  /** Refuses with MinutesUsedUpError when the person's plan is enforced and has nothing left. */
+  private async admit(userId: string): Promise<void> {
+    const billing = this.options.billing;
+    if (billing?.enforcing(userId) !== true) return;
+    const admission = await billing.admitSpeech(userId);
+    if (!admission.admitted) throw new MinutesUsedUpError(admission.plan, admission.resetsAt);
   }
 
   /** The person's keys (their own first, then Twring's); Twring's alone without a resolver. */
@@ -351,6 +375,10 @@ export function registerMessageSpeechRoute(
         const audio = await speech.get(userId, messageId, agent.voice_id, text);
         return reply.header('Cache-Control', 'private, max-age=600').type('audio/mpeg').send(audio);
       } catch (cause) {
+        if (cause instanceof MinutesUsedUpError) {
+          const planErrors = supportsPlanErrors(request, options.planErrorMins ?? {});
+          return reply.code(429).send(minutesUsedUpBody(cause, planErrors, request.id));
+        }
         if (cause instanceof StoreCorruptError) {
           // Fail closed, as calls do: nobody can tell whose key is their own. No path, no key.
           const safeError = new Error('speech key store unreadable');

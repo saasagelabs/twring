@@ -1950,3 +1950,42 @@ account whose free credit may be withdrawn. The voice (TTS) already fails over (
   and already falls back to Cartesia TTS (ADR-037).
 - Follow-up: ink-2 keyterms (sent at open, up to 100 terms and 1,200 characters), and the Deepgram
   TTS backup voice on the backup key.
+
+## ADR-057: Paid plans: the gateway decides what a person may use (2026-12-09)
+
+**Status:** Accepted (owner approved the pricing card, 2026-12-09)
+
+### Context
+
+Paid plans start on 1 February 2027: Free, a 7-day trial, Plus, Pro, top-ups, the founding Plus
+price and the Android testers' month. Store purchases come from Apple and Google through
+RevenueCat. Today the only limits are the daily ones (calling seconds and calls a day).
+
+### Decision
+
+- A billing module in the gateway holds plan rules, per-account billing state and one monthly
+  voice-minute bucket: calls by the clock, Listen at 900 characters a minute, voice notes by
+  length. Calls, Listen, voice notes and agent rings ask it before spending; with no minutes
+  nothing rings.
+- Plan state is set only from RevenueCat's REST answer, read with a server-only secret, never from
+  the app or the webhook body. The one exception is support: the operator's `billing:grant`
+  command on the server can grant a plan for some days, top-up minutes or set usage by hand.
+- Everything sits behind `BILLING_MODE` (`off` by default, `shadow`, `on`) and `BILLING_START_AT`.
+  `off` keeps today's behaviour exactly. `shadow` meters and reports but never refuses. `on`
+  enforces from `BILLING_START_AT` and behaves like `shadow` before it. `shadow` and `on` need
+  `BILLING_HASH_KEY`.
+- A self-hosted server cannot turn billing on and never shows a price: the config refuses every
+  billing setting when `TWRING_MODE=selfhost`.
+- Emails and phone ids are kept only as keyed hashes (HMAC-SHA256 with `BILLING_HASH_KEY`).
+- Amended 2026-12-09 (owner): a call's voice minutes count only from when the agent answers (its
+  first event of the call); a call that never reaches the agent uses none, and the minutes cutoff
+  counts from the same moment. The daily allowance still counts from the call's start.
+- Amended 2026-12-09 (owner): a voice note is charged by its length measured on the server (its
+  MP4 header); when that cannot be read or is shorter than the file's size allows, by the larger
+  of the phone's figure and a size estimate. Only a note that is saved is charged.
+
+### Consequences
+
+- Production can run the code months before it charges.
+- A billing failure admits the call and logs it (fails open), as the daily limits do.
+- Old apps and connectors get today's error codes with the new message.

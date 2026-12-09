@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -356,5 +356,93 @@ describe('usage', () => {
     );
     await runAdminCli(['usage'], { token: undefined, env: { CORD_DATA_DIR: dir }, out });
     expect(JSON.parse(lines.pop()!)).toMatchObject({ livekit_participant_minutes_this_month: 20 });
+  });
+});
+
+describe('billing commands', () => {
+  const runBilling = async (argv: string[], env: Record<string, string>) => {
+    const lines: string[] = [];
+    const code = await runAdminCli(argv, {
+      token: undefined,
+      env,
+      out: (text) => lines.push(text),
+    });
+    return { code, text: lines.join('\n') };
+  };
+
+  it('grants and shows from the data folder without the admin token', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'admin-billing-'));
+    const env = { CORD_DATA_DIR: dir };
+    const granted = await runBilling(['billing:grant', 'u1', '--topup-minutes', '300'], env);
+    expect(granted.code).toBe(0);
+    expect(granted.text).toContain('top-up 300 min');
+    const rows = JSON.parse(readFileSync(join(dir, 'billing-accounts.json'), 'utf8')) as {
+      user_id: string;
+      topup_seconds: number;
+    }[];
+    expect(rows).toMatchObject([{ user_id: 'u1', topup_seconds: 18_000 }]);
+    const shown = await runBilling(['billing:show', 'u1'], env);
+    expect(shown.code).toBe(0);
+    expect(shown.text).toContain('top-up: 18000 s');
+  });
+
+  it('refuses a bad flag, a missing folder and self-host', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'admin-billing-'));
+    const bad = await runBilling(['billing:grant', 'u1', '--topup-minutes', '-5'], {
+      CORD_DATA_DIR: dir,
+    });
+    expect(bad.code).toBe(2);
+    expect(bad.text).toMatch(/between 1 and 10000/);
+    expect((await runBilling(['billing:show', 'u1'], {})).code).toBe(2);
+    const selfhost = await runBilling(['billing:show', 'u1'], {
+      CORD_DATA_DIR: dir,
+      TWRING_MODE: 'selfhost',
+    });
+    expect(selfhost.code).toBe(2);
+    expect(selfhost.text).toMatch(/self-host/i);
+  });
+});
+
+describe('billing commands: failure paths', () => {
+  const runBilling = async (argv: string[], env: Record<string, string>) => {
+    const lines: string[] = [];
+    const code = await runAdminCli(argv, {
+      token: undefined,
+      env,
+      out: (text) => lines.push(text),
+    });
+    return { code, text: lines.join('\n') };
+  };
+
+  it('refuses a data folder that does not exist instead of creating it', async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'admin-billing-')), 'typo');
+    const granted = await runBilling(['billing:grant', 'u1', '--topup-minutes', '300'], {
+      CORD_DATA_DIR: dir,
+    });
+    expect(granted.code).toBe(2);
+    expect(granted.text).toMatch(/does not exist/);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('a damaged billing file exits 1, names the file only, and is left as it was', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'admin-billing-'));
+    const file = join(dir, 'billing-accounts.json');
+    writeFileSync(file, '{"secret-looking": "abc123"');
+    const result = await runBilling(['billing:grant', 'u1', '--topup-minutes', '5'], {
+      CORD_DATA_DIR: dir,
+    });
+    expect(result.code).toBe(1);
+    expect(result.text).toContain('billing-accounts.json');
+    expect(result.text).not.toContain('abc123');
+    expect(readFileSync(file, 'utf8')).toBe('{"secret-looking": "abc123"');
+  });
+
+  it('a complimentary user from the env is shown as unlimited', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'admin-billing-'));
+    const env = { CORD_DATA_DIR: dir, BILLING_COMPLIMENTARY_USERS: ' a , owner ,' };
+    await runBilling(['billing:grant', 'owner', '--topup-minutes', '1'], env);
+    expect((await runBilling(['billing:show', 'owner'], env)).text).toContain(
+      'seconds left: unlimited',
+    );
   });
 });

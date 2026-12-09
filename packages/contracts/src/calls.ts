@@ -27,6 +27,8 @@ export const DEMO_CALL_MAX_S = 120;
 /** The demo line when the Twring guide answers it (ADR-052). */
 export const GUIDE_CALL_MAX_S = 600;
 export const DEMO_CALLS_PER_DAY = 3;
+/** Demo calls per UTC month once paid plans are enforced (ADR-057); counted from shadow on. */
+export const DEMO_CALLS_PER_MONTH = 10;
 export const TEST_RING_CALL_MAX_S = 15;
 export const TEST_RINGS_PER_DAY = 5;
 export const TEST_RING_DELAY_MS = 5_000;

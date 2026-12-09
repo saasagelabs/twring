@@ -1,6 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { loadGatewayEnv } from '@twring/config/gateway';
+import { gatewayEnvFixture } from '@twring/test-fixtures';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { buildApp } from '../app';
+import { BillingAccounts, type BillingAccount, type Claim } from '../billing/accounts';
+import { MinuteMeter, type UsageRow } from '../billing/meter';
+import { BillingService } from '../billing/service';
+import { TEST_KEYS } from '../connectors/harness';
+import { MemoryCollection } from '../store/collection';
+import { createMemoryStores } from '../store/repositories';
 
 import { UserDeletions } from './user-deletions';
+
+const apps: ReturnType<typeof buildApp>[] = [];
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
 
 describe('UserDeletions', () => {
   it('reports a running deletion and one that started since a read', () => {
@@ -24,5 +39,47 @@ describe('UserDeletions', () => {
     expect(deletions.interrupted('alice', now)).toBe(true);
     deletions.end('alice');
     expect(deletions.interrupted('alice', now)).toBe(false);
+  });
+});
+
+describe('Delete my data and billing', () => {
+  it('deleting my data removes my billing account and minute rows but keeps hashed claims', async () => {
+    const clock = () => new Date('2027-02-10T12:00:00Z');
+    const accountRows = new MemoryCollection<BillingAccount>();
+    const claims = new MemoryCollection<Claim>();
+    const usageRows = new MemoryCollection<UsageRow>();
+    const accounts = new BillingAccounts(accountRows, claims, clock);
+    const meter = new MinuteMeter(usageRows, accounts, clock, { complimentary: () => false });
+    const billing = new BillingService({
+      mode: 'shadow',
+      meter,
+      accounts,
+      hashKey: 'k'.repeat(32),
+      now: clock,
+      logger: { warn: () => undefined },
+    });
+    await billing.standing('alice', 'alice@example.com');
+    await billing.debit('alice', 120, 'call');
+    await billing.debit('bob', 60, 'call');
+    await accounts.claim('hash-1', 'trial_email', 'alice');
+    const app = buildApp({
+      env: loadGatewayEnv(gatewayEnvFixture()),
+      onError: () => undefined,
+      userFor: () => 'alice',
+      agents: {
+        stores: createMemoryStores(TEST_KEYS),
+        policy: { env: 'development' },
+        writeRatePerMinute: 100,
+      },
+      me: { deleteRatePerMinute: 100 },
+      billing: { service: billing },
+    });
+    apps.push(app);
+    expect((await app.inject({ method: 'DELETE', url: '/v1/me/data' })).statusCode).toBe(200);
+    expect((await accountRows.read()).map((a) => a.user_id)).toEqual(['bob']);
+    expect((await usageRows.read()).map((r) => r.user_id)).toEqual(['bob']);
+    expect(await claims.read()).toEqual([
+      { hash: 'hash-1', kind: 'trial_email', at: '2027-02-10T12:00:00.000Z' },
+    ]);
   });
 });

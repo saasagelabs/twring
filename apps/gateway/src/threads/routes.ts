@@ -25,9 +25,13 @@ import { z } from 'zod';
 
 import type { GatewayErrorCode } from '../e2e/guard';
 import { devUserResolver, type UserResolver } from '../auth';
+import { supportsPlanErrors, type PlanErrorsMinBuild } from '../billing/client-version';
+import { minutesUsedUpBody } from '../billing/copy';
+import type { BillingService } from '../billing/service';
 import { FixedWindowLimiter } from '../rate-limit';
 import { toSafeError } from '../redact';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
+import { voiceNoteBilledSeconds } from './voice-note-length';
 import { ThreadServiceError, type ThreadService } from './service';
 import type { SqliteThreadStore } from './store';
 import { quoteOf } from './quote';
@@ -87,6 +91,13 @@ export interface ThreadRoutesOptions {
   /** The words a voice note to this agent should hear right, as its calls do. */
   wordsFor?: (userId: string, agentId: string) => Promise<readonly string[]>;
   filesEnabled?: boolean;
+  /**
+   * Voice minutes (ADR-057): a voice note heard on Twring's key spends them. Absent while
+   * BILLING_MODE is off (and on self-hosted servers): voice notes are exactly as before.
+   */
+  billing?: Pick<BillingService, 'enforcing' | 'admitSpeech' | 'debit'>;
+  /** The lowest app builds that understand `minutes_used_up`; older apps get `daily_limit_reached`. */
+  planErrorMins?: PlanErrorsMinBuild;
 }
 
 /** Media list cursor: the oldest item seen, as opaque base64url of `created_at|file id`. */
@@ -492,6 +503,17 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
             'service_unavailable',
             'Voice transcription is unavailable. Try again.',
           );
+        // Voice minutes are checked before the note is sent for transcription (paid for).
+        const billing = options.billing;
+        if (billing?.enforcing(userId) === true) {
+          const admission = await billing.admitSpeech(userId);
+          if (!admission.admitted) {
+            const planErrors = supportsPlanErrors(request, options.planErrorMins ?? {});
+            return reply.code(429).send(minutesUsedUpBody(admission, planErrors, request.id));
+          }
+          const started = sends.get(sendKey);
+          if (started) return joinPending(started);
+        }
         const day = new Date().toISOString().slice(0, 10);
         const usage = daily.get(userId);
         const count = usage?.day === day ? usage.count : 0;
@@ -545,13 +567,22 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
           });
           const text = transcript.slice(0, MAX_USER_MESSAGE_CHARS);
           if (!text.trim()) throw new PrerecordedTranscriptionError('empty');
-          return options.service.send(userId, agentId, {
+          const sent = await options.service.send(userId, agentId, {
             clientId,
             text,
             voice: { duration_s: Math.min(120, Math.round(durationMs / 1_000)) },
             ...(replyTo !== undefined && { replyTo }),
             ...(serverReadable && { serverReadable }),
           });
+          // Voice minutes, on Twring's key only, once the note is saved (never for one heard as
+          // nothing or refused, never twice for one already saved); never awaited (a failed
+          // debit is logged).
+          if (sent.created && ((xai ?? deepgram)?.source ?? 'twring') === 'twring') {
+            // Measured on the server from the audio, never only the phone's figure (ADR-057).
+            const seconds = voiceNoteBilledSeconds(audio, durationMs);
+            void options.billing?.debit(userId, seconds, 'voice_note');
+          }
+          return sent;
         })();
         sends.set(sendKey, work);
         try {

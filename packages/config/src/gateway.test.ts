@@ -354,6 +354,8 @@ describe('loadGatewayEnv', () => {
       APNS_ENV: 'production',
       APPLE_SIGNIN_CLIENT_ID: 'com.twring.app',
       SERVICE_DAILY_CALL_SECONDS: 0,
+      BILLING_MODE: 'off',
+      TESTER_MONTH_ENDS_AT: new Date('2027-03-02T23:59:59Z'),
       LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: 0,
       CORD_DATA_DIR: './data',
       CORD_CREDENTIALS_KEY_VERSION: 1,
@@ -1229,6 +1231,92 @@ describe('loadGatewayEnv self-hosted mode', () => {
       /DEEPGRAM_API_KEY/,
     );
   });
+  it('never sells or limits anything: billing stays off (ADR-057)', () => {
+    expect(selfhost().BILLING_MODE).toBe('off');
+    expect(selfhost({ BILLING_MODE: 'off' }).BILLING_MODE).toBe('off');
+    for (const mode of ['shadow', 'on']) {
+      expect(() => selfhost({ BILLING_MODE: mode })).toThrow(/BILLING_MODE: .*self-hosted/);
+    }
+  });
+  it.each([
+    ['BILLING_START_AT', '2027-02-01T00:00:00Z'],
+    ['BILLING_HASH_KEY', 'k'.repeat(32)],
+    ['BILLING_COMPLIMENTARY_USERS', 'owner-1'],
+    ['BILLING_PREVIEW_USERS', 'review-1'],
+    ['PLAN_ERRORS_MIN_BUILD_ANDROID', '60'],
+    ['PLAN_ERRORS_MIN_BUILD_IOS', '60'],
+  ])('forbids the billing setting %s and names it', (key, value) => {
+    expect(() => selfhost({ [key]: value })).toThrow(new RegExp(`${key}: .*self-hosted`));
+  });
+});
+
+describe('paid plans settings (ADR-057)', () => {
+  const NOW = '2027-02-01T00:00:00Z';
+  const HASH_KEY = { BILLING_HASH_KEY: 'k'.repeat(32) };
+  const load = (overrides: Record<string, string | undefined> = {}) =>
+    loadGatewayEnv(gatewayEnvFixture(overrides));
+
+  it('is off by default with nothing else set', () => {
+    const env = load();
+    expect(env.BILLING_MODE).toBe('off');
+    expect(env.BILLING_START_AT).toBeUndefined();
+    expect(env.BILLING_HASH_KEY).toBeUndefined();
+    expect(env.BILLING_COMPLIMENTARY_USERS).toBeUndefined();
+    expect(env.BILLING_PREVIEW_USERS).toBeUndefined();
+    expect(env.PLAN_ERRORS_MIN_BUILD_ANDROID).toBeUndefined();
+    expect(env.PLAN_ERRORS_MIN_BUILD_IOS).toBeUndefined();
+    expect(env.TESTER_MONTH_ENDS_AT).toEqual(new Date('2027-03-02T23:59:59Z'));
+  });
+  it('reads every billing setting', () => {
+    const env = load({
+      ...HASH_KEY,
+      BILLING_MODE: 'on',
+      BILLING_START_AT: NOW,
+      BILLING_COMPLIMENTARY_USERS: ' owner-1 , ',
+      BILLING_PREVIEW_USERS: 'review-1,review-2',
+      PLAN_ERRORS_MIN_BUILD_ANDROID: '60',
+      PLAN_ERRORS_MIN_BUILD_IOS: '61',
+      TESTER_MONTH_ENDS_AT: '2027-03-05T23:59:59Z',
+    });
+    expect(env.BILLING_MODE).toBe('on');
+    expect(env.BILLING_START_AT).toEqual(new Date(NOW));
+    expect(env.BILLING_HASH_KEY).toBe('k'.repeat(32));
+    expect(env.BILLING_COMPLIMENTARY_USERS).toEqual(['owner-1']);
+    expect(env.BILLING_PREVIEW_USERS).toEqual(['review-1', 'review-2']);
+    expect(env.PLAN_ERRORS_MIN_BUILD_ANDROID).toBe(60);
+    expect(env.PLAN_ERRORS_MIN_BUILD_IOS).toBe(61);
+    expect(env.TESTER_MONTH_ENDS_AT).toEqual(new Date('2027-03-05T23:59:59Z'));
+  });
+  it('treats an empty user list as unset', () => {
+    expect(load({ BILLING_PREVIEW_USERS: ' , ' }).BILLING_PREVIEW_USERS).toBeUndefined();
+  });
+  it('rejects an unknown mode, a bad start time and a zero build', () => {
+    expect(() => load({ BILLING_MODE: 'yes' })).toThrow(/BILLING_MODE/);
+    expect(() => load({ BILLING_START_AT: '1 February' })).toThrow(/BILLING_START_AT/);
+    expect(() => load({ PLAN_ERRORS_MIN_BUILD_IOS: '0' })).toThrow(/PLAN_ERRORS_MIN_BUILD_IOS/);
+  });
+  it('shadow and on need a hash key of 32 or more characters', () => {
+    expect(() => load({ BILLING_MODE: 'shadow' })).toThrow(/BILLING_HASH_KEY/);
+    expect(() => load({ BILLING_MODE: 'on', BILLING_START_AT: NOW })).toThrow(/BILLING_HASH_KEY/);
+    expect(() => load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: 'short' })).toThrow(
+      /BILLING_HASH_KEY/,
+    );
+    expect(load({ BILLING_MODE: 'shadow', ...HASH_KEY }).BILLING_MODE).toBe('shadow');
+  });
+  it('on needs BILLING_START_AT', () => {
+    expect(() => load({ BILLING_MODE: 'on', ...HASH_KEY })).toThrow(/BILLING_START_AT/);
+  });
+  it('never echoes the hash key in an error', () => {
+    const secret = 'secret-hash-key-value-that-is-long-enough';
+    let message = '';
+    try {
+      load({ BILLING_MODE: 'on', BILLING_HASH_KEY: secret });
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toMatch(/BILLING_START_AT/);
+    expect(message).not.toContain(secret);
+  });
 });
 
 describe('hearing fallback settings (ADR-056)', () => {
@@ -1256,5 +1344,67 @@ describe('hearing fallback settings (ADR-056)', () => {
     expect(() =>
       loadGatewayEnv(gatewayEnvFixture({ ...DEEPGRAM, STT_FALLBACK: 'cartesia' })),
     ).toThrow(/STT_FALLBACK/);
+  });
+});
+
+describe('paid plans settings at the edges (ADR-057)', () => {
+  const HASH_KEY = { BILLING_HASH_KEY: 'k'.repeat(32) };
+  const load = (overrides: Record<string, string | undefined> = {}) =>
+    loadGatewayEnv(gatewayEnvFixture(overrides));
+
+  it('reads an offset start time as the same instant in UTC', () => {
+    expect(load({ BILLING_START_AT: '2027-02-01T05:30:00+05:30' }).BILLING_START_AT).toEqual(
+      new Date('2027-02-01T00:00:00Z'),
+    );
+  });
+  it.each(['2027-02-01', '2027-02-01T00:00:00', '2027-02-30T00:00:00Z', '2027-13-01T00:00:00Z'])(
+    'refuses the ambiguous or impossible start time %s',
+    (value) => {
+      expect(() => load({ BILLING_START_AT: value })).toThrow(/BILLING_START_AT/);
+      expect(() => load({ TESTER_MONTH_ENDS_AT: value })).toThrow(/TESTER_MONTH_ENDS_AT/);
+    },
+  );
+  it('the hash key needs 32 characters exactly at the boundary', () => {
+    expect(() => load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: 'k'.repeat(31) })).toThrow(
+      /BILLING_HASH_KEY/,
+    );
+    expect(
+      load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: 'k'.repeat(32) }).BILLING_HASH_KEY,
+    ).toBe('k'.repeat(32));
+  });
+  it('an empty hash key counts as unset, so shadow still refuses to start', () => {
+    expect(() => load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: '' })).toThrow(
+      /BILLING_HASH_KEY/,
+    );
+  });
+  it('never echoes a too-short hash key in the error', () => {
+    const secret = 'short-secret-xyz';
+    let message = '';
+    try {
+      load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: secret });
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toMatch(/BILLING_HASH_KEY/);
+    expect(message).not.toContain(secret);
+  });
+  it.each(['-1', '60.5', 'abc'])('refuses the build number %s', (value) => {
+    expect(() => load({ PLAN_ERRORS_MIN_BUILD_ANDROID: value })).toThrow(
+      /PLAN_ERRORS_MIN_BUILD_ANDROID/,
+    );
+  });
+  it('off with every other billing setting present still starts and stays off', () => {
+    const env = load({
+      ...HASH_KEY,
+      BILLING_START_AT: '2027-02-01T00:00:00Z',
+      BILLING_COMPLIMENTARY_USERS: 'owner-1',
+    });
+    expect(env.BILLING_MODE).toBe('off');
+  });
+  it('shadow does not need a start time', () => {
+    expect(load({ BILLING_MODE: 'shadow', ...HASH_KEY }).BILLING_START_AT).toBeUndefined();
+  });
+  it('reports both missing settings for on at once', () => {
+    expect(() => load({ BILLING_MODE: 'on' })).toThrow(/BILLING_HASH_KEY[\s\S]*BILLING_START_AT/);
   });
 });

@@ -2,6 +2,9 @@ import { DEMO_CALLS_PER_DAY, meUsageResponseSchema } from '@twring/contracts';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { BillingAccounts, type BillingAccount, type Claim } from '../billing/accounts';
+import { MinuteMeter, type UsageRow } from '../billing/meter';
+import { BillingService, type BillingMode } from '../billing/service';
 import { DailyLimits, type DailyUsageRow } from '../calls/daily-limits';
 import { MemoryCollection } from '../store/collection';
 
@@ -56,6 +59,94 @@ describe('GET /v1/me/usage demo block', () => {
     const broken = { usage: () => Promise.reject(new Error('disk')) };
     const body = await usage({ demoLine: { enabled: true, limits: broken } });
     expect(body.demo).toBeUndefined();
+    expect(body.calls_used).toBe(0);
+  });
+});
+
+function billingService(mode: BillingMode) {
+  const clock = () => NOW;
+  const accounts = new BillingAccounts(
+    new MemoryCollection<BillingAccount>(),
+    new MemoryCollection<Claim>(),
+    clock,
+  );
+  const meter = new MinuteMeter(new MemoryCollection<UsageRow>(), accounts, clock, {
+    complimentary: () => false,
+  });
+  return new BillingService({
+    mode,
+    startAt: new Date('2027-01-11T00:00:00Z'),
+    previewUsers: new Set(['reviewer']),
+    meter,
+    accounts,
+    hashKey: 'k'.repeat(32),
+    now: clock,
+    logger: { warn: () => undefined },
+  });
+}
+
+describe('GET /v1/me/usage plan block', () => {
+  it('adds the plan block when billing is not off, and leaves the daily fields as they were', async () => {
+    const dailyLimits = new DailyLimits(
+      new MemoryCollection<DailyUsageRow>(),
+      { callSeconds: 3600, calls: 0 },
+      () => NOW,
+    );
+    const body = await usage({ dailyLimits, billing: billingService('shadow') });
+    expect(body.plan).toMatchObject({
+      billing: 'shadow',
+      id: 'free',
+      period_seconds_allowed: 900,
+      period_seconds_used: 0,
+      period_resets_at: '2027-01-01T00:00:00.000Z',
+      day_seconds_allowed: null,
+      seconds_left: 900,
+      paywall: true,
+      offering: 'default',
+      can_buy_topup: false,
+      trial_available: false,
+    });
+    expect(body.call_seconds_allowed).toBe(3600);
+  });
+
+  it('reads billing on for a store review login while everyone else reads shadow', async () => {
+    const service = billingService('shadow');
+    const app = Fastify();
+    registerUsageRoutes(app, {
+      dailyLimits: limits(0),
+      userFor: (request) => String(request.headers['x-user']),
+      billing: service,
+    });
+    closers.push(() => app.close());
+    const read = async (user: string) =>
+      meUsageResponseSchema.parse(
+        (
+          await app.inject({ method: 'GET', url: '/v1/me/usage', headers: { 'x-user': user } })
+        ).json(),
+      );
+    expect((await read('reviewer')).plan?.billing).toBe('on');
+    expect((await read('someone')).plan?.billing).toBe('shadow');
+  });
+
+  it('reports used seconds after a debit', async () => {
+    const service = billingService('shadow');
+    await service.debit('user-1', 125.6, 'call');
+    const body = await usage({ billing: service });
+    expect(body.plan).toMatchObject({ period_seconds_used: 125, seconds_left: 774 });
+  });
+
+  it('no plan block when billing is off (production today)', async () => {
+    expect((await usage()).plan).toBeUndefined();
+  });
+
+  it('leaves the plan block out when billing cannot be read', async () => {
+    const broken = {
+      enforcing: () => false,
+      standing: () => Promise.reject(new Error('disk')),
+      account: () => Promise.reject(new Error('disk')),
+    };
+    const body = await usage({ billing: broken });
+    expect(body.plan).toBeUndefined();
     expect(body.calls_used).toBe(0);
   });
 });

@@ -48,6 +48,8 @@ export type EndReason =
   | 'caller_left'
   | 'max_duration'
   | 'daily_limit'
+  /** The owner's plan minutes (ADR-057) ran out during the call. */
+  | 'minutes_used_up'
   | 'gateway_connect_failed'
   | 'gateway_disconnected'
   | 'voice_unavailable'
@@ -65,7 +67,7 @@ export type EndReason =
 
 /**
  * Endings the phone should be told about even when they happen before it joins. `daily_limit`
- * can fire first when only a few seconds were left today.
+ * and `minutes_used_up` can fire first when only a few seconds were left.
  */
 const NOTICE_REASONS: ReadonlySet<EndReason> = new Set([
   'agent_unavailable',
@@ -76,6 +78,7 @@ const NOTICE_REASONS: ReadonlySet<EndReason> = new Set([
   'cartesia_key_refused',
   'xai_key_refused',
   'daily_limit',
+  'minutes_used_up',
 ]);
 
 const FAILURE_REASONS: ReadonlySet<EndReason> = new Set([
@@ -105,6 +108,7 @@ export function publicEndReason(reason: EndReason): GatewayEndReason {
     case 'caller_left':
     case 'max_duration':
     case 'daily_limit':
+    case 'minutes_used_up':
     case 'shutdown':
     case 'voice_unavailable':
     case 'voice_failed':
@@ -133,9 +137,17 @@ export interface CallRuntimeOptions {
   maxDurationMs: number;
   /**
    * Why the call ends when `maxDurationMs` runs out: `daily_limit` when the caller's daily
-   * allowance, not the per-call cap, set it (the phone then says today's time is used up).
+   * allowance, not the per-call cap, set it (the phone then says today's time is used up);
+   * `minutes_used_up` when the owner's plan minutes set it.
    */
-  maxDurationReason?: 'max_duration' | 'daily_limit';
+  maxDurationReason?: 'max_duration' | 'daily_limit' | 'minutes_used_up';
+  /**
+   * The owner's plan minutes (ADR-057): the call ends with `minutes.reason` once `minutes.ms` have
+   * passed since the agent answered. A call the agent never answers is never cut by them.
+   */
+  minutes?: { ms: number; reason: 'minutes_used_up' | 'daily_limit' };
+  /** The agent sent its first event (it was reached); once per call. */
+  onAgentAnswered?: (at: number) => void;
   scheduler: Scheduler;
   logger: CallLogger;
   /** Speech providers; required when `audioMode` is `agent` or `repeat`. */
@@ -307,6 +319,16 @@ export class CallRuntime {
     if (status === 'decided') return 'decided';
     if (status === 'unknown') return 'unknown';
     return this.conversation?.resolveApproval(id, decision, 'tap') ? 'applied' : 'decided';
+  }
+
+  /** The agent was reached: the plan minutes start counting now. */
+  private agentAnswered(): void {
+    if (this.ending !== undefined) return;
+    const { minutes, scheduler } = this.options;
+    if (minutes !== undefined) {
+      this.timer('minutes', minutes.ms, () => void this.end(minutes.reason));
+    }
+    this.options.onAgentAnswered?.(scheduler.now());
   }
 
   /** Resolves once the gateway is in the room and ready; failures end the call instead. */
@@ -741,6 +763,7 @@ export class CallRuntime {
         void this.end('agent_unavailable');
       },
       onAgentHangup: () => void this.end('agent_hangup'),
+      onAgentAnswered: () => this.agentAnswered(),
       ...(this.options.agentName !== undefined && { agentName: this.options.agentName }),
       ...(this.options.language !== undefined && { language: this.options.language }),
       presenceCues: this.options.presenceCues === true,
