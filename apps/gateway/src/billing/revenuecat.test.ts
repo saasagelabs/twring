@@ -132,6 +132,23 @@ describe('RevenueCat webhook', () => {
     expect((await accounts.get(USER))!.entitlement).toBeUndefined();
   });
 
+  it('a production top-up event cannot credit a sandbox purchase for a non-reviewer', async () => {
+    const { post, rest, accounts } = await setup();
+    rest.set(USER, topupTruth('txn-sb', true));
+    expect((await post(okAuth, topup('evt-sb', 'txn-sb'))).statusCode).toBe(500);
+    expect((await accounts.get(USER))!.topup_seconds).toBe(0);
+  });
+
+  it('an old INITIAL_PURCHASE delivered after EXPIRATION does not bring the plan back', async () => {
+    const { post, rest, accounts } = await setup();
+    rest.set(USER, subscribed('plus'));
+    expect((await post(okAuth, initialPurchase)).statusCode).toBe(200);
+    rest.set(USER, { entitlements: {}, subscriptions: {}, non_subscriptions: {} });
+    expect((await post(okAuth, event({ id: 'evt-exp', type: 'EXPIRATION' }))).statusCode).toBe(200);
+    expect((await post(okAuth, event({ id: 'evt-late' }))).statusCode).toBe(200);
+    expect((await accounts.get(USER))!.entitlement?.plan ?? 'free').not.toBe('plus');
+  });
+
   it('staging (sandbox accepted) applies sandbox purchases for everyone', async () => {
     const { post, rest, accounts } = await setup({ acceptSandbox: true });
     rest.set(USER, subscribed('pro', { sandbox: true }));
