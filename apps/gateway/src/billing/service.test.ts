@@ -67,7 +67,7 @@ describe('BillingService', () => {
 
   it('off: a debit writes nothing', async () => {
     const s = service({ mode: 'off' });
-    s.debit('u', 60, 'call');
+    void s.debit('u', 60, 'call');
     await flush();
     expect(await s.stores.rows.read()).toEqual([]);
   });
@@ -75,7 +75,7 @@ describe('BillingService', () => {
   it('shadow: debits but never refuses', async () => {
     const s = service({ mode: 'shadow' });
     expect(s.enforcing('u')).toBe(false);
-    s.debit('u', 5000, 'call');
+    void s.debit('u', 5000, 'call');
     await flush();
     expect(await s.admitCall('u')).toEqual({ admitted: true });
     expect(await s.noMinutes('u')).toBe(false);
@@ -86,12 +86,12 @@ describe('BillingService', () => {
     const startAt = new Date('2027-02-01T00:00:00Z');
     const s = service({ mode: 'on', startAt, now: '2027-01-31T23:00:00Z' });
     expect(s.enforcing('u')).toBe(false);
-    s.debit('u', 5000, 'call');
+    void s.debit('u', 5000, 'call');
     await flush();
     expect((await s.admitCall('u')).admitted).toBe(true);
     const later = service({ mode: 'on', startAt, now: '2027-02-10T00:00:00Z', sharedStores: s });
     expect(later.enforcing()).toBe(true);
-    later.debit('u', 900, 'call');
+    void later.debit('u', 900, 'call');
     await flush();
     expect(await later.admitCall('u')).toEqual({
       admitted: false,
@@ -104,7 +104,7 @@ describe('BillingService', () => {
 
   it('admits with secondsLeft so the call is cut at the right second', async () => {
     const s = service({ mode: 'on', startAt: new Date(0), now: '2027-02-10T00:00:00Z' });
-    s.debit('u', 840, 'call');
+    void s.debit('u', 840, 'call');
     await flush();
     expect(await s.admitCall('u')).toEqual({ admitted: true, secondsLeft: 60 });
   });
@@ -114,7 +114,7 @@ describe('BillingService', () => {
     await s.standing('u');
     const accounts = new BillingAccounts(s.stores.accounts, s.stores.claims, () => new Date());
     await accounts.update('u', (a) => ({ ...a, trial_started_at: '2027-02-08T09:00:00.000Z' }));
-    s.debit('u', 1800, 'call');
+    void s.debit('u', 1800, 'call');
     await flush();
     expect(await s.admitCall('u')).toEqual({
       admitted: false,
@@ -133,8 +133,8 @@ describe('BillingService', () => {
     const s = service({ mode: 'shadow', previewUsers: ['reviewer'], now: '2027-01-12T00:00:00Z' });
     expect(s.enforcing('reviewer')).toBe(true);
     expect(s.enforcing()).toBe(false);
-    s.debit('reviewer', 900, 'call');
-    s.debit('u', 900, 'call');
+    void s.debit('reviewer', 900, 'call');
+    void s.debit('u', 900, 'call');
     await flush();
     expect((await s.admitCall('reviewer')).admitted).toBe(false);
     expect(await s.admitCall('u')).toEqual({ admitted: true });
@@ -172,5 +172,45 @@ describe('BillingService', () => {
       expect.objectContaining({ event: 'billing_debit_failed', kind: 'call' }),
       expect.any(String),
     );
+  });
+  it('boundaries (verifier): one second left admits, exactly used up and over-used refuse', async () => {
+    const s = service({ mode: 'on', startAt: new Date(0), now: '2027-02-10T00:00:00Z' });
+    await s.debit('u', 899, 'call');
+    expect(await s.admitCall('u')).toEqual({ admitted: true, secondsLeft: 1 });
+    await s.debit('u', 1, 'call');
+    expect((await s.admitCall('u')).admitted).toBe(false);
+    await s.debit('u', 500, 'call');
+    expect((await s.standing('u')).secondsLeft).toBe(0);
+    expect((await s.admitCall('u')).admitted).toBe(false);
+  });
+
+  it('a zero, negative or non-finite debit (verifier) writes nothing', async () => {
+    const s = service({ mode: 'on', startAt: new Date(0) });
+    await s.debit('u', 0, 'call');
+    await s.debit('u', -30, 'call');
+    await s.debit('u', Number.NaN, 'call');
+    expect(await s.stores.rows.read()).toEqual([]);
+  });
+
+  it('a debit (verifier) resolves when the write lands and never rejects, so a shutdown can wait', async () => {
+    const warn = vi.fn();
+    const broken = service({ mode: 'on', startAt: new Date(0), brokenStore: true, warn });
+    await expect(broken.debit('u', 60, 'call')).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'billing_debit_failed' }),
+      expect.any(String),
+    );
+    const s = service({ mode: 'shadow' });
+    await s.debit('u', 60, 'call');
+    expect((await s.standing('u')).periodUsed).toBe(60);
+  });
+
+  it('the billing_unavailable log (verifier) carries no user id, email or key', async () => {
+    const warn = vi.fn();
+    const s = service({ mode: 'on', startAt: new Date(0), brokenStore: true, warn });
+    await s.admitCall('person@example.com');
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain('person@example.com');
+    expect(logged).not.toContain(HASH_KEY);
   });
 });

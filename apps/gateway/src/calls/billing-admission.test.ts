@@ -221,3 +221,22 @@ describe('voice minutes at call admission', () => {
     expect(scheduler.now()).toBe(0);
   });
 });
+
+describe('voice minutes on a graceful shutdown (verifier)', () => {
+  it('a call ended by a restart has its minutes debited before shutdown resolves', async () => {
+    const { createCall, useUp, scheduler, registry, secondsLeft, usageRows } = setup();
+    await useUp(840);
+    expect((await createCall(NEW_APP)).statusCode).toBe(201);
+    await flushMicrotasks();
+    scheduler.advance(30_000);
+    await flushMicrotasks();
+    // A real file write takes a moment; the process exits right after shutdown resolves.
+    const update = usageRows.update.bind(usageRows);
+    vi.spyOn(usageRows, 'update').mockImplementation(async (fn) => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return update(fn);
+    });
+    await registry.shutdown();
+    expect(await secondsLeft()).toBe(30);
+  });
+});

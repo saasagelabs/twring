@@ -106,11 +106,12 @@ export class BillingService {
 
   /**
    * Takes spent seconds off the person's minutes, in shadow too (so reports show real use). Never
-   * throws and is not awaited: a failure is logged as `billing_debit_failed`.
+   * throws or rejects, and callers do not await it on the request path: a failure is logged as
+   * `billing_debit_failed`. The promise lets a graceful shutdown wait for the write to land.
    */
-  debit(userId: string, seconds: number, kind: DebitKind, at?: Date): void {
-    if (this.opts.mode === 'off') return;
-    void this.opts.meter.debit(userId, seconds, kind, at).catch((error: unknown) => {
+  debit(userId: string, seconds: number, kind: DebitKind, at?: Date): Promise<void> {
+    if (this.opts.mode === 'off') return Promise.resolve();
+    return this.opts.meter.debit(userId, seconds, kind, at).catch((error: unknown) => {
       this.opts.logger.warn(
         { event: 'billing_debit_failed', kind, err: toSafeError(error) },
         'could not debit voice minutes',

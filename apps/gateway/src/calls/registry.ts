@@ -184,9 +184,10 @@ export interface CallCreateLimits {
   minutesEndReason?: 'minutes_used_up' | 'daily_limit';
   /**
    * Takes the finished call's seconds off the owner's voice minutes, from its start. Only for
-   * calls that count (never the demo line or the test ring). Never throws.
+   * calls that count (never the demo line or the test ring). Never throws or rejects; a graceful
+   * shutdown waits (bounded) for it like the daily usage write.
    */
-  billingDebit?: (seconds: number, startedAt: Date) => void;
+  billingDebit?: (seconds: number, startedAt: Date) => Promise<void>;
 }
 
 interface CallRecord {
@@ -208,7 +209,7 @@ interface CallRecord {
   /** Voice seconds left on the owner's plan when the call started (ADR-057). */
   minutesLeft?: number;
   minutesEndReason?: 'minutes_used_up' | 'daily_limit';
-  billingDebit?: (seconds: number, startedAt: Date) => void;
+  billingDebit?: (seconds: number, startedAt: Date) => Promise<void>;
   /** The call's keys, only until its providers are built; cleared so no key outlives the start. */
   speech?: ResolvedSpeech;
   /** Whose key each provider used, for history. Never the key. */
@@ -803,7 +804,14 @@ export class CallRegistry {
     // Once only: the debit hook is dropped as it runs.
     const { billingDebit } = record;
     record.billingDebit = undefined;
-    billingDebit?.(durationS, record.createdAt);
+    if (billingDebit !== undefined) {
+      // Tracked so a restart's shutdown waits for it: otherwise every live call's minutes are lost.
+      const debit = Promise.resolve()
+        .then(() => billingDebit(durationS, record.createdAt))
+        .catch(() => undefined)
+        .finally(() => this.pendingHistory.delete(debit));
+      this.pendingHistory.add(debit);
+    }
     if (onCallFinished === undefined || ownerId === undefined) return;
     const write = onCallFinished({ ownerId, startedAt: record.createdAt, durationS })
       .catch((error: unknown) => {
