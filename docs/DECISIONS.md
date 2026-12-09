@@ -2020,7 +2020,10 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
   creates any customer it is asked about); a plan event for a user id with no billing account does
   the same, but a confirmed top-up creates the account so the minutes are never lost. The hourly
   re-check reads plans that just ended, plans not read for 24 hours, and accounts whose refresh
-  after a purchase failed (at most 50 reads a run). A refunded top-up is logged, not taken back. Sandbox subscriptions in the REST answer count only on staging
+  after a purchase failed (at most 50 reads a run). A refunded top-up takes its minutes back (owner
+  2026-12-10), once per store transaction and only as far as the balance goes, never below zero;
+  a refund that arrives before its purchase stops the credit. So bought minutes leave an account
+  only by a store refund or by deleting the account (the terms say so). Sandbox subscriptions in the REST answer count only on staging
   (`REVENUECAT_ACCEPT_SANDBOX`) or for store review logins.
 
 ### Consequences

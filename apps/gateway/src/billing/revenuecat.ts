@@ -286,10 +286,7 @@ export class RevenueCatSync {
         return this.creditTopup(userId, event.product_id!, event.transaction_id, product.seconds);
       }
       if (event.type === 'CANCELLATION') {
-        // A refunded top-up. Bought minutes may already be spent, so they are not taken back
-        // automatically; the owner decides (billing:grant can correct a balance).
-        this.opts.logger.warn({ event: 'revenuecat_topup_refunded' }, 'a top-up was refunded');
-        return 'applied';
+        return this.takeBackTopup(userId, event.transaction_id, product.seconds);
       }
       return 'ignored';
     }
@@ -327,6 +324,7 @@ export class RevenueCatSync {
     }
     const account = await this.opts.accounts.get(userId);
     if (account?.credited_transactions.includes(transactionId) === true) return 'applied';
+    if (account?.refunded_transactions?.includes(transactionId) === true) return 'applied';
     const truth = await this.opts.fetchSubscriber(userId);
     const acceptSandbox = this.opts.acceptSandbox(userId);
     const purchases = (truth.non_subscriptions[productId] ?? []).filter(
@@ -348,6 +346,7 @@ export class RevenueCatSync {
     if (!confirmed) throw new RevenueCatError('revenuecat_topup_unconfirmed');
     await this.opts.accounts.update(userId, (a) => {
       if (a.credited_transactions.includes(transactionId)) return a;
+      if (a.refunded_transactions?.includes(transactionId) === true) return a;
       return {
         ...a,
         topup_seconds: a.topup_seconds + seconds,
@@ -356,6 +355,41 @@ export class RevenueCatSync {
         ),
       };
     });
+    return 'applied';
+  }
+  /**
+   * A refunded top-up (RevenueCat sends a CANCELLATION for it) takes its minutes back, once per
+   * store transaction, as far as the balance goes (never below zero: minutes already spent are not
+   * charged again). The transaction is remembered, so a refund that arrives before its purchase
+   * stops the later credit. Runs under the account store's lock.
+   */
+  private async takeBackTopup(
+    userId: string,
+    transactionId: string | null | undefined,
+    seconds: number,
+  ): Promise<ApplyOutcome> {
+    if (transactionId === null || transactionId === undefined || transactionId === '') {
+      this.opts.logger.warn({ event: 'revenuecat_topup_no_transaction' }, 'refund without an id');
+      return 'ignored';
+    }
+    let takenBack: number | undefined;
+    await this.opts.accounts.update(userId, (a) => {
+      const refunded = a.refunded_transactions ?? [];
+      if (refunded.includes(transactionId)) return a;
+      const credited = a.credited_transactions.includes(transactionId);
+      takenBack = credited ? Math.min(seconds, a.topup_seconds) : 0;
+      return {
+        ...a,
+        topup_seconds: a.topup_seconds - takenBack,
+        refunded_transactions: [...refunded, transactionId].slice(-MAX_CREDITED_TRANSACTIONS),
+      };
+    });
+    if (takenBack !== undefined) {
+      this.opts.logger.warn(
+        { event: 'revenuecat_topup_refunded', taken_back_s: takenBack },
+        'a top-up was refunded',
+      );
+    }
     return 'applied';
   }
 }

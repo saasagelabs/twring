@@ -34,6 +34,8 @@ export const billingAccountSchema = z.object({
   /** Set when an app-asked plan refresh failed; the hourly re-check reads the person again. */
   plan_check_due: z.boolean().optional(),
   credited_transactions: z.array(z.string().max(200)).max(MAX_CREDITED_TRANSACTIONS),
+  /** Refunded top-up transactions: their minutes were taken back and are never credited again. */
+  refunded_transactions: z.array(z.string().max(200)).max(MAX_CREDITED_TRANSACTIONS).optional(),
   updated_at: z.iso.datetime(),
 });
 export type BillingAccount = z.infer<typeof billingAccountSchema>;

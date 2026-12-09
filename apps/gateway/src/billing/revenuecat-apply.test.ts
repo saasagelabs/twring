@@ -156,12 +156,63 @@ describe('applying RevenueCat events', () => {
     expect(warnings).toContainEqual({ event: 'founding_mismatch' });
   });
 
-  it('a refunded top-up is logged, not taken back', async () => {
-    const { sync, accounts, warnings } = await setup();
-    await accounts.update(USER, (a) => ({ ...a, topup_seconds: 6000 }));
-    await sync.apply(ev('CANCELLATION', { product_id: 'twring_topup_minutes' }));
+  async function boughtTopup(sync: RevenueCatSync, rest: ReturnType<typeof fakeRest>) {
+    rest.set(USER, {
+      ...emptyTruth(),
+      non_subscriptions: {
+        twring_topup_minutes: [
+          { id: 'a', is_sandbox: false, store: 'play_store', store_transaction_id: 'GPA.1' },
+        ],
+      },
+    });
+    await sync.apply(
+      ev('NON_RENEWING_PURCHASE', {
+        id: 'buy',
+        product_id: 'twring_topup_minutes',
+        transaction_id: 'GPA.1',
+      }),
+    );
+  }
+  const refund = (fields: Partial<RevenueCatEvent> = {}) =>
+    ev('CANCELLATION', {
+      id: 'refund',
+      product_id: 'twring_topup_minutes',
+      transaction_id: 'GPA.1',
+      ...fields,
+    });
+
+  it('a refunded top-up takes its minutes back, once', async () => {
+    const { rest, sync, accounts, warnings } = await setup();
+    await accounts.update(USER, (a) => ({ ...a, topup_seconds: 1200 }));
+    await boughtTopup(sync, rest);
+    expect((await accounts.get(USER))!.topup_seconds).toBe(7200);
+    await sync.apply(refund());
+    await sync.apply(refund({ id: 'refund-again' }));
+    expect((await accounts.get(USER))!.topup_seconds).toBe(1200);
+    expect(warnings).toContainEqual({ event: 'revenuecat_topup_refunded', taken_back_s: 6000 });
+  });
+
+  it('a refund takes back only what is left when some was already used, never below zero', async () => {
+    const { rest, sync, accounts } = await setup();
+    await boughtTopup(sync, rest);
+    await accounts.update(USER, (a) => ({ ...a, topup_seconds: 2500 }));
+    await sync.apply(refund());
+    expect((await accounts.get(USER))!.topup_seconds).toBe(0);
+  });
+
+  it('a refund that arrives before its purchase stops the purchase from being credited', async () => {
+    const { rest, sync, accounts } = await setup();
+    await sync.apply(refund());
+    await boughtTopup(sync, rest);
+    expect((await accounts.get(USER))!.topup_seconds).toBe(0);
+  });
+
+  it('a refund never touches minutes from other top-ups or a refund without a transaction id', async () => {
+    const { rest, sync, accounts } = await setup();
+    await boughtTopup(sync, rest);
+    await sync.apply(refund({ transaction_id: 'GPA.other' }));
+    await sync.apply(refund({ id: 'no-id', transaction_id: null }));
     expect((await accounts.get(USER))!.topup_seconds).toBe(6000);
-    expect(warnings).toContainEqual({ event: 'revenuecat_topup_refunded' });
   });
 
   it('a top-up is credited on whatever plan the person is on, once', async () => {
