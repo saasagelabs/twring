@@ -77,6 +77,11 @@ export interface RingRoutesOptions {
   service: RingService;
   /** `PUT/DELETE /v1/me/devices/:deviceId` (default on); off on a self-hosted server. */
   pushRegistration?: boolean;
+  /**
+   * A phone registered (paid plans, ADR-057): the first account on a phone holds its free minutes.
+   * Not awaited and must not throw; the registration answers as before.
+   */
+  deviceRegistered?: (userId: string, deviceId: string) => void;
   threads?: ThreadService;
   files?: FileService;
   /** Paired devices: a sealed post must come from this connector's own computer (ADR-045). */
@@ -261,6 +266,7 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
           device_id: deviceId.data,
           updated_at: now().toISOString(),
         });
+        options.deviceRegistered?.(userFor(request), deviceId.data);
         // A phone that sent a seal key gets this server's key for it (ADR-043 Phase B).
         if (body.data.seal_public_key === undefined) return reply.code(204).send();
         const answer: DeviceRegistrationResponse =

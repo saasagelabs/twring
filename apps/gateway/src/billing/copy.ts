@@ -1,5 +1,7 @@
 import type { ErrorResponse, PlanId } from '@twring/contracts';
 
+import type { TrialRefusal } from './service';
+
 const MONTHS = [
   'January',
   'February',
@@ -44,4 +46,17 @@ export function minutesUsedUpBody(
       ...(refusal.resetsAt !== undefined && { resets_at: refusal.resetsAt.toISOString() }),
     },
   };
+}
+
+/** What a person reads when `POST /v1/me/trial` is refused (409 `trial_unavailable`). */
+export function trialRefusedMessage(reason: TrialRefusal): string {
+  switch (reason) {
+    case 'used_email':
+    case 'used_phone':
+      return "This phone or email already had a Twring trial. You're on Free: 15 voice minutes a month.";
+    case 'not_new':
+      return "Trials are for new accounts. You're on Free: 15 voice minutes a month.";
+    case 'not_on':
+      return 'Trials are not open yet. Try again later.';
+  }
 }

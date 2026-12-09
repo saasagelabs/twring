@@ -24,6 +24,8 @@ export interface ResolvedPlan {
   period: { key: string; startsAt: Date; endsAt: Date } | null;
   trialEndsAt?: Date;
   testerEndsAt?: Date;
+  /** Free on a phone whose free minutes another account holds: a 0-second bucket. */
+  freeBlocked?: boolean;
 }
 
 export type DebitKind = 'call' | 'listen' | 'voice_note';
@@ -59,7 +61,17 @@ export function resolvePlan(
     const ends = Date.parse(account.trial_started_at) + TRIAL_DAYS * DAY_MS;
     if (ends > at) return { id: 'trial', period: null, trialEndsAt: new Date(ends) };
   }
-  return { id: 'free', period: freePeriod(now) };
+  return {
+    id: 'free',
+    period: freePeriod(now),
+    ...(account.free_blocked === true && { freeBlocked: true }),
+  };
+}
+
+/** The plan's rules, with a blocked Free given no plan seconds (bought top-up still counts). */
+function rulesFor(plan: ResolvedPlan): PlanRules {
+  const rules = PLAN_RULES[plan.id];
+  return plan.freeBlocked === true ? { ...rules, periodSeconds: 0 } : rules;
 }
 
 export interface Standing {
@@ -118,7 +130,7 @@ export class MinuteMeter {
     const now = this.now();
     const account = await this.accounts.ensure(userId);
     const plan = resolvePlan(account, now, this.opts.complimentary(userId));
-    const rules = PLAN_RULES[plan.id];
+    const rules = rulesFor(plan);
     const key = plan.period?.key ?? dayPeriodKey(plan.id);
     const row = (await this.rows.read()).find((r) => r.user_id === userId && r.period === key);
     const periodUsed = row?.period_seconds ?? 0;
@@ -175,10 +187,11 @@ export class MinuteMeter {
     const when = at ?? this.now();
     const account = await this.accounts.ensure(userId);
     const plan = resolvePlan(account, when, this.opts.complimentary(userId));
-    const rules = PLAN_RULES[plan.id];
+    const rules = rulesFor(plan);
     if (plan.id === 'complimentary' || (!rules.countsSpeech && kind !== 'call')) return;
     const now = this.now();
-    const today = utcDay(now);
+    // A call counts on the UTC day it started, so a trial call across midnight uses that day.
+    const day = utcDay(when);
     const fromPlan = await this.rows.update((items) => {
       // The account may already hold a renewed entitlement whose period starts after `when`; the
       // call then belongs to the earlier store period, if one was ever debited.
@@ -190,8 +203,13 @@ export class MinuteMeter {
             : plan.period.key;
       const row = items.find((r) => r.user_id === userId && r.period === key);
       const periodUsed = row?.period_seconds ?? 0;
-      const dayUsed = row !== undefined && row.day === today ? row.day_seconds : 0;
-      const left = planSecondsLeft(rules, periodUsed, dayUsed);
+      // A row keeps its latest day only: a late debit for an earlier day than the row's counts
+      // in the period but cannot reset the newer day.
+      const stale = row !== undefined && row.day > day;
+      const dayUsed = row !== undefined && row.day === day ? row.day_seconds : 0;
+      const left = stale
+        ? planSecondsLeft({ ...rules, daySeconds: null }, periodUsed, 0)
+        : planSecondsLeft(rules, periodUsed, dayUsed);
       const endsAt =
         plan.period !== null && key === plan.period.key
           ? plan.period.endsAt.toISOString()
@@ -200,8 +218,8 @@ export class MinuteMeter {
         user_id: userId,
         period: key,
         period_seconds: periodUsed + seconds,
-        day: today,
-        day_seconds: dayUsed + seconds,
+        day: stale ? row.day : day,
+        day_seconds: stale ? row.day_seconds : dayUsed + seconds,
         ...(key.startsWith(STORE_PERIOD_PREFIX) && endsAt !== undefined && { ends_at: endsAt }),
       };
       const kept = items.filter(

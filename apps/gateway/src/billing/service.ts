@@ -6,7 +6,7 @@ import { toSafeError } from '../redact';
 import type { BillingAccount, BillingAccounts } from './accounts';
 import { identityHash, normalizeEmail } from './identity';
 import type { DebitKind, MinuteMeter, Standing } from './meter';
-import { PLAN_RULES } from './plans';
+import { PLAN_RULES, TRIAL_DAYS } from './plans';
 
 /** BILLING_MODE (ADR-057): off is today's behaviour, shadow meters only, on enforces from the start. */
 export type BillingMode = 'off' | 'shadow' | 'on';
@@ -24,6 +24,11 @@ export type CallAdmission =
       /** When the minutes come back; absent when only a plan or top-up brings them back. */
       resetsAt?: Date;
     };
+
+export type TrialRefusal = 'not_new' | 'used_email' | 'used_phone' | 'not_on';
+export type TrialStart = { started: true; endsAt: Date } | { started: false; reason: TrialRefusal };
+
+const DAY_MS = 86_400_000;
 
 /** Thrown when a Listen or voice note is refused for voice minutes; routes map it to 429. */
 export class MinutesUsedUpError extends Error {
@@ -83,6 +88,102 @@ export class BillingService {
       );
     }
     return this.opts.meter.standing(userId);
+  }
+
+  /** Whether the person could start a trial now (ignoring the phone, which only the app knows). */
+  async trialAvailable(userId: string, email?: string): Promise<boolean> {
+    const emailHash = this.emailHash(email);
+    const refusal = await this.trialRefusal(userId, emailHash);
+    return refusal === undefined;
+  }
+
+  /**
+   * Starts the one 7-day trial (card): only while enforcing for this person, for a new account,
+   * and when neither the normalized email nor the phone had a trial before (even on a deleted
+   * account). Both claims are taken only when the trial starts.
+   */
+  async startTrial(
+    userId: string,
+    email: string | undefined,
+    deviceId: string,
+  ): Promise<TrialStart> {
+    const emailHash = this.emailHash(email);
+    const refusal = await this.trialRefusal(userId, emailHash);
+    if (refusal !== undefined) return { started: false, reason: refusal };
+    const deviceHash = identityHash(this.opts.hashKey, 'device', deviceId);
+    const { accounts } = this.opts;
+    if (!(await accounts.claimFree(deviceHash, 'trial_device', userId))) {
+      return { started: false, reason: 'used_phone' };
+    }
+    if (emailHash !== undefined && !(await accounts.claim(emailHash, 'trial_email', userId))) {
+      return { started: false, reason: 'used_email' };
+    }
+    if (!(await accounts.claim(deviceHash, 'trial_device', userId))) {
+      return { started: false, reason: 'used_phone' };
+    }
+    const at = this.now();
+    await accounts.update(userId, (a) => ({ ...a, trial_started_at: at.toISOString() }));
+    return { started: true, endsAt: new Date(at.getTime() + TRIAL_DAYS * DAY_MS) };
+  }
+
+  private emailHash(email: string | undefined): string | undefined {
+    return email === undefined
+      ? undefined
+      : identityHash(this.opts.hashKey, 'email', normalizeEmail(email));
+  }
+
+  private async trialRefusal(
+    userId: string,
+    emailHash: string | undefined,
+  ): Promise<TrialRefusal | undefined> {
+    if (!this.enforcing(userId)) return 'not_on';
+    const account = await this.opts.accounts.ensure(userId, emailHash);
+    const { startAt } = this.opts;
+    if (
+      account.existing ||
+      account.trial_started_at !== undefined ||
+      (startAt !== undefined && Date.parse(account.first_seen_at) < startAt.getTime())
+    ) {
+      return 'not_new';
+    }
+    if (
+      emailHash !== undefined &&
+      !(await this.opts.accounts.claimFree(emailHash, 'trial_email', userId))
+    ) {
+      return 'used_email';
+    }
+    return undefined;
+  }
+
+  /**
+   * One free account per phone (card): the first account seen on a phone holds its free minutes;
+   * a later different account there gets a 0-second Free bucket (it can still subscribe, and
+   * bought top-up still works). Store review logins, complimentary and tester accounts are never
+   * blocked. Recorded in shadow too (shadow never refuses). Never throws: a failure is logged.
+   */
+  async registerDevice(userId: string, deviceId: string): Promise<{ freeBlocked: boolean }> {
+    if (this.opts.mode === 'off' || this.opts.previewUsers?.has(userId) === true) {
+      return { freeBlocked: false };
+    }
+    try {
+      const { accounts } = this.opts;
+      const account = await accounts.ensure(userId);
+      if (account.free_blocked === true) return { freeBlocked: true };
+      if (account.tester_until !== undefined) return { freeBlocked: false };
+      if ((await this.opts.meter.standing(userId)).plan.id === 'complimentary') {
+        return { freeBlocked: false };
+      }
+      const hash = identityHash(this.opts.hashKey, 'device', deviceId);
+      if (await accounts.claim(hash, 'free_device', userId)) return { freeBlocked: false };
+      await accounts.update(userId, (a) => ({ ...a, free_blocked: true }));
+      return { freeBlocked: true };
+    } catch (error) {
+      this.opts.logger.warn(
+        { event: 'billing_device_failed', err: toSafeError(error) },
+        'could not record the phone for free minutes',
+      );
+      return { freeBlocked: false };
+    }
   }
 
   /** Whether a new call may start, and how long it may run. Always admits when not enforcing. */

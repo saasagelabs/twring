@@ -25,6 +25,8 @@ export const billingAccountSchema = z.object({
   existing: z.boolean(),
   trial_started_at: z.iso.datetime().optional(),
   tester_until: z.iso.datetime().optional(),
+  /** A later account on a phone whose free minutes another account holds: Free gets 0 seconds. */
+  free_blocked: z.boolean().optional(),
   founding: z.boolean(),
   /** Bought minutes, in seconds. They never expire. */
   topup_seconds: z.number().int().nonnegative(),
@@ -140,6 +142,14 @@ export class BillingAccounts {
 
   async hasClaim(hash: string, kind: ClaimKind): Promise<boolean> {
     return (await this.claims.read()).some((claim) => claim.hash === hash && claim.kind === kind);
+  }
+
+  /** True when nobody else holds `kind` for `hash` (a deleted account's claim counts as someone else). */
+  async claimFree(hash: string, kind: ClaimKind, userId: string): Promise<boolean> {
+    const found = (await this.claims.read()).find(
+      (claim) => claim.hash === hash && claim.kind === kind,
+    );
+    return found === undefined || found.user_id === userId;
   }
 
   /**

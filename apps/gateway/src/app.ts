@@ -21,6 +21,7 @@ import { registerVoiceSampleRoutes, type VoiceSampleRoutesOptions } from './agen
 import type { RequestAuth, UserResolver } from './auth';
 import { devUserResolver } from './auth';
 import type { PlanErrorsMinBuild } from './billing/client-version';
+import { registerBillingRoutes } from './billing/routes';
 import type { BillingService } from './billing/service';
 import { registerCallRoutes, type CallRoutesOptions, type CallStarter } from './calls/routes';
 import { FeedbackStore, feedbackRecordSchema } from './calls/feedback-store';
@@ -665,6 +666,11 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       service: ring.service,
       // Self-hosted phones register for rings with the relay, never here (404).
       pushRegistration: selfhost === undefined,
+      ...(billing !== undefined && {
+        deviceRegistered: (userId: string, deviceId: string) => {
+          void billing.service.registerDevice(userId, deviceId);
+        },
+      }),
       ...(threads && { threads: threads.service }),
       ...(env.FILES_ENABLED && files && { files: files.service }),
       ...(e2e !== undefined && { e2eDevices: e2e.devices }),
@@ -687,6 +693,14 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         ...(userFor !== undefined && { userFor }),
       });
     }
+  }
+  if (billing !== undefined && ring !== undefined) {
+    registerBillingRoutes(app, {
+      billing: billing.service,
+      writeRatePerMinute: ring.writeRatePerMinute,
+      ...(userFor !== undefined && { userFor }),
+      ...(profileFor !== undefined && { profileFor }),
+    });
   }
   if (language !== undefined) {
     registerLanguageRoutes(app, {

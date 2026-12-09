@@ -1,0 +1,71 @@
+import { errorResponseSchema } from '@twring/contracts';
+import Fastify from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { MemoryCollection } from '../store/collection';
+
+import { BillingAccounts, type BillingAccount, type Claim } from './accounts';
+import { MinuteMeter, type UsageRow } from './meter';
+import { registerBillingRoutes } from './routes';
+import { BillingService } from './service';
+
+const closers: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  await Promise.all(closers.splice(0).map((close) => close()));
+});
+
+function app() {
+  const now = () => new Date('2027-02-02T10:00:00Z');
+  const accounts = new BillingAccounts(
+    new MemoryCollection<BillingAccount>(),
+    new MemoryCollection<Claim>(),
+    now,
+  );
+  const billing = new BillingService({
+    mode: 'on',
+    startAt: new Date('2027-02-01T00:00:00Z'),
+    meter: new MinuteMeter(new MemoryCollection<UsageRow>(), accounts, now, {
+      complimentary: () => false,
+    }),
+    accounts,
+    hashKey: 'k'.repeat(32),
+    now,
+    logger: { warn: () => undefined },
+  });
+  const server = Fastify();
+  registerBillingRoutes(server, {
+    billing,
+    userFor: (request) => String(request.headers['x-user']),
+    profileFor: (request) => ({ email: String(request.headers['x-email']) }),
+    writeRatePerMinute: 100,
+  });
+  closers.push(() => server.close());
+  return server;
+}
+
+const post = (server: ReturnType<typeof app>, user: string, email: string, body: unknown) =>
+  server.inject({
+    method: 'POST',
+    url: '/v1/me/trial',
+    headers: { 'x-user': user, 'x-email': email },
+    payload: body as object,
+  });
+
+describe('POST /v1/me/trial', () => {
+  it('starts a trial, then refuses a second one with trial_unavailable', async () => {
+    const server = app();
+    const first = await post(server, 'u1', 'alice@gmail.com', { device_id: 'android-0001' });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual({ ends_at: '2027-02-09T10:00:00.000Z' });
+    const again = await post(server, 'u2', 'alice+2@gmail.com', { device_id: 'android-0002' });
+    expect(again.statusCode).toBe(409);
+    const { error } = errorResponseSchema.parse(again.json());
+    expect(error.code).toBe('trial_unavailable');
+    expect(error.message).toContain('already had a Twring trial');
+  });
+
+  it('rejects a bad device id with 400', async () => {
+    const res = await post(app(), 'u1', 'a@x.com', { device_id: 'x' });
+    expect(res.statusCode).toBe(400);
+  });
+});
