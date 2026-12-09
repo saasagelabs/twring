@@ -7,6 +7,7 @@ import type { BillingAccount, BillingAccounts } from './accounts';
 import { identityHash, normalizeEmail } from './identity';
 import type { DebitKind, MinuteMeter, Standing } from './meter';
 import { PLAN_RULES, TRIAL_DAYS } from './plans';
+import type { RevenueCatSync } from './revenuecat';
 
 /** BILLING_MODE (ADR-057): off is today's behaviour, shadow meters only, on enforces from the start. */
 export type BillingMode = 'off' | 'shadow' | 'on';
@@ -63,7 +64,13 @@ export interface BillingServiceOptions {
   hashKey: string;
   now?: () => Date;
   logger: { warn(fields: object, message?: string): void };
+  /** Reads plans from RevenueCat; absent without REVENUECAT_SECRET_KEY (refresh and recheck no-op). */
+  revenueCat?: Pick<RevenueCatSync, 'refresh'>;
 }
+
+/** Most RevenueCat reads one re-check run makes (its rate limits are far higher). */
+export const RECHECK_MAX_READS = 50;
+const RECHECK_EXPIRED_WINDOW_MS = 3 * 86_400_000;
 
 /**
  * The one object routes ask before spending voice minutes (ADR-057). Checks fail open, as the daily
@@ -308,6 +315,49 @@ export class BillingService {
       );
       return undefined;
     }
+  }
+
+  /**
+   * Reads the person's plan from RevenueCat now (the app calls this after a purchase, so it never
+   * waits for a webhook). Creates the billing row first, so a brand-new buyer is known. False when
+   * RevenueCat is not configured; throws when the read fails.
+   */
+  async refreshPlan(userId: string, email?: string): Promise<boolean> {
+    if (this.opts.revenueCat === undefined) return false;
+    await this.opts.accounts.ensure(userId, this.emailHash(email));
+    return (await this.opts.revenueCat.refresh(userId)) === 'updated';
+  }
+
+  /**
+   * Catches missed webhooks: re-reads accounts whose store plan ended less than 3 days ago or was
+   * last checked more than `maxAgeMs` ago, oldest check first, at most 50 a run. Returns how many
+   * were read. A failed read is logged and the run goes on.
+   */
+  async recheckStale(maxAgeMs: number): Promise<number> {
+    const sync = this.opts.revenueCat;
+    if (sync === undefined) return 0;
+    const now = this.now().getTime();
+    const due = (await this.opts.accounts.list())
+      .filter((account) => {
+        const ent = account.entitlement;
+        if (ent === undefined) return false;
+        const expires = Date.parse(ent.expires_at);
+        const ended = expires <= now && now - expires < RECHECK_EXPIRED_WINDOW_MS;
+        return ended || now - Date.parse(ent.checked_at) > maxAgeMs;
+      })
+      .sort((a, b) => Date.parse(a.entitlement!.checked_at) - Date.parse(b.entitlement!.checked_at))
+      .slice(0, RECHECK_MAX_READS);
+    for (const account of due) {
+      try {
+        await sync.refresh(account.user_id);
+      } catch (error) {
+        this.opts.logger.warn(
+          { event: 'revenuecat_recheck_failed', err: toSafeError(error) },
+          'could not re-read a plan',
+        );
+      }
+    }
+    return due.length;
   }
 
   /** The person's billing row, if they have one (founding offer, store of the subscription). */

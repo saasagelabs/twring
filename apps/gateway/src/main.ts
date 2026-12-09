@@ -105,6 +105,11 @@ import { JsonFileCollection } from './store/collection';
 import { BillingAccounts, billingAccountSchema, claimSchema } from './billing/accounts';
 import { DemoMonth, demoMonthRowSchema } from './billing/demo-month';
 import { MinuteMeter, usageRowSchema } from './billing/meter';
+import { fetchSubscriber, RevenueCatSync } from './billing/revenuecat';
+import {
+  revenueCatEventRowSchema,
+  type RevenueCatWebhookOptions,
+} from './billing/revenuecat-webhook';
 import { BillingService } from './billing/service';
 import { createEmailSender } from './email/sender';
 import { NoAgentReminder, noAgentReminderRecordSchema } from './email/no-agent-reminder';
@@ -262,6 +267,8 @@ JsonFileCollection.onRowsSkipped = (file, count) => {
       'missing an agent, a phone or a setting until the rows are repaired and put back.',
   );
 };
+// RevenueCat's webhook (Slice 3), set below only when billing is on and REVENUECAT_WEBHOOK_AUTH is.
+let revenueCatWebhook: RevenueCatWebhookOptions | undefined;
 // Paid plans (ADR-057): voice minutes per person. Absent while BILLING_MODE is off, so calls,
 // limits and files are exactly as before. Config requires BILLING_HASH_KEY for shadow and on.
 const billing = (() => {
@@ -279,15 +286,44 @@ const billing = (() => {
     now,
     { complimentary: (userId) => complimentary.has(userId) },
   );
+  const logger = pino(createLoggerOptions(env)).child({ component: 'billing' });
+  const previewUsers = new Set(env.BILLING_PREVIEW_USERS);
+  const acceptSandbox = (userId: string) =>
+    env.REVENUECAT_ACCEPT_SANDBOX === true || previewUsers.has(userId);
+  const secretKey = env.REVENUECAT_SECRET_KEY;
+  const revenueCat =
+    secretKey === undefined
+      ? undefined
+      : new RevenueCatSync({
+          accounts,
+          fetchSubscriber: (userId) => fetchSubscriber(userId, { secretKey }),
+          acceptSandbox,
+          now,
+          logger,
+        });
+  // Config requires the secret key with the webhook value.
+  if (revenueCat !== undefined && env.REVENUECAT_WEBHOOK_AUTH !== undefined) {
+    revenueCatWebhook = {
+      authorization: env.REVENUECAT_WEBHOOK_AUTH,
+      sync: revenueCat,
+      events: new JsonFileCollection(
+        join(env.CORD_DATA_DIR, 'revenuecat-events.json'),
+        revenueCatEventRowSchema,
+      ),
+      acceptSandbox,
+      now,
+    };
+  }
   return new BillingService({
     mode: env.BILLING_MODE,
     ...(env.BILLING_START_AT !== undefined && { startAt: env.BILLING_START_AT }),
-    previewUsers: new Set(env.BILLING_PREVIEW_USERS),
+    previewUsers,
     meter,
     accounts,
     hashKey: env.BILLING_HASH_KEY,
     now,
-    logger: pino(createLoggerOptions(env)).child({ component: 'billing' }),
+    logger,
+    ...(revenueCat !== undefined && { revenueCat }),
   });
 })();
 // The lowest app builds that understand the plan error codes; older apps get the daily ones.
@@ -757,6 +793,22 @@ const fileSweepTimer =
     6 * 60 * 60_000,
   );
 fileSweepTimer?.unref();
+// Missed RevenueCat webhooks (Slice 3): hourly, at most 50 reads; nothing without the secret key.
+if (billing !== undefined && env.REVENUECAT_SECRET_KEY !== undefined) {
+  setInterval(
+    () =>
+      void billing.recheckStale(24 * 60 * 60_000).catch((error: unknown) =>
+        callsLogger.warn(
+          {
+            event: 'revenuecat_recheck_failed',
+            error: error instanceof Error ? error.name : 'unknown',
+          },
+          'revenuecat_recheck_failed',
+        ),
+      ),
+    60 * 60_000,
+  ).unref();
+}
 await ringService.recover();
 
 const readinessChecks: ReadinessCheck[] = [];
@@ -1038,7 +1090,13 @@ const app = buildApp({
       },
     }),
   // Listen, voice notes, usage and Delete my data; absent (BILLING_MODE off): all as before.
-  ...(billing !== undefined && { billing: { service: billing, planErrorMins } }),
+  ...(billing !== undefined && {
+    billing: {
+      service: billing,
+      planErrorMins,
+      ...(revenueCatWebhook !== undefined && { revenueCatWebhook }),
+    },
+  }),
   me: {
     deleteRatePerMinute: env.DATA_DELETE_RATE_PER_MINUTE,
     ...(appleRevoker !== undefined && { appleRevoker }),
