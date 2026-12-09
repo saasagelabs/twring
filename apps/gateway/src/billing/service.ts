@@ -112,7 +112,13 @@ export class BillingService {
     if (refusal !== undefined) return { started: false, reason: refusal };
     const deviceHash = identityHash(this.opts.hashKey, 'device', deviceId);
     const { accounts } = this.opts;
-    if (!(await accounts.claimFree(deviceHash, 'trial_device', userId))) {
+    // A phone whose free minutes another account holds is that person's phone: no trial for a
+    // second account there either (store review logins are never blocked).
+    const preview = this.opts.previewUsers?.has(userId) === true;
+    if (
+      !(await accounts.claimFree(deviceHash, 'trial_device', userId)) ||
+      (!preview && !(await accounts.claimFree(deviceHash, 'free_device', userId)))
+    ) {
       return { started: false, reason: 'used_phone' };
     }
     if (emailHash !== undefined && !(await accounts.claim(emailHash, 'trial_email', userId))) {
@@ -121,6 +127,9 @@ export class BillingService {
     if (!(await accounts.claim(deviceHash, 'trial_device', userId))) {
       return { started: false, reason: 'used_phone' };
     }
+    // The trial's phone is this account's: it holds the phone's free minutes too, even when the
+    // phone never registered for rings (Android sends that only with notifications on).
+    if (!preview) await accounts.claim(deviceHash, 'free_device', userId);
     const at = this.now();
     await accounts.update(userId, (a) => ({ ...a, trial_started_at: at.toISOString() }));
     return { started: true, endsAt: new Date(at.getTime() + TRIAL_DAYS * DAY_MS) };
@@ -146,6 +155,10 @@ export class BillingService {
     ) {
       return 'not_new';
     }
+    // A second account on a phone that already has a free account (store review logins never are).
+    if (account.free_blocked === true && this.opts.previewUsers?.has(userId) !== true) {
+      return 'used_phone';
+    }
     if (
       emailHash !== undefined &&
       !(await this.opts.accounts.claimFree(emailHash, 'trial_email', userId))
@@ -169,12 +182,15 @@ export class BillingService {
       const { accounts } = this.opts;
       const account = await accounts.ensure(userId);
       if (account.free_blocked === true) return { freeBlocked: true };
-      if (account.tester_until !== undefined) return { freeBlocked: false };
-      if ((await this.opts.meter.standing(userId)).plan.id === 'complimentary') {
+      // Testers and complimentary accounts are never blocked, but a phone they were first on is
+      // still theirs, so a later account there gets no free minutes.
+      const exempt =
+        account.tester_until !== undefined ||
+        (await this.opts.meter.standing(userId)).plan.id === 'complimentary';
+      const hash = identityHash(this.opts.hashKey, 'device', deviceId);
+      if ((await accounts.claim(hash, 'free_device', userId)) || exempt) {
         return { freeBlocked: false };
       }
-      const hash = identityHash(this.opts.hashKey, 'device', deviceId);
-      if (await accounts.claim(hash, 'free_device', userId)) return { freeBlocked: false };
       await accounts.update(userId, (a) => ({ ...a, free_blocked: true }));
       return { freeBlocked: true };
     } catch (error) {

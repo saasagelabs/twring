@@ -21,6 +21,7 @@ import { savedAgentResolver } from '../agents/routes';
 import { peopleSpace, sessionScopeKey, SharedAgents, threadAgentAccess } from '../agents/shared';
 import { buildApp } from '../app';
 import { AuthError, createRequestAuth, SELFHOST_PUBLIC_ROUTES } from '../auth';
+import type { BillingService } from '../billing/service';
 import { buildAdminServer } from '../selfhost/admin';
 import { pairingAuthenticator } from '../selfhost/auth';
 import { serverIdentityFromKey } from '../selfhost/identity';
@@ -162,6 +163,8 @@ export interface ConnectorGatewayOptions {
   selfhost?: boolean;
   /** Extra gateway environment, e.g. `PRIVATE_CHATS_ENABLED`. */
   env?: Record<string, string>;
+  /** Paid plans (ADR-057); absent = BILLING_MODE off. */
+  billing?: BillingService;
   /** Private chat pairing claims per account per minute. */
   e2eClaimRatePerMinute?: number;
   e2eLookupRatePerMinute?: number;
@@ -332,6 +335,7 @@ export async function startConnectorGateway(
       },
     }),
     onError: () => undefined,
+    ...(options.billing !== undefined && { billing: { service: options.billing } }),
     ...(shared && { sharedAgents: shared }),
     ...(files && {
       files: { service: files, agents: stores.agents, readRatePerMinute: 1000 },

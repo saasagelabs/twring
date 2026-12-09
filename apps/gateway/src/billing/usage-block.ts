@@ -1,7 +1,6 @@
 import type { MeUsagePlan } from '@twring/contracts';
 
-import type { Standing } from './meter';
-import { PLAN_RULES } from './plans';
+import { rulesFor, type Standing } from './meter';
 
 /**
  * The `plan` block of `GET /v1/me/usage` (ADR-057). `billing` is what the person lives under now:
@@ -12,7 +11,8 @@ export function planBlock(
   s: Standing,
   extra: { founding: boolean; trialAvailable: boolean; store?: 'app_store' | 'play_store' },
 ): MeUsagePlan {
-  const rules = PLAN_RULES[s.plan.id];
+  // A blocked Free (second account on a phone) shows its 0-second allowance, matching seconds_left.
+  const rules = rulesFor(s.plan);
   return {
     billing,
     id: s.plan.id,

@@ -69,7 +69,7 @@ export function resolvePlan(
 }
 
 /** The plan's rules, with a blocked Free given no plan seconds (bought top-up still counts). */
-function rulesFor(plan: ResolvedPlan): PlanRules {
+export function rulesFor(plan: ResolvedPlan): PlanRules {
   const rules = PLAN_RULES[plan.id];
   return plan.freeBlocked === true ? { ...rules, periodSeconds: 0 } : rules;
 }
