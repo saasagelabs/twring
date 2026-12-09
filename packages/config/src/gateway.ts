@@ -492,6 +492,17 @@ export const gatewayEnvSchema = z
 
     // Deepgram (Milestone 2). Server-side secret: never in the mobile app.
     DEEPGRAM_API_KEY: z.string().min(1).optional(),
+    /**
+     * A second Deepgram key (another account) that hearing moves to when the first key is refused,
+     * out of credit or rate limited (ADR-056). Optional. Server-side secret.
+     */
+    DEEPGRAM_BACKUP_API_KEY: z.string().min(1).optional(),
+    /**
+     * Last fallback for hearing when Deepgram cannot be used (ADR-056): `cartesia` (on
+     * CARTESIA_API_KEY: ink-2 for calls in English, Spanish, French, Hindi and Japanese, ink-whisper
+     * for voice notes) or `off`. Unset: `cartesia` on hosted servers with a Cartesia key, else off.
+     */
+    STT_FALLBACK: z.enum(['cartesia', 'off']).optional(),
     /** Self-hosted: the server's own xAI key for listening and voice (hosted people bring theirs). */
     XAI_API_KEY: z.string().min(1).optional(),
     DEEPGRAM_STT_MODEL: z
@@ -726,6 +737,13 @@ export const gatewayEnvSchema = z
         code: 'custom',
         path: ['AUTH_MODE'],
         message: 'pairing needs TWRING_MODE=selfhost',
+      });
+    }
+    if (env.STT_FALLBACK === 'cartesia' && env.CARTESIA_API_KEY === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STT_FALLBACK'],
+        message: 'cartesia needs CARTESIA_API_KEY',
       });
     }
     if (!selfhost && env.CORD_ENV !== 'development' && env.DEEPGRAM_API_KEY === undefined) {
@@ -996,6 +1014,12 @@ export const gatewayEnvSchema = z
     SPEECH_KEYS_ENABLED: env.TWRING_MODE === 'selfhost' && (env.SPEECH_KEYS_ENABLED ?? true),
     // A hosted server that still asks for them: the gateway warns once at startup.
     SPEECH_KEYS_IGNORED: env.TWRING_MODE === 'hosted' && env.SPEECH_KEYS_ENABLED === true,
+    // Hearing's last fallback (ADR-056): on by default only for hosted servers with a Cartesia key.
+    STT_FALLBACK:
+      env.STT_FALLBACK ??
+      (env.TWRING_MODE === 'hosted' && env.CARTESIA_API_KEY !== undefined
+        ? ('cartesia' as const)
+        : ('off' as const)),
     // Only development can reach this default: elsewhere the refinement above requires supabase.
     AUTH_MODE: env.AUTH_MODE ?? ('dev' as const),
     GATEWAY_AUDIO_TEST_MODE:
@@ -1161,6 +1185,8 @@ export function agentSttKeyterms(
 
 export interface DeepgramConfig {
   apiKey: string;
+  /** DEEPGRAM_BACKUP_API_KEY: hearing moves to it when `apiKey` is refused (ADR-056). */
+  backupApiKey?: string;
   sttModel: string;
   sttLanguageHints: readonly string[];
   sttKeyterms: readonly string[];
@@ -1178,6 +1204,7 @@ export function deepgramConfig(env: GatewayEnv): DeepgramConfig | undefined {
   if (env.DEEPGRAM_API_KEY === undefined) return undefined;
   return {
     apiKey: env.DEEPGRAM_API_KEY,
+    ...(env.DEEPGRAM_BACKUP_API_KEY !== undefined && { backupApiKey: env.DEEPGRAM_BACKUP_API_KEY }),
     sttModel: env.DEEPGRAM_STT_MODEL,
     sttLanguageHints: env.DEEPGRAM_STT_LANGUAGE_HINTS?.split(',') ?? [],
     sttKeyterms: withInterruptionKeyterms(env.DEEPGRAM_STT_KEYTERMS ?? []),

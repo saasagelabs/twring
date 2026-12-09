@@ -43,5 +43,7 @@ export function xaiConnectError(error: unknown): VoiceError {
     return { code: 'auth_failed', recoverable: false };
   const message = error instanceof Error ? error.message : '';
   if (/\b40[04]\b/.test(message)) return { code: 'provider_error', recoverable: false };
-  return connectError(error);
+  // xAI keeps its errors without the handshake status (only the Deepgram chain classifies on it).
+  const { code, recoverable } = connectError(error);
+  return { code, recoverable };
 }

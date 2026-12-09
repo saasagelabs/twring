@@ -90,6 +90,22 @@ Rules:
 - partials may drive captions;
 - duplicated finals are deduplicated where possible.
 
+### 5a. Hearing fallback (ADR-056)
+
+Hearing runs through an ordered chain (`voice/failover-stt.ts`, modelled on livekit/agents `stt/fallback_adapter.py` and pipecat `service_switcher.py`):
+
+1. Deepgram Flux on `DEEPGRAM_API_KEY`;
+2. Deepgram Flux on `DEEPGRAM_BACKUP_API_KEY`, when set;
+3. Cartesia `ink-2` (`voice/cartesia-stt.ts`, the Auto endpoint `/stt/turns/websocket`, `cartesia_version=2026-08-14`) on `CARTESIA_API_KEY`, when `STT_FALLBACK=cartesia` and the person speaks a language ink-2 hears (English, Spanish, French, Hindi, Japanese). For other languages the chain ends at Deepgram.
+
+- A key problem (401, 402, 403, 429) moves to the next link. An outage (no connection, handshake timeout, 5xx, or three drops in a row with no finished turn) skips the backup Deepgram key. One dropped session reopens the same link.
+- A move mid-call is re-emitted to the pipeline as a recoverable lost connection, so the normal reconnect opens the next link; the 2 s gap backlog and up to 1.5 s of an unfinished turn are replayed to it. A call never moves back.
+- `voice/stt-health.ts` is shared by calls and voice notes on Twring's keys: a failed link is skipped for 10 minutes (key) or 60 seconds (outage), then probed in the background before it is used again.
+- Cartesia's turn events end turns on ink-2: `turn.start` becomes `speech_started`, `turn.update` (final, cumulative text) a `partial`, and `turn.end` the `turn_ended` (or `speech_discarded` when empty). `turn_end_timeout_ms=2000` ends a turn 2 s after the last new words. Twring's own timer is only a safety net: 3.5 s with no `turn.start`, new words or `turn.resume` ends the turn with the words so far, and Cartesia's late events for that turn are ignored. Keyterms are not sent yet.
+- A person's own Deepgram key (self-host) keeps its refusal so the phone can say the key was refused; on an outage it moves to Cartesia (their own key first), never to Twring's backup Deepgram key.
+- Voice notes use the same order (`voice/prerecorded-fallback.ts`), with Cartesia batch STT last. Cartesia batch (`POST /stt`) supports only `ink-whisper`, so voice notes keep it, with the person's language.
+- Logs: `stt_failover` (from, to, reason code), `stt_link_down`, `stt_link_restored`, `stt_all_failed`, and `stt_keys_checked` at startup. Never words or keys.
+
 ## 6. Turn commitment
 
 Turn commitment combines provider signals and Twring safeguards.

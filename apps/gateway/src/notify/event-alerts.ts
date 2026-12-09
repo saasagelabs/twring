@@ -84,6 +84,18 @@ export const WAVE_ONE_RULES: readonly AlertRule[] = [
     text: (n) =>
       `${n} server errors in 5 minutes. Check the gateway log for level 50 lines (journalctl -u cord-gateway).`,
   },
+  {
+    // ADR-056: a hearing key or provider went down and calls now hear through the next link.
+    subject: 'Twring: hearing moved to backup',
+    threshold: 1,
+    count: (_level, f) => (isEvent(f, 'stt_link_down') ? 1 : 0),
+    detail: (f) =>
+      typeof f.link === 'string' && typeof f.reason_code === 'string'
+        ? `${f.link}:${f.reason_code}`
+        : undefined,
+    text: (_n, details) =>
+      `Hearing moved off a key or provider (${[...details.keys()].join(', ')}). Calls and voice notes now hear through the next one (backup Deepgram key, then Cartesia). Check the Deepgram account credit and status, and stt_failover in the gateway log.`,
+  },
 ];
 
 export class EventAlerts {
