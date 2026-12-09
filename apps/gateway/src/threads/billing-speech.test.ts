@@ -159,12 +159,13 @@ async function voiceNotes(service: BillingService) {
     ms: number,
     headers: Record<string, string> = NEW_APP,
     clientId: string = randomUUID(),
+    payload: Buffer = Buffer.from([1, 2, 3]),
   ) =>
     app.inject({
       method: 'POST',
       url: `/v1/agents/${agentId}/voice-notes?client_id=${clientId}&duration_ms=${ms}`,
       headers: { 'content-type': 'audio/mp4', ...headers },
-      payload: Buffer.from([1, 2, 3]),
+      payload,
     });
   return { send, transcribe };
 }
@@ -242,6 +243,17 @@ describe('voice notes spend voice minutes when billing is on', () => {
     const notes = await voiceNotes(service);
     expect((await notes.send(1_200)).statusCode).toBe(201);
     await leftAfterDebits(service, 'alice', 898);
+  });
+
+  it('charges the server-measured length, never less than the phone declared', async () => {
+    const { service } = billing();
+    const notes = await voiceNotes(service);
+    // 100 kB the server cannot read a length from: sized at 16 kbps, it is at least 50 s.
+    const sent = await notes.send(2_000, NEW_APP, randomUUID(), Buffer.alloc(100_000));
+    expect(sent.statusCode).toBe(201);
+    // The stored length stays the phone's.
+    expect(sent.json().message.voice).toEqual({ duration_s: 2 });
+    await leftAfterDebits(service, 'alice', 850);
   });
 });
 

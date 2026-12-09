@@ -1970,6 +1970,8 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
 - Amended 2026-12-09 (owner): a call's voice minutes count only from when the agent answers (its
   first event of the call); a call that never reaches the agent uses none, and the minutes cutoff
   counts from the same moment. The daily allowance still counts from the call's start.
+- Amended 2026-12-09 (owner): a voice note is charged by its length measured on the server (its
+  MP4 header); when that cannot be read, by the larger of the phone's figure and a size estimate.
 
 ### Consequences
 

@@ -31,6 +31,7 @@ import type { BillingService } from '../billing/service';
 import { FixedWindowLimiter } from '../rate-limit';
 import { toSafeError } from '../redact';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
+import { voiceNoteBilledSeconds } from './voice-note-length';
 import { ThreadServiceError, type ThreadService } from './service';
 import type { SqliteThreadStore } from './store';
 import { quoteOf } from './quote';
@@ -566,7 +567,9 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
           });
           // Voice minutes, on Twring's key only; never awaited (a failed debit is logged).
           if (((xai ?? deepgram)?.source ?? 'twring') === 'twring') {
-            void options.billing?.debit(userId, Math.ceil(durationMs / 1_000), 'voice_note');
+            // Measured on the server from the audio, never only the phone's figure (ADR-057).
+            const seconds = voiceNoteBilledSeconds(audio, durationMs);
+            void options.billing?.debit(userId, seconds, 'voice_note');
           }
           const text = transcript.slice(0, MAX_USER_MESSAGE_CHARS);
           if (!text.trim()) throw new PrerecordedTranscriptionError('empty');
