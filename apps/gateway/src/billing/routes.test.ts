@@ -75,6 +75,16 @@ describe('POST /v1/me/trial', () => {
     expect(error.message).not.toContain('15 voice minutes');
   });
 
+  it('someone already on a trial is told so over HTTP, never the Free line (S3)', async () => {
+    const server = app();
+    await post(server, 'u1', 'alice@gmail.com', { device_id: 'android-0001' });
+    const res = await post(server, 'u1', 'alice@gmail.com', { device_id: 'android-0001' });
+    expect(res.statusCode).toBe(409);
+    const { error } = errorResponseSchema.parse(res.json());
+    expect(error.code).toBe('trial_unavailable');
+    expect(error.message).toBe("You're already on your Twring trial.");
+  });
+
   it('rejects a bad device id with 400', async () => {
     const res = await post(app(), 'u1', 'a@x.com', { device_id: 'x' });
     expect(res.statusCode).toBe(400);

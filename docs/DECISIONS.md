@@ -2006,7 +2006,8 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
   phone nobody holds. Testers are exempt only while `tester_until` is in the future.
 - Amended 2026-12-09 (owner): an account that already holds a phone of its own is not blocked when
   it signs in on a phone another account holds (a spouse's phone, say), and it does not take that
-  phone's claim. Accounts holding no phone of their own are still blocked there.
+  phone's claim. Accounts holding no phone of their own are still blocked there; the order does not
+  matter, so a block from before it had a phone of its own is lifted when one nobody holds registers.
 - Amended 2026-12-09 (owner): when billing is enforced and the voice minutes, not the daily or call
   cap, will end a call, Twring says "About one minute left." once in its own voice about 60 seconds
   before the cutoff, in a quiet moment (never over the person or the agent's words; given up if no

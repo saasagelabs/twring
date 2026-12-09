@@ -205,28 +205,35 @@ export class BillingService {
     try {
       const { accounts } = this.opts;
       const account = await accounts.ensure(userId);
-      // Accounts from before launch are never blocked (owner, 2026-12-09), so an old mark is ignored.
-      if (account.free_blocked === true && !account.existing) return { freeBlocked: true };
-      // Existing, tester (while the month lasts) and complimentary accounts are never blocked, but
-      // a phone they were first on is still theirs, so a later account there gets no free minutes.
+      // Existing (owner, 2026-12-09), tester (while the month lasts) and complimentary accounts are
+      // never blocked, but a phone they were first on is still theirs, so a later account there
+      // gets no free minutes.
       const exempt =
         account.existing ||
         (account.tester_until !== undefined &&
           Date.parse(account.tester_until) > this.now().getTime()) ||
         (await this.opts.meter.standing(userId)).plan.id === 'complimentary';
       const hash = identityHash(this.opts.hashKey, 'device', deviceId);
-      if (exempt) {
-        await accounts.claim(hash, 'free_device', userId);
+      // `claim` takes the phone only when nobody else holds it, never another account's phone. An
+      // account that holds a phone of its own (one sign-in on a spouse's phone) is not blocked
+      // (owner, 2026-12-09), whichever of the two phones it was seen on first.
+      const ownsPhone =
+        (await accounts.claim(hash, 'free_device', userId)) ||
+        (await accounts.holdsAny(userId, 'free_device'));
+      if (ownsPhone || exempt) {
+        // A block from before it had a phone of its own, or from before the backfill, is lifted.
+        if (account.free_blocked === true && (ownsPhone || account.existing)) {
+          await accounts.update(userId, (a) => {
+            const next = { ...a };
+            delete next.free_blocked;
+            return next;
+          });
+        }
         return { freeBlocked: false };
       }
-      // An account that holds a phone of its own (one sign-in on a spouse's phone) is not blocked
-      // and does not take that phone's claim (owner, 2026-12-09).
-      if (!(await accounts.claimFree(hash, 'free_device', userId))) {
-        if (await accounts.holdsAny(userId, 'free_device')) return { freeBlocked: false };
-      } else if (await accounts.claim(hash, 'free_device', userId)) {
-        return { freeBlocked: false };
+      if (account.free_blocked !== true) {
+        await accounts.update(userId, (a) => ({ ...a, free_blocked: true }));
       }
-      await accounts.update(userId, (a) => ({ ...a, free_blocked: true }));
       return { freeBlocked: true };
     } catch (error) {
       this.opts.logger.warn(
