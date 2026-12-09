@@ -85,3 +85,38 @@ describe('plan rules (approved card 2026-12-09)', () => {
     expect(freePeriod(new Date('2027-01-01T00:00:00Z')).key).toBe('m:2027-01');
   });
 });
+
+describe('plan helpers at the edges', () => {
+  it('Listen rounds a fraction of a second up and is never negative', () => {
+    expect(listenSeconds(15)).toBe(1);
+    expect(listenSeconds(0.5)).toBe(1);
+    expect(listenSeconds(899)).toBe(60);
+    expect(listenSeconds(901)).toBe(61);
+    expect(listenSeconds(-0)).toBe(0);
+  });
+  it('every plan with no period bucket and no day limit hides the paywall (owner only)', () => {
+    for (const [id, rules] of Object.entries(PLAN_RULES)) {
+      if (rules.periodSeconds === null && rules.daySeconds === null) {
+        expect(id).toBe('complimentary');
+      }
+    }
+  });
+  it('a period starts at UTC midnight on the 1st whatever the local offset of the input', () => {
+    const ist = freePeriod(new Date('2027-02-01T05:29:59+05:30'));
+    expect(ist.key).toBe('m:2027-01');
+    expect(freePeriod(new Date('2027-02-01T05:30:00+05:30')).key).toBe('m:2027-02');
+    const leap = freePeriod(new Date('2028-02-29T12:00:00Z'));
+    expect(leap.endsAt).toEqual(new Date('2028-03-01T00:00:00Z'));
+  });
+  it('consecutive periods meet with no gap and no overlap', () => {
+    let at = new Date('2026-11-15T00:00:00Z');
+    for (let i = 0; i < 14; i += 1) {
+      const p = freePeriod(at);
+      const next = freePeriod(p.endsAt);
+      expect(next.startsAt).toEqual(p.endsAt);
+      expect(next.key).not.toBe(p.key);
+      expect(freePeriod(new Date(p.endsAt.getTime() - 1)).key).toBe(p.key);
+      at = p.endsAt;
+    }
+  });
+});

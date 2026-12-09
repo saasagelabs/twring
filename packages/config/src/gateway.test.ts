@@ -1346,3 +1346,65 @@ describe('hearing fallback settings (ADR-056)', () => {
     ).toThrow(/STT_FALLBACK/);
   });
 });
+
+describe('paid plans settings at the edges (ADR-057)', () => {
+  const HASH_KEY = { BILLING_HASH_KEY: 'k'.repeat(32) };
+  const load = (overrides: Record<string, string | undefined> = {}) =>
+    loadGatewayEnv(gatewayEnvFixture(overrides));
+
+  it('reads an offset start time as the same instant in UTC', () => {
+    expect(load({ BILLING_START_AT: '2027-02-01T05:30:00+05:30' }).BILLING_START_AT).toEqual(
+      new Date('2027-02-01T00:00:00Z'),
+    );
+  });
+  it.each(['2027-02-01', '2027-02-01T00:00:00', '2027-02-30T00:00:00Z', '2027-13-01T00:00:00Z'])(
+    'refuses the ambiguous or impossible start time %s',
+    (value) => {
+      expect(() => load({ BILLING_START_AT: value })).toThrow(/BILLING_START_AT/);
+      expect(() => load({ TESTER_MONTH_ENDS_AT: value })).toThrow(/TESTER_MONTH_ENDS_AT/);
+    },
+  );
+  it('the hash key needs 32 characters exactly at the boundary', () => {
+    expect(() => load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: 'k'.repeat(31) })).toThrow(
+      /BILLING_HASH_KEY/,
+    );
+    expect(
+      load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: 'k'.repeat(32) }).BILLING_HASH_KEY,
+    ).toBe('k'.repeat(32));
+  });
+  it('an empty hash key counts as unset, so shadow still refuses to start', () => {
+    expect(() => load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: '' })).toThrow(
+      /BILLING_HASH_KEY/,
+    );
+  });
+  it('never echoes a too-short hash key in the error', () => {
+    const secret = 'short-secret-xyz';
+    let message = '';
+    try {
+      load({ BILLING_MODE: 'shadow', BILLING_HASH_KEY: secret });
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toMatch(/BILLING_HASH_KEY/);
+    expect(message).not.toContain(secret);
+  });
+  it.each(['-1', '60.5', 'abc'])('refuses the build number %s', (value) => {
+    expect(() => load({ PLAN_ERRORS_MIN_BUILD_ANDROID: value })).toThrow(
+      /PLAN_ERRORS_MIN_BUILD_ANDROID/,
+    );
+  });
+  it('off with every other billing setting present still starts and stays off', () => {
+    const env = load({
+      ...HASH_KEY,
+      BILLING_START_AT: '2027-02-01T00:00:00Z',
+      BILLING_COMPLIMENTARY_USERS: 'owner-1',
+    });
+    expect(env.BILLING_MODE).toBe('off');
+  });
+  it('shadow does not need a start time', () => {
+    expect(load({ BILLING_MODE: 'shadow', ...HASH_KEY }).BILLING_START_AT).toBeUndefined();
+  });
+  it('reports both missing settings for on at once', () => {
+    expect(() => load({ BILLING_MODE: 'on' })).toThrow(/BILLING_HASH_KEY[\s\S]*BILLING_START_AT/);
+  });
+});
