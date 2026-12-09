@@ -36,6 +36,11 @@ export const gatewayEndReasonSchema = z.enum([
   'agent_unavailable',
   /** The caller's calling allowance for the UTC day ran out during the call. */
   'daily_limit',
+  /**
+   * The caller's plan voice minutes ran out during the call (ADR-057). Sent only to app builds
+   * that know it; older builds get `daily_limit`.
+   */
+  'minutes_used_up',
   /** The agent runs on the user's computer, and that computer is not connected (ADR-023). */
   'agent_offline',
   /** The user's computer is connected but no longer offers this agent (ADR-023). */

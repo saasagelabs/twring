@@ -20,6 +20,9 @@ import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { devUserResolver, type ProfileResolver, type UserResolver } from '../auth';
+import { supportsPlanErrors, type PlanErrorsMinBuild } from '../billing/client-version';
+import { minutesUsedUpMessage } from '../billing/copy';
+import type { BillingService, CallAdmission } from '../billing/service';
 import { FixedWindowLimiter, rateKey } from '../rate-limit';
 import { toSafeError } from '../redact';
 import type { CallHistoryRepository } from '../store/repositories';
@@ -99,6 +102,13 @@ export interface CallRoutesOptions {
   speech?: SpeechResolver;
   /** Reports a server fault to the operator (Sentry), as the app's 500 path does. */
   onError?: (error: Error, context: { requestId: string }) => void;
+  /**
+   * Voice minutes (ADR-057). Absent when BILLING_MODE is off: calls are admitted, capped and
+   * counted exactly as before.
+   */
+  billing?: Pick<BillingService, 'enforcing' | 'admitCall' | 'debit'>;
+  /** The lowest app builds that understand `minutes_used_up`; older apps get `daily_limit_reached`. */
+  planErrorMins?: PlanErrorsMinBuild;
 }
 
 const SPEECH_PROVIDER_NAMES = { deepgram: 'Deepgram', cartesia: 'Cartesia', xai: 'xAI' } as const;
@@ -404,6 +414,12 @@ export function registerCallRoutes(app: FastifyInstance, options: CallRoutesOpti
         'daily allowance could not be checked; call admitted',
       );
     }
+    // The demo line and the app's test ring are never limited or debited by voice minutes (card).
+    const planCounted = agentId !== DEMO_AGENT_ID && !isTestRingCall(extras);
+    const billing = planCounted ? options.billing : undefined;
+    let minutes: CallAdmission | undefined;
+    if (billing?.enforcing(userId) === true) minutes = await billing.admitCall(userId);
+    const planErrors = supportsPlanErrors(request, options.planErrorMins ?? {});
     // The user's data was deleted while the agent was looked up or the allowance checked: that
     // agent is gone, and a call to it would outlive the deletion (and leave history after it).
     // Checked right before create, which registers the call synchronously, so a later deletion
@@ -440,6 +456,25 @@ export function registerCallRoutes(app: FastifyInstance, options: CallRoutesOpti
       void reply.code(429).send(body);
       return undefined;
     }
+    if (minutes?.admitted === false) {
+      if (admission?.admitted) {
+        await options.dailyLimits?.refund(userId, admission.day).catch(() => undefined);
+      }
+      // Old apps know only `daily_limit_reached`; they get the same plain message with it.
+      const code: ErrorCode = planErrors ? 'minutes_used_up' : 'daily_limit_reached';
+      const body: ErrorResponse = {
+        error: {
+          code,
+          message: minutesUsedUpMessage(minutes.plan, minutes.resetsAt),
+          request_id: request.id,
+          ...(minutes.resetsAt !== undefined && { resets_at: minutes.resetsAt.toISOString() }),
+        },
+      };
+      // Counted as minutes_used_up whatever the app was sent: an empty plan is not a capacity limit.
+      refusals.set(reply, 'minutes_used_up');
+      void reply.code(429).send(body);
+      return undefined;
+    }
     const admittedDay = admission?.admitted === true ? admission.day : undefined;
     try {
       const created = await registry.create(agent, userId, {
@@ -451,6 +486,15 @@ export function registerCallRoutes(app: FastifyInstance, options: CallRoutesOpti
             refund: () => dailyLimits.refund(userId, admittedDay),
           }),
         ...(speech !== undefined && { speech }),
+        ...(minutes?.admitted === true &&
+          minutes.secondsLeft !== undefined && {
+            minutesLeft: minutes.secondsLeft,
+            minutesEndReason: planErrors ? 'minutes_used_up' : 'daily_limit',
+          }),
+        ...(billing !== undefined && {
+          billingDebit: (seconds: number, startedAt: Date) =>
+            billing.debit(userId, seconds, 'call', startedAt),
+        }),
       });
       void reply.code(201);
       return created;

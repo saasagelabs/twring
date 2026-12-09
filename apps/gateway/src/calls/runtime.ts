@@ -48,6 +48,8 @@ export type EndReason =
   | 'caller_left'
   | 'max_duration'
   | 'daily_limit'
+  /** The owner's plan minutes (ADR-057) ran out during the call. */
+  | 'minutes_used_up'
   | 'gateway_connect_failed'
   | 'gateway_disconnected'
   | 'voice_unavailable'
@@ -65,7 +67,7 @@ export type EndReason =
 
 /**
  * Endings the phone should be told about even when they happen before it joins. `daily_limit`
- * can fire first when only a few seconds were left today.
+ * and `minutes_used_up` can fire first when only a few seconds were left.
  */
 const NOTICE_REASONS: ReadonlySet<EndReason> = new Set([
   'agent_unavailable',
@@ -76,6 +78,7 @@ const NOTICE_REASONS: ReadonlySet<EndReason> = new Set([
   'cartesia_key_refused',
   'xai_key_refused',
   'daily_limit',
+  'minutes_used_up',
 ]);
 
 const FAILURE_REASONS: ReadonlySet<EndReason> = new Set([
@@ -105,6 +108,7 @@ export function publicEndReason(reason: EndReason): GatewayEndReason {
     case 'caller_left':
     case 'max_duration':
     case 'daily_limit':
+    case 'minutes_used_up':
     case 'shutdown':
     case 'voice_unavailable':
     case 'voice_failed':
@@ -133,9 +137,10 @@ export interface CallRuntimeOptions {
   maxDurationMs: number;
   /**
    * Why the call ends when `maxDurationMs` runs out: `daily_limit` when the caller's daily
-   * allowance, not the per-call cap, set it (the phone then says today's time is used up).
+   * allowance, not the per-call cap, set it (the phone then says today's time is used up);
+   * `minutes_used_up` when the owner's plan minutes set it.
    */
-  maxDurationReason?: 'max_duration' | 'daily_limit';
+  maxDurationReason?: 'max_duration' | 'daily_limit' | 'minutes_used_up';
   scheduler: Scheduler;
   logger: CallLogger;
   /** Speech providers; required when `audioMode` is `agent` or `repeat`. */

@@ -17,18 +17,27 @@ export const dailyUsageRowSchema = z.object({
 });
 export type DailyUsageRow = z.infer<typeof dailyUsageRowSchema>;
 
+/** A value, or a function read on every check (so paid plans can lift it when they start). */
+type Live<T> = T | (() => T);
+
+function read<T>(value: Live<T>): T {
+  return typeof value === 'function' ? (value as () => T)() : value;
+}
+
 /** 0 means unlimited. */
 export interface DailyAllowance {
-  callSeconds: number;
+  callSeconds: Live<number>;
   calls: number;
   /** Calling seconds for named people instead of `callSeconds` (DAILY_CALL_SECONDS_OVERRIDES). */
-  callSecondsFor?: Readonly<Record<string, number>>;
+  callSecondsFor?: Live<Readonly<Record<string, number>> | undefined>;
 }
 
 /** The person's calling seconds a day: their own allowance when set, else everyone's. 0 = none. */
 export function callSecondsAllowed(allowance: DailyAllowance, userId: string): number {
-  const own = allowance.callSecondsFor;
-  return own !== undefined && Object.hasOwn(own, userId) ? own[userId]! : allowance.callSeconds;
+  const own = allowance.callSecondsFor === undefined ? undefined : read(allowance.callSecondsFor);
+  return own !== undefined && Object.hasOwn(own, userId)
+    ? own[userId]!
+    : read(allowance.callSeconds);
 }
 
 export function utcDay(now: Date): string {

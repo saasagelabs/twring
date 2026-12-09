@@ -165,6 +165,26 @@ describe('DailyLimits: a per-person calling allowance', () => {
   });
 });
 
+describe('DailyLimits: an allowance read on every check (paid plans, ADR-057)', () => {
+  it('reads the seconds and the per-person overrides from functions each time', async () => {
+    let enforcing = false;
+    const { limits: daily } = limits({
+      callSeconds: () => (enforcing ? 0 : 600),
+      calls: 3,
+      callSecondsFor: () => (enforcing ? undefined : { u_big: 1800 }),
+    });
+    expect(await daily.admit('u1')).toMatchObject({ admitted: true, remainingSeconds: 600 });
+    expect(await daily.admit('u_big')).toMatchObject({ admitted: true, remainingSeconds: 1800 });
+    enforcing = true;
+    expect(await daily.admit('u1')).toEqual({ admitted: true, day: '2026-09-30' });
+    expect(await daily.admit('u_big')).toEqual({ admitted: true, day: '2026-09-30' });
+    expect((await daily.usage('u_big')).call_seconds_allowed).toBeNull();
+    // The calls-a-day guard (here 3) stays on every plan.
+    expect((await daily.admit('u1')).admitted).toBe(true);
+    expect((await daily.admit('u1')).admitted).toBe(false);
+  });
+});
+
 describe('DailyLimits: service-wide cap (wave 1, task 4)', () => {
   function capped(capSeconds: number, start = NOON) {
     const clock = { now: start };

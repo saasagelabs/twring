@@ -102,6 +102,9 @@ import {
 } from './ring/store';
 import { flushSentry, initSentry } from './sentry';
 import { JsonFileCollection } from './store/collection';
+import { BillingAccounts, billingAccountSchema, claimSchema } from './billing/accounts';
+import { MinuteMeter, usageRowSchema } from './billing/meter';
+import { BillingService } from './billing/service';
 import { createEmailSender } from './email/sender';
 import { NoAgentReminder, noAgentReminderRecordSchema } from './email/no-agent-reminder';
 import { bootstrapPlaces } from './places/legacy-import';
@@ -258,6 +261,34 @@ JsonFileCollection.onRowsSkipped = (file, count) => {
       'missing an agent, a phone or a setting until the rows are repaired and put back.',
   );
 };
+// Paid plans (ADR-057): voice minutes per person. Absent while BILLING_MODE is off, so calls,
+// limits and files are exactly as before. Config requires BILLING_HASH_KEY for shadow and on.
+const billing = (() => {
+  if (env.BILLING_MODE === 'off' || env.BILLING_HASH_KEY === undefined) return undefined;
+  const now = () => new Date();
+  const complimentary = new Set(env.BILLING_COMPLIMENTARY_USERS);
+  const accounts = new BillingAccounts(
+    new JsonFileCollection(join(env.CORD_DATA_DIR, 'billing-accounts.json'), billingAccountSchema),
+    new JsonFileCollection(join(env.CORD_DATA_DIR, 'billing-claims.json'), claimSchema),
+    now,
+  );
+  const meter = new MinuteMeter(
+    new JsonFileCollection(join(env.CORD_DATA_DIR, 'minute-usage.json'), usageRowSchema),
+    accounts,
+    now,
+    { complimentary: (userId) => complimentary.has(userId) },
+  );
+  return new BillingService({
+    mode: env.BILLING_MODE,
+    ...(env.BILLING_START_AT !== undefined && { startAt: env.BILLING_START_AT }),
+    previewUsers: new Set(env.BILLING_PREVIEW_USERS),
+    meter,
+    accounts,
+    hashKey: env.BILLING_HASH_KEY,
+    now,
+    logger: pino(createLoggerOptions(env)).child({ component: 'billing' }),
+  });
+})();
 // Per-user daily allowance, counted in its own file (needs no credentials key), and the
 // service-wide daily cap that guards cost (SERVICE_DAILY_CALL_SECONDS).
 // The built-in demo line's own per-day count (redesign spec 5.4), shared by calls and usage.
@@ -268,9 +299,14 @@ const demoLimits = new DailyLimits(
 const dailyLimits = new DailyLimits(
   new JsonFileCollection(join(env.CORD_DATA_DIR, 'daily-usage.json'), dailyUsageRowSchema),
   {
-    callSeconds: env.DAILY_CALL_SECONDS_PER_USER,
+    // Once plan minutes are enforced the plan decides calling time: no daily seconds and no
+    // per-person overrides. Before then (and for store review logins) exactly as today.
+    callSeconds: () => (billing?.enforcing() === true ? 0 : env.DAILY_CALL_SECONDS_PER_USER),
     calls: env.DAILY_CALLS_PER_USER,
-    ...(env.DAILY_CALL_SECONDS_OVERRIDES && { callSecondsFor: env.DAILY_CALL_SECONDS_OVERRIDES }),
+    ...(env.DAILY_CALL_SECONDS_OVERRIDES && {
+      callSecondsFor: () =>
+        billing?.enforcing() === true ? undefined : env.DAILY_CALL_SECONDS_OVERRIDES,
+    }),
   },
   () => new Date(),
   {
@@ -881,6 +917,13 @@ const app = buildApp({
     // Production calls always go to a saved agent; the test line is for development and staging.
     allowTestLine: env.CORD_ENV !== 'production',
     dailyLimits,
+    ...(billing !== undefined && { billing }),
+    planErrorMins: {
+      ...(env.PLAN_ERRORS_MIN_BUILD_ANDROID !== undefined && {
+        android: env.PLAN_ERRORS_MIN_BUILD_ANDROID,
+      }),
+      ...(env.PLAN_ERRORS_MIN_BUILD_IOS !== undefined && { ios: env.PLAN_ERRORS_MIN_BUILD_IOS }),
+    },
     // The built-in demo line every account can call (redesign spec 5.4), counted in its own file.
     demoLine: {
       enabled: env.DEMO_LINE_ENABLED,

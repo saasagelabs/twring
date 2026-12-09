@@ -282,6 +282,9 @@ function endReasonErrorCode(reason: GatewayEndReason): CallErrorCode | undefined
       return 'GATEWAY_UNAVAILABLE';
     case 'daily_limit':
       return 'DAILY_LIMIT_REACHED';
+    // Paid plans (ADR-057): the plain ending until the plan screen gives it its own (Slice 4).
+    case 'minutes_used_up':
+      return undefined;
     case 'deepgram_key_refused':
     case 'cartesia_key_refused':
     case 'xai_key_refused':
