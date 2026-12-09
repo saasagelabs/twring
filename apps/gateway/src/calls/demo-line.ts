@@ -10,6 +10,8 @@ import { CARTESIA_DEFAULT_VOICE_ID, DEEPGRAM_DEFAULT_VOICE_ID } from '../agents/
 import { GuideAgent } from '../guide/guide-agent';
 import { GUIDE_KEYTERMS } from '../guide/knowledge';
 
+import type { DemoMonth } from '../billing/demo-month';
+
 import type { DailyLimits } from './daily-limits';
 import type { SavedAgentCall, SavedAgentExtras } from './registry';
 
@@ -28,6 +30,11 @@ export interface DemoLine {
   enabled: boolean;
   /** Demo calls per account per UTC day (DEMO_CALLS_PER_DAY); test-ring calls are not counted. */
   limits: Pick<DailyLimits, 'admit' | 'refund'>;
+  /**
+   * Demo calls per account per UTC month (DEMO_CALLS_PER_MONTH, paid plans). Counted only when
+   * billing is present (shadow or on), refused only while it is enforced. Absent = no monthly count.
+   */
+  month?: Pick<DemoMonth, 'admit' | 'refund'>;
   /** Store reviewer logins (PASSWORD_SIGNIN_EMAILS, ADR-051): their demo calls are not counted. */
   uncounted?: readonly string[];
   /** ANTHROPIC_API_KEY set: demo calls (never the test ring) reach the Twring guide. */

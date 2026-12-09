@@ -8,6 +8,7 @@ import {
   callIdSchema,
   DEMO_AGENT_ID,
   DEMO_CALLS_PER_DAY,
+  DEMO_CALLS_PER_MONTH,
   callFeedbackRequestSchema,
   type SendCallTranscriptResponse,
   createCallRequestSchema,
@@ -258,7 +259,7 @@ export function registerCallRoutes(app: FastifyInstance, options: CallRoutesOpti
     return created;
   };
 
-  /** Counts a demo call (not a test-ring answer) against the account's demo calls today. */
+  /** Counts a demo call (not a test-ring answer) against the account's demo calls today and this month. */
   const admitDemo = async (
     request: FastifyRequest,
     reply: FastifyReply,
@@ -288,27 +289,79 @@ export function registerCallRoutes(app: FastifyInstance, options: CallRoutesOpti
     try {
       admission = await line.limits.admit(userId);
     } catch (error) {
-      // A broken counter must not stop the demo: logged, call admitted uncounted.
+      // A broken counter must not stop the demo: logged, call admitted uncounted today.
       request.log.warn(
         { event: 'demo_limit_unavailable', err: toSafeError(error) },
         'demo count unavailable',
       );
-      return undefined;
+      return admitDemoMonth(request, reply, userId);
     }
     if (!admission.admitted) {
-      const body: ErrorResponse = {
-        error: {
-          code: 'demo_limit_reached',
-          message: `You've had today's ${DEMO_CALLS_PER_DAY} demo calls. Connect your own agent to keep talking.`,
-          request_id: request.id,
-          resets_at: admission.resetsAt.toISOString(),
-        },
-      };
-      void reply.code(429).send(body);
+      sendDemoLimit(request, reply, `today's ${DEMO_CALLS_PER_DAY}`, admission.resetsAt);
       return 'refused';
     }
     const day = admission.day;
-    return { refund: () => line.limits.refund(userId, day) };
+    const refundDay = () => line.limits.refund(userId, day);
+    const month = await admitDemoMonth(request, reply, userId);
+    if (month === 'refused') {
+      await refundDay().catch(() => undefined);
+      return 'refused';
+    }
+    return {
+      refund: async () => {
+        await Promise.all([refundDay(), month?.refund()]);
+      },
+    };
+  };
+
+  /**
+   * The demo line's monthly count (paid plans). Counted while billing is present (shadow or on) so
+   * the shadow report sees it; refused only while billing is enforced for this person.
+   */
+  const admitDemoMonth = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    userId: string,
+  ): Promise<{ refund(): Promise<void> } | 'refused' | undefined> => {
+    const month = options.demoLine?.month;
+    const billing = options.billing;
+    if (month === undefined || billing === undefined) return undefined;
+    let admission: Awaited<ReturnType<typeof month.admit>>;
+    try {
+      admission = await month.admit(userId);
+    } catch (error) {
+      // As for the daily count: a broken counter admits the call, logged.
+      request.log.warn(
+        { event: 'demo_month_unavailable', err: toSafeError(error) },
+        'demo month count unavailable',
+      );
+      return undefined;
+    }
+    if (admission.admitted) {
+      const key = admission.month;
+      return { refund: () => month.refund(userId, key) };
+    }
+    // Shadow: over the month's calls, but nothing is refused before enforcement.
+    if (!billing.enforcing(userId)) return undefined;
+    sendDemoLimit(request, reply, `this month's ${DEMO_CALLS_PER_MONTH}`, admission.resetsAt);
+    return 'refused';
+  };
+
+  const sendDemoLimit = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    which: string,
+    resetsAt: Date,
+  ): void => {
+    const body: ErrorResponse = {
+      error: {
+        code: 'demo_limit_reached',
+        message: `You've had ${which} demo calls. Connect your own agent to keep talking.`,
+        request_id: request.id,
+        resets_at: resetsAt.toISOString(),
+      },
+    };
+    void reply.code(429).send(body);
   };
 
   const attempt: CallStarter = async (request, reply, agentId, extras) => {

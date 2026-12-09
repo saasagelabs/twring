@@ -5,6 +5,7 @@ import {
   DEMO_AGENT_ID,
   DEMO_CALL_MAX_S,
   DEMO_CALLS_PER_DAY,
+  DEMO_CALLS_PER_MONTH,
   errorResponseSchema,
   TEST_RING_CALL_MAX_S,
 } from '@twring/contracts';
@@ -13,6 +14,7 @@ import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApp } from '../app';
+import { DemoMonth, type DemoMonthRow } from '../billing/demo-month';
 import type { RoomService } from '../livekit/rooms';
 import { MemoryCollection } from '../store/collection';
 import { FakeSttProvider, FakeTtsProvider } from '../voice/testing';
@@ -76,6 +78,9 @@ interface SetupOptions {
   demoEnabled?: boolean;
   email?: string;
   uncounted?: readonly string[];
+  /** A billing service in this mode; absent = BILLING_MODE off (production today). */
+  billing?: 'shadow' | 'on';
+  month?: Pick<DemoMonth, 'admit' | 'refund'>;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -93,11 +98,19 @@ function setup(options: SetupOptions = {}) {
       resolveAgent: () => Promise.resolve(undefined),
       ...(options.email !== undefined && { profileFor: () => ({ email: options.email }) }),
       ...(options.dailyLimits && { dailyLimits: options.dailyLimits }),
+      ...(options.billing !== undefined && {
+        billing: {
+          enforcing: () => options.billing === 'on',
+          admitCall: () => Promise.resolve({ admitted: true as const }),
+          debit: () => Promise.resolve(),
+        },
+      }),
       ...(!options.noDemoLine && {
         demoLine: {
           enabled: options.demoEnabled ?? true,
           limits: options.demoLimits ?? counter,
           ...(options.uncounted && { uncounted: options.uncounted }),
+          ...(options.month && { month: options.month }),
         },
       }),
     },
@@ -236,6 +249,94 @@ describe('the demo line over the API', () => {
   it('is a 404 like any unknown agent when the server has no demo line', async () => {
     const { call } = setup({ noDemoLine: true });
     expect((await call()).statusCode).toBe(404);
+  });
+});
+
+describe('the demo line month (paid plans)', () => {
+  // Daily count high enough that only the monthly one can refuse.
+  const roomyDaily = () =>
+    new DailyLimits(
+      new MemoryCollection<DailyUsageRow>(),
+      { callSeconds: 0, calls: 50 },
+      () => NOW,
+    );
+  const monthCounter = () => new DemoMonth(new MemoryCollection<DemoMonthRow>(), () => NOW);
+
+  it('with billing enforcing, the monthly demo count refuses with demo_limit_reached and a month message; store review logins stay uncounted', async () => {
+    const daily = roomyDaily();
+    const month = monthCounter();
+    const { call, end } = setup({ billing: 'on', demoLimits: daily, month });
+    for (let i = 0; i < DEMO_CALLS_PER_MONTH; i += 1) {
+      const created = await call();
+      expect(created.statusCode).toBe(201);
+      await end(created);
+    }
+    const eleventh = await call();
+    expect(eleventh.statusCode).toBe(429);
+    expect(errorResponseSchema.parse(eleventh.json()).error).toMatchObject({
+      code: 'demo_limit_reached',
+      message: "You've had this month's 10 demo calls. Connect your own agent to keep talking.",
+      resets_at: '2027-01-01T00:00:00.000Z',
+    });
+    // The refused call gave its daily count back.
+    expect((await daily.usage('user-1')).calls_used).toBe(DEMO_CALLS_PER_MONTH);
+
+    const reviewerMonth = monthCounter();
+    const reviewer = setup({
+      billing: 'on',
+      demoLimits: roomyDaily(),
+      month: reviewerMonth,
+      email: 'review@example.com',
+      uncounted: ['review@example.com'],
+    });
+    for (let i = 0; i <= DEMO_CALLS_PER_MONTH; i += 1) {
+      const created = await reviewer.call();
+      expect(created.statusCode).toBe(201);
+      await reviewer.end(created);
+    }
+    for (let i = 0; i < DEMO_CALLS_PER_MONTH; i += 1) {
+      expect((await reviewerMonth.admit('user-1')).admitted).toBe(true);
+    }
+  });
+
+  it('with billing off or shadow, only the daily count applies (production today)', async () => {
+    // Off: the month counter is never touched, and the 4th call of the day is the daily refusal.
+    const offMonth = { admit: vi.fn(), refund: vi.fn() };
+    const off = setup({ month: offMonth });
+    for (let i = 0; i < DEMO_CALLS_PER_DAY; i += 1) await off.end(await off.call());
+    const fourth = await off.call();
+    expect(fourth.statusCode).toBe(429);
+    expect(errorResponseSchema.parse(fourth.json()).error.message).toContain("today's 3");
+    expect(offMonth.admit).not.toHaveBeenCalled();
+
+    // Shadow: counted (so the shadow report sees it) but never refused.
+    const month = monthCounter();
+    const shadow = setup({ billing: 'shadow', demoLimits: roomyDaily(), month });
+    for (let i = 0; i <= DEMO_CALLS_PER_MONTH + 1; i += 1) {
+      const created = await shadow.call();
+      expect(created.statusCode).toBe(201);
+      await shadow.end(created);
+    }
+    expect((await month.admit('user-1')).admitted).toBe(false);
+  });
+
+  it('gives the month count back when the call is refused after counting', async () => {
+    const month = monthCounter();
+    const { call, registry } = setup({ billing: 'on', demoLimits: roomyDaily(), month });
+    Object.defineProperty(registry, 'activeCount', { get: () => 999 });
+    expect((await call()).statusCode).toBe(503);
+    for (let i = 0; i < DEMO_CALLS_PER_MONTH; i += 1) {
+      expect((await month.admit('user-1')).admitted).toBe(true);
+    }
+  });
+
+  it('starts anyway when the month counter throws, keeping the daily count', async () => {
+    const daily = roomyDaily();
+    const month = { admit: () => Promise.reject(new Error('disk')), refund: vi.fn() };
+    const { call } = setup({ billing: 'on', demoLimits: daily, month });
+    expect((await call()).statusCode).toBe(201);
+    expect(month.refund).not.toHaveBeenCalled();
+    expect((await daily.usage('user-1')).calls_used).toBe(1);
   });
 });
 

@@ -103,6 +103,7 @@ import {
 import { flushSentry, initSentry } from './sentry';
 import { JsonFileCollection } from './store/collection';
 import { BillingAccounts, billingAccountSchema, claimSchema } from './billing/accounts';
+import { DemoMonth, demoMonthRowSchema } from './billing/demo-month';
 import { MinuteMeter, usageRowSchema } from './billing/meter';
 import { BillingService } from './billing/service';
 import { createEmailSender } from './email/sender';
@@ -303,6 +304,16 @@ const demoLimits = new DailyLimits(
   new JsonFileCollection(join(env.CORD_DATA_DIR, 'demo-usage.json'), dailyUsageRowSchema),
   { callSeconds: 0, calls: DEMO_CALLS_PER_DAY },
 );
+// The demo line's monthly count (paid plans): only while billing is present, so off adds no file.
+const demoMonth =
+  billing === undefined
+    ? undefined
+    : new DemoMonth(
+        new JsonFileCollection(
+          join(env.CORD_DATA_DIR, 'demo-month-usage.json'),
+          demoMonthRowSchema,
+        ),
+      );
 const dailyLimits = new DailyLimits(
   new JsonFileCollection(join(env.CORD_DATA_DIR, 'daily-usage.json'), dailyUsageRowSchema),
   {
@@ -934,7 +945,8 @@ const app = buildApp({
     demoLine: {
       enabled: env.DEMO_LINE_ENABLED,
       limits: demoLimits,
-      // Store reviewers (ADR-051) are never stopped by the demo line's daily count.
+      ...(demoMonth !== undefined && { month: demoMonth }),
+      // Store reviewers (ADR-051) are never stopped by the demo line's daily or monthly count.
       ...(env.PASSWORD_SIGNIN_EMAILS !== undefined && { uncounted: env.PASSWORD_SIGNIN_EMAILS }),
       // With an Anthropic key the line is the Twring guide (ADR-052). The key stays here.
       ...(env.ANTHROPIC_API_KEY !== undefined && {
