@@ -21,6 +21,19 @@ describe('apiErrorCopy', () => {
     });
   });
 
+  it('says plainly when voice minutes are used up (ADR-057)', () => {
+    const usedUp = apiErrorCopy(new ApiError('http', 'minutes_used_up', 'req-1', undefined, 429));
+    expect(usedUp).toMatchObject({
+      message: "You've used your voice minutes. Choose a plan in Settings.",
+      retryable: false,
+    });
+    const noRing = apiErrorCopy(new ApiError('http', 'no_minutes', 'req-1', undefined, 409));
+    expect(noRing).toMatchObject({
+      message: "You have no voice minutes left, so your phone won't ring.",
+      retryable: false,
+    });
+  });
+
   it('names the real file storage size when storage is full', () => {
     expect(FILE_QUOTA_BYTES).toBe(100 * 1024 * 1024);
     const copy = apiErrorCopy(new ApiError('http', 'storage_full', 'req-1', undefined, 507));

@@ -185,6 +185,17 @@ export function apiErrorCopy(
       return withDetail({ message: DEMO_UNAVAILABLE_MESSAGE, retryable: false });
     case 'service_busy':
       return withDetail({ message: serviceBusyMessage(error.resetsAt), retryable: false });
+    // Paid plans (ADR-057). The gateway sends these only to builds new enough to know them.
+    case 'minutes_used_up':
+      return withDetail({
+        message: "You've used your voice minutes. Choose a plan in Settings.",
+        retryable: false,
+      });
+    case 'no_minutes':
+      return withDetail({
+        message: "You have no voice minutes left, so your phone won't ring.",
+        retryable: false,
+      });
     case 'pairing_invalid':
       return withDetail({
         message: 'That code is wrong, used, or expired. Get a new code and try again.',

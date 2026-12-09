@@ -41,6 +41,10 @@ export const errorCodeSchema = z.enum([
   'demo_limit_reached',
   /** The built-in demo line is switched off (404); the test ring still works. */
   'demo_unavailable',
+  /** The person's voice minutes are used up (429); `resets_at` when the plan's minutes come back. */
+  'minutes_used_up',
+  /** A ring refused because the person has no voice minutes left (409): no minutes, no rings. */
+  'no_minutes',
   /** A connector pairing code is wrong, used, or expired (ADR-023). */
   'pairing_invalid',
   /** A pairing code from one account was claimed by a computer linked to another (403, ADR-027). */

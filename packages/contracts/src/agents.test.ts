@@ -10,6 +10,7 @@ import {
   openAiChatEndpoint,
   updateAgentRequestSchema,
 } from './agents';
+import { errorCodeSchema } from './errors';
 
 it('accepts a positive photo version only when present', () => {
   const agent = {
@@ -182,5 +183,71 @@ describe('call history speech providers', () => {
     expect(
       callHistoryItemSchema.safeParse({ ...item, speech_providers: { tts: 'openai' } }).success,
     ).toBe(false);
+  });
+});
+
+describe('usage plan block (ADR-057)', () => {
+  const oldUsageFixture = {
+    day: '2027-02-01',
+    resets_at: '2027-02-02T00:00:00.000Z',
+    call_seconds_used: 0,
+    call_seconds_allowed: 3600,
+    calls_used: 0,
+    calls_allowed: 50,
+  };
+  const plan = {
+    billing: 'on',
+    id: 'free',
+    period_seconds_allowed: 900,
+    period_seconds_used: 0,
+    period_resets_at: '2027-03-01T00:00:00.000Z',
+    day_seconds_allowed: null,
+    day_seconds_used: 0,
+    topup_seconds: 0,
+    seconds_left: 900,
+    offering: 'default',
+    can_buy_topup: false,
+    paywall: true,
+    storage_bytes_allowed: 104857600,
+    trial_available: false,
+  };
+
+  it('old usage answers (no plan block) still parse', () => {
+    expect(meUsageResponseSchema.safeParse(oldUsageFixture).success).toBe(true);
+  });
+
+  it('a plan block parses and an unknown plan id is refused', () => {
+    expect(meUsageResponseSchema.parse({ ...oldUsageFixture, plan }).plan?.id).toBe('free');
+    expect(
+      meUsageResponseSchema.safeParse({ ...oldUsageFixture, plan: { ...plan, id: 'gold' } })
+        .success,
+    ).toBe(false);
+  });
+
+  it('takes the optional dates and store, and refuses negative counters', () => {
+    const full = {
+      ...plan,
+      id: 'trial',
+      seconds_left: null,
+      trial_ends_at: '2027-02-08T00:00:00.000Z',
+      tester_ends_at: '2027-02-28T00:00:00.000Z',
+      store: 'play_store',
+    };
+    expect(meUsageResponseSchema.parse({ ...oldUsageFixture, plan: full }).plan).toEqual(full);
+    expect(
+      meUsageResponseSchema.safeParse({
+        ...oldUsageFixture,
+        plan: { ...plan, period_seconds_used: -1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      meUsageResponseSchema.safeParse({ ...oldUsageFixture, plan: { ...plan, store: 'web' } })
+        .success,
+    ).toBe(false);
+  });
+
+  it('knows the two new error codes', () => {
+    expect(errorCodeSchema.parse('minutes_used_up')).toBe('minutes_used_up');
+    expect(errorCodeSchema.parse('no_minutes')).toBe('no_minutes');
   });
 });

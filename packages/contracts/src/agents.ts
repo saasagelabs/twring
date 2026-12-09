@@ -4,6 +4,7 @@ import { callIdSchema } from './calls';
 import { parseConnectorEndpoint } from './connectors';
 import { speakerLanguageSchema } from './language';
 import { mcpClientKindSchema } from './mcp-client';
+import { planIdSchema } from './plan-id';
 import { gatewayEndReasonSchema } from './realtime';
 
 /**
@@ -386,6 +387,32 @@ export const appleRevokeRequestSchema = z
 export type AppleRevokeRequest = z.infer<typeof appleRevokeRequestSchema>;
 
 /**
+ * The person's plan on `GET /v1/me/usage` (ADR-057). Seconds are voice seconds; `null` allowances
+ * and `seconds_left` mean unlimited. Left out while billing is off.
+ */
+export const meUsagePlanSchema = z.object({
+  billing: z.enum(['off', 'shadow', 'on']),
+  id: planIdSchema,
+  period_seconds_allowed: z.number().int().nonnegative().nullable(),
+  period_seconds_used: z.number().int().nonnegative(),
+  period_resets_at: z.iso.datetime().nullable(),
+  day_seconds_allowed: z.number().int().nonnegative().nullable(),
+  day_seconds_used: z.number().int().nonnegative(),
+  topup_seconds: z.number().int().nonnegative(),
+  seconds_left: z.number().int().nonnegative().nullable(),
+  trial_ends_at: z.iso.datetime().optional(),
+  tester_ends_at: z.iso.datetime().optional(),
+  offering: z.enum(['default', 'founding', 'none']),
+  can_buy_topup: z.boolean(),
+  paywall: z.boolean(),
+  storage_bytes_allowed: z.number().int().nonnegative(),
+  /** Where the subscription was bought, for "Manage". */
+  store: z.enum(['app_store', 'play_store']).optional(),
+  trial_available: z.boolean(),
+});
+export type MeUsagePlan = z.infer<typeof meUsagePlanSchema>;
+
+/**
  * `GET /v1/me/usage`: today's calling (UTC day) against the allowance. An allowance of `null`
  * means unlimited.
  */
@@ -408,5 +435,7 @@ export const meUsageResponseSchema = z.object({
       resets_at: z.iso.datetime(),
     })
     .optional(),
+  /** The person's plan (ADR-057). Left out while billing is off and by older servers. */
+  plan: meUsagePlanSchema.optional(),
 });
 export type MeUsageResponse = z.infer<typeof meUsageResponseSchema>;
