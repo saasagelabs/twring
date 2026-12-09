@@ -63,6 +63,7 @@ import type { Stores } from '../store/repositories';
 import { addAgentWords } from '../agents/words';
 import type { SharedAgents } from '../agents/shared';
 
+import { supportsPlanErrors } from '../billing/client-version';
 import type { RingRefusal, RingService } from './service';
 import type { InviteRecord, RingStores } from './store';
 import type { ThreadService } from '../threads/service';
@@ -77,6 +78,11 @@ export interface RingRoutesOptions {
   service: RingService;
   /** `PUT/DELETE /v1/me/devices/:deviceId` (default on); off on a self-hosted server. */
   pushRegistration?: boolean;
+  /**
+   * A phone registered (paid plans, ADR-057): the first account on a phone holds its free minutes.
+   * Not awaited and must not throw; the registration answers as before.
+   */
+  deviceRegistered?: (userId: string, deviceId: string) => void;
   threads?: ThreadService;
   files?: FileService;
   /** Paired devices: a sealed post must come from this connector's own computer (ADR-045). */
@@ -153,6 +159,10 @@ export const REFUSALS: Record<RingRefusal, [number, string]> = {
   owner_unavailable: [409, "Do Not Disturb or quiet hours is on, so your phone won't ring."],
   owner_busy: [409, "You're on another call right now, so your phone won't ring."],
   no_ring_phone: [409, "Your phone can't ring yet: open Twring on your phone and sign in."],
+  no_minutes: [
+    409,
+    "You have no voice minutes left, so your phone won't ring. Minutes come back with a new month, a plan or a top-up in the Twring app.",
+  ],
   ring_pending: [409, 'Your phone is already ringing for another call.'],
   ring_rate_limited: [409, 'This agent has rung 6 times in the last hour. Try again later.'],
 };
@@ -169,6 +179,9 @@ const REFUSED_NOTES: Partial<Record<ErrorCode, string>> = {
   service_busy: "Couldn't connect: Twring busy today",
   capacity_exceeded: "Couldn't connect: all lines busy",
   call_in_progress: "Couldn't connect: already on a call",
+  no_minutes: "Couldn't ring: no voice minutes left",
+  // Minutes ran out between the ring and the answer: the call route refuses with this code.
+  minutes_used_up: "Couldn't connect: no voice minutes left",
 };
 
 /** What the agent hears when its owner answered but the call could not start. */
@@ -261,6 +274,7 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
           device_id: deviceId.data,
           updated_at: now().toISOString(),
         });
+        options.deviceRegistered?.(userFor(request), deviceId.data);
         // A phone that sent a seal key gets this server's key for it (ADR-043 Phase B).
         if (body.data.seal_public_key === undefined) return reply.code(204).send();
         const answer: DeviceRegistrationResponse =
@@ -624,7 +638,13 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
           });
     if ('refused' in result) {
       const [status, message] = REFUSALS[result.refused];
-      return sendError(reply, status, result.refused, message);
+      // Old connectors know no `no_minutes` and would print only "HTTP 409": they get the
+      // owner_unavailable code with the no-minutes message (ADR-057).
+      const code =
+        result.refused === 'no_minutes' && !supportsPlanErrors(request, {})
+          ? 'owner_unavailable'
+          : result.refused;
+      return sendError(reply, status, code, message);
     }
     void reply.code(201);
     return { invite_id: result.invite.id, expires_at: result.invite.expires_at };

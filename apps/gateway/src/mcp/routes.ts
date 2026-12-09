@@ -146,6 +146,8 @@ const refusal: Record<RingRefusal, string> = {
   owner_busy: 'The owner is busy on a call. Use message_me instead.',
   no_ring_phone:
     "No phone is signed in to this Twring account right now, so it can't ring. Use message_me instead.",
+  no_minutes:
+    "The owner has no voice minutes left, so the phone won't ring. Use message_me instead.",
   ring_pending: 'The phone is already ringing. Use message_me instead.',
   ring_rate_limited: 'The ring limit of 6 per hour was reached. Use message_me instead.',
 };

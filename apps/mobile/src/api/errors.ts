@@ -191,6 +191,11 @@ export function apiErrorCopy(
         message: "You've used your voice minutes. Choose a plan in Settings.",
         retryable: false,
       });
+    case 'trial_unavailable':
+      return withDetail({
+        message: "A trial isn't available for this account. You're on Free.",
+        retryable: false,
+      });
     case 'no_minutes':
       return withDetail({
         message: "You have no voice minutes left, so your phone won't ring.",

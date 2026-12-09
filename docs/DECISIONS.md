@@ -1983,6 +1983,36 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
 - Amended 2026-12-09 (owner): a voice note is charged by its length measured on the server (its
   MP4 header); when that cannot be read or is shorter than the file's size allows, by the larger
   of the phone's figure and a size estimate. Only a note that is saved is charged.
+- Amended 2026-12-09 (Slice 2, owner answers Q3 and "ok to all"): the 7-day trial starts with
+  `POST /v1/me/trial` and only while billing is enforced for the person. It is for accounts first
+  seen at or after `BILLING_START_AT` that the backfill did not mark existing, once per normalized
+  email (Gmail dots, + aliases and googlemail.com are one address) and once per phone id. The
+  claims are keyed hashes and outlive a deleted account.
+- Amended 2026-12-09 (Slice 2): one free account per phone. The first account seen on a phone (its
+  ring registration or a trial request) holds the phone's free minutes; a later different account
+  there gets a 0-minute Free bucket but can still subscribe and spend bought top-up minutes. Store
+  review logins, complimentary and tester accounts are never blocked. The phone id is the app's
+  install id, so this is a soft check.
+- Amended 2026-12-09 (Slice 2): with no minutes, an agent ring is refused with 409 `no_minutes`
+  (after do not disturb and "on a call"). Connectors send `x-twring-connector-version`; one that
+  does get `no_minutes` and exit with code 6, while older connectors and other clients get
+  `owner_unavailable` with the same message. The app's own test ring is never refused for minutes.
+- Amended 2026-12-09 (Slice 2): the testers' month (`tester_until`), the founding list and the
+  existing-user backfill are set by the operator's `billing:testers`, `billing:founding` and
+  `billing:backfill` commands on the server, with the gateway stopped. Lists are stored only as
+  keyed hashes, and a founding or existing claim also marks an account that signs up later.
+- Amended 2026-12-09 (owner): accounts marked existing by the backfill are never blocked by the
+  one-free-account-per-phone rule, and an earlier block on one no longer counts; they still claim a
+  phone nobody holds. Testers are exempt only while `tester_until` is in the future.
+- Amended 2026-12-09 (owner): an account that already holds a phone of its own is not blocked when
+  it signs in on a phone another account holds (a spouse's phone, say), and it does not take that
+  phone's claim. Accounts holding no phone of their own are still blocked there; the order does not
+  matter, so a block from before it had a phone of its own is lifted when one nobody holds registers.
+- Amended 2026-12-09 (owner): when billing is enforced and the voice minutes, not the daily or call
+  cap, will end a call, Twring says "About one minute left." once in its own voice about 60 seconds
+  before the cutoff, in a quiet moment (never over the person or the agent's words; given up if no
+  quiet moment comes by 15 seconds before the cutoff). Not sent to the agent or kept in the
+  transcript; not said when the call started with under about 70 seconds of minutes.
 
 ### Consequences
 

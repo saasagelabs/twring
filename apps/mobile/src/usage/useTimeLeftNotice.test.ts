@@ -112,6 +112,40 @@ describe('useTimeLeftNotice', () => {
     expect(h.usage).toHaveBeenCalledTimes(1);
   });
 
+  it('talks about voice minutes when billing is on (ADR-057)', async () => {
+    h.usage.mockResolvedValue({
+      ...usage(0, 3600),
+      plan: { billing: 'on', id: 'plus', seconds_left: 70 },
+    });
+    render(1000, 1000);
+    await flush();
+    expect(render(1000, 2000)).toBe('About 5 voice minutes left.');
+    const one = 'About 1 voice minute left. Top up or choose a plan in Settings.';
+    expect(render(1000, 1000 + 15_000)).toBe(one);
+    expect(h.announce).toHaveBeenLastCalledWith(one);
+  });
+
+  it('never offers a top-up to Free or trial (owner, 2026-12-09)', async () => {
+    h.usage.mockResolvedValue({
+      ...usage(0, 3600),
+      plan: { billing: 'on', id: 'free', seconds_left: 50 },
+    });
+    render(1000, 1000);
+    await flush();
+    expect(render(1000, 2000)).toBe('About 1 voice minute left. Choose a plan in Settings.');
+  });
+
+  it('with billing on, warns in daily wording when the daily allowance ends the call first', async () => {
+    h.usage.mockResolvedValue({
+      ...usage(3600 - 250, 3600),
+      plan: { billing: 'on', seconds_left: 18_000 },
+    });
+    render(1000, 1000);
+    await flush();
+    expect(render(1000, 2000)).toBe('About 5 minutes of calling left today.');
+    expect(h.announce).toHaveBeenLastCalledWith('About 5 minutes of calling left today.');
+  });
+
   it('shows nothing for unlimited calling, a failed fetch, or no api', async () => {
     h.usage.mockResolvedValue(usage(0, null));
     render(1, 1);

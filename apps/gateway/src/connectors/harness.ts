@@ -21,6 +21,7 @@ import { savedAgentResolver } from '../agents/routes';
 import { peopleSpace, sessionScopeKey, SharedAgents, threadAgentAccess } from '../agents/shared';
 import { buildApp } from '../app';
 import { AuthError, createRequestAuth, SELFHOST_PUBLIC_ROUTES } from '../auth';
+import type { BillingService } from '../billing/service';
 import { buildAdminServer } from '../selfhost/admin';
 import { pairingAuthenticator } from '../selfhost/auth';
 import { serverIdentityFromKey } from '../selfhost/identity';
@@ -145,6 +146,8 @@ export interface ConnectorGatewayOptions {
     requireRingPhone?: boolean;
     /** Platforms that can be rung (production: from the configured push services). */
     ringPlatforms?: ('android' | 'ios')[];
+    /** Paid plans: whether the owner has no voice minutes left. */
+    noMinutes?: (userId: string) => Promise<boolean>;
   };
   threads?: {
     sweepIntervalMs?: number;
@@ -162,6 +165,8 @@ export interface ConnectorGatewayOptions {
   selfhost?: boolean;
   /** Extra gateway environment, e.g. `PRIVATE_CHATS_ENABLED`. */
   env?: Record<string, string>;
+  /** Paid plans (ADR-057); absent = BILLING_MODE off. */
+  billing?: BillingService;
   /** Private chat pairing claims per account per minute. */
   e2eClaimRatePerMinute?: number;
   e2eLookupRatePerMinute?: number;
@@ -279,6 +284,7 @@ export async function startConnectorGateway(
       ...(options.ring.ringPlatforms !== undefined && {
         ringPlatforms: options.ring.ringPlatforms,
       }),
+      ...(options.ring.noMinutes !== undefined && { noMinutes: options.ring.noMinutes }),
       inCall: (userId) => registry?.hasCallInUse(userId) ?? false,
       scheduler,
       now: () => new Date(clock.ms),
@@ -332,6 +338,7 @@ export async function startConnectorGateway(
       },
     }),
     onError: () => undefined,
+    ...(options.billing !== undefined && { billing: { service: options.billing } }),
     ...(shared && { sharedAgents: shared }),
     ...(files && {
       files: { service: files, agents: stores.agents, readRatePerMinute: 1000 },

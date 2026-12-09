@@ -45,6 +45,8 @@ export const errorCodeSchema = z.enum([
   'minutes_used_up',
   /** A ring refused because the person has no voice minutes left (409): no minutes, no rings. */
   'no_minutes',
+  /** `POST /v1/me/trial` refused (409): not a new account, or this email or phone had a trial. */
+  'trial_unavailable',
   /** A connector pairing code is wrong, used, or expired (ADR-023). */
   'pairing_invalid',
   /** A pairing code from one account was claimed by a computer linked to another (403, ADR-027). */

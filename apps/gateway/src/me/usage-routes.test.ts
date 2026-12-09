@@ -135,6 +135,32 @@ describe('GET /v1/me/usage plan block', () => {
     expect(body.plan).toMatchObject({ period_seconds_used: 125, seconds_left: 774 });
   });
 
+  it('offers the trial to a new account while enforcing, and no longer once it started', async () => {
+    const clock = () => NOW;
+    const accounts = new BillingAccounts(
+      new MemoryCollection<BillingAccount>(),
+      new MemoryCollection<Claim>(),
+      clock,
+    );
+    const service = new BillingService({
+      mode: 'on',
+      startAt: new Date('2026-11-01T00:00:00Z'),
+      meter: new MinuteMeter(new MemoryCollection<UsageRow>(), accounts, clock, {
+        complimentary: () => false,
+      }),
+      accounts,
+      hashKey: 'k'.repeat(32),
+      now: clock,
+      logger: { warn: () => undefined },
+    });
+    const profileFor = () => ({ email: 'new@example.com' });
+    expect((await usage({ billing: service, profileFor })).plan?.trial_available).toBe(true);
+    await service.startTrial('user-1', 'new@example.com', 'android-device-0001');
+    const after = await usage({ billing: service, profileFor });
+    expect(after.plan).toMatchObject({ id: 'trial', trial_available: false });
+    // Shadow never offers one (the shadow test above reads false).
+  });
+
   it('no plan block when billing is off (production today)', async () => {
     expect((await usage()).plan).toBeUndefined();
   });
@@ -144,6 +170,7 @@ describe('GET /v1/me/usage plan block', () => {
       enforcing: () => false,
       standing: () => Promise.reject(new Error('disk')),
       account: () => Promise.reject(new Error('disk')),
+      trialAvailable: () => Promise.reject(new Error('disk')),
     };
     const body = await usage({ billing: broken });
     expect(body.plan).toBeUndefined();

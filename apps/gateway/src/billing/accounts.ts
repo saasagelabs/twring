@@ -25,6 +25,8 @@ export const billingAccountSchema = z.object({
   existing: z.boolean(),
   trial_started_at: z.iso.datetime().optional(),
   tester_until: z.iso.datetime().optional(),
+  /** A later account on a phone whose free minutes another account holds: Free gets 0 seconds. */
+  free_blocked: z.boolean().optional(),
   founding: z.boolean(),
   /** Bought minutes, in seconds. They never expire. */
   topup_seconds: z.number().int().nonnegative(),
@@ -78,12 +80,24 @@ export class BillingAccounts {
     return (await this.accounts.read()).find((account) => account.user_id === userId);
   }
 
+  async list(): Promise<readonly BillingAccount[]> {
+    return this.accounts.read();
+  }
+
   /**
    * Returns the user's account, creating it on first sight. An account first made without an email
    * (a call debit, an admission check) takes the first email hash it is given; a later email hash
-   * never replaces the first.
+   * never replaces the first. When the email hash is taken, a founding list or existing-user
+   * backfill claim for it marks the account founding or existing (Task 2.4).
    */
-  ensure(userId: string, emailHash?: string): Promise<BillingAccount> {
+  async ensure(userId: string, emailHash?: string): Promise<BillingAccount> {
+    const marks =
+      emailHash === undefined
+        ? {}
+        : {
+            ...((await this.hasClaim(emailHash, 'founding_email')) ? { founding: true } : {}),
+            ...((await this.hasClaim(emailHash, 'existing_email')) ? { existing: true } : {}),
+          };
     return this.accounts.update((items) => {
       const index = items.findIndex((account) => account.user_id === userId);
       const found = items[index];
@@ -92,6 +106,7 @@ export class BillingAccounts {
           return { items, result: found };
         const filled: BillingAccount = {
           ...found,
+          ...marks,
           email_hash: emailHash,
           updated_at: this.now().toISOString(),
         };
@@ -106,6 +121,7 @@ export class BillingAccounts {
         first_seen_at: at,
         existing: false,
         founding: false,
+        ...marks,
         topup_seconds: 0,
         credited_transactions: [],
         updated_at: at,
@@ -140,6 +156,21 @@ export class BillingAccounts {
 
   async hasClaim(hash: string, kind: ClaimKind): Promise<boolean> {
     return (await this.claims.read()).some((claim) => claim.hash === hash && claim.kind === kind);
+  }
+
+  /** True when `userId` holds at least one claim of `kind` (for example a phone of its own). */
+  async holdsAny(userId: string, kind: ClaimKind): Promise<boolean> {
+    return (await this.claims.read()).some(
+      (claim) => claim.user_id === userId && claim.kind === kind,
+    );
+  }
+
+  /** True when nobody else holds `kind` for `hash` (a deleted account's claim counts as someone else). */
+  async claimFree(hash: string, kind: ClaimKind, userId: string): Promise<boolean> {
+    const found = (await this.claims.read()).find(
+      (claim) => claim.hash === hash && claim.kind === kind,
+    );
+    return found === undefined || found.user_id === userId;
   }
 
   /**

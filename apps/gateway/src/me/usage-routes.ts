@@ -13,7 +13,7 @@ export interface UsageRoutesOptions {
   /** The built-in demo line, when this server has one; its counts go in the `demo` block. */
   demoLine?: { enabled: boolean; limits: Pick<DailyLimits, 'usage'> };
   /** Voice minutes (ADR-057); absent while BILLING_MODE is off, and then no `plan` block. */
-  billing?: Pick<BillingService, 'enforcing' | 'standing' | 'account'>;
+  billing?: Pick<BillingService, 'enforcing' | 'standing' | 'account' | 'trialAvailable'>;
   userFor?: UserResolver;
   /** The signed-in email, so a first sight keeps its keyed hash. */
   profileFor?: ProfileResolver;
@@ -49,8 +49,8 @@ export function registerUsageRoutes(app: FastifyInstance, options: UsageRoutesOp
         ...usage,
         plan: planBlock(billing.enforcing(userId) ? 'on' : 'shadow', standing, {
           founding: account?.founding ?? false,
-          // The trial offer arrives with the trial (slice 2); until then nobody is offered one.
-          trialAvailable: false,
+          // Only while enforcing for this person (shadow reads false); the app then starts it.
+          trialAvailable: await billing.trialAvailable(userId, email),
           ...(store !== undefined && { store }),
         }),
       };

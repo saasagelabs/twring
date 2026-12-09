@@ -6,7 +6,7 @@ import { toSafeError } from '../redact';
 import type { BillingAccount, BillingAccounts } from './accounts';
 import { identityHash, normalizeEmail } from './identity';
 import type { DebitKind, MinuteMeter, Standing } from './meter';
-import { PLAN_RULES } from './plans';
+import { PLAN_RULES, TRIAL_DAYS } from './plans';
 
 /** BILLING_MODE (ADR-057): off is today's behaviour, shadow meters only, on enforces from the start. */
 export type BillingMode = 'off' | 'shadow' | 'on';
@@ -24,6 +24,19 @@ export type CallAdmission =
       /** When the minutes come back; absent when only a plan or top-up brings them back. */
       resetsAt?: Date;
     };
+
+export type TrialRefusal = 'not_new' | 'used_email' | 'used_phone' | 'not_on';
+export type TrialStart =
+  | { started: true; endsAt: Date }
+  | {
+      started: false;
+      reason: TrialRefusal;
+      /** With `not_new`: the plan the person is on, so the refusal names it (absent if unreadable). */
+      plan?: PlanId;
+      freeBlocked?: boolean;
+    };
+
+const DAY_MS = 86_400_000;
 
 /** Thrown when a Listen or voice note is refused for voice minutes; routes map it to 429. */
 export class MinutesUsedUpError extends Error {
@@ -83,6 +96,152 @@ export class BillingService {
       );
     }
     return this.opts.meter.standing(userId);
+  }
+
+  /** Whether the person could start a trial now (ignoring the phone, which only the app knows). */
+  async trialAvailable(userId: string, email?: string): Promise<boolean> {
+    const emailHash = this.emailHash(email);
+    const refusal = await this.trialRefusal(userId, emailHash);
+    return refusal === undefined;
+  }
+
+  /**
+   * Starts the one 7-day trial (card): only while enforcing for this person, for a new account,
+   * and when neither the normalized email nor the phone had a trial before (even on a deleted
+   * account). Both trial claims are taken only when the trial starts.
+   */
+  async startTrial(
+    userId: string,
+    email: string | undefined,
+    deviceId: string,
+  ): Promise<TrialStart> {
+    // The request carries the phone id, so it records the phone's free minutes as a ring
+    // registration does: a second account there that never registered for rings (Android sends
+    // that only with notifications on) gets no free minutes either. It can only block this account.
+    await this.registerDevice(userId, deviceId);
+    const emailHash = this.emailHash(email);
+    const refusal = await this.trialRefusal(userId, emailHash);
+    if (refusal === 'not_new')
+      return { started: false, reason: refusal, ...(await this.planOf(userId)) };
+    if (refusal !== undefined) return { started: false, reason: refusal };
+    const deviceHash = identityHash(this.opts.hashKey, 'device', deviceId);
+    const { accounts } = this.opts;
+    // A phone whose free minutes another account holds is that person's phone: no trial for a
+    // second account there either (store review logins are never blocked).
+    const preview = this.opts.previewUsers?.has(userId) === true;
+    if (
+      !(await accounts.claimFree(deviceHash, 'trial_device', userId)) ||
+      (!preview && !(await accounts.claimFree(deviceHash, 'free_device', userId)))
+    ) {
+      return { started: false, reason: 'used_phone' };
+    }
+    if (emailHash !== undefined && !(await accounts.claim(emailHash, 'trial_email', userId))) {
+      return { started: false, reason: 'used_email' };
+    }
+    if (!(await accounts.claim(deviceHash, 'trial_device', userId))) {
+      return { started: false, reason: 'used_phone' };
+    }
+    // The trial's phone is this account's: it holds the phone's free minutes too, even when the
+    // phone never registered for rings (Android sends that only with notifications on).
+    if (!preview) await accounts.claim(deviceHash, 'free_device', userId);
+    const at = this.now();
+    await accounts.update(userId, (a) => ({ ...a, trial_started_at: at.toISOString() }));
+    return { started: true, endsAt: new Date(at.getTime() + TRIAL_DAYS * DAY_MS) };
+  }
+
+  private async planOf(userId: string): Promise<{ plan?: PlanId; freeBlocked?: boolean }> {
+    try {
+      const { plan } = await this.opts.meter.standing(userId);
+      return { plan: plan.id, ...(plan.freeBlocked === true && { freeBlocked: true }) };
+    } catch {
+      return {};
+    }
+  }
+
+  private emailHash(email: string | undefined): string | undefined {
+    return email === undefined
+      ? undefined
+      : identityHash(this.opts.hashKey, 'email', normalizeEmail(email));
+  }
+
+  private async trialRefusal(
+    userId: string,
+    emailHash: string | undefined,
+  ): Promise<TrialRefusal | undefined> {
+    if (!this.enforcing(userId)) return 'not_on';
+    const account = await this.opts.accounts.ensure(userId, emailHash);
+    const { startAt } = this.opts;
+    if (
+      account.existing ||
+      account.trial_started_at !== undefined ||
+      (startAt !== undefined && Date.parse(account.first_seen_at) < startAt.getTime())
+    ) {
+      return 'not_new';
+    }
+    // A second account on a phone that already has a free account (store review logins never are).
+    if (account.free_blocked === true && this.opts.previewUsers?.has(userId) !== true) {
+      return 'used_phone';
+    }
+    if (
+      emailHash !== undefined &&
+      !(await this.opts.accounts.claimFree(emailHash, 'trial_email', userId))
+    ) {
+      return 'used_email';
+    }
+    return undefined;
+  }
+
+  /**
+   * One free account per phone (card): the first account seen on a phone holds its free minutes;
+   * a later different account there gets a 0-second Free bucket (it can still subscribe, and
+   * bought top-up still works). Store review logins, existing (pre-launch), complimentary and
+   * current tester accounts are never blocked, nor is an account that holds a phone of its own.
+   * Recorded in shadow too (shadow never refuses). Never throws: a failure is logged.
+   */
+  async registerDevice(userId: string, deviceId: string): Promise<{ freeBlocked: boolean }> {
+    if (this.opts.mode === 'off' || this.opts.previewUsers?.has(userId) === true) {
+      return { freeBlocked: false };
+    }
+    try {
+      const { accounts } = this.opts;
+      const account = await accounts.ensure(userId);
+      // Existing (owner, 2026-12-09), tester (while the month lasts) and complimentary accounts are
+      // never blocked, but a phone they were first on is still theirs, so a later account there
+      // gets no free minutes.
+      const exempt =
+        account.existing ||
+        (account.tester_until !== undefined &&
+          Date.parse(account.tester_until) > this.now().getTime()) ||
+        (await this.opts.meter.standing(userId)).plan.id === 'complimentary';
+      const hash = identityHash(this.opts.hashKey, 'device', deviceId);
+      // `claim` takes the phone only when nobody else holds it, never another account's phone. An
+      // account that holds a phone of its own (one sign-in on a spouse's phone) is not blocked
+      // (owner, 2026-12-09), whichever of the two phones it was seen on first.
+      const ownsPhone =
+        (await accounts.claim(hash, 'free_device', userId)) ||
+        (await accounts.holdsAny(userId, 'free_device'));
+      if (ownsPhone || exempt) {
+        // A block from before it had a phone of its own, or from before the backfill, is lifted.
+        if (account.free_blocked === true && (ownsPhone || account.existing)) {
+          await accounts.update(userId, (a) => {
+            const next = { ...a };
+            delete next.free_blocked;
+            return next;
+          });
+        }
+        return { freeBlocked: false };
+      }
+      if (account.free_blocked !== true) {
+        await accounts.update(userId, (a) => ({ ...a, free_blocked: true }));
+      }
+      return { freeBlocked: true };
+    } catch (error) {
+      this.opts.logger.warn(
+        { event: 'billing_device_failed', err: toSafeError(error) },
+        'could not record the phone for free minutes',
+      );
+      return { freeBlocked: false };
+    }
   }
 
   /** Whether a new call may start, and how long it may run. Always admits when not enforcing. */

@@ -231,6 +231,15 @@ export const CALLER_AUDIO_STALL_MS = 5_000;
  */
 const DUCK_REPLAY_MS = 200;
 
+/** "About one minute left." is due this long before the plan minutes end the call. */
+export const MINUTE_LEFT_BEFORE_MS = 60_000;
+/** Calls that start with less than this of plan minutes get no line (the cutoff is too near). */
+export const MINUTE_LEFT_MIN_MINUTES_MS = 70_000;
+/** How often a line that met someone speaking tries again. */
+const MINUTE_LEFT_RETRY_MS = 250;
+/** The line is given up if no quiet moment came by this long before the cutoff. */
+const MINUTE_LEFT_LATEST_BEFORE_MS = 15_000;
+
 /** A frame to publish, or (no frame) a marker whose callback runs when playback reaches it. */
 interface QueuedFrame {
   frame?: Int16Array;
@@ -327,8 +336,41 @@ export class CallRuntime {
     const { minutes, scheduler } = this.options;
     if (minutes !== undefined) {
       this.timer('minutes', minutes.ms, () => void this.end(minutes.reason));
+      this.armMinuteLeft(minutes.ms);
     }
     this.options.onAgentAnswered?.(scheduler.now());
+  }
+
+  /**
+   * "About one minute left." (owner, 2026-12-09): once, about a minute before the plan minutes end
+   * the call, only when they and not the daily or call cap are what ends it, and only when the call
+   * had more than a little over a minute. `minutes` is set only while billing is enforced.
+   */
+  private armMinuteLeft(minutesMs: number): void {
+    if (minutesMs < MINUTE_LEFT_MIN_MINUTES_MS) return;
+    const now = this.options.scheduler.now();
+    // The cap timer runs from the call's start; the minutes from the answer.
+    const capLeftMs = this.options.maxDurationMs - (now - this.startedAt);
+    if (minutesMs >= capLeftMs) return;
+    const cutoffAt = now + minutesMs;
+    this.timer('minute_left', minutesMs - MINUTE_LEFT_BEFORE_MS, () =>
+      this.minuteLeftDue(cutoffAt),
+    );
+  }
+
+  /** Says the line in a quiet moment, retrying briefly; skipped if none comes in time. */
+  private minuteLeftDue(cutoffAt: number): void {
+    if (this.ending !== undefined) return;
+    if (this.conversation?.sayNotice('minuteLeft') === true) {
+      this.log('minute_left_line');
+      return;
+    }
+    const next = this.options.scheduler.now() + MINUTE_LEFT_RETRY_MS;
+    if (next > cutoffAt - MINUTE_LEFT_LATEST_BEFORE_MS) {
+      this.log('minute_left_skipped');
+      return;
+    }
+    this.timer('minute_left', MINUTE_LEFT_RETRY_MS, () => this.minuteLeftDue(cutoffAt));
   }
 
   /** Resolves once the gateway is in the room and ready; failures end the call instead. */

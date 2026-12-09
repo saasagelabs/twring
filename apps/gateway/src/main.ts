@@ -651,6 +651,8 @@ const ringService = new RingService({
   ...ringPush,
   // With push on, a ring nobody could receive is refused so the agent messages instead.
   requireRingPhone: true,
+  // Paid plans: no minutes, no rings (only while billing enforces for this person).
+  ...(billing !== undefined && { noMinutes: (userId: string) => billing.noMinutes(userId) }),
   inCall: (userId) => calls?.registry.hasCallInUse(userId) ?? false,
   scheduler: systemScheduler,
   logger: ringLogger,

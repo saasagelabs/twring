@@ -17,6 +17,8 @@ export interface Lines {
   stopped: string;
   /** After an answer that broke off: says only that the rest was lost, nothing about the work. */
   replyBroken: string;
+  /** Said once, about a minute before the plan's voice minutes end the call (ADR-057). */
+  minuteLeft: string;
   /** Said once in place of the code a reply shows but does not read out (the call screen has it). */
   codeOnScreen: string;
   approvalPrompt: (agentName: string, action: ApprovalAction) => string;
@@ -125,6 +127,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Still working on it.',
     stopped: 'Okay, stopped.',
     replyBroken: 'I lost the rest of that answer.',
+    minuteLeft: 'About one minute left.',
     codeOnScreen: "I've left the code on screen.",
     approvalPrompt: (agent, action) =>
       `${agent} wants to ${EN_PHRASES[action]}. Say yes or no, or tap on your phone.`,
@@ -137,6 +140,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Sigo trabajando en ello.',
     stopped: 'De acuerdo, me detengo.',
     replyBroken: 'Lo siento, perdí el resto de esa respuesta.',
+    minuteLeft: 'Queda más o menos un minuto.',
     codeOnScreen: 'He dejado el código en la pantalla.',
     approvalPrompt: (agent, action) =>
       `${agent} quiere ${ES_PHRASES[action]}. Di sí o no, o toca en tu teléfono.`,
@@ -149,6 +153,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'अभी भी इस पर काम चल रहा है।',
     stopped: 'ठीक है, रोक दिया।',
     replyBroken: 'माफ़ कीजिए, उस जवाब का बाकी हिस्सा खो गया।',
+    minuteLeft: 'लगभग एक मिनट बाकी है।',
     codeOnScreen: 'कोड स्क्रीन पर छोड़ दिया है।',
     approvalPrompt: (agent, action) =>
       `${agent} को ${HI_PHRASES[action]} की अनुमति चाहिए। हाँ या ना बोलिए, या फ़ोन पर टैप कीजिए।`,
@@ -161,6 +166,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Je suis encore dessus.',
     stopped: "D'accord, j'arrête.",
     replyBroken: "Désolé, j'ai perdu la fin de cette réponse.",
+    minuteLeft: 'Il reste environ une minute.',
     codeOnScreen: "J'ai laissé le code à l'écran.",
     approvalPrompt: (agent, action) =>
       `${agent} veut ${FR_PHRASES[action]}. Répondez sur votre téléphone.`,
@@ -173,6 +179,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Ich arbeite noch daran.',
     stopped: 'Okay, gestoppt.',
     replyBroken: 'Entschuldigung, der Rest dieser Antwort ist verloren gegangen.',
+    minuteLeft: 'Noch etwa eine Minute.',
     codeOnScreen: 'Den Code habe ich auf dem Bildschirm gelassen.',
     approvalPrompt: (agent, action) =>
       `${agent} möchte ${DE_PHRASES[action]}. Bitte antworten Sie auf Ihrem Telefon.`,
@@ -185,6 +192,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Всё ещё работаю над этим.',
     stopped: 'Хорошо, останавливаюсь.',
     replyBroken: 'Извините, остаток этого ответа потерялся.',
+    minuteLeft: 'Осталась примерно минута.',
     codeOnScreen: 'Код можно посмотреть на экране.',
     approvalPrompt: (agent, action) =>
       `${agent} хочет ${RU_PHRASES[action]}. Ответьте на телефоне.`,
@@ -197,6 +205,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Ainda estou nisso.',
     stopped: 'Certo, parei.',
     replyBroken: 'Desculpe, perdi o resto dessa resposta.',
+    minuteLeft: 'Falta mais ou menos um minuto.',
     codeOnScreen: 'Deixei o código na tela.',
     approvalPrompt: (agent, action) =>
       `${agent} quer ${PT_PHRASES[action]}. Responda no seu telefone.`,
@@ -209,6 +218,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'まだ作業中です。',
     stopped: 'はい、止めました。',
     replyBroken: 'すみません、その回答の続きが途切れました。',
+    minuteLeft: '残りあと1分ほどです。',
     codeOnScreen: 'コードは画面に表示しています。',
     approvalPrompt: (agent, action) =>
       `${agent}が${JA_PHRASES[action]}許可を求めています。スマートフォンで答えてください。`,
@@ -221,6 +231,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Ci sto ancora lavorando.',
     stopped: 'Va bene, mi fermo.',
     replyBroken: 'Scusa, ho perso il resto di quella risposta.',
+    minuteLeft: 'Manca circa un minuto.',
     codeOnScreen: 'Ho lasciato il codice sullo schermo.',
     approvalPrompt: (agent, action) =>
       `${agent} vuole ${IT_PHRASES[action]}. Rispondi sul telefono.`,
@@ -233,6 +244,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Ik ben er nog mee bezig.',
     stopped: 'Oké, gestopt.',
     replyBroken: 'Excuses, de rest van dat antwoord is verloren gegaan.',
+    minuteLeft: 'Nog ongeveer een minuut.',
     codeOnScreen: 'De code staat op het scherm.',
     approvalPrompt: (agent, action) =>
       `${agent} wil ${NL_PHRASES[action]}. Antwoord op je telefoon.`,

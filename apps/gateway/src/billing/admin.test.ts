@@ -4,6 +4,7 @@ import { MemoryCollection } from '../store/collection';
 
 import { BillingAccounts, type BillingAccount, type Claim } from './accounts';
 import { BillingAdminUsageError, runAdmin } from './admin';
+import { identityHash, normalizeEmail } from './identity';
 import { MinuteMeter, type UsageRow } from './meter';
 
 const NOW = '2027-02-10T12:00:00.000Z';
@@ -237,5 +238,137 @@ describe('billing admin commands: edge cases', () => {
     const text = await runAdmin(stores, ['billing:show', 'u']);
     expect(text).toContain('plan: free');
     expect(text).toContain('until 2027-02-11T12:00:00.000Z');
+  });
+});
+
+describe('billing lists: testers, founding, existing-user backfill', () => {
+  const KEY = 'k'.repeat(32);
+
+  function listSetup(start = NOW) {
+    let now = new Date(start);
+    const clock = () => now;
+    const claims = new MemoryCollection<Claim>();
+    const accounts = new BillingAccounts(new MemoryCollection<BillingAccount>(), claims, clock);
+    const meter = new MinuteMeter(new MemoryCollection<UsageRow>(), accounts, clock, {
+      complimentary: () => false,
+    });
+    const files = new Map<string, string>();
+    let n = 0;
+    const file = (lines: string[]): string => {
+      const path = `f${n++}`;
+      files.set(path, lines.join('\n'));
+      return path;
+    };
+    const readText = (path: string): Promise<string> => {
+      const text = files.get(path);
+      return text === undefined ? Promise.reject(new Error('no such file')) : Promise.resolve(text);
+    };
+    const stores = { accounts, meter, now: clock, hashKey: KEY, readText };
+    return { stores, claims, file, setNow: (iso: string) => (now = new Date(iso)) };
+  }
+  const hash = (email: string) => identityHash(KEY, 'email', normalizeEmail(email));
+
+  it('founding matches later sign-ups by normalized email, and never stores the email', async () => {
+    const { stores, claims, file } = listSetup();
+    expect(await runAdmin(stores, ['billing:founding', '--file', file(['A.lice@gmail.com'])])).toBe(
+      'founding: 1 emails, 0 accounts marked',
+    );
+    const acc = await stores.accounts.ensure('new', hash('alice+x@gmail.com'));
+    expect(acc.founding).toBe(true);
+    expect(JSON.stringify(await claims.read())).not.toContain('alice');
+    expect((await stores.accounts.ensure('other', hash('bob@example.com'))).founding).toBe(false);
+  });
+
+  it('founding marks an existing account whose email matches, by the plain lower-cased form too', async () => {
+    const { stores, file } = listSetup();
+    const plain = identityHash(KEY, 'email', 'a.lice@gmail.com');
+    await stores.accounts.ensure('old', plain);
+    await stores.accounts.ensure('norm', hash('alice@gmail.com'));
+    expect(
+      await runAdmin(stores, ['billing:founding', '--file', file(['', ' A.lice@gmail.com '])]),
+    ).toBe('founding: 1 emails, 2 accounts marked');
+    expect((await stores.accounts.get('old'))!.founding).toBe(true);
+    expect((await stores.accounts.get('norm'))!.founding).toBe(true);
+  });
+
+  it('billing:founding --user marks one account founding', async () => {
+    const { stores } = listSetup();
+    expect(await runAdmin(stores, ['billing:founding', '--user', 'u'])).toBe(
+      'founding: 1 accounts marked',
+    );
+    expect((await stores.accounts.get('u'))!.founding).toBe(true);
+  });
+
+  it('testers get the tester plan until the given time and Free after', async () => {
+    const { stores, file, setNow } = listSetup('2027-02-02T10:00:00.000Z');
+    const csv = file(['user_id', 't1', 't2', '']);
+    expect(
+      await runAdmin(stores, ['billing:testers', '--file', csv, '--until', '2027-03-02T23:59:59Z']),
+    ).toBe('testers: 2 accounts until 2027-03-02T23:59:59.000Z');
+    expect((await stores.meter.standing('t1')).plan.id).toBe('tester');
+    setNow('2027-03-03T00:00:00.000Z');
+    expect((await stores.meter.standing('t2')).plan.id).toBe('free');
+  });
+
+  it('billing:testers refuses a CSV without a user_id column or a bad --until, writing nothing', async () => {
+    const { stores, file } = listSetup();
+    await expect(
+      runAdmin(stores, ['billing:testers', '--file', file(['email', 'x']), '--until', NOW]),
+    ).rejects.toBeInstanceOf(BillingAdminUsageError);
+    await expect(
+      runAdmin(stores, ['billing:testers', '--file', file(['user_id', 'x']), '--until', 'soon']),
+    ).rejects.toBeInstanceOf(BillingAdminUsageError);
+    expect(await stores.accounts.get('x')).toBeUndefined();
+  });
+
+  it('backfilled people never get a trial even with a new account id', async () => {
+    const { stores, file } = listSetup();
+    await runAdmin(stores, [
+      'billing:backfill',
+      '--emails',
+      file(['Carol@Example.com']),
+      '--users',
+      file(['old-user']),
+    ]);
+    expect((await stores.accounts.get('old-user'))!.existing).toBe(true);
+    const fresh = await stores.accounts.ensure('brand-new', hash('carol@example.com'));
+    expect(fresh.existing).toBe(true);
+    expect((await stores.accounts.ensure('stranger', hash('dan@example.com'))).existing).toBe(
+      false,
+    );
+  });
+
+  it('running the backfill twice changes nothing the second time', async () => {
+    const { stores, claims, file, setNow } = listSetup();
+    await stores.accounts.ensure('known', hash('erin@example.com'));
+    const argv = [
+      'billing:backfill',
+      '--emails',
+      file(['erin@example.com', 'fay@example.com']),
+      '--users',
+      file(['u1', 'u2']),
+    ];
+    expect(await runAdmin(stores, argv)).toBe(
+      'backfill: 3 accounts marked existing, 2 new email claims',
+    );
+    const accountsBefore = JSON.stringify(await stores.accounts.list());
+    const claimsBefore = JSON.stringify(await claims.read());
+    setNow('2027-02-11T12:00:00.000Z');
+    expect(await runAdmin(stores, argv)).toBe(
+      'backfill: 0 accounts marked existing, 0 new email claims',
+    );
+    expect(JSON.stringify(await stores.accounts.list())).toBe(accountsBefore);
+    expect(JSON.stringify(await claims.read())).toBe(claimsBefore);
+  });
+
+  it('list commands need the hash key and a readable file', async () => {
+    const { stores, file } = listSetup();
+    const noKey = { ...stores, hashKey: undefined };
+    await expect(
+      runAdmin(noKey, ['billing:founding', '--file', file(['a@b.com'])]),
+    ).rejects.toThrow(/BILLING_HASH_KEY/);
+    await expect(runAdmin(stores, ['billing:founding', '--file', 'missing'])).rejects.toThrow(
+      /Could not read/,
+    );
   });
 });
