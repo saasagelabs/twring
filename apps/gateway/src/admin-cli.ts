@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { access, chmod, rename, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -40,9 +40,10 @@ import {
  * works on hosted Twring too, which has no admin listener and needs no token. It prints JSON
  * aggregates for pricing (calls, minutes, providers, voice notes, Listen), never an id or a name.
  *
- * `billing:show <user id>` and `billing:grant <user id> ...` (hosted only, paid plans, ADR-057)
- * also work on the data folder; see `billing/admin.ts`. The running gateway keeps these files in
- * memory, so a grant is made with the gateway stopped: stop it, grant, start it.
+ * `billing:show`, `billing:grant`, `billing:testers`, `billing:founding` and `billing:backfill`
+ * (hosted only, paid plans, ADR-057) also work on the data folder (the list commands need
+ * BILLING_HASH_KEY); see `billing/admin.ts`. The running gateway keeps these files in memory, so
+ * these commands run with the gateway stopped: stop it, run them, start it.
  *
  * Offline commands talk to Twring's relay, not the admin listener, so the installer can run them
  * with `docker run` before the server starts (Ruling R3). They read `TWRING_RELAY_URL`,
@@ -124,7 +125,7 @@ export async function runAdminCli(
       break;
     default:
       out(
-        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], billing:show <id>, billing:grant <id>, ip, register, address, probe, unregister',
+        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], billing:show <id>, billing:grant <id>, billing:testers, billing:founding, billing:backfill, ip, register, address, probe, unregister',
       );
       return 2;
   }
@@ -237,7 +238,18 @@ async function runBilling(
     { complimentary: (userId) => complimentary.has(userId) },
   );
   try {
-    out(await runBillingAdmin({ accounts, meter, now }, argv));
+    out(
+      await runBillingAdmin(
+        {
+          accounts,
+          meter,
+          now,
+          ...(env.BILLING_HASH_KEY === undefined ? {} : { hashKey: env.BILLING_HASH_KEY }),
+          readText: (path) => readFile(path, 'utf8'),
+        },
+        argv,
+      ),
+    );
     return 0;
   } catch (error) {
     if (error instanceof BillingAdminUsageError) {
