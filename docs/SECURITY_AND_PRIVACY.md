@@ -31,7 +31,7 @@ User agent credentials:
 - redacted from logs;
 - never returned after save.
 
-Speech keys (a person's own voice-provider key, behind `SPEECH_KEYS_ENABLED`): sealed with AES-256-GCM, additional data binds user and provider; never logged and never returned (only the last four characters); checked live only against the fixed provider hosts.
+Speech keys (a person's own voice-provider key, behind `SPEECH_KEYS_ENABLED`, self-host only per ADR-055; hosted Twring never uses them): sealed with AES-256-GCM, additional data binds user and provider; never logged and never returned (only the last four characters); checked live only against the fixed provider hosts.
 
 xAI keys follow the same rules, with these specifics: the only host is `api.x.ai` (fixed, never taken from input); a key is checked with `GET /v1/tts/voices`; the key travels only in an `Authorization: Bearer` header; redirects are refused; the check times out after 5 s; keys are never logged.
 

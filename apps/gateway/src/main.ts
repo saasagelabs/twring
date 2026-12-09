@@ -358,6 +358,12 @@ const sharedAgents =
 const languages = new LanguageRepository(
   new JsonFileCollection(join(env.CORD_DATA_DIR, 'languages.json'), languageRecordSchema),
 );
+if (env.SPEECH_KEYS_IGNORED) {
+  storeLogger.warn(
+    { event: 'speech_keys_ignored_hosted' },
+    'SPEECH_KEYS_ENABLED ignored: own speech keys are self-host only',
+  );
+}
 const speechResolver = createSpeechResolver({
   enabled: env.SPEECH_KEYS_ENABLED,
   languageFor: (userId) => languages.get(userId),

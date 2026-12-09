@@ -334,6 +334,7 @@ describe('loadGatewayEnv', () => {
       THREADS_ENABLED: false,
       FILES_ENABLED: false,
       SPEECH_KEYS_ENABLED: false,
+      SPEECH_KEYS_IGNORED: false,
       SPEECH_KEY_WRITE_RATE_PER_MINUTE: 5,
       CORD_PUBLIC_URL: 'http://localhost:8080',
       THREAD_WRITE_RATE_PER_MINUTE: 30,
@@ -374,8 +375,14 @@ describe('loadGatewayEnv', () => {
     expect(() => loadGatewayEnv({ XAI_STT_SMART_TURN_TIMEOUT_MS: '5001' })).toThrow();
   });
 
-  it('turns speech keys on from the environment', () => {
-    expect(loadGatewayEnv({ SPEECH_KEYS_ENABLED: 'true' }).SPEECH_KEYS_ENABLED).toBe(true);
+  it('never turns speech keys on for hosted Twring, and flags the ignored switch', () => {
+    const unset = loadGatewayEnv({});
+    expect(unset.SPEECH_KEYS_ENABLED).toBe(false);
+    expect(unset.SPEECH_KEYS_IGNORED).toBe(false);
+    const asked = loadGatewayEnv({ SPEECH_KEYS_ENABLED: 'true' });
+    expect(asked.SPEECH_KEYS_ENABLED).toBe(false);
+    expect(asked.SPEECH_KEYS_IGNORED).toBe(true);
+    expect(loadGatewayEnv({ SPEECH_KEYS_ENABLED: 'false' }).SPEECH_KEYS_IGNORED).toBe(false);
   });
 
   it('requires Supabase auth and a public URL for the MCP connector', () => {
@@ -1126,7 +1133,9 @@ describe('loadGatewayEnv self-hosted mode', () => {
     expect(env.TWRING_MODE).toBe('selfhost');
     expect(env.AUTH_MODE).toBe('pairing');
     expect(env.SPEECH_KEYS_ENABLED).toBe(true);
+    expect(env.SPEECH_KEYS_IGNORED).toBe(false);
     expect(selfhost({ SPEECH_KEYS_ENABLED: 'false' }).SPEECH_KEYS_ENABLED).toBe(false);
+    expect(selfhost({ SPEECH_KEYS_ENABLED: 'true' }).SPEECH_KEYS_ENABLED).toBe(true);
   });
   it.each([
     'TWRING_SERVER_KEY_FILE',
