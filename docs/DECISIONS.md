@@ -1862,3 +1862,26 @@ reached systems Twring does not control.
 - A new provider host shows as `external` until it is added to `NAMED_SPAN_HOSTS`.
 - Production starts at 0.2 and staging at 1 in the example env files; servers change nothing until
   the variable is set.
+
+## ADR-055: Own speech keys are self-host only (2026-12-09)
+
+### Context
+
+Hosted Twring offered own speech keys (BYOK, ADR-033) next to Twring's keys. Pricing is being
+simplified, and at current volume the server cost is fixed whoever's speech keys run (private
+pricing sheet). A second key path on hosted adds plans, support and failover cases for little gain.
+
+### Decision
+
+- Own speech keys work only on self-hosted servers (`TWRING_MODE=selfhost`), on by default there;
+  `SPEECH_KEYS_ENABLED=false` turns them off.
+- Hosted Twring (`TWRING_MODE=hosted`, the default) never uses them, whatever
+  `SPEECH_KEYS_ENABLED` says. A hosted server that still sets it to true starts normally and logs
+  one `speech_keys_ignored_hosted` warning.
+
+### Consequences
+
+- Hosted users speak on Twring's keys; Settings > Voice accounts answers `speech_keys_disabled`.
+- Grok voices are unavailable on hosted, since Twring holds no xAI key.
+- Keys people already saved stay sealed and unused; Delete my data still removes them.
+- Marketing, privacy and pricing wording waits for a later owner decision.

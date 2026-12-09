@@ -391,7 +391,10 @@ export const gatewayEnvSchema = z
           .filter(Boolean);
         return ids.length === 0 ? undefined : ids;
       }),
-    /** People can save their own voice account keys (BYOK phase 1). */
+    /**
+     * People can save their own voice account keys (BYOK phase 1). Self-host only: on by default
+     * there, and always off on hosted Twring whatever this says (see SPEECH_KEYS_IGNORED).
+     */
     SPEECH_KEYS_ENABLED: envBoolean.optional(),
     SPEECH_KEY_WRITE_RATE_PER_MINUTE: ratePerMinute(5),
     CORD_PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
@@ -989,7 +992,10 @@ export const gatewayEnvSchema = z
     // RESEND_API_KEY stays the Resend key, so servers set up before EMAIL_API_KEY need no change.
     EMAIL_PROVIDER: env.EMAIL_PROVIDER ?? ('resend' as const),
     EMAIL_API_KEY: emailApiKey(env),
-    SPEECH_KEYS_ENABLED: env.SPEECH_KEYS_ENABLED ?? env.TWRING_MODE === 'selfhost',
+    // Own speech keys are self-host only: hosted Twring never uses them (stored keys stay put).
+    SPEECH_KEYS_ENABLED: env.TWRING_MODE === 'selfhost' && (env.SPEECH_KEYS_ENABLED ?? true),
+    // A hosted server that still asks for them: the gateway warns once at startup.
+    SPEECH_KEYS_IGNORED: env.TWRING_MODE === 'hosted' && env.SPEECH_KEYS_ENABLED === true,
     // Only development can reach this default: elsewhere the refinement above requires supabase.
     AUTH_MODE: env.AUTH_MODE ?? ('dev' as const),
     GATEWAY_AUDIO_TEST_MODE:
