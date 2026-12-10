@@ -90,3 +90,35 @@ describe('POST /v1/me/trial', () => {
     expect(res.statusCode).toBe(400);
   });
 });
+
+describe('POST /v1/me/plan/refresh', () => {
+  function stubApp(refreshPlan: () => Promise<boolean>) {
+    const server = Fastify();
+    registerBillingRoutes(server, {
+      billing: { startTrial: () => Promise.reject(new Error('unused')), refreshPlan },
+      userFor: (request) => String(request.headers['x-user']),
+      writeRatePerMinute: 100,
+    });
+    closers.push(() => server.close());
+    return server;
+  }
+  const refresh = (server: ReturnType<typeof stubApp>, user: string) =>
+    server.inject({ method: 'POST', url: '/v1/me/plan/refresh', headers: { 'x-user': user } });
+
+  it('a failed RevenueCat read answers 503 service_unavailable with a readable message', async () => {
+    const server = stubApp(() => Promise.reject(new Error('revenuecat_unavailable')));
+    const res = await refresh(server, 'alice');
+    expect(res.statusCode).toBe(503);
+    const body = errorResponseSchema.parse(res.json());
+    expect(body.error.code).toBe('service_unavailable');
+  });
+
+  it('the rate limit is per person: one person hitting it does not block another', async () => {
+    const server = stubApp(() => Promise.resolve(true));
+    for (let i = 0; i < 6; i += 1) expect((await refresh(server, 'alice')).statusCode).toBe(200);
+    expect((await refresh(server, 'alice')).statusCode).toBe(429);
+    const bob = await refresh(server, 'bob');
+    expect(bob.statusCode).toBe(200);
+    expect(bob.json()).toEqual({ refreshed: true });
+  });
+});

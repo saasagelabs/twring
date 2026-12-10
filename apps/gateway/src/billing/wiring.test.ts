@@ -5,6 +5,7 @@ import { MemoryCollection } from '../store/collection';
 
 import { BillingAccounts, type BillingAccount, type Claim } from './accounts';
 import { MinuteMeter, type UsageRow } from './meter';
+import type { RevenueCatWebhookOptions } from './revenuecat-webhook';
 import { BillingService, type BillingMode } from './service';
 
 /** Paid plans wired into the gateway (Task 2.1): the phone claim rides on the ring registration. */
@@ -34,10 +35,11 @@ function billing(mode: BillingMode) {
   });
 }
 
-async function gateway(service?: BillingService) {
+async function gateway(service?: BillingService, webhook?: RevenueCatWebhookOptions) {
   const g = await startConnectorGateway({
     ring: { push: false },
     ...(service !== undefined && { billing: service }),
+    ...(webhook !== undefined && { revenueCatWebhook: webhook }),
   });
   gateways.push(g);
   return g;
@@ -92,5 +94,37 @@ describe('billing wiring', () => {
       body: { device_id: 'android-device-0001' },
     });
     expect(refused.statusCode).toBe(409);
+  });
+
+  it('RevenueCat webhook: absent without its value, public to sign-in but checked by its own', async () => {
+    const without = await gateway(billing('on'));
+    const body = { api_version: '1.0', event: { id: 'e1', type: 'TEST', app_user_id: 'x' } };
+    expect((await without.send('POST', '/v1/billing/revenuecat', { body })).statusCode).toBe(404);
+    const auth = 'Bearer ' + 'w'.repeat(40);
+    const apply = () => Promise.resolve('ignored' as const);
+    const g = await gateway(billing('on'), {
+      authorization: auth,
+      sync: { apply },
+      events: new MemoryCollection(),
+      acceptSandbox: () => false,
+    });
+    const wrong = { authorization: 'Bearer nope' };
+    expect(
+      (await g.send('POST', '/v1/billing/revenuecat', { body, headers: wrong })).statusCode,
+    ).toBe(401);
+    const ok = { authorization: auth };
+    expect((await g.send('POST', '/v1/billing/revenuecat', { body, headers: ok })).statusCode).toBe(
+      200,
+    );
+  });
+
+  it('POST /v1/me/plan/refresh answers refreshed: false without RevenueCat, then rate limits', async () => {
+    const g = await gateway(billing('on'));
+    const refresh = () => g.send('POST', '/v1/me/plan/refresh', { user: 'alice' });
+    const first = await refresh();
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual({ refreshed: false });
+    for (let i = 0; i < 5; i += 1) await refresh();
+    expect((await refresh()).statusCode).toBe(429);
   });
 });

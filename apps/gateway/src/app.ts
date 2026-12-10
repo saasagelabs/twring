@@ -21,6 +21,10 @@ import { registerVoiceSampleRoutes, type VoiceSampleRoutesOptions } from './agen
 import type { RequestAuth, UserResolver } from './auth';
 import { devUserResolver } from './auth';
 import type { PlanErrorsMinBuild } from './billing/client-version';
+import {
+  registerRevenueCatWebhook,
+  type RevenueCatWebhookOptions,
+} from './billing/revenuecat-webhook';
 import { registerBillingRoutes } from './billing/routes';
 import type { BillingService } from './billing/service';
 import { registerCallRoutes, type CallRoutesOptions, type CallStarter } from './calls/routes';
@@ -141,7 +145,12 @@ export interface BuildAppOptions {
    * Voice minutes (ADR-057) for Listen, voice notes, files, usage and Delete my data. Absent while
    * BILLING_MODE is off: every route behaves as before. Calls get theirs through `calls`.
    */
-  billing?: { service: BillingService; planErrorMins?: PlanErrorsMinBuild };
+  billing?: {
+    service: BillingService;
+    planErrorMins?: PlanErrorsMinBuild;
+    /** RevenueCat's purchase webhook; present only when REVENUECAT_WEBHOOK_AUTH is set. */
+    revenueCatWebhook?: RevenueCatWebhookOptions;
+  };
   /** Mounts the public GET /privacy and GET /account-deletion pages when provided. */
   publicPages?: PublicPagesConfig;
   /**
@@ -693,6 +702,9 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         ...(userFor !== undefined && { userFor }),
       });
     }
+  }
+  if (billing?.revenueCatWebhook !== undefined) {
+    registerRevenueCatWebhook(app, billing.revenueCatWebhook);
   }
   if (billing !== undefined && ring !== undefined) {
     registerBillingRoutes(app, {

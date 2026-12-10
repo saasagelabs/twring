@@ -134,6 +134,9 @@ const SELFHOST_FORBIDDEN = [
   'BILLING_PREVIEW_USERS',
   'PLAN_ERRORS_MIN_BUILD_ANDROID',
   'PLAN_ERRORS_MIN_BUILD_IOS',
+  'REVENUECAT_WEBHOOK_AUTH',
+  'REVENUECAT_SECRET_KEY',
+  'REVENUECAT_ACCEPT_SANDBOX',
 ] as const;
 
 const SELFHOST_REQUIRED = [
@@ -486,6 +489,15 @@ export const gatewayEnvSchema = z
      * sees the paywall, and their sandbox purchases count. Comma-separated ids.
      */
     BILLING_PREVIEW_USERS: userIdList,
+    /**
+     * RevenueCat (Slice 3): the exact Authorization header value set on the webhook in the
+     * RevenueCat dashboard. The webhook route exists only when this is set. Never logged.
+     */
+    REVENUECAT_WEBHOOK_AUTH: z.string().min(32).max(500).optional(),
+    /** RevenueCat secret API key (`sk_...`), server only, for reading a customer. Never logged. */
+    REVENUECAT_SECRET_KEY: z.string().startsWith('sk_').max(500).optional(),
+    /** Apply SANDBOX purchases for everyone (staging). Unset: only store review logins' count. */
+    REVENUECAT_ACCEPT_SANDBOX: envBoolean.optional(),
     /** First app builds that understand the plan error codes; set per server (builds differ). */
     PLAN_ERRORS_MIN_BUILD_ANDROID: z.coerce.number().int().positive().optional(),
     PLAN_ERRORS_MIN_BUILD_IOS: z.coerce.number().int().positive().optional(),
@@ -796,6 +808,14 @@ export const gatewayEnvSchema = z
         code: 'custom',
         path: ['BILLING_HASH_KEY'],
         message: `is required when BILLING_MODE=${env.BILLING_MODE}`,
+      });
+    }
+    if (env.REVENUECAT_WEBHOOK_AUTH !== undefined && env.REVENUECAT_SECRET_KEY === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['REVENUECAT_SECRET_KEY'],
+        message:
+          'is required with REVENUECAT_WEBHOOK_AUTH (events are checked by reading RevenueCat)',
       });
     }
     if (!selfhost && env.BILLING_MODE === 'on' && env.BILLING_START_AT === undefined) {

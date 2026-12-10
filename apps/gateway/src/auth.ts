@@ -316,6 +316,8 @@ export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   '/v1/e2e/pairings/:offerId',
   '/v1/e2e/computer/devices',
   '/v1/e2e/computer/devices/:id',
+  // RevenueCat's purchase webhook, checked by its own Authorization value (ADR-057).
+  '/v1/billing/revenuecat',
 ]);
 
 /** Self-hosted only: the server's identity and pairing, which a phone reaches before it has a token. */
