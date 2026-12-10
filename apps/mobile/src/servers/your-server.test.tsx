@@ -154,7 +154,7 @@ describe('Your server', () => {
     expect(labels(tree)).toEqual([
       'Address',
       "Calls use your server's audio",
-      'Ring service: free while we launch',
+      'Ring service: free',
       'Leave this server',
       "Use Twring's service instead",
     ]);
@@ -182,7 +182,7 @@ describe('Your server', () => {
     ['expired', 'Ring service: ended. Ask your admin.'],
     ['unregistered', 'Ring service: not set up. On the server, run twring register.'],
     ['unknown', 'Ring service: checking'],
-    ['active', 'Ring service: free while we launch'],
+    ['active', 'Ring service: free'],
   ])('ring service %s has its line', async (state, line) => {
     mocks.api.serverInfo.mockResolvedValue({ ring_service: ring(state) });
     render(profile('member'));
@@ -201,11 +201,11 @@ describe('Your server', () => {
     render(profile('member'));
     await flush();
     const memberTree = render(profile('member'));
-    expect(row(memberTree, 'Ring service: free while we launch')?.props.value).toBeUndefined();
+    expect(row(memberTree, 'Ring service: free')?.props.value).toBeUndefined();
     mocks.state = [];
     render(profile('admin'));
     await flush();
-    expect(row(render(profile('admin')), 'Ring service: free while we launch')?.props.value).toBe(
+    expect(row(render(profile('admin')), 'Ring service: free')?.props.value).toBe(
       'Confirm the email Twring sent you within 7 days, or rings pause.',
     );
   });

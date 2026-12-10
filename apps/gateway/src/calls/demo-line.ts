@@ -8,7 +8,7 @@ import {
 
 import { CARTESIA_DEFAULT_VOICE_ID, DEEPGRAM_DEFAULT_VOICE_ID } from '../agents/voices';
 import { GuideAgent } from '../guide/guide-agent';
-import { GUIDE_KEYTERMS } from '../guide/knowledge';
+import { GUIDE_KEYTERMS, type GuidePricingPhase } from '../guide/knowledge';
 
 import type { DemoMonth } from '../billing/demo-month';
 
@@ -47,6 +47,8 @@ export interface DemoGuide {
   model: string;
   /** Cartesia is configured: the guide speaks with the Cartesia default voice. */
   cartesia: boolean;
+  /** Read at each call's start, so the switch to live at BILLING_START_AT needs no restart. */
+  pricingPhase?: () => GuidePricingPhase;
 }
 
 export function isTestRingCall(extras?: SavedAgentExtras): boolean {
@@ -73,6 +75,7 @@ export function demoLineCall(
             apiKey: guide.apiKey,
             model: guide.model,
             maxDurationS: GUIDE_CALL_MAX_S,
+            pricingPhase: guide.pricingPhase?.() ?? 'today',
           }),
         ),
       // The guide greets first, from the opening 'hello'.

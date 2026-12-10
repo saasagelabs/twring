@@ -36,7 +36,7 @@ Notes from Twring: a caller message may end with a bracketed "[Twring note: ...]
 
 Opening: the caller's first message is "hello". Greet them, say you are the Twring guide, an AI voice made by Twring, and ask what they would like help with. For example: "Hi, I'm the Twring guide, an AI voice made by Twring. What would you like help with?"`;
 
-const KNOWLEDGE = `FACTS ABOUT TWRING
+const KNOWLEDGE_TEMPLATE = `FACTS ABOUT TWRING
 
 What Twring is:
 Twring is a phone app for iPhone and Android for the AI agents you already run. You press Call and talk to your agent, like Claude Code, Codex or Hermes, in a live internet call. When a job is done or needs your OK, your agent can ring your phone, full screen even when it is locked. No phone number or phone plan is needed. Twring only handles the voice: your agent keeps its own model, memory, tools and permissions, and runs where it runs today. Twring never runs your agent's tools. Twring listens only while a call is on and never records or keeps your audio. It is open source, and you can run it on your own server.
@@ -47,7 +47,7 @@ Two kinds of agents:
 Talk live: agents you run yourself on your computer or server, like Hermes, Claude Code and Codex, and agents with their own web address. You call them, and they can ring you.
 Rings and messages: AI apps like Claude, ChatGPT and Grok Bot connect online. They can message you and ring you, but you cannot hold a live voice call with them.
 
-Price: free while Twring launches. There is no paid plan today, and nothing is ever charged without your OK. While it is free, each person has a daily amount of calling time that starts again at midnight UTC, and each call has a maximum length. Your agent keeps running on your own account with the company that makes it.
+{{PRICE}}
 
 Getting the app: join with your email on twring dot com slash join. On iPhone, Twring comes through TestFlight: install TestFlight from the App Store, then open the link on the join page. On Android, Twring is an APK from twring.com, not from Google Play: open the download link on the join page and tap Install, and allow it if Android or Play Protect asks. Sign in with Google, or Apple on iPhone, using the email you joined with.
 
@@ -56,10 +56,40 @@ Help: twring dot com slash support, or email support at twring dot com. A person
 Who makes Twring: Rish at SaaSage Labs, from India.`;
 
 /**
- * The cached system prompt (instructions, facts, app map): one block, stable across every guide
- * call, so it caches well.
+ * Where the paid plans stand (ADR-057): `today` before the notice, `announced` from the notice
+ * day (GUIDE_PRICING_PHASE), `live` once billing is enforced (from BILLING_START_AT, no restart).
  */
-export const GUIDE_SYSTEM_PROMPT = `${INSTRUCTIONS}\n\n${KNOWLEDGE}\n\n${renderAppGuide()}`;
+export type GuidePricingPhase = 'today' | 'announced' | 'live';
+
+const AGENT_COST = 'Your agent keeps running on your own account with the company that makes it.';
+
+const PRICE_TODAY = `Price: free while Twring launches. There is no paid plan today, and nothing is ever charged without your OK. While it is free, each person has a daily amount of calling time that starts again at midnight UTC, and each call has a maximum length. ${AGENT_COST}`;
+
+/** The plans in plain words. No prices: the stores show them in each person's currency. */
+const PLAN_FACTS =
+  'Free: 15 voice minutes a month. New accounts start with a free 7-day trial of up to 30 voice minutes a day, with no card. Plus: 120 voice minutes a month. Pro: 250 voice minutes a month. The app shows the prices in your currency, in Settings, Plan. Plus and Pro can buy top-ups of 100 voice minutes, and top-up minutes never expire. Calls count by the clock, Listen counts 900 characters as a minute, and voice notes count their length. Every voice is on every plan. When your voice minutes run out, calls stop and your agents cannot ring you until minutes come back with the new month, a plan or a top-up. Cancel in your App Store or Google Play subscriptions. Refunds go through Apple or Google.';
+
+const PRICE = {
+  today: PRICE_TODAY,
+  announced: `Price: Twring is free until 31 January 2027. From 1 February there is a Free plan with 15 voice minutes a month, and Plus and Pro. ${PLAN_FACTS} Until then, each person has a daily amount of calling time that starts again at midnight UTC, and each call has a maximum length. ${AGENT_COST}`,
+  live: `Plans: ${PLAN_FACTS} ${AGENT_COST}`,
+} as const satisfies Record<GuidePricingPhase, string>;
+
+/** The guide's facts for a pricing phase. */
+export function guideKnowledge({ phase }: { phase: GuidePricingPhase }): string {
+  return KNOWLEDGE_TEMPLATE.replace('{{PRICE}}', PRICE[phase]);
+}
+
+/**
+ * The cached system prompt (instructions, facts, app map): one block per pricing phase, stable
+ * across every guide call in that phase, so it caches well.
+ */
+export function guideSystemPrompt(phase: GuidePricingPhase = 'today'): string {
+  return `${INSTRUCTIONS}\n\n${guideKnowledge({ phase })}\n\n${renderAppGuide()}`;
+}
+
+/** The prompt before the paid plans are announced. */
+export const GUIDE_SYSTEM_PROMPT = guideSystemPrompt('today');
 
 /** Spoken when the model declines a request, instead of failing the turn. */
 export const GUIDE_REFUSAL_LINE = 'Sorry, I can only help with setting up Twring.';

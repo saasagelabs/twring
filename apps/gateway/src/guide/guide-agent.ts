@@ -17,7 +17,12 @@ import {
   type UserTurn,
 } from '@twring/contracts';
 
-import { GUIDE_LAST_MINUTE_NOTE, GUIDE_REFUSAL_LINE, GUIDE_SYSTEM_PROMPT } from './knowledge';
+import {
+  GUIDE_LAST_MINUTE_NOTE,
+  GUIDE_REFUSAL_LINE,
+  guideSystemPrompt,
+  type GuidePricingPhase,
+} from './knowledge';
 
 export const DEFAULT_GUIDE_MODEL = 'claude-haiku-5-5';
 /** Messages kept for one call; the oldest pairs drop first. */
@@ -40,6 +45,8 @@ export interface GuideAgentOptions {
   model?: string;
   /** The call's length cap: in its last minute the guide is told to wrap up. */
   maxDurationS?: number;
+  /** What the guide says about price (GUIDE_PRICING_PHASE, or live once billing is enforced). */
+  pricingPhase?: GuidePricingPhase;
   /** Injected in tests. */
   client?: GuideClient;
   now?: () => number;
@@ -91,12 +98,14 @@ export class GuideAgent implements TwringAgentAdapter {
   private closed = false;
   private readonly now: () => number;
   private readonly maxDurationMs: number | undefined;
+  private readonly systemPrompt: string;
   private startedAt = 0;
 
   constructor(options: GuideAgentOptions) {
     this.client = options.client ?? new Anthropic({ apiKey: options.apiKey });
     this.model = options.model ?? DEFAULT_GUIDE_MODEL;
     this.now = options.now ?? Date.now;
+    this.systemPrompt = guideSystemPrompt(options.pricingPhase ?? 'today');
     this.maxDurationMs =
       options.maxDurationS === undefined ? undefined : options.maxDurationS * 1000;
   }
@@ -150,9 +159,7 @@ export class GuideAgent implements TwringAgentAdapter {
           max_tokens: GUIDE_MAX_TOKENS,
           thinking: { type: 'disabled' },
           output_config: { effort: 'low' },
-          system: [
-            { type: 'text', text: GUIDE_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } },
-          ],
+          system: [{ type: 'text', text: this.systemPrompt, cache_control: { type: 'ephemeral' } }],
           messages: this.lastMinute()
             ? [
                 ...this.history.slice(0, -1),
