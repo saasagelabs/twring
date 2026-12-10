@@ -24,6 +24,7 @@ import {
   type DeviceInfoMessage,
 } from '@twring/contracts';
 import { ApiError, type TwringApi } from '../api/client';
+import { planCopy } from '../billing/plan-copy';
 import { keyRefusedCallMessage } from '../settings/voice-accounts';
 import { demoLine } from '../demo/demo-line';
 import {
@@ -131,6 +132,8 @@ const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
     message: "You've used today's calling time. It resets at midnight UTC.",
     retryable: false,
   },
+  // Replaced with the server's sentence (when minutes come back) where it is known.
+  MINUTES_USED_UP: { message: planCopy.minutesUsedUp, retryable: false },
   // Replaced with the local reset time where it is known (`serviceBusyMessage`).
   SERVICE_BUSY: {
     message: 'Twring is very busy today. Try again after midnight UTC.',
@@ -282,9 +285,9 @@ function endReasonErrorCode(reason: GatewayEndReason): CallErrorCode | undefined
       return 'GATEWAY_UNAVAILABLE';
     case 'daily_limit':
       return 'DAILY_LIMIT_REACHED';
-    // Paid plans (ADR-057): the plain ending until the plan screen gives it its own (Slice 4).
+    // Paid plans (ADR-057): the ending offers "See plans".
     case 'minutes_used_up':
-      return undefined;
+      return 'MINUTES_USED_UP';
     case 'deepgram_key_refused':
     case 'cartesia_key_refused':
     case 'xai_key_refused':
@@ -303,6 +306,7 @@ function sessionErrorCode(error: unknown): CallErrorCode {
   if (error instanceof CallApiError) {
     if (error.code === 'capacity_exceeded') return 'CALL_CAPACITY_EXCEEDED';
     if (error.code === 'daily_limit_reached') return 'DAILY_LIMIT_REACHED';
+    if (error.code === 'minutes_used_up') return 'MINUTES_USED_UP';
     if (error.code === 'service_busy') return 'SERVICE_BUSY';
     if (error.code === 'demo_limit_reached') return 'DEMO_LIMIT_REACHED';
     if (error.code === 'demo_unavailable') return 'DEMO_UNAVAILABLE';
@@ -458,7 +462,9 @@ export class CallController {
                   : code === 'SPEECH_KEY_REFUSED'
                     ? (error.serverMessage ??
                       "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.")
-                    : undefined,
+                    : code === 'MINUTES_USED_UP'
+                      ? error.serverMessage
+                      : undefined,
         );
       }
       return;

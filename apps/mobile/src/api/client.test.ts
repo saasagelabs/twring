@@ -242,6 +242,43 @@ describe('cord api client', () => {
     expect(calls[2]?.init.method).toBe('DELETE');
   });
 
+  it('claims this phone, starts the trial and refreshes the plan', async () => {
+    const answers = [
+      new Response(null, { status: 204 }),
+      json(200, { ends_at: '2027-02-09T10:00:00.000Z' }),
+      json(200, { refreshed: true }),
+    ];
+    const { api, calls } = client(() => Promise.resolve(answers.shift()!));
+    const device = `android-${'a'.repeat(32)}`;
+    await api.claimDevice(device);
+    expect(await api.startTrial(device)).toEqual({ ends_at: '2027-02-09T10:00:00.000Z' });
+    expect(await api.refreshPlan()).toEqual({ refreshed: true });
+    expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
+      'POST https://api.cord.invalid/v1/me/device',
+      'POST https://api.cord.invalid/v1/me/trial',
+      'POST https://api.cord.invalid/v1/me/plan/refresh',
+    ]);
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ device_id: device }));
+    expect(calls[1]?.init.body).toBe(JSON.stringify({ device_id: device }));
+  });
+
+  it('a refused trial carries the server message', async () => {
+    const { api } = client(() =>
+      Promise.resolve(
+        json(409, {
+          error: {
+            code: 'trial_unavailable',
+            message: "You've already had a Twring trial.",
+            request_id: 'r1',
+          },
+        }),
+      ),
+    );
+    await expect(api.startTrial(`ios-${'b'.repeat(32)}`)).rejects.toMatchObject({
+      code: 'trial_unavailable',
+    });
+  });
+
   it('posts validated call feedback and checks the response', async () => {
     const { api, calls } = client(() => Promise.resolve(json(200, { ok: true })));
     await api.sendCallFeedback('call_abcdefghij0123456789', {

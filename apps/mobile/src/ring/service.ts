@@ -12,7 +12,9 @@ import { appVersionLabel } from '@/api/app-version';
 import { addBeforeSignOut, authController, hostedApiAuth } from '@/auth';
 import { installRandomValues } from '@/auth/random-values';
 import { mobileEnv } from '@/config/env';
-import { reportSealSelfTestFailed } from '@/observability/sentry';
+import { createBillingSignIn } from '../billing/sign-in';
+import { billingBreadcrumb, reportSealSelfTestFailed } from '@/observability/sentry';
+import { purchases } from '../platform/purchases';
 import { sealKeys } from '@/platform/seal-keys';
 import { onActiveServerChanged } from '@/servers/active';
 import { selfhost } from '@/servers/auth';
@@ -143,11 +145,21 @@ setServerRingHooks({
   stop: (serverId) => ringRegistration.stopForServer(serverId),
 });
 
+/** Plans at hosted sign-in: the store account, this phone's free-minutes claim, the trial. */
+const billingSignIn = createBillingSignIn({
+  purchases,
+  api: hostedApi,
+  deviceId,
+  failed: billingBreadcrumb,
+});
+
 // Signing out first removes this phone's registration, while the session can still do it.
 addBeforeSignOut(async () => {
   try {
     await pushRegistration.signedOut();
   } finally {
+    // The store forgets the account too (never throws).
+    await billingSignIn.signedOut();
     // The next account must not inherit this one's seen missed calls.
     await forgetMissedSeen().catch(() => undefined);
   }
@@ -441,6 +453,23 @@ function registerSignedIn(): void {
   const state = authController()?.getState();
   if (state?.status === 'signed_in') void ringRegistration.signedIn(state.userId);
   else if (state?.status === 'disabled') void ringRegistration.signedIn('dev-user');
+}
+
+/**
+ * Runs the plan work after every hosted sign-in, whether or not notifications are allowed (one
+ * free account per phone needs the install id even when push is off). Never blocks sign-in.
+ */
+export function useBillingSignIn(): void {
+  useEffect(() => {
+    const check = () => {
+      if (profileStore.active().kind !== 'hosted') return;
+      const state = authController()?.getState();
+      if (state?.status === 'signed_in') void billingSignIn.signedIn(state.userId);
+    };
+    check();
+    const unsubscribe = authController()?.subscribe(check);
+    return () => unsubscribe?.();
+  }, []);
 }
 
 /**

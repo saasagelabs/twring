@@ -42,6 +42,7 @@ import {
   ringRouteQueued,
   ringState,
   setRingNavigatorReady,
+  useBillingSignIn,
   useRingCoordinator,
 } from '@/ring/service';
 import { watchServerIdentity } from '@/servers/switching';
@@ -252,6 +253,7 @@ function RootLayout() {
   // cannot; while sign-in or access is still read, the last account stays as it is.
   const full = signedIn && sameAccount && access.status === 'full';
   useRingCoordinator(ringState({ loading, signedIn, member, full }));
+  useBillingSignIn();
 
   if (gate === 'startup-wait') return <StartupWait />;
   if (gate === 'nothing') return null;

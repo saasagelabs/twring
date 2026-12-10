@@ -733,6 +733,7 @@ function FinishedCall({
     demo,
     demoRefused: failed?.code === 'DEMO_LIMIT_REACHED' || failed?.code === 'DEMO_UNAVAILABLE',
     lost: lostCall(call, view.connectedAt),
+    minutesUsedUp: failed?.code === 'MINUTES_USED_UP',
   });
   const run = (does: FinishedAction['does']) => {
     const fromFirstRun = demoFromFirstRun();
@@ -747,6 +748,11 @@ function FinishedCall({
         return;
       case 'close':
         exit();
+        return;
+      case 'plans':
+        // Settings holds the plan (Slice 4); the call is over, so it is left behind.
+        callController()?.reset();
+        router.navigate('/settings');
         return;
       case 'connect':
         callController()?.reset();
@@ -1076,6 +1082,7 @@ const NO_REFERENCE: ReadonlySet<string> = new Set([
   'DEMO_LIMIT_REACHED',
   'DEMO_UNAVAILABLE',
   'CALL_RATE_LIMITED',
+  'MINUTES_USED_UP',
 ]);
 
 /** The failure's code and server reference, for support. */

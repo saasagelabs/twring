@@ -18,6 +18,8 @@ export const callErrorCodeSchema = z.enum([
   'CALL_CAPACITY_EXCEEDED',
   /** Today's calling allowance is used up (refused at start, or ran out during the call). */
   'DAILY_LIMIT_REACHED',
+  /** The plan's voice minutes are used up (ADR-057: refused at start, or ran out mid-call). */
+  'MINUTES_USED_UP',
   /** Today's calling for the whole service is used up (`service_busy`). */
   'SERVICE_BUSY',
   /** The built-in demo line's calls for today are used up (`demo_limit_reached`). */
