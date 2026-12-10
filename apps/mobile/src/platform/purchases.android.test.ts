@@ -6,7 +6,9 @@ const sdkMock = vi.hoisted(() => ({
     logIn: vi.fn(),
     logOut: vi.fn(),
     isAnonymous: vi.fn(),
+    getAppUserID: vi.fn(() => Promise.resolve('user-1')),
     getOfferings: vi.fn(),
+    getCustomerInfo: vi.fn(),
     purchasePackage: vi.fn(),
     restorePurchases: vi.fn(),
     showManageSubscriptions: vi.fn(),
@@ -18,6 +20,7 @@ const sdkMock = vi.hoisted(() => ({
     PAYMENT_PENDING_ERROR: '20',
     LOG_OUT_ANONYMOUS_USER_ERROR: '22',
   },
+  STORE_REPLACEMENT_MODE: { CHARGE_PRORATED_PRICE: 'CHARGE_PRORATED_PRICE' },
 }));
 const linking = vi.hoisted(() => ({ openURL: vi.fn(() => Promise.resolve(true)) }));
 const active = vi.hoisted(() => ({ kind: 'hosted' }));
@@ -26,7 +29,12 @@ vi.mock('react-native-purchases', () => sdkMock);
 vi.mock('react-native', () => ({ Linking: linking, Platform: { OS: 'android' } }));
 vi.mock('@/servers/profiles', () => ({ profileStore: { active: () => active } }));
 
-import { PLAY_SUBSCRIPTIONS_URL, purchases, purchasesAndroid } from './purchases.android';
+import {
+  PLAY_SUBSCRIPTIONS_URL,
+  playUpgrade,
+  purchases,
+  purchasesAndroid,
+} from './purchases.android';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -64,8 +72,16 @@ describe('Android purchases', () => {
       code: sdkMock.PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR,
     });
     const p = purchasesAndroid('goog_pub');
+    await p.configure('user-1');
     const offer = await p.offer('default');
     expect(await p.buy(offer.plus!)).toEqual({ ok: false, reason: 'cancelled' });
+  });
+
+  it('Plus to Pro replaces the Plus subscription at a prorated price, not a second one', () => {
+    expect(playUpgrade('twring_plus')).toEqual({
+      oldProductIdentifier: 'twring_plus',
+      replacementMode: 'CHARGE_PRORATED_PRICE',
+    });
   });
 
   it('manage opens the Play subscriptions page', async () => {

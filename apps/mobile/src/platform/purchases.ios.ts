@@ -9,6 +9,7 @@ export type {
   PurchaseFailure,
   PurchaseResult,
   Purchases,
+  RestoreResult,
   StorePackage,
 } from './purchases-core';
 

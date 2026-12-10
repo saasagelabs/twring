@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { PurchaseResult, StorePackage } from '@/platform/purchases-core';
+import type { PurchaseResult, RestoreResult, StorePackage } from '@/platform/purchases-core';
 
 import { buyFlow, restoreFlow } from './buy-flow';
 
@@ -13,15 +13,19 @@ const pkg: StorePackage = {
   period: 'month',
 };
 
+type Refreshed = { refreshed: boolean } | undefined;
+
 function deps(
   result: PurchaseResult,
-  refresh = vi.fn(() => Promise.resolve<unknown>({ refreshed: true })),
+  refresh = vi.fn(() => Promise.resolve<Refreshed>({ refreshed: true })),
+  restored: RestoreResult = result.ok ? { ok: true, found: true } : result,
 ) {
   return {
     buy: vi.fn(() => Promise.resolve(result)),
-    restore: vi.fn(() => Promise.resolve(result)),
+    restore: vi.fn(() => Promise.resolve(restored)),
     refreshPlan: refresh,
     reload: vi.fn(),
+    reloadLater: vi.fn(),
     feedback: vi.fn(),
   };
 }
@@ -32,7 +36,7 @@ describe('buyFlow', () => {
     const order: string[] = [];
     d.buy.mockImplementation(() => (order.push('buy'), Promise.resolve({ ok: true })));
     d.refreshPlan.mockImplementation(
-      () => (order.push('refresh'), Promise.resolve({ refreshed: true })),
+      () => (order.push('refresh'), Promise.resolve<Refreshed>({ refreshed: true })),
     );
     d.reload.mockImplementation(() => order.push('reload'));
     expect(await buyFlow(d, pkg, 'plus')).toEqual({
@@ -52,13 +56,28 @@ describe('buyFlow', () => {
     );
   });
 
-  it('a failed refresh still reloads and still succeeds: the store took the payment', async () => {
+  it('a failed refresh says the payment arrived and the plan turns on soon, then reloads later', async () => {
     const d = deps(
       { ok: true },
-      vi.fn(() => Promise.reject<unknown>(new Error('503'))),
+      vi.fn(() => Promise.reject<Refreshed>(new Error('503'))),
     );
-    expect((await buyFlow(d, pkg, 'plus'))?.tone).toBe('success');
+    expect(await buyFlow(d, pkg, 'plus')).toEqual({
+      tone: 'info',
+      text: 'Payment received. Plus turns on in a moment.',
+    });
     expect(d.reload).toHaveBeenCalled();
+    expect(d.reloadLater).toHaveBeenCalled();
+  });
+
+  it('a refresh that has not seen the purchase yet never claims the plan is on', async () => {
+    const d = deps(
+      { ok: true },
+      vi.fn(() => Promise.resolve<Refreshed>({ refreshed: false })),
+    );
+    expect((await buyFlow(d, pkg, 'topup'))?.text).toBe(
+      'Payment received. Your 100 minutes arrive in a moment.',
+    );
+    expect(d.reloadLater).toHaveBeenCalled();
   });
 
   it('cancelled shows nothing and plays nothing', async () => {
@@ -91,6 +110,16 @@ describe('restoreFlow', () => {
     expect((await restoreFlow(d))?.text).toBe('Your purchases are restored.');
     expect(d.refreshPlan).toHaveBeenCalled();
     expect(d.reload).toHaveBeenCalled();
+    expect(d.reloadLater).not.toHaveBeenCalled();
+  });
+
+  it('nothing to restore says so, with no success buzz', async () => {
+    const d = deps({ ok: true }, undefined, { ok: true, found: false });
+    expect(await restoreFlow(d)).toEqual({
+      tone: 'info',
+      text: 'There was nothing to restore on this store account.',
+    });
+    expect(d.feedback).not.toHaveBeenCalled();
   });
 
   it('a failure says what to do next', async () => {

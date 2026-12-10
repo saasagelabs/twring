@@ -1,5 +1,5 @@
 import type { MeUsagePlan } from '@twring/contracts';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { twringApi } from '@/api';
@@ -55,7 +55,11 @@ export default function PlanScreen() {
   const { plan, loading, reload } = usePlan();
   const { state, retry } = useOffer(plan);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<FlowMessage | undefined>(undefined);
+  const [message, setMessage] = useState<{ flow: FlowMessage; at: 'footer' | 'body' } | undefined>(
+    undefined,
+  );
+  const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(later.current), []);
   const [legalNotice, setLegalNotice] = useState<string | undefined>(undefined);
   const platform = Platform.OS === 'ios' ? 'ios' : 'android';
 
@@ -84,35 +88,52 @@ export default function PlanScreen() {
     restore: () => store?.restore() ?? Promise.resolve({ ok: false, reason: 'store_problem' }),
     refreshPlan: async () => twringApi()?.refreshPlan(),
     reload,
+    reloadLater: () => {
+      clearTimeout(later.current);
+      later.current = setTimeout(reload, 5000);
+    },
     feedback: (kind) => playCallFeedback(kind === 'success' ? 'connected' : 'error'),
   };
 
-  async function run(task: () => Promise<FlowMessage | undefined>) {
+  /** `at` keeps the message next to the button that started it. */
+  async function run(task: () => Promise<FlowMessage | undefined>, at: 'footer' | 'body') {
     if (busy) return;
     setBusy(true);
     setMessage(undefined);
     try {
-      setMessage(await task());
+      const flow = await task();
+      setMessage(flow === undefined ? undefined : { flow, at });
     } finally {
       setBusy(false);
     }
   }
-  const buy = (pkg: StorePackage, what: 'plus' | 'pro' | 'topup') =>
-    void run(() => buyFlow(deps, pkg, what));
+  const buy = (pkg: StorePackage, what: 'plus' | 'pro' | 'topup', at: 'footer' | 'body') =>
+    void run(() => buyFlow(deps, pkg, what), at);
+  const messageView = (at: 'footer' | 'body') =>
+    message?.at === at ? <MessageText message={message.flow} /> : null;
   const legal = async (url: string) => setLegalNotice(await openLegal(url));
 
   const primaryCard = model.cards.find((c) => c.id === model.primary);
-  const footer =
+  const footerButton =
     primaryCard?.pkg !== undefined ? (
       <PrimaryButton
         label={`Get ${primaryCard.name}`}
         disabled={busy}
         accessibilityHint={`Buys ${primaryCard.name} for ${primaryCard.price ?? ''}`}
-        onPress={() => buy(primaryCard.pkg as StorePackage, primaryCard.id as 'plus' | 'pro')}
+        onPress={() =>
+          buy(primaryCard.pkg as StorePackage, primaryCard.id as 'plus' | 'pro', 'footer')
+        }
       />
     ) : model.buttons.includes('retry') ? (
       <PrimaryButton label="Try again" disabled={busy} onPress={retry} />
     ) : undefined;
+  const footer =
+    footerButton === undefined ? undefined : (
+      <View style={styles.footer}>
+        {messageView('footer')}
+        {footerButton}
+      </View>
+    );
 
   return (
     <Screen title={paywallCopy.title} back footer={footer}>
@@ -128,7 +149,7 @@ export default function PlanScreen() {
             card={card}
             primary={card.id === model.primary}
             busy={busy}
-            onBuy={(pkg) => buy(pkg, card.id as 'plus' | 'pro')}
+            onBuy={(pkg) => buy(pkg, card.id as 'plus' | 'pro', 'body')}
           />
         ))}
 
@@ -139,23 +160,12 @@ export default function PlanScreen() {
               label="Buy 100 minutes"
               disabled={busy}
               accessibilityHint={`Buys 100 voice minutes for ${model.topUp.pkg.priceString}, one time`}
-              onPress={() => model.topUp !== undefined && buy(model.topUp.pkg, 'topup')}
+              onPress={() => model.topUp !== undefined && buy(model.topUp.pkg, 'topup', 'body')}
             />
           </View>
         )}
 
-        {message !== undefined && (
-          <Text
-            accessibilityRole={message.tone === 'error' ? 'alert' : undefined}
-            accessibilityLiveRegion="polite"
-            style={[
-              type.bodyEmphasis,
-              { color: message.tone === 'error' ? palette.danger : palette.textPrimary },
-            ]}
-          >
-            {message.text}
-          </Text>
-        )}
+        {messageView('body')}
 
         {model.lines.map((line) => (
           <Text key={line} style={[type.caption, { color: palette.textSecondary }]}>
@@ -169,7 +179,7 @@ export default function PlanScreen() {
               label="Restore purchases"
               disabled={busy}
               accessibilityHint="Finds plans you already bought in the store"
-              onPress={() => void run(() => restoreFlow(deps))}
+              onPress={() => void run(() => restoreFlow(deps), 'body')}
             />
           )}
           {model.buttons.includes('manage') && (
@@ -202,6 +212,22 @@ export default function PlanScreen() {
         )}
       </View>
     </Screen>
+  );
+}
+
+function MessageText({ message }: { message: FlowMessage }) {
+  const palette = usePalette();
+  return (
+    <Text
+      accessibilityRole={message.tone === 'error' ? 'alert' : undefined}
+      accessibilityLiveRegion="polite"
+      style={[
+        type.bodyEmphasis,
+        { color: message.tone === 'error' ? palette.danger : palette.textPrimary },
+      ]}
+    >
+      {message.text}
+    </Text>
   );
 }
 
@@ -266,6 +292,7 @@ function PlanCardView({
 const styles = StyleSheet.create({
   body: { gap: space.lg, paddingBottom: space.xl },
   current: { gap: space.xs },
+  footer: { gap: space.sm },
   card: { borderWidth: 1, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
   links: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
 });

@@ -81,6 +81,13 @@ describe('paywallModel', () => {
     expect(m.cards[0]?.body).toBe('15 voice minutes a month.');
   });
 
+  it('a trial marks no card as your plan, and Plus stays primary', () => {
+    const model = paywallModel({ ...freePlan, id: 'trial' }, offer, 'ios');
+    expect(model.cards.filter((c) => c.current)).toEqual([]);
+    expect(model.primary).toBe('plus');
+    expect(model.showTopUp).toBe(false);
+  });
+
   it('a trial counts as Free: Plus is primary', () => {
     expect(paywallModel({ ...freePlan, id: 'trial' }, offer, 'ios').primary).toBe('plus');
   });

@@ -6,7 +6,9 @@ const sdkMock = vi.hoisted(() => ({
     logIn: vi.fn(),
     logOut: vi.fn(),
     isAnonymous: vi.fn(),
+    getAppUserID: vi.fn(() => Promise.resolve('user-1')),
     getOfferings: vi.fn(),
+    getCustomerInfo: vi.fn(),
     purchasePackage: vi.fn(),
     restorePurchases: vi.fn(),
     showManageSubscriptions: vi.fn(() => Promise.resolve()),
@@ -18,6 +20,7 @@ const sdkMock = vi.hoisted(() => ({
     PAYMENT_PENDING_ERROR: '20',
     LOG_OUT_ANONYMOUS_USER_ERROR: '22',
   },
+  STORE_REPLACEMENT_MODE: { CHARGE_PRORATED_PRICE: 'CHARGE_PRORATED_PRICE' },
 }));
 const active = vi.hoisted(() => ({ kind: 'hosted' }));
 

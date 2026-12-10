@@ -100,6 +100,8 @@ export function paywallModel(
 
   const loaded = offer !== undefined && (offer.plus !== undefined || offer.pro !== undefined);
   const current = plan.id === 'plus' || plan.id === 'pro' ? plan.id : 'free';
+  /** A trial or a complimentary account is not the Free plan, so no card says "Your plan". */
+  const onFree = plan.id === 'free';
   const card = (id: PaidPlan, pkg: StorePackage | undefined, name: string): PlanCard => ({
     id,
     name,
@@ -109,7 +111,7 @@ export function paywallModel(
     ...(id === 'plus' && plan.offering === 'founding' ? { note: paywallCopy.founding } : {}),
   });
   const cards: PlanCard[] = [
-    { id: 'free', name: 'Free', body: BODY.free, current: current === 'free' },
+    { id: 'free', name: 'Free', body: BODY.free, current: onFree },
     card('plus', offer?.plus, 'Plus'),
     card('pro', offer?.pro, 'Pro'),
   ];

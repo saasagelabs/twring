@@ -21,6 +21,9 @@ export type PurchaseFailure = 'cancelled' | 'pending' | 'not_allowed' | 'store_p
 
 export type PurchaseResult = { ok: true } | { ok: false; reason: PurchaseFailure };
 
+/** `found` is false when the store had nothing on this account to restore. */
+export type RestoreResult = { ok: true; found: boolean } | { ok: false; reason: PurchaseFailure };
+
 export interface Purchases {
   /** Ties the store's purchases to the Twring account (the Supabase user id). */
   configure(userId: string): Promise<void>;
@@ -28,7 +31,7 @@ export interface Purchases {
   signOut(): Promise<void>;
   offer(which: 'default' | 'founding'): Promise<Offer>;
   buy(pkg: StorePackage): Promise<PurchaseResult>;
-  restore(): Promise<PurchaseResult>;
+  restore(): Promise<RestoreResult>;
   /** Opens the store's own subscription page. */
   manage(store: 'app_store' | 'play_store' | undefined): Promise<void>;
 }
@@ -40,9 +43,15 @@ export interface PurchasesSdk {
     logIn(appUserID: string): Promise<unknown>;
     logOut(): Promise<unknown>;
     isAnonymous(): Promise<boolean>;
+    getAppUserID(): Promise<string>;
     getOfferings(): Promise<PurchasesOfferings>;
-    purchasePackage(pkg: PurchasesPackage): Promise<unknown>;
-    restorePurchases(): Promise<unknown>;
+    getCustomerInfo(): Promise<StoreCustomer>;
+    purchasePackage(
+      pkg: PurchasesPackage,
+      upgradeInfo?: null,
+      productChangeInfo?: unknown,
+    ): Promise<unknown>;
+    restorePurchases(): Promise<StoreCustomer>;
   };
   PURCHASES_ERROR_CODE: {
     PURCHASE_CANCELLED_ERROR: string;
@@ -51,6 +60,19 @@ export interface PurchasesSdk {
     PAYMENT_PENDING_ERROR: string;
   };
 }
+
+/** The parts of the store's customer record Twring reads. */
+export interface StoreCustomer {
+  activeSubscriptions: readonly string[];
+  entitlements: { active: Readonly<Record<string, unknown>> };
+  nonSubscriptionTransactions: readonly unknown[];
+}
+
+/**
+ * How a platform swaps one subscription for another. Google Play needs the old product named or it
+ * starts a second subscription; the App Store swaps within the subscription group on its own.
+ */
+export type ProductChange = (oldProductId: string) => unknown;
 
 /** Store errors become a reason; no raw store text ever reaches the screen. */
 export function failureReason(sdk: PurchasesSdk, error: unknown): PurchaseFailure {
@@ -94,20 +116,50 @@ export function createPurchases(
   sdk: PurchasesSdk,
   apiKey: string,
   manage: Purchases['manage'],
+  productChange?: ProductChange,
 ): Purchases {
   const packages = new Map<string, PurchasesPackage>();
   let configured = false;
+  /** The signed-in Twring account; a purchase must land on it, never on an anonymous store user. */
+  let account: string | undefined;
+
+  async function logIn(userId: string): Promise<void> {
+    if (!configured) {
+      sdk.default.configure({ apiKey, appUserID: userId });
+      configured = true;
+      return;
+    }
+    await sdk.default.logIn(userId);
+  }
+
+  /** True when the store user is the signed-in account, logging in again if an earlier try failed. */
+  async function storeIsAccount(): Promise<boolean> {
+    if (account === undefined) return false;
+    try {
+      if (!configured || (await sdk.default.getAppUserID()) !== account) await logIn(account);
+      return (await sdk.default.getAppUserID()) === account;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The Plus product a Pro purchase replaces, when the store has one active. */
+  async function replacing(pkg: PurchasesPackage): Promise<unknown> {
+    if (productChange === undefined || !pkg.product.identifier.startsWith('twring_pro')) {
+      return undefined;
+    }
+    const customer = await sdk.default.getCustomerInfo();
+    const plus = customer.activeSubscriptions.find((id) => id.startsWith('twring_plus'));
+    return plus === undefined ? undefined : productChange(plus.split(':')[0] ?? plus);
+  }
 
   return {
     async configure(userId) {
-      if (!configured) {
-        sdk.default.configure({ apiKey, appUserID: userId });
-        configured = true;
-        return;
-      }
-      await sdk.default.logIn(userId);
+      account = userId;
+      await logIn(userId);
     },
     async signOut() {
+      account = undefined;
       if (!configured) return;
       if (await sdk.default.isAnonymous()) return;
       await sdk.default.logOut();
@@ -122,17 +174,24 @@ export function createPurchases(
     async buy(pkg) {
       const native = packages.get(pkg.id);
       if (native === undefined) return { ok: false, reason: 'store_problem' };
+      if (!(await storeIsAccount())) return { ok: false, reason: 'store_problem' };
       try {
-        await sdk.default.purchasePackage(native);
+        const change = await replacing(native);
+        if (change === undefined) await sdk.default.purchasePackage(native);
+        else await sdk.default.purchasePackage(native, null, change);
         return { ok: true };
       } catch (error) {
         return { ok: false, reason: failureReason(sdk, error) };
       }
     },
     async restore() {
+      if (!(await storeIsAccount())) return { ok: false, reason: 'store_problem' };
       try {
-        await sdk.default.restorePurchases();
-        return { ok: true };
+        const customer = await sdk.default.restorePurchases();
+        const found =
+          Object.keys(customer.entitlements.active).length > 0 ||
+          customer.nonSubscriptionTransactions.length > 0;
+        return { ok: true, found };
       } catch (error) {
         return { ok: false, reason: failureReason(sdk, error) };
       }

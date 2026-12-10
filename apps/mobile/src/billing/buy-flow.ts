@@ -1,4 +1,4 @@
-import type { PurchaseResult, StorePackage } from '@/platform/purchases-core';
+import type { PurchaseResult, RestoreResult, StorePackage } from '@/platform/purchases-core';
 
 export interface FlowMessage {
   tone: 'success' | 'info' | 'error';
@@ -7,9 +7,12 @@ export interface FlowMessage {
 
 export interface FlowDeps {
   buy(pkg: StorePackage): Promise<PurchaseResult>;
-  restore(): Promise<PurchaseResult>;
-  refreshPlan(): Promise<unknown>;
+  restore(): Promise<RestoreResult>;
+  /** `refreshed` is true when the server read the store and the plan now shows the purchase. */
+  refreshPlan(): Promise<{ refreshed: boolean } | undefined>;
   reload(): void;
+  /** Reloads once more a little later, for a purchase the server has not seen yet. */
+  reloadLater(): void;
   feedback(kind: 'success' | 'error'): void;
 }
 
@@ -21,14 +24,26 @@ const ON = {
 
 const NAME = { plus: 'Plus', pro: 'Pro', topup: 'Your top-up' } as const;
 
-/** The store took it: ask the server to read the store now (the webhook may lag), then reload. */
-async function settle(deps: FlowDeps): Promise<void> {
+const SOON = {
+  plus: 'Payment received. Plus turns on in a moment.',
+  pro: 'Payment received. Pro turns on in a moment.',
+  topup: 'Payment received. Your 100 minutes arrive in a moment.',
+} as const;
+
+/**
+ * The store took it: ask the server to read the store now (the webhook may lag), then reload.
+ * False when the server has not seen it yet; a later reload picks it up.
+ */
+async function settle(deps: FlowDeps): Promise<boolean> {
+  let seen = false;
   try {
-    await deps.refreshPlan();
+    seen = (await deps.refreshPlan())?.refreshed === true;
   } catch {
     // The webhook still arrives; the reload shows whatever the server knows now.
   }
   deps.reload();
+  if (!seen) deps.reloadLater();
+  return seen;
 }
 
 /** Buy, refresh the plan, reload; cancelled says nothing. */
@@ -39,9 +54,9 @@ export async function buyFlow(
 ): Promise<FlowMessage | undefined> {
   const result = await deps.buy(pkg);
   if (result.ok) {
-    await settle(deps);
+    const seen = await settle(deps);
     deps.feedback('success');
-    return { tone: 'success', text: ON[what] };
+    return seen ? { tone: 'success', text: ON[what] } : { tone: 'info', text: SOON[what] };
   }
   if (result.reason === 'cancelled') return undefined;
   if (result.reason === 'pending') {
@@ -59,10 +74,15 @@ export async function buyFlow(
 
 export async function restoreFlow(deps: FlowDeps): Promise<FlowMessage | undefined> {
   const result = await deps.restore();
+  if (result.ok && !result.found) {
+    return { tone: 'info', text: 'There was nothing to restore on this store account.' };
+  }
   if (result.ok) {
-    await settle(deps);
+    const seen = await settle(deps);
     deps.feedback('success');
-    return { tone: 'success', text: 'Your purchases are restored.' };
+    return seen
+      ? { tone: 'success', text: 'Your purchases are restored.' }
+      : { tone: 'info', text: 'Your purchases are found. Your plan updates in a moment.' };
   }
   if (result.reason === 'cancelled') return undefined;
   deps.feedback('error');

@@ -1,5 +1,5 @@
 import { Linking } from 'react-native';
-import Sdk, { PURCHASES_ERROR_CODE } from 'react-native-purchases';
+import Sdk, { PURCHASES_ERROR_CODE, STORE_REPLACEMENT_MODE } from 'react-native-purchases';
 
 import { profileStore } from '@/servers/profiles';
 
@@ -10,6 +10,7 @@ export type {
   PurchaseFailure,
   PurchaseResult,
   Purchases,
+  RestoreResult,
   StorePackage,
 } from './purchases-core';
 
@@ -21,11 +22,27 @@ const sdk = { default: Sdk, PURCHASES_ERROR_CODE } as unknown as PurchasesSdk;
  */
 export const PLAY_SUBSCRIPTIONS_URL = 'https://play.google.com/store/account/subscriptions';
 
+/**
+ * Plus to Pro on Play: replace the Plus subscription at once and charge the prorated difference, so
+ * the person never pays for two plans.
+ */
+export function playUpgrade(oldProductId: string) {
+  return {
+    oldProductIdentifier: oldProductId,
+    replacementMode: STORE_REPLACEMENT_MODE.CHARGE_PRORATED_PRICE,
+  };
+}
+
 /** The Android wrapper for one public key (`goog_...`). */
 export function purchasesAndroid(apiKey: string): Purchases {
-  return createPurchases(sdk, apiKey, async () => {
-    await Linking.openURL(PLAY_SUBSCRIPTIONS_URL);
-  });
+  return createPurchases(
+    sdk,
+    apiKey,
+    async () => {
+      await Linking.openURL(PLAY_SUBSCRIPTIONS_URL);
+    },
+    playUpgrade,
+  );
 }
 
 let instance: Purchases | undefined;
