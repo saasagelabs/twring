@@ -22,7 +22,7 @@ export async function loadPlan(
   }
 }
 
-export function usePlan(): { plan: MeUsagePlan | undefined; loading: boolean; reload(): void } {
+export function usePlan(): { plan: MeUsagePlan | undefined; loading: boolean; reload: () => void } {
   const [plan, setPlan] = useState<MeUsagePlan | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);

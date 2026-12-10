@@ -302,6 +302,7 @@ function RootLayout() {
                 <Stack.Screen name="settings/ready" />
                 <Stack.Screen name="settings/voice-accounts" />
                 <Stack.Screen name="language" />
+                <Stack.Screen name="plan" />
                 <Stack.Screen name="agents/[id]/voice" />
                 <Stack.Screen name="agents/[id]/words" />
                 <Stack.Screen name="agents/[id]/media" />

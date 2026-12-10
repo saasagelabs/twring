@@ -750,9 +750,9 @@ function FinishedCall({
         exit();
         return;
       case 'plans':
-        // Settings holds the plan (Slice 4); the call is over, so it is left behind.
+        // The call is over, so it is left behind for the plan screen.
         callController()?.reset();
-        router.navigate('/settings');
+        router.navigate('/plan');
         return;
       case 'connect':
         callController()?.reset();
