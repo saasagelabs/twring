@@ -108,3 +108,44 @@ describe('billing at sign-in', () => {
     expect(api.claimDevice).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('billing at sign-in: edge cases', () => {
+  it('a second account on the same phone, without a sign-out between, runs again for that account', async () => {
+    const { billing, store, api } = setup({ trial: true });
+    await billing.signedIn('user-1');
+    await billing.signedIn('user-2');
+    expect(store.configure.mock.calls).toEqual([['user-1'], ['user-2']]);
+    expect(api.claimDevice).toHaveBeenCalledTimes(2);
+    expect(api.startTrial).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failing store, device id and usage read never throw', async () => {
+    const { billing, store, api, failed } = setup({ trial: true });
+    store.configure.mockRejectedValueOnce(new Error('store down'));
+    api.usage.mockRejectedValueOnce(new Error('offline'));
+    await expect(billing.signedIn('user-1')).resolves.toBeUndefined();
+    expect(failed.mock.calls).toEqual([['store'], ['trial']]);
+    expect(api.startTrial).not.toHaveBeenCalled();
+  });
+
+  it('a failing trial start never throws', async () => {
+    const { billing, api, failed } = setup({ trial: true });
+    api.startTrial.mockRejectedValueOnce(new Error('409'));
+    await expect(billing.signedIn('user-1')).resolves.toBeUndefined();
+    expect(failed).toHaveBeenCalledWith('trial');
+  });
+
+  it('a failing store sign-out never throws', async () => {
+    const { billing, store, failed } = setup();
+    store.signOut.mockRejectedValueOnce(new Error('x'));
+    await expect(billing.signedOut()).resolves.toBeUndefined();
+    expect(failed).toHaveBeenCalledWith('store_sign_out');
+  });
+
+  it('two sign-ins at once for one account run the work once', async () => {
+    const { billing, store, api } = setup({ trial: true });
+    await Promise.all([billing.signedIn('user-1'), billing.signedIn('user-1')]);
+    expect(store.configure).toHaveBeenCalledTimes(1);
+    expect(api.startTrial).toHaveBeenCalledTimes(1);
+  });
+});

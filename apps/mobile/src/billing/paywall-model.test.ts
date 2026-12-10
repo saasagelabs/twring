@@ -196,6 +196,6 @@ describe('paywallModel', () => {
       paywallModel(testerPlan, offer, 'ios'),
       paywallModel(freePlan, undefined, 'ios'),
     ]);
-    expect(all).not.toContain('—');
+    expect(all).not.toContain('\u2014');
   });
 });

@@ -128,3 +128,25 @@ describe('restoreFlow', () => {
     );
   });
 });
+
+describe('buyFlow: edge cases', () => {
+  it('a refresh that throws still reloads now and later and never claims the plan is on', async () => {
+    const d = deps(
+      { ok: true },
+      vi.fn(() => Promise.reject<Refreshed>(new Error('down'))),
+    );
+    const msg = await buyFlow(d, pkg, 'plus');
+    expect(msg?.tone).toBe('info');
+    expect(d.reload).toHaveBeenCalledTimes(1);
+    expect(d.reloadLater).toHaveBeenCalledTimes(1);
+  });
+
+  it('pending and cancelled never refresh or buzz', async () => {
+    for (const reason of ['pending', 'cancelled'] as const) {
+      const d = deps({ ok: false, reason });
+      await buyFlow(d, pkg, 'plus');
+      expect(d.refreshPlan).not.toHaveBeenCalled();
+      expect(d.feedback).not.toHaveBeenCalled();
+    }
+  });
+});
