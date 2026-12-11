@@ -30,6 +30,12 @@ describe('call ended actions', () => {
       'ghost:Done',
     ]);
   });
+  it('minutes used up leads to the plans', () => {
+    expect(finishedActions({ ...base, failed: true, minutesUsedUp: true })).toEqual([
+      { kind: 'primary', label: 'See plans', does: 'plans' },
+      { kind: 'ghost', label: 'Done', does: 'close' },
+    ]);
+  });
   it('leads a finished demo to connecting your own agent', () => {
     expect(labels({ ...base, demo: true })).toEqual([
       'primary:Connect your own agent',

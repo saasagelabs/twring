@@ -355,6 +355,7 @@ describe('loadGatewayEnv', () => {
       APPLE_SIGNIN_CLIENT_ID: 'com.twring.app',
       SERVICE_DAILY_CALL_SECONDS: 0,
       BILLING_MODE: 'off',
+      GUIDE_PRICING_PHASE: 'today',
       TESTER_MONTH_ENDS_AT: new Date('2027-03-02T23:59:59Z'),
       LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: 0,
       CORD_DATA_DIR: './data',
@@ -1269,6 +1270,11 @@ describe('paid plans settings (ADR-057)', () => {
     expect(env.PLAN_ERRORS_MIN_BUILD_ANDROID).toBeUndefined();
     expect(env.PLAN_ERRORS_MIN_BUILD_IOS).toBeUndefined();
     expect(env.TESTER_MONTH_ENDS_AT).toEqual(new Date('2027-03-02T23:59:59Z'));
+    expect(env.GUIDE_PRICING_PHASE).toBe('today');
+  });
+  it('reads the guide pricing phase and refuses anything else', () => {
+    expect(load({ GUIDE_PRICING_PHASE: 'announced' }).GUIDE_PRICING_PHASE).toBe('announced');
+    expect(() => load({ GUIDE_PRICING_PHASE: 'soon' })).toThrow(/GUIDE_PRICING_PHASE/);
   });
   it('reads every billing setting', () => {
     const env = load({

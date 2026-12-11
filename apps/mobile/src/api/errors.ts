@@ -39,7 +39,8 @@ export const AGENT_OFFLINE_COPY: ErrorCopy = { message: COMPUTER_OFFLINE_MESSAGE
 
 /**
  * User copy for any failure from the Twring API. Never shows raw codes as the message; server text
- * is shown only for the `speech_key_*` codes (it names the provider), capped at 200 characters.
+ * is shown only for the `speech_key_*` codes (it names the provider) and the plan codes (they say
+ * when minutes come back), capped at 200 characters.
  * `provider`, when the caller knows which voice account the request was about, lets the fallback
  * name it if the server sent no sentence of its own.
  */
@@ -188,17 +189,17 @@ export function apiErrorCopy(
     // Paid plans (ADR-057). The gateway sends these only to builds new enough to know them.
     case 'minutes_used_up':
       return withDetail({
-        message: "You've used your voice minutes. Choose a plan in Settings.",
+        message: serverMessage ?? "You've used your voice minutes. Choose a plan in Settings.",
         retryable: false,
       });
     case 'trial_unavailable':
       return withDetail({
-        message: "A trial isn't available for this account. You're on Free.",
+        message: serverMessage ?? "A trial isn't available for this account. You're on Free.",
         retryable: false,
       });
     case 'no_minutes':
       return withDetail({
-        message: "You have no voice minutes left, so your phone won't ring.",
+        message: serverMessage ?? "You have no voice minutes left, so your phone won't ring.",
         retryable: false,
       });
     case 'pairing_invalid':

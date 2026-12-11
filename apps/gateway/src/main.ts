@@ -1008,6 +1008,8 @@ const app = buildApp({
           apiKey: env.ANTHROPIC_API_KEY,
           model: env.TWRING_GUIDE_MODEL,
           cartesia: cartesia !== undefined,
+          // Live once billing is enforced (BILLING_START_AT), else GUIDE_PRICING_PHASE.
+          pricingPhase: () => (billing?.enforcing() === true ? 'live' : env.GUIDE_PRICING_PHASE),
         },
       }),
     },

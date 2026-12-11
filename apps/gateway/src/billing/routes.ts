@@ -9,7 +9,7 @@ import { trialRefusedMessage } from './copy';
 import type { BillingService } from './service';
 
 export interface BillingRoutesOptions {
-  billing: Pick<BillingService, 'startTrial' | 'refreshPlan'>;
+  billing: Pick<BillingService, 'startTrial' | 'refreshPlan' | 'registerDevice'>;
   userFor?: UserResolver;
   /** The signed-in email, hashed so one person gets one trial. */
   profileFor?: ProfileResolver;
@@ -43,7 +43,8 @@ function sendError(
 /**
  * `POST /v1/me/plan/refresh` re-reads the plan from RevenueCat (a no-op answer without the key).
  * `POST /v1/me/trial` (ADR-057): starts the one 7-day trial. Mounted only while billing is not off.
- * The phone's free-minutes claim rides on the ring device registration, so there is no device route.
+ * `POST /v1/me/device`: the app sends its install id at every sign-in, so one phone holds one free
+ * account even when push (and its device registration) is off. Answers 204 whatever the claim says.
  */
 export function registerBillingRoutes(app: FastifyInstance, options: BillingRoutesOptions): void {
   const userFor = options.userFor ?? devUserResolver;
@@ -79,6 +80,24 @@ export function registerBillingRoutes(app: FastifyInstance, options: BillingRout
       }
     },
   );
+
+  app.post('/v1/me/device', async (request, reply): Promise<FastifyReply> => {
+    if (!writeLimiter.tryAcquire(rateKey(request, userFor))) {
+      return sendError(
+        reply,
+        429,
+        'rate_limited',
+        'Too many requests. Wait a minute and try again.',
+      );
+    }
+    const parsed = startTrialRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendError(reply, 400, 'bad_request', 'The device is not valid.');
+    }
+    // Never throws (a failure is logged), and the answer never says whether the phone was taken.
+    await options.billing.registerDevice(userFor(request), parsed.data.device_id);
+    return reply.code(204).send();
+  });
 
   app.post('/v1/me/trial', async (request, reply): Promise<StartTrialResponse | FastifyReply> => {
     if (!writeLimiter.tryAcquire(rateKey(request, userFor))) {

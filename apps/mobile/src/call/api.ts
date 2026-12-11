@@ -9,7 +9,10 @@ import {
 import { SERVER_MESSAGE_MAX } from '../api/client';
 import { withAuth, type ApiAuth } from '../auth/controller';
 
-/** Why a call API request failed; server text is kept only for `speech_key_*` and sign-out codes. */
+/**
+ * Why a call API request failed; server text is kept only for `speech_key_*`, sign-out and plan
+ * codes.
+ */
 export class CallApiError extends Error {
   constructor(
     readonly kind: 'network' | 'timeout' | 'http' | 'invalid_response',
@@ -17,7 +20,7 @@ export class CallApiError extends Error {
     readonly requestId?: string,
     /** With `daily_limit_reached`: when today's allowance renews. */
     readonly resetsAt?: Date,
-    /** The server's sentence; only kept for `speech_key_*` codes and a self-hosted sign-out. */
+    /** The server's sentence; only kept for `speech_key_*`, plan codes and a self-hosted sign-out. */
     readonly serverMessage?: string,
   ) {
     super(`call api ${kind}${code ? ` ${code}` : ''}`);
@@ -45,8 +48,20 @@ export interface CallApiOptions {
 }
 
 /** Server text is kept for the speech key codes (it names the provider) and a self-hosted sign-out. */
+/** Plan refusals (ADR-057): the server's sentence says when minutes come back, or why. */
+const PLAN_CODES: ReadonlySet<string> = new Set([
+  'minutes_used_up',
+  'no_minutes',
+  'trial_unavailable',
+]);
+
 function keepsServerMessage(code: string): boolean {
-  return code.startsWith('speech_key_') || code === 'device_removed' || code === 'auth_required';
+  return (
+    code.startsWith('speech_key_') ||
+    code === 'device_removed' ||
+    code === 'auth_required' ||
+    PLAN_CODES.has(code)
+  );
 }
 
 function authCodeOf(

@@ -91,11 +91,40 @@ describe('POST /v1/me/trial', () => {
   });
 });
 
+describe('POST /v1/me/device', () => {
+  const claim = (server: ReturnType<typeof app>, user: string, body: unknown) =>
+    server.inject({
+      method: 'POST',
+      url: '/v1/me/device',
+      headers: { 'x-user': user, 'x-email': `${user}@x.com` },
+      payload: body as object,
+    });
+  const DEVICE = `android-${'a'.repeat(32)}`;
+
+  it('claims the phone without push: a second account there gets no trial', async () => {
+    const server = app();
+    expect((await claim(server, 'u1', { device_id: DEVICE })).statusCode).toBe(204);
+    expect((await claim(server, 'u2', { device_id: DEVICE })).statusCode).toBe(204);
+    const res = await post(server, 'u2', 'u2@x.com', { device_id: DEVICE });
+    expect(res.statusCode).toBe(409);
+    expect(errorResponseSchema.parse(res.json()).error.code).toBe('trial_unavailable');
+  });
+
+  it('rejects a bad device id with 400', async () => {
+    expect((await claim(app(), 'u1', { device_id: 'x' })).statusCode).toBe(400);
+    expect((await claim(app(), 'u1', { device_id: DEVICE, extra: 1 })).statusCode).toBe(400);
+  });
+});
+
 describe('POST /v1/me/plan/refresh', () => {
   function stubApp(refreshPlan: () => Promise<boolean>) {
     const server = Fastify();
     registerBillingRoutes(server, {
-      billing: { startTrial: () => Promise.reject(new Error('unused')), refreshPlan },
+      billing: {
+        startTrial: () => Promise.reject(new Error('unused')),
+        registerDevice: () => Promise.reject(new Error('unused')),
+        refreshPlan,
+      },
       userFor: (request) => String(request.headers['x-user']),
       writeRatePerMinute: 100,
     });

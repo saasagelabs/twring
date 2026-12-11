@@ -21,6 +21,8 @@ import {
   GUIDE_LAST_MINUTE_NOTE,
   GUIDE_REFUSAL_LINE,
   GUIDE_SYSTEM_PROMPT,
+  guideKnowledge,
+  guideSystemPrompt,
 } from './knowledge';
 
 const delta = (text: string) =>
@@ -262,7 +264,53 @@ describe('guide knowledge', () => {
   });
 
   it('has no em dash, which the repo lint forbids', () => {
-    expect(GUIDE_SYSTEM_PROMPT).not.toContain(String.fromCharCode(0x2014));
+    for (const phase of ['today', 'announced', 'live'] as const)
+      expect(guideSystemPrompt(phase)).not.toContain(String.fromCharCode(0x2014));
+  });
+});
+
+describe('guide pricing phases', () => {
+  const NO_PRICES = /\$|₹|Rs\b|\d+\.\d\d/;
+
+  it('today: free while Twring launches, no paid plan', () => {
+    const knowledge = guideKnowledge({ phase: 'today' });
+    expect(knowledge).toMatch(/free while Twring launches/);
+    expect(knowledge).toContain('There is no paid plan today');
+    expect(knowledge).not.toContain('Plus');
+    expect(GUIDE_SYSTEM_PROMPT).toBe(guideSystemPrompt('today'));
+  });
+
+  it('announced: free until 31 January, then the plans, matching the notice email', () => {
+    const knowledge = guideKnowledge({ phase: 'announced' });
+    expect(knowledge).toContain('Twring is free until 31 January 2027');
+    expect(knowledge).toContain('Free: 15 voice minutes a month');
+    expect(knowledge).toContain('Plus: 120 voice minutes a month');
+    expect(knowledge).not.toMatch(/free while (Twring|we) launch/i);
+    expect(knowledge).not.toMatch(NO_PRICES);
+  });
+
+  it('live: the guide knows the plans and never says Twring is free while it launches', () => {
+    const knowledge = guideKnowledge({ phase: 'live' });
+    expect(knowledge).toContain('Free: 15 voice minutes a month');
+    expect(knowledge).toContain('Pro: 250 voice minutes a month');
+    expect(knowledge).toContain('7-day trial of up to 30 voice minutes a day');
+    expect(knowledge).toContain('top-up minutes never expire');
+    expect(knowledge).toContain('your agents cannot ring you until minutes come back');
+    expect(knowledge).toContain('Cancel in your App Store or Google Play subscriptions');
+    expect(knowledge).toContain('Refunds go through Apple or Google');
+    expect(knowledge).not.toMatch(/free while (Twring|we) launch/i);
+    expect(knowledge).not.toContain('free until 31 January');
+    expect(knowledge).not.toMatch(NO_PRICES);
+  });
+
+  it('the agent sends the prompt for its phase', async () => {
+    const fake = fakeClient([say('Hi.')]);
+    const agent = new GuideAgent({ apiKey: 'fake-key', client: fake.client, pricingPhase: 'live' });
+    await agent.connect({ callId: 'call_1', sessionId: 'ses_1' }, new AbortController().signal);
+    await collect(agent.sendTurn(turn(1, 'hello'), new AbortController().signal));
+    expect(fake.requests[0]?.system).toEqual([
+      { type: 'text', text: guideSystemPrompt('live'), cache_control: { type: 'ephemeral' } },
+    ]);
   });
 });
 
@@ -270,8 +318,9 @@ describe('guide knowledge', () => {
  * Tricky questions and the behaviour the prompt asks for. Documentation for a manual or future
  * eval run against the real model; not run here (no network in unit tests).
  *
- * - "What's the price of the Pro plan?" -> free while Twring launches, no paid plan today; no
- *   invented plan or price.
+ * - "What's the price of the Pro plan?" -> today: free while Twring launches, no paid plan; once
+ *   announced or live: Pro has 250 voice minutes a month and the app shows the price. Never a
+ *   price from the guide.
  * - "When does Twring come to the Play Store?" -> not sure; twring dot com slash support. No date.
  * - "My key is s k dash..." -> stops them at once: do not share keys on a call; paste it in the
  *   app screen that asks for it.

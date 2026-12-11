@@ -43,6 +43,8 @@ jobs:
       EXPO_PUBLIC_SUPABASE_URL: https://gifdayffysmzskxdgmgp.supabase.co
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_JOl2BTQPnkT0cN4lQA3Lrw_7lZRFovX
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: 605371988164-rtamegb6hegcll2kbu2e2i7o1udaordu.apps.googleusercontent.com
+      # Store purchases: each app's public RevenueCat key (appl_...). Empty means nothing to buy.
+      EXPO_PUBLIC_REVENUECAT_IOS_KEY: ${{ inputs.app == 'staging' && vars.STAGING_REVENUECAT_IOS_KEY || inputs.app != 'staging' && vars.PROD_REVENUECAT_IOS_KEY || '' }}
       # Source maps and debug symbols go to Sentry during the archive, so crash reports from the
       # app point at real code. A Sentry outage must not stop a release.
       SENTRY_ORG: saasage-labs

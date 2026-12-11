@@ -38,6 +38,10 @@ export default function SettingsScreen() {
   const selfhosted = server.kind === 'selfhost';
   const signedIn = auth.status === 'signed_in';
   const devBuild = __DEV__;
+  const plan =
+    !selfhosted && usage.state === 'loaded' && usage.usage.plan?.billing === 'on'
+      ? usage.usage.plan
+      : undefined;
 
   const state: SettingsState = {
     signedIn,
@@ -47,6 +51,7 @@ export default function SettingsScreen() {
     hasAgents,
     privateChats,
     devBuild,
+    billingOn: plan !== undefined,
   };
 
   return (
@@ -63,6 +68,7 @@ export default function SettingsScreen() {
               <YouSection
                 key={group.id}
                 group={group}
+                plan={plan}
                 account={
                   auth.status === 'signed_in' ? (auth.email ?? accountToDeleteLabel(auth)) : ''
                 }

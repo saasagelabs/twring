@@ -6,6 +6,7 @@ import { apiErrorCopy } from '../api/errors';
 import { callError } from '../call/controller';
 
 import {
+  usageRowCopy,
   dailyLimitMessage,
   DEMO_UNAVAILABLE_MESSAGE,
   demoExhaustedA11yLabel,
@@ -117,6 +118,46 @@ describe('demo line copy', () => {
     );
     expect(demoLimitMessage(undefined, now, lower, 5)).toBe(
       "You've used today's 5 Twring guide calls. They're back tomorrow.",
+    );
+  });
+});
+
+describe('usage row copy', () => {
+  const plan = {
+    billing: 'on',
+    id: 'free',
+    period_seconds_allowed: 900,
+    period_seconds_used: 180,
+    period_resets_at: '2027-03-01T00:00:00.000Z',
+    day_seconds_allowed: null,
+    day_seconds_used: 0,
+    topup_seconds: 0,
+    seconds_left: 720,
+    offering: 'default',
+    can_buy_topup: false,
+    paywall: true,
+    storage_bytes_allowed: 100_000_000,
+    trial_available: false,
+  } as const;
+
+  it("billing off: today's calling, as before", () => {
+    const now = new Date(2026, 8, 30, 10, 0);
+    expect(usageRowCopy(USAGE, now, hhmm)).toEqual({
+      label: "Today's calling",
+      value: `12 of 60 minutes used today · 3 of 50 calls\n${usageResetLine(USAGE, now, hhmm)}`,
+    });
+  });
+
+  it('billing on: the voice minutes left, not a daily count', () => {
+    expect(usageRowCopy({ ...USAGE, plan })).toEqual({
+      label: 'Voice minutes',
+      value: '12 of 15 voice minutes left. Back on 1 March.',
+    });
+  });
+
+  it('billing in shadow looks exactly as today', () => {
+    expect(usageRowCopy({ ...USAGE, plan: { ...plan, billing: 'shadow' } }).label).toBe(
+      "Today's calling",
     );
   });
 });
