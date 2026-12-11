@@ -121,3 +121,43 @@ describe('testerReminder', () => {
     expect(a).not.toContain('user-a');
   });
 });
+
+describe('testerReminder edges', () => {
+  it('counts UTC days: 8 days out is quiet, 7 shows the first, 2 still the first', () => {
+    const end = new Date(TESTER_UNTIL);
+    expect(testerReminder(end, new Date('2027-02-22T23:59:59Z'), 'u')).toBeUndefined();
+    expect(testerReminder(end, new Date('2027-02-23T00:00:00Z'), 'u')?.id).toMatch(
+      /^tester-end-7-/,
+    );
+    expect(testerReminder(end, new Date('2027-02-28T23:00:00Z'), 'u')?.id).toMatch(
+      /^tester-end-7-/,
+    );
+  });
+
+  it('names the UTC date when tester_until carries an offset', () => {
+    const end = new Date('2027-03-03T05:29:59+05:30');
+    expect(testerReminder(end, new Date('2027-03-01T00:00:00Z'), 'u')?.text).toContain('2 March');
+  });
+
+  it('the exact end instant is over', () => {
+    const end = new Date(TESTER_UNTIL);
+    expect(testerReminder(end, end, 'u')).toBeUndefined();
+  });
+
+  it('a non-tester account gets the service notice', async () => {
+    expect(
+      await notice({
+        notice: PLANS,
+        billing: billingStub({}),
+        now: () => new Date('2027-03-01T08:00:00Z'),
+      }),
+    ).toEqual(PLANS);
+    expect(
+      await notice({
+        notice: PLANS,
+        billing: billingStub(undefined),
+        now: () => new Date('2027-03-01T08:00:00Z'),
+      }),
+    ).toEqual(PLANS);
+  });
+});
