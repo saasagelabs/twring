@@ -10,10 +10,19 @@ const hosted: SettingsState = {
   hasAgents: true,
   privateChats: true,
   devBuild: false,
+  billingOn: false,
 };
 const titles = (state: SettingsState) => settingsGroups(state).map((group) => group.title);
 
 describe('settingsGroups', () => {
+  it('hosted accounts with billing on see a Plan row in You; self-host never does', () => {
+    const you = (state: Partial<SettingsState>) =>
+      rowsOf(settingsGroups({ ...hosted, ...state }), 'you');
+    expect(you({ billingOn: true })).toEqual(['signed-in-as', 'plan', 'sign-out']);
+    expect(you({ selfhosted: true, billingOn: true })).not.toContain('plan');
+    expect(you({ billingOn: false })).not.toContain('plan');
+  });
+
   it('hosted, signed in: the spec order and exact titles', () => {
     expect(titles(hosted)).toEqual([
       'You',

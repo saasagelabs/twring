@@ -1,7 +1,10 @@
+import type { MeUsagePlan } from '@twring/contracts';
+import { router } from 'expo-router';
 import { useState } from 'react';
 
 import type { ErrorCopy } from '@/api';
 import { authController } from '@/auth';
+import { minutesLine, planName } from '../../billing/plan-copy';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { SettingsGroup, SettingsRow } from '@/components/SettingsGroup';
@@ -13,8 +16,16 @@ export const SIGN_OUT_FAILED: ErrorCopy = {
   retryable: true,
 };
 
-/** Who is signed in, and Sign out behind a confirm sheet. */
-export function YouSection({ group, account }: { group: SettingsGroupSpec; account: string }) {
+/** Who is signed in, the plan when paid plans are on, and Sign out behind a confirm sheet. */
+export function YouSection({
+  group,
+  account,
+  plan,
+}: {
+  group: SettingsGroupSpec;
+  account: string;
+  plan?: MeUsagePlan;
+}) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorCopy | undefined>();
@@ -35,6 +46,15 @@ export function YouSection({ group, account }: { group: SettingsGroupSpec; accou
   return (
     <SettingsGroup title={group.title}>
       <SettingsRow label="Signed in as" value={account} />
+      {group.rows.includes('plan') && plan !== undefined && (
+        <SettingsRow
+          label={`Plan: ${planName(plan.id)}`}
+          value={minutesLine(plan)}
+          layout="stacked"
+          accessibilityHint="Opens your plan and voice minutes"
+          onPress={() => router.push('/plan')}
+        />
+      )}
       <SettingsRow
         label="Sign out"
         value="Ends any call in progress"

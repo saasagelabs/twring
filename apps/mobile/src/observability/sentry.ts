@@ -234,3 +234,9 @@ export function reportSealSelfTestFailed(): void {
 }
 
 export const wrapRoot = Sentry.wrap;
+
+/** A billing step at sign-in or sign-out that failed (a step name only: never ids or store text). */
+export function billingBreadcrumb(step: string): void {
+  if (!enabled) return;
+  Sentry.addBreadcrumb({ category: 'billing', level: 'warning', message: `billing_${step}` });
+}

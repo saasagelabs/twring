@@ -18,6 +18,7 @@ export type GroupId =
 export type RowId =
   | 'your-server'
   | 'signed-in-as'
+  | 'plan'
   | 'sign-out'
   | 'calls'
   | 'language'
@@ -49,6 +50,8 @@ export interface SettingsState {
   /** Private chats are on for this account. */
   privateChats: boolean;
   devBuild: boolean;
+  /** Twring's paid plans are live for this account (the server says billing is 'on'). */
+  billingOn: boolean;
 }
 
 export interface SettingsGroupSpec {
@@ -65,7 +68,15 @@ export function settingsGroups(state: SettingsState): SettingsGroupSpec[] {
   const hosted = state.signedIn && !state.selfhosted;
   const groups: SettingsGroupSpec[] = [
     { id: 'your-server', title: 'Your server', rows: state.selfhosted ? ['your-server'] : [] },
-    { id: 'you', title: 'You', rows: hosted ? ['signed-in-as', 'sign-out'] : [] },
+    {
+      id: 'you',
+      title: 'You',
+      rows: hosted
+        ? state.billingOn
+          ? ['signed-in-as', 'plan', 'sign-out']
+          : ['signed-in-as', 'sign-out']
+        : [],
+    },
     { id: 'calls', title: 'Calls', rows: ['calls'] },
     { id: 'language', title: 'Language', rows: state.signedIn ? ['language'] : [] },
     { id: 'ai-apps', title: 'AI apps', rows: hosted ? ['connected-apps'] : [] },

@@ -29,12 +29,14 @@ case "$TARGET" in
     VARIANT=staging
     STAGING_API_BASE_URL="${CORD_STAGING_API_BASE_URL:?set CORD_STAGING_API_BASE_URL for staging builds}"
     API_BASE_URL="$STAGING_API_BASE_URL"
+    REVENUECAT_ANDROID_KEY="${CORD_STAGING_REVENUECAT_ANDROID_KEY:-}"
     GRADLE_TASK=':app:assembleRelease'
     ARTIFACT=android/app/build/outputs/apk/release/app-release.apk
     ;;
   production | production-apk)
     VARIANT=production
     API_BASE_URL="${CORD_PROD_API_BASE_URL:-}"
+    REVENUECAT_ANDROID_KEY="${CORD_PROD_REVENUECAT_ANDROID_KEY:-}"
     [ -n "$API_BASE_URL" ] || die "set CORD_PROD_API_BASE_URL (e.g. https://api.example.com)."
     [[ "$API_BASE_URL" == https://* ]] || die "CORD_PROD_API_BASE_URL must start with https://."
     missing=()
@@ -69,6 +71,10 @@ export EXPO_PUBLIC_API_BASE_URL="$API_BASE_URL"
 export EXPO_PUBLIC_SUPABASE_URL="$SUPABASE_URL"
 export EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
 export EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID="$GOOGLE_WEB_CLIENT_ID"
+# Store purchases: this variant's public RevenueCat key (goog_...), or empty (nothing to buy).
+[ -z "$REVENUECAT_ANDROID_KEY" ] || [[ "$REVENUECAT_ANDROID_KEY" == goog_* ]] ||
+  die "the RevenueCat Android key must be the public goog_ key."
+export EXPO_PUBLIC_REVENUECAT_ANDROID_KEY="$REVENUECAT_ANDROID_KEY"
 export CORD_VERSION_CODE="${CORD_VERSION_CODE:-1}"
 
 if [ -n "${SENTRY_AUTH_TOKEN:-}" ] && [ -n "${SENTRY_ORG:-}" ] && [ -n "${SENTRY_PROJECT:-}" ]; then

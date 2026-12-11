@@ -8,7 +8,7 @@ import { FakeAgentAdapter, TEST_RING_TURN } from '@twring/agent-adapter';
 import { expect, it } from 'vitest';
 
 import { CARTESIA_DEFAULT_VOICE_ID, DEEPGRAM_DEFAULT_VOICE_ID } from '../agents/voices';
-import { GUIDE_KEYTERMS } from '../guide/knowledge';
+import { GUIDE_KEYTERMS, guideSystemPrompt } from '../guide/knowledge';
 import { GuideAgent } from '../guide/guide-agent';
 
 import {
@@ -60,6 +60,16 @@ it('is the Twring guide when a key is set: Cartesia voice, ten minutes, agent na
     keyterms: [...GUIDE_KEYTERMS],
   });
   expect(await call.createAgent('call_1')).toBeInstanceOf(GuideAgent);
+});
+
+it('reads the pricing phase at each call, so the switch to live needs no restart', async () => {
+  let phase: 'today' | 'live' = 'today';
+  const call = demoLineCall('user_1', undefined, { ...guide, pricingPhase: () => phase });
+  const before = (await call.createAgent('call_1')) as GuideAgent;
+  phase = 'live';
+  const after = (await call.createAgent('call_2')) as GuideAgent;
+  expect(before['systemPrompt']).toBe(guideSystemPrompt('today'));
+  expect(after['systemPrompt']).toBe(guideSystemPrompt('live'));
 });
 
 it('keeps the Deepgram default voice for the guide without Cartesia', () => {

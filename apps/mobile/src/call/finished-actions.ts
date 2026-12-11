@@ -1,7 +1,9 @@
+import { planCopy } from '../billing/plan-copy';
+
 export interface FinishedAction {
   kind: 'primary' | 'ghost';
   label: string;
-  does: 'settings' | 'retry' | 'close' | 'connect';
+  does: 'settings' | 'retry' | 'close' | 'connect' | 'plans';
 }
 
 const done: FinishedAction = { kind: 'ghost', label: 'Done', does: 'close' };
@@ -19,7 +21,12 @@ export function finishedActions(input: {
   demoRefused?: boolean;
   /** A call that connected and then dropped: "Call lost". */
   lost: boolean;
+  /** The plan's voice minutes are used up (ADR-057): the way on is a plan. */
+  minutesUsedUp?: boolean;
 }): FinishedAction[] {
+  if (input.minutesUsedUp === true) {
+    return [{ kind: 'primary', label: planCopy.seePlans, does: 'plans' }, done];
+  }
   if (input.needsSettings) {
     return [{ kind: 'primary', label: 'Open Settings', does: 'settings' }, done];
   }

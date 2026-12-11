@@ -481,6 +481,12 @@ export const gatewayEnvSchema = z
      * refuse. on: enforce from BILLING_START_AT. A self-hosted server is always off.
      */
     BILLING_MODE: z.enum(['off', 'shadow', 'on']).default('off'),
+    /**
+     * What the Twring guide says about price: today (free while we launch), announced (from the
+     * notice day: free until 31 January, then plans). It says live by itself once billing is
+     * enforced at BILLING_START_AT.
+     */
+    GUIDE_PRICING_PHASE: z.enum(['today', 'announced', 'live']).default('today'),
     /** When `on` starts enforcing (ISO 8601). Before it, `on` behaves like `shadow`. */
     BILLING_START_AT: z.iso
       .datetime({ offset: true })

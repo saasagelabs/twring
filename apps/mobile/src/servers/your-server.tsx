@@ -25,10 +25,10 @@ export function ringServiceLines(
 ): { line: string; reminder?: string } {
   switch (ring?.state) {
     case 'active':
-      return { line: 'Ring service: free while we launch' };
+      return { line: 'Ring service: free' };
     case 'unverified':
       return {
-        line: 'Ring service: free while we launch',
+        line: 'Ring service: free',
         ...(admin && { reminder: UNVERIFIED_REMINDER }),
       };
     case 'paused':

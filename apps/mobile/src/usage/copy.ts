@@ -1,5 +1,7 @@
 import { DEMO_CALLS_PER_DAY, type MeUsageResponse } from '@twring/contracts';
 
+import { minutesLine } from '../billing/plan-copy';
+
 /** Formats a clock time in the phone's locale, e.g. "5:30 AM". Injectable for tests. */
 export type TimeFormatter = (date: Date) => string;
 
@@ -112,4 +114,23 @@ export function usageResetLine(
     (usage.calls_allowed !== null && usage.calls_used >= usage.calls_allowed);
   const reset = resetPhrase(new Date(usage.resets_at), now, format);
   return used ? dailyLimitMessage(new Date(usage.resets_at), now, format) : reset;
+}
+
+/**
+ * The Settings usage row. With paid plans on it shows the voice minutes left; otherwise (billing
+ * off or shadow, self-host, older servers) today's calling exactly as before.
+ */
+export function usageRowCopy(
+  usage: MeUsageResponse,
+  now: Date = new Date(),
+  format: TimeFormatter = localTime,
+): { label: string; value: string } {
+  if (usage.plan?.billing === 'on') {
+    return { label: 'Voice minutes', value: minutesLine(usage.plan) };
+  }
+  const reset = usageResetLine(usage, now, format);
+  return {
+    label: "Today's calling",
+    value: [usageSummary(usage), reset].filter((line) => line !== undefined).join('\n'),
+  };
 }

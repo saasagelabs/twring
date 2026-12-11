@@ -34,6 +34,25 @@ describe('apiErrorCopy', () => {
     });
   });
 
+  it('minutes_used_up, no_minutes and trial_unavailable show the server message', () => {
+    const http = (code: ErrorCode, status: number, message: string) =>
+      apiErrorCopy(new ApiError('http', code, 'req-1', undefined, status, undefined, message));
+    const sentence =
+      "You've used this month's voice minutes. They come back on 1 March, or choose a plan in Settings.";
+    expect(http('minutes_used_up', 429, sentence)).toMatchObject({
+      message: sentence,
+      retryable: false,
+    });
+    expect(http('no_minutes', 409, 'No minutes, no rings.')).toMatchObject({
+      message: 'No minutes, no rings.',
+      retryable: false,
+    });
+    expect(http('trial_unavailable', 409, "You've already had a Twring trial.")).toMatchObject({
+      message: "You've already had a Twring trial.",
+      retryable: false,
+    });
+  });
+
   it('names the real file storage size when storage is full', () => {
     expect(FILE_QUOTA_BYTES).toBe(100 * 1024 * 1024);
     const copy = apiErrorCopy(new ApiError('http', 'storage_full', 'req-1', undefined, 507));

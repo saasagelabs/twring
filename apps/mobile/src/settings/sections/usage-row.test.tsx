@@ -5,8 +5,7 @@ vi.mock('@/components/SettingsGroup', () => ({ SettingsRow: 'SettingsRow' }));
 vi.mock('@/components/Skeleton', () => ({ Skeleton: 'Skeleton' }));
 vi.mock('@/components/UnavailableRow', () => ({ UnavailableRow: 'UnavailableRow' }));
 vi.mock('@/usage/copy', () => ({
-  usageSummary: () => '4 min, 1 call',
-  usageResetLine: () => 'Resets at 00:00',
+  usageRowCopy: () => ({ label: "Today's calling", value: '4 min, 1 call\nResets at 00:00' }),
 }));
 
 import { usageRow } from './usage-row';

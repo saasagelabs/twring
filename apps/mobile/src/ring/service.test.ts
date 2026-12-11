@@ -139,7 +139,10 @@ vi.mock('@/api/client', () => ({ ApiError: class extends Error {}, createTwringA
 vi.mock('@/api/app-version', () => ({ appVersionLabel: () => 'test' }));
 vi.mock('@/auth/random-values', () => ({ installRandomValues: () => undefined }));
 vi.mock('@/config/env', () => ({ mobileEnv: { ok: false } }));
-vi.mock('@/observability/sentry', () => ({ reportSealSelfTestFailed: () => undefined }));
+vi.mock('@/observability/sentry', () => ({
+  reportSealSelfTestFailed: () => undefined,
+  billingBreadcrumb: () => undefined,
+}));
 vi.mock('@/platform/seal-keys', () => ({ sealKeys: { selfTest: () => Promise.resolve(true) } }));
 vi.mock('@/call/session', () => ({ callController: () => undefined }));
 vi.mock('@/call/start', () => ({ startCall: () => Promise.resolve() }));

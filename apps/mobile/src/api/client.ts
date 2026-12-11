@@ -74,6 +74,7 @@ import {
   deviceRegistrationResponseSchema,
   type DeviceRegistrationResponse,
   type AccessVia,
+  type StartTrialRequest,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -94,6 +95,10 @@ import {
 const sealedUploadResponseSchema = z.object({
   file: z.object({ id: z.string().min(1).max(64), size_bytes: z.number().int().nonnegative() }),
 });
+
+/** `POST /v1/me/trial` and `POST /v1/me/plan/refresh` answers (gateway billing/routes.ts). */
+const trialStartedSchema = z.object({ ends_at: z.string().datetime() });
+const planRefreshedSchema = z.object({ refreshed: z.boolean() });
 
 /**
  * Why a Twring API request failed. Carries only the stable code and request id, never server text:
@@ -257,6 +262,12 @@ export interface TwringApi {
   usage(signal?: AbortSignal): Promise<MeUsageResponse>;
   /** The one service banner for the Agents screen, or null; old servers answer 404. */
   notice?(signal?: AbortSignal): Promise<ServiceNotice | null>;
+  /** Sends this phone's install id so one phone holds one free account (204; 404 while billing is off). */
+  claimDevice(deviceId: string, signal?: AbortSignal): Promise<void>;
+  /** Starts the one 7-day trial; 409 trial_unavailable with the reason otherwise. */
+  startTrial(deviceId: string, signal?: AbortSignal): Promise<{ ends_at: string }>;
+  /** Asks the server to re-read the plan from the store after a purchase. */
+  refreshPlan(signal?: AbortSignal): Promise<{ refreshed: boolean }>;
   /** Rings this phone in 5 seconds as "Twring test" (5 a day). */
   requestTestRing(signal?: AbortSignal): Promise<TestRingResponse>;
   /** Self-hosted: this server's name, audio and ring service state. */
@@ -440,8 +451,20 @@ function withoutUnknownEndReasons(body: unknown): unknown {
 
 /** The auth failure a request ended with, for the refresh-and-retry-once rule. */
 /** Server text is kept for the speech key codes (it names the provider) and a self-hosted sign-out. */
+/** Plan refusals (ADR-057): the server's sentence says when minutes come back, or why. */
+const PLAN_CODES: ReadonlySet<string> = new Set([
+  'minutes_used_up',
+  'no_minutes',
+  'trial_unavailable',
+]);
+
 function keepsServerMessage(code: string): boolean {
-  return code.startsWith('speech_key_') || code === 'device_removed' || code === 'auth_required';
+  return (
+    code.startsWith('speech_key_') ||
+    code === 'device_removed' ||
+    code === 'auth_required' ||
+    PLAN_CODES.has(code)
+  );
 }
 
 function authCodeOf(
@@ -998,6 +1021,20 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
     },
     async usage(signal) {
       return parse(meUsageResponseSchema, await request('GET', '/v1/me/usage', { signal }));
+    },
+    async claimDevice(deviceId, signal) {
+      const body: StartTrialRequest = { device_id: deviceId };
+      await request('POST', '/v1/me/device', { body, signal });
+    },
+    async startTrial(deviceId, signal) {
+      const body: StartTrialRequest = { device_id: deviceId };
+      return parse(trialStartedSchema, await request('POST', '/v1/me/trial', { body, signal }));
+    },
+    async refreshPlan(signal) {
+      return parse(
+        planRefreshedSchema,
+        await request('POST', '/v1/me/plan/refresh', { body: {}, signal }),
+      );
     },
     async notice(signal) {
       return parse(meNoticeSchema, await request('GET', '/v1/me/notice', { signal })).notice;

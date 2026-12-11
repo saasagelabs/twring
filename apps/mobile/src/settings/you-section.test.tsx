@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   state: [] as unknown[],
   cursor: 0,
   signOut: vi.fn(),
+  push: vi.fn(),
 }));
 
 vi.mock('react', async (importOriginal) => {
@@ -27,6 +28,7 @@ vi.mock('react', async (importOriginal) => {
   };
 });
 vi.mock('@/api', () => ({}));
+vi.mock('expo-router', () => ({ router: { push: mocks.push } }));
 vi.mock('@/auth', () => ({ authController: () => ({ signOut: mocks.signOut }) }));
 vi.mock('@/components/ConfirmSheet', () => ({ ConfirmSheet: 'ConfirmSheet' }));
 vi.mock('@/components/ErrorNotice', () => ({ ErrorNotice: 'ErrorNotice' }));
@@ -69,6 +71,38 @@ beforeEach(() => {
 });
 
 describe('You', () => {
+  it('with paid plans on, a Plan row shows the minutes left and opens the plan screen', () => {
+    mocks.cursor = 0;
+    const tree = YouSection({
+      group: { ...group, rows: ['signed-in-as', 'plan', 'sign-out'] },
+      account: 'a@example.com',
+      plan: {
+        billing: 'on',
+        id: 'plus',
+        period_seconds_allowed: 7200,
+        period_seconds_used: 0,
+        period_resets_at: null,
+        day_seconds_allowed: null,
+        day_seconds_used: 0,
+        topup_seconds: 0,
+        seconds_left: 7200,
+        offering: 'default',
+        can_buy_topup: true,
+        paywall: true,
+        storage_bytes_allowed: 1_000_000_000,
+        trial_available: false,
+      },
+    }) as ReactElement<Props>;
+    const row = elements(tree).find((e) => e.props.label === 'Plan: Plus');
+    expect(row?.props.value).toBe('120 of 120 voice minutes left.');
+    row?.props.onPress?.();
+    expect(mocks.push).toHaveBeenCalledWith('/plan');
+  });
+
+  it('without paid plans there is no Plan row', () => {
+    expect(elements(render()).some((e) => e.props.label?.startsWith('Plan'))).toBe(false);
+  });
+
   it('shows who is signed in, and that signing out ends any call', () => {
     expect(find('Signed in as')?.props.value).toBe('a@example.com');
     expect(find('Sign out')?.props.value).toBe('Ends any call in progress');

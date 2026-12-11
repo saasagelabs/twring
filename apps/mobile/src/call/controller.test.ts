@@ -1005,6 +1005,47 @@ describe('CallController failures', () => {
     );
   });
 
+  it('ends with minutes used up when the gateway ends for the plan (ADR-057)', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'gateway_ending', reason: 'minutes_used_up' });
+    await settle();
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'FAILED',
+      error: {
+        code: 'MINUTES_USED_UP',
+        retryable: false,
+        message: "You've used your voice minutes. Choose a plan in Settings.",
+      },
+    });
+  });
+
+  it('a call refused for minutes shows the server sentence', async () => {
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.reject(
+      new CallApiError(
+        'http',
+        'minutes_used_up',
+        'req-8',
+        new Date('2027-03-01T00:00:00Z'),
+        "You've used this month's voice minutes. They come back on 1 March, or choose a plan in Settings.",
+      ),
+    );
+    await settle();
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'FAILED',
+      error: {
+        code: 'MINUTES_USED_UP',
+        retryable: false,
+        correlationId: 'req-8',
+        message:
+          "You've used this month's voice minutes. They come back on 1 March, or choose a plan in Settings.",
+      },
+    });
+  });
+
   it('leaves a non-failure end reason to the room closing', async () => {
     const ctx = setup();
     await connect(ctx);
