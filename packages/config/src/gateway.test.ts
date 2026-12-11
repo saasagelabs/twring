@@ -17,6 +17,7 @@ import {
   loadGatewayEnv,
   nativeAgentConfig,
   restAgentConfig,
+  serviceNoticeConfig,
 } from './gateway';
 
 const DEEPGRAM = { DEEPGRAM_API_KEY: 'fake-deepgram-key-for-tests' };
@@ -1431,5 +1432,50 @@ describe('paid plans settings at the edges (ADR-057)', () => {
   });
   it('reports both missing settings for on at once', () => {
     expect(() => load({ BILLING_MODE: 'on' })).toThrow(/BILLING_HASH_KEY[\s\S]*BILLING_START_AT/);
+  });
+});
+
+describe('service notice settings', () => {
+  const base = { PORT: '9001' };
+
+  it('nothing set: no notice', () => {
+    expect(serviceNoticeConfig(loadGatewayEnv(base))).toBeUndefined();
+  });
+
+  it('id, text and a twring.com link make the notice', () => {
+    const env = loadGatewayEnv({
+      ...base,
+      SERVICE_NOTICE_ID: 'plans-2027',
+      SERVICE_NOTICE_TEXT: 'Paid plans start on 1 February.',
+      SERVICE_NOTICE_URL: 'https://twring.com/pricing',
+    });
+    expect(serviceNoticeConfig(env)).toEqual({
+      id: 'plans-2027',
+      text: 'Paid plans start on 1 February.',
+      url: 'https://twring.com/pricing',
+    });
+  });
+
+  it('refuses text over 280 characters, a link off twring.com or not https, and half a notice', () => {
+    const notice = { ...base, SERVICE_NOTICE_ID: 'n1', SERVICE_NOTICE_TEXT: 'Hello.' };
+    expect(() => loadGatewayEnv({ ...notice, SERVICE_NOTICE_TEXT: 'a'.repeat(281) })).toThrow(
+      ConfigError,
+    );
+    expect(() =>
+      loadGatewayEnv({ ...notice, SERVICE_NOTICE_URL: 'http://twring.com/pricing' }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      loadGatewayEnv({ ...notice, SERVICE_NOTICE_URL: 'https://twring.com.evil.example/' }),
+    ).toThrow(ConfigError);
+    expect(() => loadGatewayEnv({ ...notice, SERVICE_NOTICE_ID: 'Has Space' })).toThrow(
+      ConfigError,
+    );
+    expect(() => loadGatewayEnv({ ...base, SERVICE_NOTICE_ID: 'n1' })).toThrow(ConfigError);
+    expect(() =>
+      loadGatewayEnv({ ...base, SERVICE_NOTICE_URL: 'https://twring.com/pricing' }),
+    ).toThrow(ConfigError);
+    expect(
+      serviceNoticeConfig(loadGatewayEnv({ ...notice, SERVICE_NOTICE_TEXT: 'a'.repeat(280) })),
+    ).toBeDefined();
   });
 });

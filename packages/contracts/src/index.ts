@@ -13,6 +13,7 @@ export * from './health';
 export * from './language';
 export * from './native-protocol';
 export * from './mcp';
+export * from './notices';
 export * from './realtime';
 export * from './rest-protocol';
 export * from './seal';
