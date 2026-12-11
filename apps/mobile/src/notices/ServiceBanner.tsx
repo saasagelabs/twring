@@ -8,6 +8,13 @@ import { openLegal } from '@/settings/open-legal';
 import { radius, space, type, usePalette } from '@/theme/tokens';
 
 /**
+ * Most lines the notice text takes on screen. A notice may be 280 characters, which at 200 percent
+ * text on a small phone wraps to a dozen lines and would push the agents' Call buttons off the
+ * first screen; Read more and screen readers still carry the whole text.
+ */
+export const SERVICE_BANNER_MAX_LINES = 3;
+
+/**
  * The server's one-line service notice on the Agents screen. Still (no motion), so reduced motion
  * needs nothing; text scales with the system size; the close target is a full 48 pt.
  */
@@ -30,7 +37,13 @@ export function ServiceBanner({
       <View style={styles.body}>
         <Icon name="info" size={16} color={palette.textSecondary} />
         <View style={styles.texts}>
-          <Text style={[type.caption, { color: palette.textPrimary }]}>{notice.text}</Text>
+          <Text
+            numberOfLines={SERVICE_BANNER_MAX_LINES}
+            accessibilityLabel={notice.text}
+            style={[type.caption, { color: palette.textPrimary }]}
+          >
+            {notice.text}
+          </Text>
           {url !== undefined && (
             <View style={styles.link}>
               <TextButton

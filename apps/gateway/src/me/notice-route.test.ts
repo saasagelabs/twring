@@ -56,16 +56,16 @@ describe('GET /v1/me/notice', () => {
       billing: tester,
       now: () => new Date('2027-02-23T08:00:00Z'),
     });
-    expect(seven).toEqual({
-      id: 'tester-end-7',
-      text: "Your free tester month ends on 2 March. After that you're on Free, or choose a plan.",
-    });
+    expect(seven?.id).toMatch(/^tester-end-7-[0-9a-f]{10}$/);
+    expect(seven?.text).toBe(
+      "Your free tester month ends on 2 March. After that you're on Free, or choose a plan.",
+    );
     const one = await notice({
       notice: PLANS,
       billing: tester,
       now: () => new Date('2027-03-01T08:00:00Z'),
     });
-    expect(one?.id).toBe('tester-end-1');
+    expect(one?.id).toMatch(/^tester-end-1-[0-9a-f]{10}$/);
     // Before the 7 days and after the month: the service notice.
     expect(
       await notice({ notice: PLANS, billing: tester, now: () => new Date('2027-02-22T23:00:00Z') }),
@@ -104,8 +104,20 @@ describe('GET /v1/me/notice', () => {
 describe('testerReminder', () => {
   it('is undefined more than 7 days out and after the end', () => {
     const end = new Date(TESTER_UNTIL);
-    expect(testerReminder(end, new Date('2027-02-01T00:00:00Z'))).toBeUndefined();
-    expect(testerReminder(end, new Date('2027-03-03T00:00:00Z'))).toBeUndefined();
-    expect(testerReminder(end, new Date('2027-03-02T12:00:00Z'))?.id).toBe('tester-end-1');
+    expect(testerReminder(end, new Date('2027-02-01T00:00:00Z'), 'u1')).toBeUndefined();
+    expect(testerReminder(end, new Date('2027-03-03T00:00:00Z'), 'u1')).toBeUndefined();
+    expect(testerReminder(end, new Date('2027-03-02T12:00:00Z'), 'u1')?.id).toMatch(
+      /^tester-end-1-[0-9a-f]{10}$/,
+    );
+  });
+
+  it('carries the account in its id, so one tester dismissing it on a shared phone does not hide it for another', () => {
+    const end = new Date(TESTER_UNTIL);
+    const at = new Date('2027-02-23T08:00:00Z');
+    const a = testerReminder(end, at, 'user-a')?.id;
+    const b = testerReminder(end, at, 'user-b')?.id;
+    expect(a).not.toBe(b);
+    expect(testerReminder(end, at, 'user-a')?.id).toBe(a);
+    expect(a).not.toContain('user-a');
   });
 });
