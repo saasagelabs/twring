@@ -48,6 +48,7 @@ import {
 import { checkSpeechKey } from './voice/key-check';
 import { registerSpeechKeyRoutes } from './me/speech-key-routes';
 import { UserDeletions } from './me/user-deletions';
+import { registerNoticeRoute, type NoticeRouteOptions } from './me/notice-route';
 import { registerUsageRoutes, type UsageRoutesOptions } from './me/usage-routes';
 import { registerPublicPages, type PublicPagesConfig } from './pages/public-pages';
 import { toSafeError } from './redact';
@@ -136,6 +137,8 @@ export interface BuildAppOptions {
   speechKeys?: { enabled: boolean; writeRatePerMinute: number; check?: typeof checkSpeechKey };
   /** Mounts GET /v1/me/usage when provided. */
   usage?: Omit<UsageRoutesOptions, 'userFor'>;
+  /** Mounts GET /v1/me/notice (the Agents screen banner) when provided. */
+  notice?: Omit<NoticeRouteOptions, 'userFor' | 'billing'>;
   /**
    * Daily voice note and Listen counters (pricing). Tests pass their own; the server keeps them in
    * speech-usage.json in CORD_DATA_DIR.
@@ -265,6 +268,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     me,
     speechKeys,
     usage,
+    notice,
     speechUsage = new SpeechUsageStore(
       new JsonFileCollection(join(env.CORD_DATA_DIR, 'speech-usage.json'), speechUsageRowSchema),
     ),
@@ -735,6 +739,13 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       ...(userFor !== undefined && { userFor }),
       ...(profileFor !== undefined && { profileFor }),
       ...usage,
+      ...(billing !== undefined && { billing: billing.service }),
+    });
+  }
+  if (notice !== undefined) {
+    registerNoticeRoute(app, {
+      ...(userFor !== undefined && { userFor }),
+      ...notice,
       ...(billing !== undefined && { billing: billing.service }),
     });
   }

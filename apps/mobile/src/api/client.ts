@@ -34,6 +34,8 @@ import {
   speechProviderSchema,
   voiceIdSchema,
   meUsageResponseSchema,
+  meNoticeSchema,
+  type ServiceNotice,
   memberCodeResponseSchema,
   peopleListResponseSchema,
   serverInfoSchema,
@@ -253,6 +255,8 @@ export interface TwringApi {
   revokeAppleSignIn?(authorizationCode: string, signal?: AbortSignal): Promise<void>;
   /** Today's calling (UTC day) against the daily allowance. */
   usage(signal?: AbortSignal): Promise<MeUsageResponse>;
+  /** The one service banner for the Agents screen, or null; old servers answer 404. */
+  notice?(signal?: AbortSignal): Promise<ServiceNotice | null>;
   /** Rings this phone in 5 seconds as "Twring test" (5 a day). */
   requestTestRing(signal?: AbortSignal): Promise<TestRingResponse>;
   /** Self-hosted: this server's name, audio and ring service state. */
@@ -994,6 +998,9 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
     },
     async usage(signal) {
       return parse(meUsageResponseSchema, await request('GET', '/v1/me/usage', { signal }));
+    },
+    async notice(signal) {
+      return parse(meNoticeSchema, await request('GET', '/v1/me/notice', { signal })).notice;
     },
 
     async requestTestRing(signal) {

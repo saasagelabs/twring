@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   startCall: vi.fn(),
   action: 'call',
   demo: ((): DemoState => 'unknown')(),
+  notice: null as { id: string; text: string } | null,
 }));
 
 vi.mock('react', async (importOriginal) => {
@@ -104,6 +105,10 @@ vi.mock('@/threads/chats', () => ({
 }));
 vi.mock('@/threads/presentation', () => ({ sortChatAgents: (agents: unknown[]) => agents }));
 vi.mock('@/components/Brand', () => ({ TwringLockup: 'TwringLockup' }));
+vi.mock('@/notices/ServiceBanner', () => ({ ServiceBanner: 'ServiceBanner' }));
+vi.mock('@/notices/useServiceNotice', () => ({
+  useServiceNotice: () => ({ notice: mocks.notice, dismiss: () => undefined }),
+}));
 for (const name of [
   'Avatar',
   'CallButton',
@@ -155,8 +160,20 @@ beforeEach(() => {
   mocks.chatsReady = true;
   mocks.action = 'call';
   mocks.demo = 'unknown';
+  mocks.notice = null;
   mocks.push.mockClear();
   mocks.startCall.mockClear();
+});
+
+describe('agents home service banner', () => {
+  it('shows no banner without a notice, and the banner when the server has one', async () => {
+    mocks.resource = { data: [agent], stale: false, loading: false };
+    expect((await render()).some((e) => e.type === 'ServiceBanner')).toBe(false);
+    mocks.notice = { id: 'plans-2027', text: 'Paid plans start on 1 February.' };
+    const tree = await render();
+    expect(tree.some((e) => e.type === 'ServiceBanner')).toBe(true);
+    expect(tree.find((e) => e.type === 'ListRow')?.props.title).toBe('Home agent');
+  });
 });
 
 describe('agents home offline', () => {

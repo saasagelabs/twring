@@ -1,4 +1,10 @@
-import { twringEnvironmentSchema } from '@twring/contracts';
+import {
+  isTwringHttpsUrl,
+  SERVICE_NOTICE_MAX_TEXT,
+  serviceNoticeIdSchema,
+  twringEnvironmentSchema,
+  type ServiceNotice,
+} from '@twring/contracts';
 import { z } from 'zod';
 
 import { parseDailyLimit } from './daily-limit';
@@ -507,6 +513,18 @@ export const gatewayEnvSchema = z
       .default('2027-03-02T23:59:59Z')
       .transform((value) => new Date(value)),
     /**
+     * The service banner on the Agents screen (`GET /v1/me/notice`). Unset: no banner. The id
+     * (letters, digits, dashes) is what a dismissal remembers: change it to show a new notice.
+     */
+    SERVICE_NOTICE_ID: serviceNoticeIdSchema.optional(),
+    /** The banner line, at most 280 characters. */
+    SERVICE_NOTICE_TEXT: z.string().trim().min(1).max(SERVICE_NOTICE_MAX_TEXT).optional(),
+    /** Where the banner links; https on twring.com only. */
+    SERVICE_NOTICE_URL: z
+      .string()
+      .refine(isTwringHttpsUrl, 'must be https on twring.com')
+      .optional(),
+    /**
      * The LiveKit plan's participant minutes a UTC month (0 = off). Calls are never refused for it
      * (LiveKit's free plan does that itself at the cap); the owner hears at 70%, 90% and 100%.
      * Counted as twice each call's gateway-connected time (the phone and the gateway).
@@ -724,6 +742,18 @@ export const gatewayEnvSchema = z
       .optional(),
   })
   .superRefine((env, ctx) => {
+    if ((env.SERVICE_NOTICE_ID === undefined) !== (env.SERVICE_NOTICE_TEXT === undefined))
+      ctx.addIssue({
+        code: 'custom',
+        path: [env.SERVICE_NOTICE_ID === undefined ? 'SERVICE_NOTICE_ID' : 'SERVICE_NOTICE_TEXT'],
+        message: 'SERVICE_NOTICE_ID and SERVICE_NOTICE_TEXT go together',
+      });
+    if (env.SERVICE_NOTICE_URL !== undefined && env.SERVICE_NOTICE_ID === undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SERVICE_NOTICE_URL'],
+        message: 'needs SERVICE_NOTICE_ID and SERVICE_NOTICE_TEXT',
+      });
     if (env.FILES_ENABLED && !env.THREADS_ENABLED)
       ctx.addIssue({
         code: 'custom',
@@ -1122,6 +1152,17 @@ export interface LiveKitConfig {
   url: string;
   apiKey: string;
   apiSecret: string;
+}
+
+/** The service-wide banner (`GET /v1/me/notice`), or undefined when none is configured. */
+export function serviceNoticeConfig(env: GatewayEnv): ServiceNotice | undefined {
+  if (env.SERVICE_NOTICE_ID === undefined || env.SERVICE_NOTICE_TEXT === undefined)
+    return undefined;
+  return {
+    id: env.SERVICE_NOTICE_ID,
+    text: env.SERVICE_NOTICE_TEXT,
+    ...(env.SERVICE_NOTICE_URL !== undefined && { url: env.SERVICE_NOTICE_URL }),
+  };
 }
 
 /** The LiveKit settings when configured. Undefined only in development without LiveKit. */

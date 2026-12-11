@@ -5,6 +5,7 @@ import {
   credentialKeys,
   deepgramConfig,
   liveKitConfig,
+  serviceNoticeConfig,
   loadGatewayEnv,
   type GatewayEnv,
 } from '@twring/config/gateway';
@@ -148,6 +149,7 @@ const sentryEnabled = initSentry(env);
 const livekit = liveKitConfig(env);
 const deepgram = deepgramConfig(env);
 const cartesia = cartesiaConfig(env);
+const serviceNotice = serviceNoticeConfig(env);
 const callsLogger = pino(createLoggerOptions(env)).child({ component: 'calls' });
 // Hearing's fallback chain (ADR-056): Twring's Deepgram key, then the backup key, then Cartesia.
 const sttHealth = new SttHealth(() => Date.now(), callsLogger);
@@ -1108,6 +1110,10 @@ const app = buildApp({
   usage: {
     dailyLimits,
     demoLine: { enabled: env.DEMO_LINE_ENABLED, limits: demoLimits },
+    readRatePerMinute: env.API_READ_RATE_PER_MINUTE,
+  },
+  notice: {
+    ...(serviceNotice !== undefined && { notice: serviceNotice }),
     readRatePerMinute: env.API_READ_RATE_PER_MINUTE,
   },
   publicPages: {

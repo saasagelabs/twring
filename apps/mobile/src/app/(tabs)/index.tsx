@@ -24,6 +24,8 @@ import { demoExhausted, demoLine, demoOff, useDemoLine } from '@/demo/demo-line'
 import { useFocusRefresh } from '@/hooks/foreground';
 import { STATUS_POLL_MS, useResource } from '@/hooks/useResource';
 import { firstRunUser, rememberOnboardingSeen } from '@/onboarding/state';
+import { ServiceBanner } from '@/notices/ServiceBanner';
+import { useServiceNotice } from '@/notices/useServiceNotice';
 import { DEMO_TARGET } from '@/onboarding/first-run';
 import { publishRecentShortcuts, shortcutsGeneration } from '@/platform/shortcuts';
 import { markAgentMissedSeen, missedGeneration, setMissedEntries } from '@/ring/missed-seen';
@@ -76,6 +78,7 @@ export default function AgentsScreen() {
   const palette = usePalette();
   const demo = useDemoLine();
   useDemoRefresh();
+  const service = useServiceNotice();
   const load = useCallback(
     (signal: AbortSignal) => twringApi()?.listAgents(signal) ?? Promise.resolve<Agent[]>([]),
     [],
@@ -173,6 +176,9 @@ export default function AgentsScreen() {
         ) : undefined
       }
     >
+      {service.notice !== null && (
+        <ServiceBanner notice={service.notice} onDismiss={service.dismiss} />
+      )}
       {(agents.loading || waitingForChats) && (
         <View
           accessibilityRole="progressbar"
