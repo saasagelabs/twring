@@ -537,6 +537,13 @@ export class ChatController {
     // A fill still running would save its page after the wipe: stop it, as a sign-out does.
     this.filling.abort();
     this.filling = new AbortController();
+    // The server restarts each chat's revs at 1, so a kept maxRev would make catch-up skip new
+    // edits until revs passed it. Chats load again from the server; pages asked before the wipe
+    // are dropped (epoch), so no old message comes back.
+    this.epoch++;
+    this.chats.clear();
+    this.emit();
+    void this.refreshList();
     return this.search.wipe();
   }
 
