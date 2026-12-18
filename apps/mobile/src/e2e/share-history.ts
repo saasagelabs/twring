@@ -2,7 +2,7 @@ import type { TwringApi } from '@/api';
 
 import type { SecureKeyValue } from '../auth/storage';
 import { rewrapApi } from './pair-api';
-import { hasRewrapWork, runRewrapJobs } from './rewrap';
+import { hasRewrapWork, queueRewrapCatchUp, runRewrapJobs } from './rewrap';
 
 /**
  * Runs this phone's unfinished re-wrap jobs (C3 #11 Task 28) for the private chats given: after
@@ -16,6 +16,12 @@ export async function shareHistory(
   privateAgentIds: readonly string[] | undefined,
 ): Promise<void> {
   if (privateAgentIds === undefined) return;
+  try {
+    // Once, for phones approved under the pre-fix builds (`queueRewrapCatchUp`).
+    await queueRewrapCatchUp(store);
+  } catch {
+    // Asked again on the next open.
+  }
   try {
     if (!(await hasRewrapWork(store))) return;
   } catch {
@@ -35,5 +41,6 @@ export async function shareHistory(
       ),
     messages: (agentId, beforeSeq) =>
       api.listMessages(agentId, { ...(beforeSeq !== undefined && { beforeSeq }), limit: 100 }),
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
 }

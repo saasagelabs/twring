@@ -22,6 +22,9 @@ import {
   hasRewrapWork,
   MAX_REWRAPS_PER_CHAT,
   queueRewrap,
+  queueRewrapCatchUp,
+  REWRAP_CATCHUP_KEY,
+  REWRAP_READ_GAP_MS,
   REWRAP_READ_PAGES,
   readRewraps,
   REWRAP_JOBS_KEY,
@@ -137,6 +140,7 @@ function deps(
         .sort((a, b) => b.seq - a.seq);
       return Promise.resolve({ messages: below.slice(0, 100), hasMore: below.length > 100 });
     },
+    wait: () => Promise.resolve(),
   };
 }
 
@@ -593,5 +597,184 @@ describe('verification edges (PR #158)', () => {
       await c.context(AGENT_ID);
       expect(read).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe('one-time catch-up for phones approved before the chat-page fix', () => {
+  // Before the fix, phones dropped every chat-page query: each "older" page was the newest one,
+  // so a job shared only the newest page of each chat, ran to MAX_REWRAPS_PER_CHAT on repeats
+  // and was dropped as finished. The catch-up queues every still-trusted phone again, once.
+  const job = () => ({ for: NEW_ID, public_key: base64urlEncode(newPhone.publicKey) });
+  const collect = (sent: string[]) =>
+    vi.fn(async (_agent: string, body: SealedKeysUpload) => {
+      sent.push(...body.items.map((i) => i.message_id));
+      return { status: 204, body: undefined };
+    });
+  const jobs = (store: ReturnType<typeof memoryStore>) =>
+    JSON.parse(store.m.get(REWRAP_JOBS_KEY) ?? '[]') as { for: string; stopped?: boolean }[];
+
+  it('shares a whole chat again with a phone whose job finished under the bug', async () => {
+    const { store, me } = await approvingPhone();
+    const history = Array.from({ length: 450 }, (_, i) => reply(i + 1, [me.publicKey]));
+    // The buggy run finished and was dropped: no job is left for the new phone.
+    expect(await hasRewrapWork(store)).toBe(false);
+    expect(await queueRewrapCatchUp(store)).toBe(true);
+    const sent: string[] = [];
+    await runRewrapJobs(deps(store, history, collect(sent)));
+    expect(sent).toHaveLength(450);
+    expect(new Set(sent).size).toBe(450);
+    expect(await hasRewrapWork(store)).toBe(false);
+  });
+
+  it('runs once: a second call queues nothing and the flag stays', async () => {
+    const { store, me } = await approvingPhone();
+    expect(await queueRewrapCatchUp(store)).toBe(true);
+    expect(store.m.get(REWRAP_CATCHUP_KEY)).toBeDefined();
+    await runRewrapJobs(deps(store, [reply(1, [me.publicKey])], collect([])));
+    expect(await queueRewrapCatchUp(store)).toBe(false);
+    expect(await hasRewrapWork(store)).toBe(false);
+  });
+
+  it('starts an unfinished buggy job over, so an inflated count does not cut it short', async () => {
+    const { store, me } = await approvingPhone();
+    const history = Array.from({ length: 450 }, (_, i) => reply(i + 1, [me.publicKey]));
+    await store.setItemAsync(
+      REWRAP_JOBS_KEY,
+      JSON.stringify([{ ...job(), chats: { [AGENT_ID]: { before: 351, sent: 4900 } } }]),
+    );
+    await queueRewrapCatchUp(store);
+    const sent: string[] = [];
+    await runRewrapJobs(deps(store, history, collect(sent)));
+    expect(new Set(sent).size).toBe(450);
+  });
+
+  it('skips removed phones, computers, this phone itself and phones the server said are gone', async () => {
+    const { store, me } = await approvingPhone();
+    const other = generateSealKeyPair();
+    const otherId = deviceIdFor(other.publicKey);
+    await saveTrusted(store, [
+      device('computer', computer.publicKey),
+      device('phone', me.publicKey),
+      device('phone', newPhone.publicKey),
+    ]);
+    // The new phone's job was stopped by the server (409 unknown_device): it stays stopped.
+    await store.setItemAsync(
+      REWRAP_JOBS_KEY,
+      JSON.stringify([{ ...job(), stopped: true, chats: {} }]),
+    );
+    expect(await queueRewrapCatchUp(store)).toBe(false);
+    expect(jobs(store)).toEqual([{ ...job(), stopped: true, chats: {} }]);
+    expect(jobs(store).some((j) => j.for === otherId || j.for === me.deviceId)).toBe(false);
+    expect(jobs(store).some((j) => j.for === COMPUTER_ID)).toBe(false);
+    const upload = vi.fn(async () => ({ status: 204, body: undefined }));
+    await runRewrapJobs(deps(store, [reply(1, [me.publicKey])], upload));
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('a phone removed after the catch-up was queued is never shared with', async () => {
+    const { store, me } = await approvingPhone();
+    await queueRewrapCatchUp(store);
+    await saveTrusted(store, [device('computer', computer.publicKey)]);
+    const upload = vi.fn(async () => ({ status: 204, body: undefined }));
+    await runRewrapJobs(deps(store, [reply(1, [me.publicKey])], upload));
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('waits when this phone has no private-chat key yet, and asks again next time', async () => {
+    const store = memoryStore();
+    await saveTrusted(store, [device('phone', newPhone.publicKey)]);
+    expect(await queueRewrapCatchUp(store)).toBe(false);
+    expect(store.m.get(REWRAP_CATCHUP_KEY)).toBeUndefined();
+    expect(store.m.get(REWRAP_JOBS_KEY)).toBeUndefined();
+  });
+
+  it('runs from shareHistory when the chat list has loaded', async () => {
+    const { store } = await approvingPhone();
+    const { shareHistory } = await import('./share-history');
+    const api = {
+      // Offline: the job is queued and waits for the next open.
+      getAgent: vi.fn(async () => {
+        throw new Error('offline');
+      }),
+      listMessages: vi.fn(async () => ({ messages: [], hasMore: false })),
+    };
+    await shareHistory(api, store, undefined);
+    expect(store.m.get(REWRAP_CATCHUP_KEY)).toBeUndefined();
+    await shareHistory(api, store, [AGENT_ID]);
+    expect(store.m.get(REWRAP_CATCHUP_KEY)).toBeDefined();
+    expect(jobs(store)).toMatchObject([{ for: NEW_ID }]);
+  });
+});
+
+describe('re-wrap paging safety', () => {
+  it('a page that ignores before_seq stops the chat after one page, not done, no repeats', async () => {
+    const { store, me } = await approvingPhone();
+    const history = Array.from({ length: 450 }, (_, i) => reply(i + 1, [me.publicKey]));
+    await queueRewrap(store, { id: NEW_ID, public_key: base64urlEncode(newPhone.publicKey) });
+    const base = deps(store, history, async () => ({ status: 204, body: undefined }));
+    // The pre-fix phone: every page is the newest page.
+    const messages = vi.fn((agentId: string) => base.messages(agentId));
+    const sent: string[] = [];
+    await runRewrapJobs({
+      ...base,
+      messages,
+      api: {
+        upload: async (_a, body) => {
+          sent.push(...body.items.map((i) => i.message_id));
+          return { status: 204, body: undefined };
+        },
+      },
+    });
+    expect(messages).toHaveBeenCalledTimes(2);
+    expect(sent).toHaveLength(100);
+    expect(new Set(sent).size).toBe(100);
+    // Not marked done: a fixed build picks it up from the cursor.
+    expect(await hasRewrapWork(store)).toBe(true);
+    const rest: string[] = [];
+    await runRewrapJobs(
+      deps(store, history, async (_a, body) => {
+        rest.push(...body.items.map((i) => i.message_id));
+        return { status: 204, body: undefined };
+      }),
+    );
+    expect(new Set([...sent, ...rest]).size).toBe(450);
+    expect(await hasRewrapWork(store)).toBe(false);
+  });
+
+  it('spaces page reads to stay well under the server read limit', async () => {
+    // 120 reads a minute per user, shared with the chat screens: re-wraps take at most half.
+    expect(60_000 / REWRAP_READ_GAP_MS).toBeLessThanOrEqual(60);
+    const { store, me } = await approvingPhone();
+    const history = Array.from({ length: 450 }, (_, i) => reply(i + 1, [me.publicKey]));
+    await queueRewrap(store, { id: NEW_ID, public_key: base64urlEncode(newPhone.publicKey) });
+    const base = deps(store, history, async () => ({ status: 204, body: undefined }));
+    const order: string[] = [];
+    await runRewrapJobs({
+      ...base,
+      messages: (agentId, before) => {
+        order.push('read');
+        return base.messages(agentId, before);
+      },
+      wait: async (ms) => {
+        order.push(`wait ${ms}`);
+      },
+    });
+    const gap = `wait ${REWRAP_READ_GAP_MS}`;
+    expect(order).toEqual(['read', gap, 'read', gap, 'read', gap, 'read', gap, 'read']);
+  });
+
+  it('does not upload a key the other phone already holds', async () => {
+    const { store, me } = await approvingPhone();
+    const both = reply(1, [me.publicKey, newPhone.publicKey]);
+    const mineOnly = reply(2, [me.publicKey]);
+    await queueRewrap(store, { id: NEW_ID, public_key: base64urlEncode(newPhone.publicKey) });
+    const sent: string[] = [];
+    await runRewrapJobs(
+      deps(store, [both, mineOnly], async (_a, body) => {
+        sent.push(...body.items.map((i) => i.message_id));
+        return { status: 204, body: undefined };
+      }),
+    );
+    expect(sent).toEqual([mineOnly.id]);
   });
 });
