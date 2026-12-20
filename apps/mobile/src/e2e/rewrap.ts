@@ -39,6 +39,16 @@ export const REWRAP_READ_PAGES = 10;
  * reads, so nothing is uploaded that it would never see. Older messages stay unopened there.
  */
 export const MAX_REWRAPS_PER_CHAT = REWRAP_READ_PAGES * REWRAP_PAGE_SIZE;
+/**
+ * Pause between two chat-page reads of a run: at most 60 a minute, half of the server's 120 reads
+ * a minute per user, which the chat screens share.
+ */
+export const REWRAP_READ_GAP_MS = 1_000;
+/**
+ * Set once the one-time catch-up was queued (`queueRewrapCatchUp`). Builds before the chat-page
+ * fix dropped every page query on phones, so each job shared only the newest page of each chat.
+ */
+export const REWRAP_CATCHUP_KEY = 'twring.e2e.rewrap.catchup.v1';
 
 const chatCursorSchema = z
   .object({
@@ -81,6 +91,8 @@ export interface RewrapDeps {
     agentId: string,
     beforeSeq?: number,
   ): Promise<{ messages: ThreadMessage[]; hasMore: boolean }>;
+  /** Waits `ms` (a timer in the app, instant in tests): spaces page reads. */
+  wait(ms: number): Promise<void>;
   log?: Log;
 }
 
@@ -111,6 +123,43 @@ export async function queueRewrap(
       { for: device.id, public_key: device.public_key, queued: newQueuedMark(), chats: {} },
     ].slice(-MAX_PAIRED_DEVICES),
   );
+}
+
+/**
+ * Once per keychain: queues a fresh job for every phone this phone still trusts, so phones
+ * approved under the pre-fix builds get the older messages they missed. A phone the server said
+ * is gone (a stopped job under the same key) stays stopped; a removed phone is not trusted, so it
+ * gets nothing, and a run checks trust again before sharing. Waits, without setting the flag,
+ * while this phone has no private-chat key. True when it queued something.
+ */
+export async function queueRewrapCatchUp(store: SecureKeyValue): Promise<boolean> {
+  if ((await store.getItemAsync(REWRAP_CATCHUP_KEY)) !== null) return false;
+  const me = await loadDeviceKey(store);
+  if (me === undefined) return false;
+  const phones = (await loadTrusted(store)).filter(
+    (d) => d.kind === 'phone' && d.id !== me.deviceId,
+  );
+  const jobs = await loadJobs(store);
+  const gone = (d: TrustedDevice) =>
+    jobs.some((j) => j.for === d.id && j.stopped === true && j.public_key === d.public_key);
+  const fresh = phones.filter((d) => !gone(d));
+  if (fresh.length > 0)
+    await saveJobs(
+      store,
+      [
+        ...jobs.filter((j) => !fresh.some((d) => d.id === j.for)),
+        // A new mark: a run that read the old job saves nothing over this one (`saveJob`).
+        ...fresh.map((d) => ({
+          for: d.id,
+          public_key: d.public_key,
+          queued: newQueuedMark(),
+          chats: {},
+        })),
+      ].slice(-MAX_PAIRED_DEVICES),
+    );
+  // Set after the jobs: a crash between the two only queues the same fresh jobs again.
+  await store.setItemAsync(REWRAP_CATCHUP_KEY, new Date().toISOString());
+  return fresh.length > 0;
 }
 
 const newQueuedMark = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -149,6 +198,13 @@ async function runAll(deps: RewrapDeps): Promise<void> {
   });
   const finished = (j: Job) => chats.every((c) => j.chats[c.agentId]?.done === true);
   const trusted = await loadTrusted(deps.store);
+  // Every page read after the first of this run waits its turn (REWRAP_READ_GAP_MS).
+  let readBefore = false;
+  const read: PageReader = async (agentId, beforeSeq) => {
+    if (readBefore) await deps.wait(REWRAP_READ_GAP_MS);
+    readBefore = true;
+    return deps.messages(agentId, beforeSeq);
+  };
   for (const job of jobs) {
     if (job.stopped) continue;
     // Only for a phone this phone still trusts, under the key it approved: a phone removed
@@ -168,7 +224,7 @@ async function runAll(deps: RewrapDeps): Promise<void> {
       if (job.chats[chat.agentId]?.done === true) continue;
       let result: Awaited<ReturnType<typeof runChat>>;
       try {
-        result = await runChat(deps, me, job, chat.agentId, chat.ids);
+        result = await runChat(deps, read, me, job, chat.agentId, chat.ids);
       } catch {
         // This chat could not be read now (offline, a server error): its cursor stays, so the
         // next open tries it again, and the other chats still go ahead.
@@ -209,8 +265,11 @@ function errorCode(body: unknown): string | undefined {
   return typeof error?.code === 'string' ? error.code : undefined;
 }
 
+type PageReader = RewrapDeps['messages'];
+
 async function runChat(
   deps: RewrapDeps,
+  read: PageReader,
   me: DeviceKey,
   job: Job,
   agentId: string,
@@ -224,21 +283,36 @@ async function runChat(
     let before = cursor.before;
     const sent = cursor.sent ?? 0;
     let end = sent >= MAX_REWRAPS_PER_CHAT;
+    let stalled = false;
     for (let pages = 0; !end && pages < REWRAP_BATCH / PAGE; pages++) {
-      const page = await deps.messages(agentId, before);
+      const floor = before;
+      const page = await read(agentId, before);
+      let older = false;
       for (const m of page.messages) {
+        // A message at or above the cursor was seen already: a page that ignored `before_seq`
+        // (the pre-fix phones) must not count it again.
+        if (floor !== undefined && m.seq >= floor) continue;
+        older = true;
         if (sent + items.length >= MAX_REWRAPS_PER_CHAT) {
           end = true;
           break;
         }
         if (before === undefined || m.seq < before) before = m.seq;
         if (m.kind !== 'sealed') continue;
+        // The other phone opens it with its own key: nothing to share.
+        if (m.sealed.every((e) => e.keys.some((k) => k.device === job.for))) continue;
         const wrapped = rewrapOne(m, { me, trusted, ids, target });
         if (wrapped !== undefined) items.push({ message_id: m.id, wrapped });
       }
       if (end) break;
       if (!page.hasMore || page.messages.length === 0) {
         end = true;
+        break;
+      }
+      // More was promised but nothing older came: paging is broken. Stop without `done`, so a
+      // later run carries on from the cursor instead of reading the same page again.
+      if (!older) {
+        stalled = true;
         break;
       }
     }
@@ -270,6 +344,10 @@ async function runChat(
     job.chats[agentId] = cursor;
     if (!(await saveJob(deps.store, job))) return 'superseded';
     if (end) return 'done';
+    if (stalled) {
+      deps.log?.('e2e_rewrap_stalled', { device_id: job.for });
+      return 'failed';
+    }
   }
 }
 

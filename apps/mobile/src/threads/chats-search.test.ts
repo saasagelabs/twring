@@ -165,3 +165,49 @@ describe('chat search sync', () => {
     expect(await store.isComplete(agent)).toBe(false);
   });
 });
+
+describe('"Delete my data" and the chats in memory', () => {
+  it('forgets each chat and its rev, so catch-up asks from the start of the new revs', async () => {
+    const { listMessages, controller } = setup();
+    listMessages.mockImplementation((_agent, options = {}) =>
+      Promise.resolve(
+        options.afterRev === undefined
+          ? { messages: [message(8), message(9)], hasMore: false }
+          : { messages: [], hasMore: false },
+      ),
+    );
+    await controller.open(agent);
+    await settle();
+    expect(controller.getChat(agent).maxRev).toBe(9);
+    const listener = vi.fn();
+    controller.subscribe(listener);
+    await controller.forgetSearch();
+    expect(listener).toHaveBeenCalled();
+    expect(controller.getChat(agent).messages).toEqual([]);
+    expect(controller.getChat(agent).maxRev).toBe(0);
+    // The server restarts revs at 1 after the wipe: the next catch-up must not skip them.
+    // The wiped server holds no messages yet.
+    controller.closeChat(agent);
+    listMessages.mockReset();
+    listMessages.mockResolvedValue({ messages: [], hasMore: false });
+    await controller.open(agent);
+    await settle();
+    expect(listMessages).toHaveBeenCalledWith(agent, { afterRev: 0, limit: 100 });
+  });
+
+  it('a page asked before the wipe does not bring old messages back', async () => {
+    const { listMessages, controller } = setup();
+    await controller.open(agent);
+    await settle();
+    let answer: (page: { messages: ThreadMessage[]; hasMore: boolean }) => void = () => undefined;
+    listMessages.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    controller.closeChat(agent);
+    const reopening = controller.open(agent);
+    await settle();
+    await controller.forgetSearch();
+    answer({ messages: [message(1), message(2)], hasMore: false });
+    await reopening;
+    await settle();
+    expect(controller.getChat(agent).messages).toEqual([]);
+  });
+});
