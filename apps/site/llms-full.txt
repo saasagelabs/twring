@@ -9,32 +9,22 @@
 
 Source: https://twring.com/
 
+Voice for AI agents
+
 ## Call your agents. Let them call you.
 
-Twring is a phone app for the AI agents you already run. Press Call to talk to Claude Code, Codex or Hermes in a live call. When a job is done or needs your OK, your agent rings your phone. AI apps (Claude, ChatGPT and Grok Bot) can ring and message you too.
+Step away from your desk. Talk to Claude Code, Codex or Hermes from your phone. When the tests finish or your agent needs input, it can ring you back.
 
 [Get Twring](https://twring.com/join/)
-How it works
+Try a sample ring
 
-Start on the Free plan. Join with your email, then get Twring for iPhone or Android.
+Start on the Free plan · iPhone and Android
 
-### Talk live
+[Open source](https://github.com/saasagelabs/twring)
+[No call recordings](https://twring.com/security/)
+[Self-hostable](https://twring.com/self-hosting/)
 
-[Claude Code](https://twring.com/claude-code/)
-[Codex](https://twring.com/codex/)
-[Hermes](https://twring.com/hermes/)
-
-Agents on your computer, or any agent with its own web address. Call them, and they can ring you.
-
-### Rings and messages
-
-Claude
-ChatGPT
-Grok Bot
-
-AI apps that connect online. They message you and ring your phone, without live calls. [Connect an AI app](https://twring.com/connector/)
-
-Choose an agent
+Switch demo agent
 Claude Code
 Codex
 Hermes
@@ -42,7 +32,7 @@ AI apps rings only
 
 **Read this call as text**
 
-- You Is the deploy for session 41 ready?
+- You How did the tests go?
 
 - Claude Code Tests passed on all three services. Here is the full log from each one, starting with (you cut in)
 
@@ -53,6 +43,22 @@ AI apps rings only
 - You Just the result, in my chat.
 
 - Claude Code Will do. It will be in your Twring chat.
+
+### Talk live
+
+[Claude Code](https://twring.com/claude-code/)
+[Codex](https://twring.com/codex/)
+[Hermes](https://twring.com/hermes/)
+
+Call a connected agent on your computer or server. It can call you back.
+
+### Rings and messages
+
+Claude
+ChatGPT
+Grok Bot
+
+Hear the reason for the ring, then reply in chat. No live audio. [Connect an AI app](https://twring.com/connector/)
 
 ### Your agent stays the same. Twring adds the voice.
 
@@ -73,25 +79,25 @@ Twring turns your speech into text and passes it to your agent, like a chat mess
 It uses its own model, memory and tools, where it already runs. Twring never runs its tools.
 
 #### You hear the reply
-Twring reads the reply aloud. If your agent needs permission, it asks you on the call first.
+Twring reads the reply aloud. Agents with live approval support can ask for permission during a call.
 
-Deploy is blocked on your approval for the production branch.
+The test run finished. One login test failed.
 
-- Claude Code Tests passed on all three services. I need your OK to push to production.
+- Claude Code I found the cause of the login failure.
 
-- On your screen Allow Claude Code to push to production? Say yes or no, or tap.
+- On your screen Want the short version? Choose a sample reply.
 
-- You Yes, push it.
+- You Yes, tell me.
 
-- Claude Code Pushing now. I'll ring you when it's live.
+- Claude Code The test still expects the old button label.
 
-- If you say no, Claude Code Okay. I won't push.
+- If you say no, Claude Code Okay. The details are in our chat.
 
 A ring from an AI app (Claude, ChatGPT and Grok Bot) is different: Twring reads the reason aloud, then opens the app's chat so you can reply by voice or text. There is no live call.
 
 ### Your agent calls when it matters.
 
-No need to keep checking terminals and chat threads. Your agent rings your phone when a job is done or when it needs your OK.
+Ask your agent to ring when a task finishes. Answer to discuss the result, or decline with a quick reply. [Claude Code terminal prompts](https://twring.com/blog/claude-code-call-me-when-done/) still need an answer at your computer.
 
 #### Rings like a real call
 Full screen, even when your phone is locked. The ring shows why your agent is calling.
@@ -290,15 +296,17 @@ Twring calls the Claude Code you already run on your computer. Press Call, say w
 
 ### Which way of talking do you want?
 
-People mean three different things by "talk to Claude Code", and each has a different answer.
+People mean four different things by "talk to Claude Code", and each has a different answer.
 
-- Speak instead of typing, at your desk. Claude Code has built-in voice dictation. Run `/voice`, then hold a key while you speak or tap once to start, and your words appear in the prompt. It needs a Claude.ai account and a microphone on the computer, and it turns speech into text only: Claude's answers stay on screen. ([Anthropic's docs](https://code.claude.com/docs/en/voice-dictation), as of December 2026.)
+- Talk with it on web and desktop. Since 15 December 2026, Claude Code on the web and in the desktop app has voice conversations, in beta on Pro, Max, Ultra and Team plans. Click Talk to Claude in a session, and Claude answers out loud and passes your requests to the session. Permission prompts still appear on screen. Anthropic lists the web and Claude Desktop, not the phone app. ([Anthropic's changelog](https://claude.com/changelog/voice-conversations-in-claude-code), 15 December 2026, and [help center](https://support.claude.com/en/articles/11101966-use-voice-mode).)
+
+- Speak instead of typing, in the terminal. Claude Code has built-in voice dictation. Run `/voice`, then hold a key while you speak or tap once to start, and your words appear in the prompt. It needs a Claude.ai account and a microphone on the computer, and it turns speech into text only: Claude's answers stay on screen. ([Anthropic's docs](https://code.claude.com/docs/en/voice-dictation), as of December 2026.)
 
 - Type to it from your phone. Remote Control connects the Claude app on iOS or Android to a Claude Code session on your computer. You start it with `claude remote-control` or `/remote-control`, then pick the session in the app's Code tab. Your computer has to stay on, and Claude can send push notifications when a task finishes or needs a decision, including permission prompts you can answer in the app. ([Anthropic's docs](https://code.claude.com/docs/en/remote-control), as of December 2026.)
 
 - Have a spoken conversation from your phone. This is what Twring does: a live call, where you talk and Claude Code talks back, with your hands and eyes free.
 
-If typing on your phone is fine, Remote Control is official, free with your plan, and lets you drive the exact session open in your terminal. Twring is for when you'd rather talk: walking, driving, cooking, or just thinking out loud.
+If typing on your phone is fine, Remote Control is official, free with your plan, and lets you drive the exact session open in your terminal. If you're at your computer, Claude Code's own voice conversations may be all you need. Twring is for when you'd rather talk away from it: walking, driving, cooking, or just thinking out loud.
 
 ### Set it up
 
@@ -382,13 +390,13 @@ Yes. Twring runs the Claude Code that is signed in on your computer, so its usag
 Not directly. Twring starts Claude Code in the folder you connected and keeps one ongoing Twring conversation across your calls and chats. To drive the exact session open in your terminal, use Anthropic's [Remote Control](https://code.claude.com/docs/en/remote-control).
 
 **Does Claude Code's own /voice command work from my phone?**
-No. Voice dictation in Claude Code needs a microphone on the computer running it, and it turns your speech into text only. Twring is a phone call with spoken answers.
+No. /voice dictation needs a microphone on the computer running Claude Code and turns your speech into text only, and Anthropic's voice conversations are for Claude Code on web and desktop. Twring is a phone call with spoken answers.
 
 **Does Claude Code have a voice mode?**
-Yes, for dictation. Run `/voice` in the Claude Code CLI and your speech is typed into the prompt. It needs a Claude.ai account and a microphone on that computer, and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers.
+Yes, two kinds. Since 15 December 2026, Claude Code on web and desktop has voice conversations, in beta on Pro, Max, Ultra and Team plans: select Talk to Claude in a session. In the terminal, `/voice` is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers.
 
 **Can Claude Code talk back to me?**
-Not on its own: Claude Code answers in text. On a Twring call, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time.
+On web and desktop, yes: voice conversations (beta since 15 December 2026) keep a spoken back-and-forth going. In the terminal, Claude Code answers in text, and Anthropic's announcement doesn't mention the phone app. On a Twring call from your phone, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time.
 
 **Can I approve Claude Code's permission prompts from my phone?**
 With Anthropic's [Remote Control](https://code.claude.com/docs/en/remote-control), yes: Claude can push a notification when an action needs you, and you answer it in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools.
@@ -552,27 +560,27 @@ Hang up while Hermes is still working, and the rest of its answer reaches your c
 
 ### Hermes's own voice, agentring or Twring?
 
-Hermes already talks: in a Discord voice channel, in the terminal, and with voice notes in Telegram. agentring is another phone app that works with Hermes. Here is how the three compare.
+Hermes already talks: in Nous Research's own Hermes app, in a Discord voice channel, in the terminal, and with voice notes in Telegram. agentring is another phone app that works with Hermes. Here is how the three compare.
 
 | Hermes's own voice | agentring | Twring
 
-Where you talk | A Discord voice channel, the terminal at your computer, or voice notes in Telegram | The agentring app on Android or iPhone | The Twring app on Android or iPhone
+Where you talk | Nous Research's Hermes app on iPhone (live voice), a Discord voice channel, the terminal, or voice notes in Telegram | The agentring app on Android or iPhone | The Twring app on Android or iPhone
 
 Who speaks on a call | Hermes, with the speech services you choose (free defaults need no key) | A realtime voice AI (Gemini Live by default), which asks Hermes for help | Hermes. Twring turns your speech into text and reads Hermes's reply as it streams in
 
-Hermes rings your phone | Not built in. An optional Hermes skill places calls through Twilio, Bland.ai or Vapi | Yes, like a real call, even when the phone is locked | Yes, full screen, even when the phone is locked, from any chat, the terminal or a scheduled job
+Hermes rings your phone | Not described. The Hermes app sends notifications you can reply to or approve from; an optional Hermes skill places phone calls through Twilio, Bland.ai or Vapi | Yes, like a real call, even when the phone is locked | Yes, full screen, even when the phone is locked, from any chat, the terminal or a scheduled job
 
-Setup | Your own Discord bot through the Hermes gateway (Connect and Speak permissions, the Opus codec) | `agentring connect hermes`, with an agentring.io account or your own relay | `hermes plugins install twring`, then `hermes twring link`
+Setup | The Hermes app (iOS 26 or newer), connected over home Wi-Fi, Tailscale, HTTPS or SSH; or your own Discord bot through the Hermes gateway | `agentring connect hermes`, with an agentring.io account or your own relay | `hermes plugins install twring`, then `hermes twring link`
 
 Price | Free, plus any paid speech service you pick | Hosted free plan with 10 call minutes a month; free without limits on your own relay | Free plan with 15 voice minutes a month; Plus and Pro from 1 February 2027, free with a daily limit until then
 
-- Hermes's own voice suits you if you already run Hermes in Discord or at the terminal and want nothing extra.
+- Hermes's own voice suits you if you want Nous Research's own app on a recent iPhone, or already run Hermes in Discord or at the terminal, and don't need Hermes to ring you.
 
 - agentring suits you if you want a voice AI to talk things through and check with Hermes, or want to run its relay yourself.
 
-- Twring suits you if you want Hermes itself on a live call from your phone, Hermes's approval questions on your phone, and rings when its jobs end.
+- Twring suits you if you want Hermes itself on a live call from Android or iPhone, Hermes's approval questions on your phone, and rings when its jobs end.
 
-Hermes facts are from its [voice mode guide](https://hermesagent.com/docs/user-guide/features/voice-mode) and [telephony skill](https://hermesagent.com/docs/user-guide/skills/optional/productivity/productivity-telephony), and agentring facts from its [README](https://github.com/mutonby/agentring), checked on 15 December 2026. Products change quickly, so check before you decide. [Twring vs agentring](https://twring.com/vs/agentring/) goes deeper.
+Hermes facts are from its [voice mode guide](https://hermesagent.com/docs/user-guide/features/voice-mode), [telephony skill](https://hermesagent.com/docs/user-guide/skills/optional/productivity/productivity-telephony) and [App Store listing](https://apps.apple.com/app/id6807440627), and agentring facts from its [README](https://github.com/mutonby/agentring), checked on 21 December 2026. Products change quickly, so check before you decide. [Twring vs agentring](https://twring.com/vs/agentring/) goes deeper.
 
 ### Handy commands
 
@@ -593,7 +601,7 @@ Twring also works with [Claude Code](https://twring.com/claude-code/) and [Codex
 ### Questions
 
 **Doesn't Hermes already have a voice mode?**
-Yes. Hermes can talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a phone app: a live call with Hermes from anywhere, its approval questions on your phone, and a ring when it needs you, with no Discord bot or phone number to set up.
+Yes. Nous Research's Hermes app for iPhone has hands-free live voice and lets you approve from its notifications, and Hermes can also talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a live call with Hermes on Android or iPhone, its approval questions wherever Hermes asks, and a full-screen ring when Hermes needs you, even on a locked phone.
 
 **Does Twring replace Hermes's model?**
 No. Twring only handles the voice: it turns your speech into text for Hermes, and its reply into speech for you. Hermes keeps its own model, memory, tools and permissions.
@@ -752,7 +760,7 @@ $8.99 (Rs 900) for 100 voice minutes. Anyone can buy one, Free included. Bought 
 
 ### Try it for 7 days
 
-New accounts from 1 February 2027 get a 7-day trial: up to 30 voice minutes a day, no card needed. After that you're on Free unless you choose Plus or Pro. One trial per person and per phone. If you joined before 1 February 2027, you move to Free on that day.
+New accounts from 1 February 2027 get a 7-day trial: up to 30 voice minutes a day, no card needed. After that you're on Free unless you choose Plus or Pro. One trial per person and per phone. If you joined before 1 February 2027, you move to Free on that day. People we invited to test Twring on Android or iPhone keep a free month, to 2 March 2027, with today's limits.
 
 ### Founding price
 
@@ -1167,7 +1175,7 @@ Twring is a phone app that lets you call the AI agent you already run and talk t
 
 - [Twring vs ntfy](https://twring.com/vs/ntfy/). ntfy sends a push notification; Twring rings you and lets you talk back.
 
-- [Claude Code voice mode alternatives](https://twring.com/alternatives/claude-code-voice-mode/). Claude Code has dictation, not a voice that talks back. The options that do talk back: VoiceMode at your computer, Twring on your phone.
+- [Claude Code voice mode alternatives](https://twring.com/alternatives/claude-code-voice-mode/). Claude Code has voice calls on web and desktop (beta) and dictation in the terminal. For the terminal, VoiceMode talks back at your computer, Twring on your phone.
 
 - [Let Claude Code call you, with or without Twilio](https://twring.com/alternatives/call-me-without-twilio/). call-me and similar plugins, agentring, ntfy and Twring.
 
@@ -1179,9 +1187,9 @@ You want to | Good options
 
 Type to Claude Code or Codex from your phone | The Claude app (Remote Control), the ChatGPT app (Codex), Happy
 
-Speak instead of typing, at your desk | Claude Code's /voice dictation
+Speak instead of typing, in the terminal | Claude Code's /voice dictation
 
-A spoken conversation at your desk | VoiceMode
+A spoken conversation at your desk | Claude Code's voice calls (web and desktop, beta), VoiceMode
 
 A spoken conversation from your phone, with the agent you run | Twring; ChatGPT Voice for Codex on iPhone
 

@@ -65,7 +65,7 @@
      "name": "Doesn't Hermes already have a voice mode?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes. Hermes can talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a phone app: a live call with Hermes from anywhere, its approval questions on your phone, and a ring when it needs you, with no Discord bot or phone number to set up."
+      "text": "Yes. Nous Research's Hermes app for iPhone has hands-free live voice and lets you approve from its notifications, and Hermes can also talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a live call with Hermes on Android or iPhone, its approval questions wherever Hermes asks, and a full-screen ring when Hermes needs you, even on a locked phone."
      }
     },
     {
@@ -164,23 +164,23 @@ hermes twring link</code></pre>In the app, tap <strong>Connect Agent</strong>, <
 <p>Hang up while Hermes is still working, and the rest of its answer reaches your chat, with a ring if your Twring settings allow. <a href="/agent-calls-you/">How rings work</a> covers quiet hours, limits and declining with a reply.</p>
 
 <h2>Hermes's own voice, agentring or Twring?</h2>
-<p>Hermes already talks: in a Discord voice channel, in the terminal, and with voice notes in Telegram. agentring is another phone app that works with Hermes. Here is how the three compare.</p>
+<p>Hermes already talks: in Nous Research's own Hermes app, in a Discord voice channel, in the terminal, and with voice notes in Telegram. agentring is another phone app that works with Hermes. Here is how the three compare.</p>
 <table>
   <thead><tr><th></th><th>Hermes's own voice</th><th>agentring</th><th>Twring</th></tr></thead>
   <tbody>
-    <tr><td>Where you talk</td><td>A Discord voice channel, the terminal at your computer, or voice notes in Telegram</td><td>The agentring app on Android or iPhone</td><td>The Twring app on Android or iPhone</td></tr>
+    <tr><td>Where you talk</td><td>Nous Research's Hermes app on iPhone (live voice), a Discord voice channel, the terminal, or voice notes in Telegram</td><td>The agentring app on Android or iPhone</td><td>The Twring app on Android or iPhone</td></tr>
     <tr><td>Who speaks on a call</td><td>Hermes, with the speech services you choose (free defaults need no key)</td><td>A realtime voice AI (Gemini Live by default), which asks Hermes for help</td><td>Hermes. Twring turns your speech into text and reads Hermes's reply as it streams in</td></tr>
-    <tr><td>Hermes rings your phone</td><td>Not built in. An optional Hermes skill places calls through Twilio, Bland.ai or Vapi</td><td>Yes, like a real call, even when the phone is locked</td><td>Yes, full screen, even when the phone is locked, from any chat, the terminal or a scheduled job</td></tr>
-    <tr><td>Setup</td><td>Your own Discord bot through the Hermes gateway (Connect and Speak permissions, the Opus codec)</td><td><code>agentring connect hermes</code>, with an agentring.io account or your own relay</td><td><code>hermes plugins install twring</code>, then <code>hermes twring link</code></td></tr>
+    <tr><td>Hermes rings your phone</td><td>Not described. The Hermes app sends notifications you can reply to or approve from; an optional Hermes skill places phone calls through Twilio, Bland.ai or Vapi</td><td>Yes, like a real call, even when the phone is locked</td><td>Yes, full screen, even when the phone is locked, from any chat, the terminal or a scheduled job</td></tr>
+    <tr><td>Setup</td><td>The Hermes app (iOS 26 or newer), connected over home Wi-Fi, Tailscale, HTTPS or SSH; or your own Discord bot through the Hermes gateway</td><td><code>agentring connect hermes</code>, with an agentring.io account or your own relay</td><td><code>hermes plugins install twring</code>, then <code>hermes twring link</code></td></tr>
     <tr><td>Price</td><td>Free, plus any paid speech service you pick</td><td>Hosted free plan with 10 call minutes a month; free without limits on your own relay</td><td>Free plan with 15 voice minutes a month; Plus and Pro from 1 February 2027, free with a daily limit until then</td></tr>
   </tbody>
 </table>
 <ul>
-  <li><strong>Hermes's own voice</strong> suits you if you already run Hermes in Discord or at the terminal and want nothing extra.</li>
+  <li><strong>Hermes's own voice</strong> suits you if you want Nous Research's own app on a recent iPhone, or already run Hermes in Discord or at the terminal, and don't need Hermes to ring you.</li>
   <li><strong>agentring</strong> suits you if you want a voice AI to talk things through and check with Hermes, or want to run its relay yourself.</li>
-  <li><strong>Twring</strong> suits you if you want Hermes itself on a live call from your phone, Hermes's approval questions on your phone, and rings when its jobs end.</li>
+  <li><strong>Twring</strong> suits you if you want Hermes itself on a live call from Android or iPhone, Hermes's approval questions on your phone, and rings when its jobs end.</li>
 </ul>
-<p>Hermes facts are from its <a href="https://hermesagent.com/docs/user-guide/features/voice-mode">voice mode guide</a> and <a href="https://hermesagent.com/docs/user-guide/skills/optional/productivity/productivity-telephony">telephony skill</a>, and agentring facts from its <a href="https://github.com/mutonby/agentring">README</a>, checked on 15 December 2026. Products change quickly, so check before you decide. <a href="/vs/agentring/">Twring vs agentring</a> goes deeper.</p>
+<p>Hermes facts are from its <a href="https://hermesagent.com/docs/user-guide/features/voice-mode">voice mode guide</a>, <a href="https://hermesagent.com/docs/user-guide/skills/optional/productivity/productivity-telephony">telephony skill</a> and <a href="https://apps.apple.com/app/id6807440627">App Store listing</a>, and agentring facts from its <a href="https://github.com/mutonby/agentring">README</a>, checked on 21 December 2026. Products change quickly, so check before you decide. <a href="/vs/agentring/">Twring vs agentring</a> goes deeper.</p>
 <h2>Handy commands</h2>
 <ul>
   <li><code>hermes twring status</code> shows whether this computer is linked.</li>
@@ -195,7 +195,7 @@ hermes twring link</code></pre>In the app, tap <strong>Connect Agent</strong>, <
       <h2>Questions</h2>
     </div>
     <div class="faq faq-tight">
-      <details><summary>Doesn't Hermes already have a voice mode?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Hermes can talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a phone app: a live call with Hermes from anywhere, its approval questions on your phone, and a ring when it needs you, with no Discord bot or phone number to set up.</p></div></details>
+      <details><summary>Doesn't Hermes already have a voice mode?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Nous Research's Hermes app for iPhone has hands-free live voice and lets you approve from its notifications, and Hermes can also talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a live call with Hermes on Android or iPhone, its approval questions wherever Hermes asks, and a full-screen ring when Hermes needs you, even on a locked phone.</p></div></details>
       <details><summary>Does Twring replace Hermes's model?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring only handles the voice: it turns your speech into text for Hermes, and its reply into speech for you. Hermes keeps its own model, memory, tools and permissions.</p></div></details>
       <details><summary>Can Twring approve commands for me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Only you can approve, by voice or tap on your phone or at the computer, through Hermes's own approval system. If you don't answer, the answer is no.</p></div></details>
       <details><summary>Are my calls recorded?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring listens only while a call is on, and never records or keeps your audio. The <a href="/privacy">privacy notice</a> lists everything it does keep.</p></div></details>

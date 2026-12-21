@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Talk to Claude Code by voice from your phone | Twring</title>
-<meta name="description" content="Claude Code's own voice mode is dictation at your desk. Twring is a live voice call with the Claude Code you already run, from your iPhone or Android phone, and it can ring you when a job is done or needs your OK.">
+<meta name="description" content="Claude Code has voice conversations on web and desktop (beta) and dictation in the terminal. Twring is a live voice call with the Claude Code you already run, from your iPhone or Android phone, and it can ring you when a job is done or needs your OK.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://twring.com/claude-code/">
@@ -12,7 +12,7 @@
 <meta property="og:url" content="https://twring.com/claude-code/">
 <meta property="og:site_name" content="Twring">
 <meta property="og:title" content="Talk to Claude Code by voice from your phone | Twring">
-<meta property="og:description" content="Claude Code's own voice mode is dictation at your desk. Twring is a live voice call with the Claude Code you already run, from your iPhone or Android phone, and it can ring you when a job is done or needs your OK.">
+<meta property="og:description" content="Claude Code has voice conversations on web and desktop (beta) and dictation in the terminal. Twring is a live voice call with the Claude Code you already run, from your iPhone or Android phone, and it can ring you when a job is done or needs your OK.">
 <meta property="og:image" content="https://twring.com/media/twring-in-30-seconds.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="720">
@@ -31,7 +31,7 @@
    "@id": "https://twring.com/claude-code/",
    "url": "https://twring.com/claude-code/",
    "name": "Talk to Claude Code by voice from your phone | Twring",
-   "description": "Claude Code's own voice mode is dictation at your desk. Twring is a live voice call with the Claude Code you already run, from your iPhone or Android phone, and it can ring you when a job is done or needs your OK.",
+   "description": "Claude Code has voice conversations on web and desktop (beta) and dictation in the terminal. Twring is a live voice call with the Claude Code you already run, from your iPhone or Android phone, and it can ring you when a job is done or needs your OK.",
    "isPartOf": {
     "@id": "https://twring.com/#site"
    },
@@ -89,7 +89,7 @@
      "name": "Does Claude Code's own /voice command work from my phone?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "No. Voice dictation in Claude Code needs a microphone on the computer running it, and it turns your speech into text only. Twring is a phone call with spoken answers."
+      "text": "No. /voice dictation needs a microphone on the computer running Claude Code and turns your speech into text only, and Anthropic's voice conversations are for Claude Code on web and desktop. Twring is a phone call with spoken answers."
      }
     },
     {
@@ -97,7 +97,7 @@
      "name": "Does Claude Code have a voice mode?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes, for dictation. Run /voice in the Claude Code CLI and your speech is typed into the prompt. It needs a Claude.ai account and a microphone on that computer, and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers."
+      "text": "Yes, two kinds. Since 15 December 2026, Claude Code on web and desktop has voice conversations, in beta on Pro, Max, Ultra and Team plans: select Talk to Claude in a session. In the terminal, /voice is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers."
      }
     },
     {
@@ -105,7 +105,7 @@
      "name": "Can Claude Code talk back to me?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Not on its own: Claude Code answers in text. On a Twring call, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time."
+      "text": "On web and desktop, yes: voice conversations (beta since 15 December 2026) keep a spoken back-and-forth going. In the terminal, Claude Code answers in text, and Anthropic's announcement doesn't mention the phone app. On a Twring call from your phone, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time."
      }
     },
     {
@@ -177,13 +177,14 @@
     <p class="hero-ctas"><a class="btn btn-primary" href="/join/">Get Twring</a></p>
     <div class="prose prose-tight">
 <h2>Which way of talking do you want?</h2>
-<p>People mean three different things by "talk to Claude Code", and each has a different answer.</p>
+<p>People mean four different things by "talk to Claude Code", and each has a different answer.</p>
 <ul>
-  <li><strong>Speak instead of typing, at your desk.</strong> Claude Code has built-in voice dictation. Run <code>/voice</code>, then hold a key while you speak or tap once to start, and your words appear in the prompt. It needs a Claude.ai account and a microphone on the computer, and it turns speech into text only: Claude's answers stay on screen. (<a href="https://code.claude.com/docs/en/voice-dictation">Anthropic's docs</a>, as of December 2026.)</li>
+  <li><strong>Talk with it on web and desktop.</strong> Since 15 December 2026, Claude Code on the web and in the desktop app has voice conversations, in beta on Pro, Max, Ultra and Team plans. Click <strong>Talk to Claude</strong> in a session, and Claude answers out loud and passes your requests to the session. Permission prompts still appear on screen. Anthropic lists the web and Claude Desktop, not the phone app. (<a href="https://claude.com/changelog/voice-conversations-in-claude-code">Anthropic's changelog</a>, 15 December 2026, and <a href="https://support.claude.com/en/articles/11101966-use-voice-mode">help center</a>.)</li>
+  <li><strong>Speak instead of typing, in the terminal.</strong> Claude Code has built-in voice dictation. Run <code>/voice</code>, then hold a key while you speak or tap once to start, and your words appear in the prompt. It needs a Claude.ai account and a microphone on the computer, and it turns speech into text only: Claude's answers stay on screen. (<a href="https://code.claude.com/docs/en/voice-dictation">Anthropic's docs</a>, as of December 2026.)</li>
   <li><strong>Type to it from your phone.</strong> Remote Control connects the Claude app on iOS or Android to a Claude Code session on your computer. You start it with <code>claude remote-control</code> or <code>/remote-control</code>, then pick the session in the app's Code tab. Your computer has to stay on, and Claude can send push notifications when a task finishes or needs a decision, including permission prompts you can answer in the app. (<a href="https://code.claude.com/docs/en/remote-control">Anthropic's docs</a>, as of December 2026.)</li>
   <li><strong>Have a spoken conversation from your phone.</strong> This is what Twring does: a live call, where you talk and Claude Code talks back, with your hands and eyes free.</li>
 </ul>
-<p>If typing on your phone is fine, Remote Control is official, free with your plan, and lets you drive the exact session open in your terminal. Twring is for when you'd rather talk: walking, driving, cooking, or just thinking out loud.</p>
+<p>If typing on your phone is fine, Remote Control is official, free with your plan, and lets you drive the exact session open in your terminal. If you're at your computer, Claude Code's own voice conversations may be all you need. Twring is for when you'd rather talk away from it: walking, driving, cooking, or just thinking out loud.</p>
 
 <h2>Set it up</h2>
 <ol>
@@ -240,9 +241,9 @@
       <details><summary>Does Twring replace Claude Code's model?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring only handles the voice: it turns your speech into text for Claude Code, and its reply into speech for you. Claude Code does the thinking with its own model, memory and tools. Twring never runs its tools.</p></div></details>
       <details><summary>Does it use my own Claude plan?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Twring runs the Claude Code that is signed in on your computer, so its usage counts on your own Claude plan, as if you had typed.</p></div></details>
       <details><summary>Can I talk to the same session I have open in my terminal?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Not directly. Twring starts Claude Code in the folder you connected and keeps one ongoing Twring conversation across your calls and chats. To drive the exact session open in your terminal, use Anthropic's <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>.</p></div></details>
-      <details><summary>Does Claude Code's own /voice command work from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Voice dictation in Claude Code needs a microphone on the computer running it, and it turns your speech into text only. Twring is a phone call with spoken answers.</p></div></details>
-      <details><summary>Does Claude Code have a voice mode?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, for dictation. Run <code>/voice</code> in the Claude Code CLI and your speech is typed into the prompt. It needs a Claude.ai account and a microphone on that computer, and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers.</p></div></details>
-      <details><summary>Can Claude Code talk back to me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Not on its own: Claude Code answers in text. On a Twring call, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time.</p></div></details>
+      <details><summary>Does Claude Code's own /voice command work from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. /voice dictation needs a microphone on the computer running Claude Code and turns your speech into text only, and Anthropic's voice conversations are for Claude Code on web and desktop. Twring is a phone call with spoken answers.</p></div></details>
+      <details><summary>Does Claude Code have a voice mode?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, two kinds. Since 15 December 2026, Claude Code on web and desktop has voice conversations, in beta on Pro, Max, Ultra and Team plans: select Talk to Claude in a session. In the terminal, <code>/voice</code> is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers.</p></div></details>
+      <details><summary>Can Claude Code talk back to me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>On web and desktop, yes: voice conversations (beta since 15 December 2026) keep a spoken back-and-forth going. In the terminal, Claude Code answers in text, and Anthropic's announcement doesn't mention the phone app. On a Twring call from your phone, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time.</p></div></details>
       <details><summary>Can I approve Claude Code's permission prompts from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>With Anthropic's <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>, yes: Claude can push a notification when an action needs you, and you answer it in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools.</p></div></details>
       <details><summary>Can I use it while driving?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>A Twring call works like any other call on your phone, with Bluetooth if you like. Follow your local rules about phones while driving, and keep Claude Code read-only if you can't check its work.</p></div></details>
       <details><summary>Are my calls recorded?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring listens only while a call is on, and never records or keeps your audio. The <a href="/privacy">privacy notice</a> lists everything it does keep.</p></div></details>
