@@ -29,7 +29,7 @@ Twring is made by SaaSage Labs. It has a Free plan with 15 voice minutes a month
 - [Home](https://twring.com/): what Twring does, how calls and rings work, FAQ
 - [Let your agent call you](https://twring.com/agent-calls-you/): how Claude Code, Codex, Hermes and AI apps ring your phone, full screen even when locked; setup per agent, quiet hours, limits
 - [Get Twring](https://twring.com/join/): join with your email on iPhone or Android
-- [Claude Code](https://twring.com/claude-code/): talk to Claude Code by voice from your phone (its own /voice is desk dictation); it can ring you when a job is done or it needs your OK
+- [Claude Code](https://twring.com/claude-code/): talk to Claude Code by voice from your phone (its own voice calls are on web and desktop, beta; /voice in the terminal is dictation); it can ring you when a job is done or it needs your OK
 - [Codex](https://twring.com/codex/): use the Codex CLI from your phone (iPhone or Android) by voice; it can ring you when a job is done
 - [Hermes](https://twring.com/hermes/): the Twring plugin for Hermes: calls, voice approvals, rings for scheduled jobs; how it compares with Hermes's own voice and agentring
 - [Connect an AI app](https://twring.com/connector/): let Claude, ChatGPT, Grok Bot, Cursor or another AI app ring and message you
@@ -45,7 +45,7 @@ Twring is made by SaaSage Labs. It has a Free plan with 15 voice minutes a month
 - [Twring vs ntfy](https://twring.com/vs/ntfy/): push notifications vs a full-screen ring you can answer and talk through
 - [Twring vs Happy](https://twring.com/vs/happy/): Happy's app for typing to, approving and reviewing Claude Code, Codex and other agents (with voice calls on a monthly allowance) vs talking to your agent and getting rung
 - [Twring vs Claude Code Remote Control](https://twring.com/vs/claude-code-remote-control/): typing and steering your session (Remote Control) vs talking and getting rung (Twring)
-- [Claude Code voice mode alternatives](https://twring.com/alternatives/claude-code-voice-mode/): Claude Code has dictation, not a talking voice mode; VoiceMode at the desk, Twring on the phone
+- [Claude Code voice mode alternatives](https://twring.com/alternatives/claude-code-voice-mode/): Claude Code's own voice calls on web and desktop (beta), /voice dictation in the terminal, VoiceMode at the desk, Twring on the phone
 - [Claude Code call-me alternatives](https://twring.com/alternatives/call-me-without-twilio/): phone-network plugins (call-me, AgentComms) vs app rings with no phone number (Twring, agentring)
 - [About](https://twring.com/about/): who makes Twring, the rules it is built on, open source, where it is listed
 - [Security](https://twring.com/security/): no call recordings, encrypted keys and chats, never runs your agent's tools, how to report a problem
