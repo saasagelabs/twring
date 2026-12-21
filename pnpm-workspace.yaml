@@ -94,5 +94,6 @@ auditConfig:
 
 patchedDependencies:
   '@livekit/react-native@3.0.0': patches/@livekit__react-native@3.0.0.patch
+  expo-modules-core@57.0.26: patches/expo-modules-core@57.0.26.patch
   livekit-client@2.22.3: patches/livekit-client@2.22.3.patch
   react-native-reanimated@4.5.1: patches/react-native-reanimated@4.5.1.patch
