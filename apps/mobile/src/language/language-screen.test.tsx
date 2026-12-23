@@ -2,10 +2,12 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import type * as ReactModule from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+type Shown = { status: 'loaded'; language: string; trialLanguages?: string[] };
+
 const mocks = vi.hoisted(() => ({
   state: [] as unknown[],
   cursor: 0,
-  language: { status: 'loaded', language: 'en' },
+  language: ((): Shown => ({ status: 'loaded', language: 'en' }))(),
   save: vi.fn(),
   setLanguage: vi.fn(),
   listVoices: vi.fn(),
@@ -113,6 +115,26 @@ describe('Language screen', () => {
     expect(note?.props.text).toBe(
       "Your agent's voice doesn't speak Spanish yet. Calls will use Estrella.",
     );
+  });
+
+  it('lists exactly the ten languages when the server offers no trial', async () => {
+    const rows = elements(render()).filter((element) => element.type === 'Pressable');
+    expect(rows.map((row) => row.props.accessibilityLabel)).toHaveLength(10);
+    expect(rows.some((row) => String(row.props.accessibilityLabel).includes('Indonesian'))).toBe(
+      false,
+    );
+    await flush();
+  });
+
+  it('adds a trial language the server offers, last, and saves it', async () => {
+    mocks.language = { status: 'loaded', language: 'en', trialLanguages: ['id'] };
+    const rows = elements(render()).filter((element) => element.type === 'Pressable');
+    expect(rows).toHaveLength(11);
+    expect(rows[10].props.accessibilityLabel).toBe('Bahasa Indonesia, Indonesian');
+    mocks.save.mockReturnValue(new Promise(() => undefined));
+    (rows[10].props.onPress as () => void)();
+    expect(mocks.save).toHaveBeenCalledWith('id');
+    await flush();
   });
 
   it('shows no note when the default voice speaks it', async () => {

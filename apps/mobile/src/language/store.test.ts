@@ -8,8 +8,10 @@ let serverChanged: (() => void) | undefined;
 
 vi.mock('@/api', () => ({
   twringApi: () => ({
-    getLanguage: () => new Promise<SpeakerLanguage>((resolve) => gets.push({ resolve })),
-    setLanguage: () => new Promise<SpeakerLanguage>((resolve) => puts.push({ resolve })),
+    getLanguage: () =>
+      new Promise((resolve) => gets.push({ resolve: (language) => resolve({ language }) })),
+    setLanguage: () =>
+      new Promise((resolve) => puts.push({ resolve: (language) => resolve({ language }) })),
   }),
 }));
 vi.mock('@/servers/active', () => ({

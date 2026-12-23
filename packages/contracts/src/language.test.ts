@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { voiceSchema } from './agents';
-import { languageSettingsSchema, SPEAKER_LANGUAGES, speakerLanguageSchema } from './language';
+import {
+  isTrialLanguage,
+  languageSettingsSchema,
+  SPEAKER_LANGUAGES,
+  speakerLanguageSchema,
+  TRIAL_LANGUAGES,
+} from './language';
 
 describe('speakerLanguageSchema', () => {
   it('accepts the ten languages', () => {
     expect(SPEAKER_LANGUAGES).toHaveLength(10);
     for (const code of SPEAKER_LANGUAGES) expect(speakerLanguageSchema.parse(code)).toBe(code);
+  });
+  it('accepts the trial languages, kept apart from the ten', () => {
+    expect(TRIAL_LANGUAGES).toEqual(['id']);
+    expect(speakerLanguageSchema.parse('id')).toBe('id');
+    expect(SPEAKER_LANGUAGES).not.toContain('id');
+    expect(isTrialLanguage('id')).toBe(true);
+    expect(isTrialLanguage('en')).toBe(false);
   });
   it('rejects unknown codes', () => {
     for (const bad of ['ta', 'EN', 'en-US', '', 1, null])
@@ -21,18 +34,33 @@ describe('languageSettingsSchema', () => {
     expect(languageSettingsSchema.safeParse({}).success).toBe(false);
     expect(languageSettingsSchema.safeParse({ language: 'xx' }).success).toBe(false);
   });
+  it('reads trial_languages tolerantly: unknown or open codes dropped, junk ignored', () => {
+    expect(
+      languageSettingsSchema.parse({ language: 'en', trial_languages: ['id', 'ta', 'hi'] }),
+    ).toEqual({ language: 'en', trial_languages: ['id'] });
+    expect(languageSettingsSchema.parse({ language: 'en', trial_languages: 'id' })).toEqual({
+      language: 'en',
+    });
+    expect(languageSettingsSchema.parse({ language: 'id' })).toEqual({ language: 'id' });
+  });
 });
 
 describe('voiceSchema languages', () => {
   it('is optional (an older server sends none)', () => {
     expect(voiceSchema.parse({ id: 'flux-haley-en', label: 'Thalia' }).languages).toBeUndefined();
   });
-  it('accepts known languages and rejects unknown ones', () => {
+  it('keeps known languages and drops unknown ones (ADR-059)', () => {
     expect(
       voiceSchema.parse({ id: 'flux-haley-en', label: 'T', languages: ['en', 'hi'] }).languages,
     ).toEqual(['en', 'hi']);
     expect(
-      voiceSchema.safeParse({ id: 'flux-haley-en', label: 'T', languages: ['ta'] }).success,
-    ).toBe(false);
+      voiceSchema.parse({ id: 'flux-haley-en', label: 'T', languages: ['en', 'ta', 'id'] })
+        .languages,
+    ).toEqual(['en', 'id']);
+  });
+  it('reads a voice whose codes are all unknown as speaking none, not English', () => {
+    expect(
+      voiceSchema.parse({ id: 'flux-haley-en', label: 'T', languages: ['ta', 'zz'] }).languages,
+    ).toEqual([]);
   });
 });

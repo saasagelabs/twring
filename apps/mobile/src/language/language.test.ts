@@ -6,6 +6,7 @@ import {
   defaultVoiceGapNote,
   languageAccessibilityLabel,
   languageName,
+  offeredLanguages,
   voiceLanguageNote,
   voicesForLanguage,
 } from './language';
@@ -25,6 +26,15 @@ describe('language names', () => {
     expect(languageName('ja')).toBe('日本語');
     expect(languageAccessibilityLabel('de')).toBe('Deutsch, German');
     expect(languageAccessibilityLabel('en')).toBe('English');
+  });
+});
+
+describe('offeredLanguages', () => {
+  it('is the ten open languages unless the server offers a trial one', () => {
+    expect(offeredLanguages()).toEqual(SPEAKER_LANGUAGES);
+    expect(offeredLanguages([])).toEqual(SPEAKER_LANGUAGES);
+    expect(offeredLanguages(['id'])).toEqual([...SPEAKER_LANGUAGES, 'id']);
+    expect(offeredLanguages(['id', 'id', 'en'])).toEqual([...SPEAKER_LANGUAGES, 'id']);
   });
 });
 

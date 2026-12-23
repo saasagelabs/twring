@@ -1147,6 +1147,7 @@ The relay needs a second region, or self-hosters ask for HTTPS on a port other t
 - The connected agent is unchanged: it gets the text the person said and answers however it likes
   (voice is I/O, not intelligence).
 - A missing or unreadable language reads as English: language never fails a call.
+- Indonesian is a trial language on top of these ten, off by default (ADR-059).
 
 ### Consequences
 
@@ -2052,3 +2053,54 @@ Hosted Twring gets account deletion requests by email. The running gateway keeps
 - Deletion requests are handled with no restart and no dropped calls.
 - The sign-in account (Supabase) is still deleted separately, right after.
 - Backups keep a copy until they rotate.
+
+## ADR-059: Indonesian as a trial language (2026-12-23)
+
+**Status:** Accepted (trial, off by default)
+
+### Context
+
+People asked to speak Indonesian on calls. Deepgram's `flux-general-multi` alias refuses the `id`
+hint and Cartesia's ink-2 does not hear it, so Indonesian needs models the ten languages of ADR-036
+do not use. Installed apps parse `GET /v1/voices` and `GET /v1/me/language` with a fixed list of
+ten languages: any other code in a response breaks the whole parse.
+
+### Decision
+
+- `TRIAL_LANGUAGES` (comma list, only known trial codes, default none) lists the trial languages a
+  server offers; today only `id`. Off, the server behaves exactly as before: a `PUT` of `id` is a
+  400 like any unknown language, and a stored `id` reads as English (in the language repository,
+  the one place that decides).
+- On, `PUT /v1/me/language` accepts `id`, and both language answers carry `trial_languages`. The
+  code `id` appears in a response only to a person whose saved language is already `id`, which only
+  a new app can save. New apps read voice languages and `trial_languages` tolerantly: unknown codes
+  are dropped, never an error.
+- Hearing on calls: Cartesia `ink-preview` on the same turns endpoint, or Deepgram
+  `flux-general-multi-v1.5` with the `id` hint. Both are offered because neither is proven for
+  Indonesian yet: the trial compares them, and each is the other's fallback. Flux v1.5 keeps the
+  turn model most calls already use; ink-preview is Cartesia's only model that hears Indonesian.
+  `TRIAL_ID_STT=cartesia|deepgram` (default `cartesia`) picks the first; the other follows through
+  the ADR-056 chain with its own health link. ink-preview can change without notice. A person's own
+  Deepgram key always hears first and keeps its refusals (ADR-037, ADR-056). Call history leaves the
+  listener out for Indonesian, since installed apps accept only `deepgram` or `xai` there.
+- Voices: Cartesia's native Siti and Galang, listed only to an Indonesian speaker while the trial is
+  on. Any other voice (Deepgram, the other Cartesia voices) is spoken by Siti for them; an
+  Indonesian voice whose owner no longer speaks Indonesian gives way to the default voice. Their
+  samples are in Indonesian.
+- Twring's own lines are in Indonesian. Approvals are answered on the phone only: no spoken answer
+  is a decision, as the hearing we tested can lose a "not".
+- To switch on: set `TRIAL_LANGUAGES=id` (and optionally `TRIAL_ID_STT`) and restart. To switch
+  off: unset it and restart; Indonesian speakers read as English again, and their agents keep their
+  saved voices.
+
+### Consequences
+
+- Production stays as it is until the trial is switched on there.
+- The server cannot tell an old app from a new one, so an Indonesian speaker must use the new app
+  on every device: an old app cannot read their language or voice list. The fix is switching the
+  trial off or picking another language.
+- Deepgram's Indonesian links have their own health ids, like ink-preview, so a refusal of the v1.5
+  model or the `id` hint never moves other callers' hearing.
+- Before Indonesian is offered to everyone: tests with native speakers on real calls, a stable
+  (not preview) hearing model, the app's language list checked on Android and iOS, and a gate on
+  the app version (or a client capability header) so old apps never receive `id`.

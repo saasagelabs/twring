@@ -1,4 +1,4 @@
-import type { SpeakerLanguage } from '@twring/contracts';
+import type { LanguageSettings, SpeakerLanguage } from '@twring/contracts';
 import { useEffect, useSyncExternalStore } from 'react';
 
 import { twringApi } from '@/api';
@@ -14,7 +14,15 @@ export type LanguageState =
   | { status: 'unknown' }
   | { status: 'unavailable' }
   | { status: 'failed' }
-  | { status: 'loaded'; language: SpeakerLanguage };
+  | { status: 'loaded'; language: SpeakerLanguage; trialLanguages?: readonly SpeakerLanguage[] };
+
+/** The loaded state for a server answer; trial languages are kept only when it offers some. */
+function loaded(settings: LanguageSettings): LanguageState {
+  const trial = settings.trial_languages ?? [];
+  return trial.length > 0
+    ? { status: 'loaded', language: settings.language, trialLanguages: trial }
+    : { status: 'loaded', language: settings.language };
+}
 
 let state: LanguageState = { status: 'unknown' };
 let loading: Promise<void> | undefined;
@@ -43,8 +51,8 @@ export const languageStore = {
     loading = undefined;
     const asked = generation;
     const saved = await api.setLanguage(language);
-    if (asked === generation) set({ status: 'loaded', language: saved });
-    return saved;
+    if (asked === generation) set(loaded(saved));
+    return saved.language;
   },
   /** Asks the server once; `force` asks again (Settings opening). */
   load(force = false): Promise<void> {
@@ -59,9 +67,9 @@ export const languageStore = {
     }
     const asked = generation;
     const request = api.getLanguage().then(
-      (language) => {
+      (settings) => {
         if (asked !== generation) return;
-        set(language === undefined ? { status: 'unavailable' } : { status: 'loaded', language });
+        set(settings === undefined ? { status: 'unavailable' } : loaded(settings));
       },
       () => {
         // A failure keeps a language already known; otherwise the row says it is unavailable.

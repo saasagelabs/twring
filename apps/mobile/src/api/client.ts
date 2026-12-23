@@ -55,6 +55,7 @@ import {
   type Connector,
   type PairingResponse,
   languageSettingsSchema,
+  type LanguageSettings,
   type SpeakerLanguage,
   type PairingStatusResponse,
   type LinkApproveResponse,
@@ -303,8 +304,8 @@ export interface TwringApi {
   setListeningProvider(provider: ListeningProvider, signal?: AbortSignal): Promise<void>;
   ringSettings(signal?: AbortSignal): Promise<RingSettings>;
   /** The language the person speaks; undefined when the server does not have the setting (404). */
-  getLanguage?(signal?: AbortSignal): Promise<SpeakerLanguage | undefined>;
-  setLanguage?(language: SpeakerLanguage, signal?: AbortSignal): Promise<SpeakerLanguage>;
+  getLanguage?(signal?: AbortSignal): Promise<LanguageSettings | undefined>;
+  setLanguage?(language: SpeakerLanguage, signal?: AbortSignal): Promise<LanguageSettings>;
   updateRingSettings(settings: RingSettings, signal?: AbortSignal): Promise<RingSettings>;
   getInvite(inviteId: string, signal?: AbortSignal): Promise<Invite>;
   pendingInvites(signal?: AbortSignal): Promise<Invite[]>;
@@ -1104,8 +1105,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
     },
     async getLanguage(signal) {
       try {
-        return parse(languageSettingsSchema, await request('GET', '/v1/me/language', { signal }))
-          .language;
+        return parse(languageSettingsSchema, await request('GET', '/v1/me/language', { signal }));
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return undefined;
         throw error;
@@ -1116,7 +1116,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
       return parse(
         languageSettingsSchema,
         await request('PUT', '/v1/me/language', { body, signal }),
-      ).language;
+      );
     },
     async updateRingSettings(body, signal) {
       return parse(

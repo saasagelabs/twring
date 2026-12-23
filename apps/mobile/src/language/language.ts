@@ -12,6 +12,7 @@ export const LANGUAGE_NAMES: Record<SpeakerLanguage, string> = {
   ja: '日本語',
   it: 'Italiano',
   nl: 'Nederlands',
+  id: 'Bahasa Indonesia',
 };
 
 /** English name for screen readers set to another language. */
@@ -26,6 +27,7 @@ const ENGLISH_NAMES: Record<SpeakerLanguage, string> = {
   ja: 'Japanese',
   it: 'Italian',
   nl: 'Dutch',
+  id: 'Indonesian',
 };
 
 export const LANGUAGE_EXPLANATION =
@@ -42,6 +44,14 @@ export function languageAccessibilityLabel(language: SpeakerLanguage): string {
 }
 
 export const ALL_LANGUAGES: readonly SpeakerLanguage[] = SPEAKER_LANGUAGES;
+
+/** The languages to list: the open ones, then any trial languages this server offers (ADR-059). */
+export function offeredLanguages(
+  trialLanguages: readonly SpeakerLanguage[] = [],
+): readonly SpeakerLanguage[] {
+  const trial = trialLanguages.filter((language) => !ALL_LANGUAGES.includes(language));
+  return trial.length > 0 ? [...ALL_LANGUAGES, ...new Set(trial)] : ALL_LANGUAGES;
+}
 
 interface LanguageVoice {
   id: string;

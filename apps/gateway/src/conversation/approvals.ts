@@ -1,7 +1,7 @@
 import type { ApprovalAction } from '@twring/contracts';
 
 import { echoWords } from './echo';
-import { LINES, SPOKEN_APPROVAL_WORDS, type LineLanguage } from './lines';
+import { LINES, PHONE_ONLY_APPROVALS, SPOKEN_APPROVAL_WORDS, type LineLanguage } from './lines';
 
 export const APPROVAL_TIMEOUT_MS = 120_000;
 export const MAX_APPROVAL_WORDS = 4;
@@ -98,6 +98,8 @@ export function approvalVoiceDecision(
   agentName?: string,
   language: LineLanguage = 'en',
 ): 'approve' | 'deny' | undefined {
+  // Answered on the phone only (ADR-059): no spoken words decide, not even English ones.
+  if (PHONE_ONLY_APPROVALS.has(language)) return undefined;
   const words = echoWords(text);
   if (words.length === 0 || words.length > MAX_APPROVAL_WORDS) return undefined;
   const names = new Set(echoWords(agentName ?? ''));

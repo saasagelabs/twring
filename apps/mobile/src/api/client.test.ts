@@ -391,9 +391,9 @@ describe('cord api client', () => {
 
   it('reads and saves the language, and treats a 404 as no setting', async () => {
     const { api, calls } = client(() => Promise.resolve(json(200, { language: 'hi' })));
-    expect(await api.getLanguage!()).toBe('hi');
+    expect(await api.getLanguage!()).toEqual({ language: 'hi' });
     expect(calls[0]?.url).toBe('https://api.cord.invalid/v1/me/language');
-    expect(await api.setLanguage!('hi')).toBe('hi');
+    expect(await api.setLanguage!('hi')).toEqual({ language: 'hi' });
     expect(calls[1]?.init.method).toBe('PUT');
     expect(calls[1]?.init.body).toBe(JSON.stringify({ language: 'hi' }));
     const missing = client(() =>

@@ -12,6 +12,7 @@ import {
   type ConnectionTestResponse,
   type ErrorCode,
   type ErrorResponse,
+  type SpeakerLanguage,
   type VoiceListResponse,
 } from '@twring/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -81,6 +82,10 @@ export interface AgentRoutesOptions {
   serverXaiVoices?: boolean;
   /** A person's own Cartesia key (BYOK) lists the Cartesia voices for them too. */
   speech?: SpeechResolver;
+  /** TRIAL_LANGUAGES (ADR-059): with `id`, the Indonesian voices pass the voice gate. */
+  trialLanguages?: readonly SpeakerLanguage[];
+  /** The caller's language, read for GET /v1/voices only while a trial is on (ADR-059). */
+  languageFor?: (userId: string) => Promise<SpeakerLanguage>;
   /** Operator alert for a speech key store that cannot be read. */
   onError?: (error: Error, context: { requestId: string }) => void;
   /** Self-hosted only: server agents shared with the space. Unset in hosted Twring. */
@@ -253,6 +258,7 @@ export function registerAgentRoutes(app: FastifyInstance, options: AgentRoutesOp
     cartesia: options.cartesiaVoices ?? false,
     ...(options.serverXaiVoices && { xaiServer: true }),
   };
+  const trialLanguages = options.trialLanguages ?? [];
   const budget = options.testBudget ?? DEFAULT_TEST_BUDGET;
   const limiter = new FixedWindowLimiter(options.writeRatePerMinute, 60_000);
   const testLimiter = new FixedWindowLimiter(
@@ -334,11 +340,17 @@ export function registerAgentRoutes(app: FastifyInstance, options: AgentRoutesOp
   app.get('/v1/voices', async (request, reply): Promise<VoiceListResponse | FastifyReply> => {
     const rateLimited = readLimited(request, reply);
     if (rateLimited) return rateLimited;
-    if (options.speech === undefined) return voiceList(voiceOptions);
+    // Only a server with a trial on asks; elsewhere the list is exactly as before (ADR-059).
+    const language =
+      trialLanguages.length > 0 && options.languageFor !== undefined
+        ? await options.languageFor(userFor(request)).catch(() => 'en' as const)
+        : undefined;
+    const listOptions = { ...voiceOptions, ...(language !== undefined && { language }) };
+    if (options.speech === undefined) return voiceList(listOptions);
     try {
       const speech = await options.speech.resolve(userFor(request));
       return voiceList({
-        ...voiceOptions,
+        ...listOptions,
         cartesia: voiceOptions.cartesia || speech.cartesia !== undefined,
         xai: speech.xai !== undefined,
         deepgram: speech.deepgram !== undefined,
@@ -352,7 +364,7 @@ export function registerAgentRoutes(app: FastifyInstance, options: AgentRoutesOp
         options.onError?.(safeError, { requestId: request.id });
       }
       // An unreadable key only hides the voices it would unlock; the call path reports it.
-      return voiceList(voiceOptions);
+      return voiceList(listOptions);
     }
   });
 
@@ -381,7 +393,7 @@ export function registerAgentRoutes(app: FastifyInstance, options: AgentRoutesOp
       return sendError(reply, 400, 'bad_request', UNSAFE_NAME_MESSAGE);
     }
     const voiceId = body.voice_id ?? defaultVoiceId(voiceOptions);
-    if (!isAllowedVoice(voiceId))
+    if (!isAllowedVoice(voiceId, trialLanguages))
       return sendError(reply, 400, 'bad_request', 'Choose one of the listed voices.');
     if (body.protocol === 'cord-connector' && body.credential !== undefined) {
       return sendError(reply, 400, 'bad_request', CONNECTOR_CREDENTIAL_MESSAGE);
@@ -475,7 +487,7 @@ export function registerAgentRoutes(app: FastifyInstance, options: AgentRoutesOp
       if (body.name !== undefined && UNSAFE_NAME_CHARACTERS.test(body.name)) {
         return sendError(reply, 400, 'bad_request', UNSAFE_NAME_MESSAGE);
       }
-      if (body.voice_id !== undefined && !isAllowedVoice(body.voice_id)) {
+      if (body.voice_id !== undefined && !isAllowedVoice(body.voice_id, trialLanguages)) {
         return sendError(reply, 400, 'bad_request', 'Choose one of the listed voices.');
       }
       const userId = userFor(request);
@@ -899,6 +911,8 @@ export function savedAgentResolver(
   shared?: SharedAgents,
   /** The caller's display name, heard on their own agents' calls (ADR-042). */
   profileFor?: ProfileResolver,
+  /** TRIAL_LANGUAGES (ADR-059): with `id`, an agent keeps an Indonesian voice on calls. */
+  trialLanguages: readonly SpeakerLanguage[] = [],
 ): (
   request: FastifyRequest,
   agentId: string,
@@ -935,7 +949,9 @@ export function savedAgentResolver(
       protocol: record.protocol,
       // A voice later dropped from the list falls back to the default rather than failing the call.
       // Deepgram is always configured, so it is the safe fallback here.
-      voiceId: isAllowedVoice(record.voice_id) ? record.voice_id : DEEPGRAM_DEFAULT_VOICE_ID,
+      voiceId: isAllowedVoice(record.voice_id, trialLanguages)
+        ? record.voice_id
+        : DEEPGRAM_DEFAULT_VOICE_ID,
       // A team member hears the owner's words plus the ones the agent learned with them.
       keyterms: callWords(record, userId),
       ...(account !== undefined && { account }),

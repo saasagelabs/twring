@@ -218,7 +218,7 @@ interface CallRecord {
   /** Whose key each provider used, for history. Never the key. */
   speechSource?: NonNullable<CallHistoryItem['speech_source']>;
   /** Which provider listened and spoke when the call started, for history. */
-  speechProviders?: { stt: 'deepgram' | 'xai'; tts: SpeechSide['provider'] };
+  speechProviders?: { stt?: 'deepgram' | 'xai'; tts: SpeechSide['provider'] };
   /** The call's voice, so history can tell whether it moved to the backup provider. */
   tts?: TtsProvider;
   /** The caller has been in the room at least once. */
@@ -658,7 +658,14 @@ export class CallRegistry {
     const sides =
       agent && speech && speechSides(agent.voiceId, speech, this.options.speaksServerXai === true);
     const ownKeyProviders = sides && ownKeySides(sides);
-    if (sides) record.speechProviders = { stt: sides.stt.provider, tts: sides.tts.provider };
+    // Indonesian on Deepgram's side may really be heard by Cartesia first (ADR-059), a value
+    // installed apps cannot read here, so history leaves the listener out.
+    const sttUnsure = speech?.language === 'id' && sides?.stt.provider === 'deepgram';
+    if (sides)
+      record.speechProviders = {
+        ...(!sttUnsure && { stt: sides.stt.provider }),
+        tts: sides.tts.provider,
+      };
     if (voice) record.tts = voice.tts;
     if (voice) {
       // Which providers this call runs on and whose key: provider names only, never a key.

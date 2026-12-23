@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { callIdSchema } from './calls';
 import { parseConnectorEndpoint } from './connectors';
-import { speakerLanguageSchema } from './language';
+import { knownLanguagesSchema } from './language';
 import { mcpClientKindSchema } from './mcp-client';
 import { planIdSchema } from './plan-id';
 import { gatewayEndReasonSchema } from './realtime';
@@ -264,8 +264,11 @@ export const voiceSchema = z.object({
   label: z.string(),
   /** Optional URL of a short audio sample. */
   sample: z.url().optional(),
-  /** Languages the voice speaks (ADR-036); absent means English only. */
-  languages: z.array(speakerLanguageSchema).optional(),
+  /**
+   * Languages the voice speaks (ADR-036); absent means English only. Codes this app does not know
+   * are dropped (ADR-059); when none is left the voice speaks none of the known languages.
+   */
+  languages: knownLanguagesSchema.optional(),
 });
 export type Voice = z.infer<typeof voiceSchema>;
 

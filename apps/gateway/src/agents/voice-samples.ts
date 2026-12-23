@@ -17,7 +17,7 @@ import {
 import { VoiceProviderError, type TtsProvider, type VoiceErrorCode } from '../voice/types';
 
 import type { TtsRouter } from './tts-router';
-import { VOICES, cartesiaVoice, isAllowedVoice, xaiVoice } from './voices';
+import { cartesiaVoice, isAllowedVoice, isIndonesianVoice, voiceLabel, xaiVoice } from './voices';
 
 /** Sample synthesis must finish within this, or the request fails (and nothing is cached). */
 export const SAMPLE_SYNTHESIS_TIMEOUT_MS = 15_000;
@@ -26,8 +26,11 @@ export const MAX_SAMPLE_BYTES = SAMPLE_RATE * 2 * 12;
 /** Sample requests per client per minute (cached answers are cheap; synthesis is not). */
 export const SAMPLE_RATE_PER_MINUTE = 20;
 
-export function sampleText(label: string): string {
+export function sampleText(label: string, voiceId?: string): string {
   const name = label.split('·')[0]!.trim();
+  // The Indonesian voices speak only Indonesian (ADR-059): the same sentence in it.
+  if (voiceId !== undefined && isIndonesianVoice(voiceId))
+    return `Halo, saya ${name}. Seperti inilah suara saya di panggilan Anda.`;
   return `Hi, I'm ${name}. This is how I'll sound on your calls.`;
 }
 
@@ -154,7 +157,8 @@ export class VoiceSampleCache {
 
   /** Only for ids on the allow-list; the caller validates first, this re-checks. */
   get(voiceId: string): Promise<Buffer> {
-    if (!isAllowedVoice(voiceId)) return Promise.reject(new Error('voice not allowed'));
+    // The route gates the trial's voices (ADR-059); here any known voice may be cached.
+    if (voiceLabel(voiceId) === undefined) return Promise.reject(new Error('voice not allowed'));
     const pending = this.inFlight.get(voiceId);
     if (pending !== undefined) return pending;
     const work = this.load(voiceId).finally(() => this.inFlight.delete(voiceId));
@@ -173,8 +177,8 @@ export class VoiceSampleCache {
     } catch {
       // Not cached yet.
     }
-    const label = VOICES.find((voice) => voice.id === voiceId)!.label;
-    const audio = wav(await this.synthesize(voiceId, sampleText(label)));
+    const label = voiceLabel(voiceId)!;
+    const audio = wav(await this.synthesize(voiceId, sampleText(label, voiceId)));
     // Write then rename, so a crash never leaves a half-written sample to be served forever.
     const temporary = `${file}.${process.pid}.tmp`;
     try {
@@ -274,7 +278,9 @@ export function registerVoiceSampleRoutes(
       );
     }
     const offered = options.offered?.(id) !== false;
-    if (!isAllowedVoice(id) || (!offered && options.ownKeySample === undefined)) {
+    // An Indonesian voice only where the server says it offers it (ADR-059).
+    const allowed = isAllowedVoice(id) || (isIndonesianVoice(id) && options.offered?.(id) === true);
+    if (!allowed || (!offered && options.ownKeySample === undefined)) {
       return sendError(reply, 404, 'not_found', 'No such voice.');
     }
     if (!limiter.tryAcquire(ipKey(request.ip))) {
@@ -315,8 +321,8 @@ export function registerVoiceSampleRoutes(
     const userId = (options.userFor ?? devUserResolver)(request);
     let pcm: Uint8Array | undefined;
     try {
-      const label = VOICES.find((voice) => voice.id === voiceId)!.label;
-      pcm = await options.ownKeySample!(userId, voiceId, sampleText(label));
+      const label = voiceLabel(voiceId)!;
+      pcm = await options.ownKeySample!(userId, voiceId, sampleText(label, voiceId));
     } catch (error) {
       if (error instanceof StoreCorruptError) {
         // Fail closed, as calls do: nobody can tell whose key is their own. No path, no key.

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn<() => Promise<string | undefined>>(),
+  get: vi.fn<() => Promise<{ language: string; trial_languages?: string[] } | undefined>>(),
 }));
 
 vi.mock('@/api', () => ({ twringApi: () => ({ getLanguage: mocks.get }) }));
@@ -17,7 +17,7 @@ it('says failed when the server cannot be reached, and loaded after a retry', as
   mocks.get.mockRejectedValueOnce(new Error('network'));
   await languageStore.load(true);
   expect(languageStore.get()).toEqual({ status: 'failed' });
-  mocks.get.mockResolvedValueOnce('fr');
+  mocks.get.mockResolvedValueOnce({ language: 'fr' });
   await languageStore.load(true);
   expect(languageStore.get()).toEqual({ status: 'loaded', language: 'fr' });
 });
@@ -29,9 +29,22 @@ it('keeps unavailable for a server with no language setting (404)', async () => 
 });
 
 it('keeps a language already known when a later read fails', async () => {
-  mocks.get.mockResolvedValueOnce('de');
+  mocks.get.mockResolvedValueOnce({ language: 'de' });
   await languageStore.load(true);
   mocks.get.mockRejectedValueOnce(new Error('network'));
   await languageStore.load(true);
   expect(languageStore.get()).toEqual({ status: 'loaded', language: 'de' });
+});
+
+it('keeps the trial languages a server offers, and none when it sends none', async () => {
+  mocks.get.mockResolvedValueOnce({ language: 'id', trial_languages: ['id'] });
+  await languageStore.load(true);
+  expect(languageStore.get()).toStrictEqual({
+    status: 'loaded',
+    language: 'id',
+    trialLanguages: ['id'],
+  });
+  mocks.get.mockResolvedValueOnce({ language: 'en', trial_languages: [] });
+  await languageStore.load(true);
+  expect(languageStore.get()).toStrictEqual({ status: 'loaded', language: 'en' });
 });
