@@ -31,6 +31,12 @@ import { voiceList } from './agents/voices';
 import { buildApp, type ReadinessCheck } from './app';
 import { createRequestAuth, selectAuthenticator, mcpAuthenticator } from './auth';
 import { startAdminListener } from './selfhost/admin';
+import type { FastifyInstance } from 'fastify';
+import {
+  buildAccountAdminServer,
+  startAccountAdminSocket,
+  type AccountAdminDeps,
+} from './me/account-admin';
 import { buildSelfhost, ringPushWiring } from './selfhost/wiring';
 import { ConnectorHub } from './connectors/hub';
 import { E2eDeviceStore } from './e2e/devices-store';
@@ -967,6 +973,9 @@ const wordsAdded =
           );
       };
 
+// Hosted Twring's operator account deletion socket (ADR-058); set by buildApp when configured.
+let accountAdminDeps: AccountAdminDeps | undefined;
+let accountAdminServer: FastifyInstance | undefined;
 const app = buildApp({
   ...(wordsAdded !== undefined && { wordsAdded }),
   env,
@@ -1104,6 +1113,11 @@ const app = buildApp({
   me: {
     deleteRatePerMinute: env.DATA_DELETE_RATE_PER_MINUTE,
     ...(appleRevoker !== undefined && { appleRevoker }),
+    ...(env.ACCOUNT_ADMIN_SOCKET !== undefined && {
+      accountAdmin: (deps: AccountAdminDeps) => {
+        accountAdminDeps = deps;
+      },
+    }),
   },
   speechKeys: {
     enabled: env.SPEECH_KEYS_ENABLED,
@@ -1212,6 +1226,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
         e2eDevices?.close();
         ringService.close();
         if (adminServer) await adminServer.close();
+        if (accountAdminServer) await accountAdminServer.close();
         await flushSentry();
       },
     });
@@ -1243,6 +1258,18 @@ try {
   }
   await app.listen({ host: env.HOST, port: env.PORT });
   if (adminServer) await startAdminListener(adminServer);
+  if (env.ACCOUNT_ADMIN_SOCKET !== undefined && accountAdminDeps !== undefined) {
+    const server = buildAccountAdminServer(accountAdminDeps, app.log);
+    // Never stops startup: a socket that cannot open is logged and the gateway keeps serving.
+    if (await startAccountAdminSocket(server, env.ACCOUNT_ADMIN_SOCKET, app.log)) {
+      accountAdminServer = server;
+    }
+  } else if (env.ACCOUNT_ADMIN_SOCKET !== undefined) {
+    app.log.error(
+      { event: 'account_admin_unavailable' },
+      'ACCOUNT_ADMIN_SOCKET needs PLACES_ENABLED and saved agents; not opened',
+    );
+  }
   if (threadService) app.log.info({ db: basename(threadDbPath) }, 'threads enabled');
   app.log.info(
     { sentry: sentryEnabled, calls: calls !== undefined, auth: env.AUTH_MODE },

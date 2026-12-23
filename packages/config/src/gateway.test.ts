@@ -1133,6 +1133,16 @@ describe('loadGatewayEnv self-hosted mode', () => {
     expect(env.TWRING_SPACE_ID).toBe('default');
     expect(env.SPEECH_KEYS_ENABLED).toBe(false);
   });
+  it('hosted: ACCOUNT_ADMIN_SOCKET is optional and must be an absolute socket path', () => {
+    expect(loadGatewayEnv(gatewayEnvFixture()).ACCOUNT_ADMIN_SOCKET).toBeUndefined();
+    const path = '/run/twring/account.sock';
+    expect(
+      loadGatewayEnv(gatewayEnvFixture({ ACCOUNT_ADMIN_SOCKET: path })).ACCOUNT_ADMIN_SOCKET,
+    ).toBe(path);
+    expect(() =>
+      loadGatewayEnv(gatewayEnvFixture({ ACCOUNT_ADMIN_SOCKET: 'run/account.sock' })),
+    ).toThrow(/ACCOUNT_ADMIN_SOCKET/);
+  });
   it('accepts a complete self-hosted setup and turns speech keys on', () => {
     const env = selfhost();
     expect(env.TWRING_MODE).toBe('selfhost');
@@ -1166,6 +1176,7 @@ describe('loadGatewayEnv self-hosted mode', () => {
     ['EMAIL_API_KEY', 'fake-key'],
     ['WAITLIST_NOTIFY_TO', 'o@example.com'],
     ['WAITLIST_NOTIFY_FROM', 'Twring <w@example.com>'],
+    ['ACCOUNT_ADMIN_SOCKET', '/run/twring/account.sock'],
   ])('forbids %s and names it', (key, value) => {
     expect(() => selfhost({ [key]: value })).toThrow(new RegExp(`${key}: .*self-hosted`));
   });

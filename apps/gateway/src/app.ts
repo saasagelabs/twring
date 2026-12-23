@@ -47,6 +47,7 @@ import {
 } from './me/routes';
 import { checkSpeechKey } from './voice/key-check';
 import { registerSpeechKeyRoutes } from './me/speech-key-routes';
+import type { AccountAdminDeps } from './me/account-admin';
 import { UserDeletions } from './me/user-deletions';
 import { registerNoticeRoute, type NoticeRouteOptions } from './me/notice-route';
 import { registerUsageRoutes, type UsageRoutesOptions } from './me/usage-routes';
@@ -76,7 +77,7 @@ import type { SqliteThreadStore } from './threads/store';
 import { PHONE_SOCKET_PATH, PhoneSocketHub } from './threads/socket';
 import type { RingService } from './ring/service';
 import type { RingStores } from './ring/store';
-import type { AgentRecord, Stores } from './store/repositories';
+import { MAX_HISTORY_PER_USER, type AgentRecord, type Stores } from './store/repositories';
 import { captureError } from './sentry';
 import {
   createPlaceService,
@@ -132,6 +133,11 @@ export interface BuildAppOptions {
   me?: {
     deleteRatePerMinute: number;
     appleRevoker?: MeRoutesOptions['appleRevoker'];
+    /**
+     * Hosted Twring with ACCOUNT_ADMIN_SOCKET (ADR-058): receives the Delete account sequence and
+     * what it needs, so the operator socket deletes exactly as the app does.
+     */
+    accountAdmin?: (deps: AccountAdminDeps) => void;
   };
   /** Mounts /v1/me/speech-keys when provided (with `agents`, whose stores keep the keys). */
   speechKeys?: { enabled: boolean; writeRatePerMinute: number; check?: typeof checkSpeechKey };
@@ -357,11 +363,14 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     });
   }
   const placesEnabled = env.PLACES_ENABLED && selfhost === undefined;
-  const placeService: PlaceService | undefined = placesEnabled
+  // One instance for the place service and the operator socket: one cache, one write lock.
+  const placesCollection = placesEnabled
+    ? (places?.places ??
+      new JsonFileCollection(join(env.CORD_DATA_DIR, 'places.json'), placeRecordSchema))
+    : undefined;
+  const placeService: PlaceService | undefined = placesCollection
     ? createPlaceService({
-        places:
-          places?.places ??
-          new JsonFileCollection(join(env.CORD_DATA_DIR, 'places.json'), placeRecordSchema),
+        places: placesCollection,
         ...(env.PASSWORD_SIGNIN_EMAILS !== undefined && { alwaysIn: env.PASSWORD_SIGNIN_EMAILS }),
         limit: createSignupLimit({
           path: places?.limitFile ?? join(env.CORD_DATA_DIR, 'signup-limit.json'),
@@ -542,6 +551,25 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       registerMeRoutes(app, meOptions);
       // A self-hosted admin purging a person runs this same Delete my data sequence.
       if (stores !== undefined) purgePerson = createUserDataDeleter({ ...meOptions, stores });
+      if (me.accountAdmin !== undefined && stores !== undefined && placesCollection) {
+        me.accountAdmin({
+          places: placesCollection,
+          deleter: createUserDataDeleter({ ...meOptions, stores }),
+          deletions,
+          ...(liveCalls !== undefined && { liveCalls }),
+          counts: async (userId) => ({
+            agents: (await stores.agents.list(userId)).length,
+            call_history: (await stores.history.list(userId, MAX_HISTORY_PER_USER)).length,
+            connectors: (await stores.connectors.list(userId)).length,
+            ...(ring !== undefined && {
+              devices: (await ring.stores.devices.list(userId)).length,
+            }),
+            ...(threads !== undefined && {
+              chats: (await threads.store.listThreads(userId)).length,
+            }),
+          }),
+        });
+      }
     }
     if (threads !== undefined && stores !== undefined) {
       if (mcpContacts)
