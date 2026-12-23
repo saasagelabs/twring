@@ -45,6 +45,14 @@ export function languageAccessibilityLabel(language: SpeakerLanguage): string {
 
 export const ALL_LANGUAGES: readonly SpeakerLanguage[] = SPEAKER_LANGUAGES;
 
+/** The languages to list: the open ones, then any trial languages this server offers (ADR-059). */
+export function offeredLanguages(
+  trialLanguages: readonly SpeakerLanguage[] = [],
+): readonly SpeakerLanguage[] {
+  const trial = trialLanguages.filter((language) => !ALL_LANGUAGES.includes(language));
+  return trial.length > 0 ? [...ALL_LANGUAGES, ...new Set(trial)] : ALL_LANGUAGES;
+}
+
 interface LanguageVoice {
   id: string;
   languages?: readonly string[] | undefined;

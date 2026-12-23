@@ -8,11 +8,11 @@ import { Icon } from '@/components/Icon';
 import { NoticeLine } from '@/components/NoticeLine';
 import { Screen } from '@/components/Screen';
 import {
-  ALL_LANGUAGES,
   LANGUAGE_EXPLANATION,
   defaultVoiceGapNote,
   languageAccessibilityLabel,
   languageName,
+  offeredLanguages,
 } from '@/language/language';
 import { languageStore, useLanguageState } from '@/language/store';
 import { playCallFeedback } from '@/platform/haptics';
@@ -25,6 +25,9 @@ export default function LanguageScreen() {
   const [saving, setSaving] = useState<SpeakerLanguage | undefined>(undefined);
   const [error, setError] = useState<{ copy: ErrorCopy; language: SpeakerLanguage }>();
   const selected = current.status === 'loaded' ? current.language : undefined;
+  const languages = offeredLanguages(
+    current.status === 'loaded' ? current.trialLanguages : undefined,
+  );
   // The server's voices, read once: the note under the list needs the default voice.
   const [voices, setVoices] = useState<VoiceListResponse>();
   useEffect(() => {
@@ -77,7 +80,7 @@ export default function LanguageScreen() {
       )}
       {voiceNote !== undefined && <NoticeLine text={voiceNote} />}
       <View accessibilityRole="radiogroup" accessibilityLabel="Languages" style={styles.choices}>
-        {ALL_LANGUAGES.map((language) => {
+        {languages.map((language) => {
           const chosen = shown === language;
           return (
             <Pressable
