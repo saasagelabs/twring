@@ -1,4 +1,4 @@
-import type { SpeakerLanguage, VoiceListResponse } from '@twring/contracts';
+import { isTrialLanguage, type SpeakerLanguage, type VoiceListResponse } from '@twring/contracts';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -28,7 +28,9 @@ export default function LanguageScreen() {
   const languages = offeredLanguages(
     current.status === 'loaded' ? current.trialLanguages : undefined,
   );
-  // The server's voices, read once: the note under the list needs the default voice.
+  // The server's voices: the note under the list needs the default voice. Read again when a trial
+  // language is chosen, since only then does the server list the voices that speak it (ADR-059).
+  const trial = selected !== undefined && isTrialLanguage(selected);
   const [voices, setVoices] = useState<VoiceListResponse>();
   useEffect(() => {
     const controller = new AbortController();
@@ -39,7 +41,7 @@ export default function LanguageScreen() {
         () => undefined,
       );
     return () => controller.abort();
-  }, []);
+  }, [trial]);
   const shown = saving ?? selected;
   const voiceNote =
     voices === undefined || shown === undefined

@@ -17,7 +17,14 @@ vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactModule>();
   return {
     ...actual,
-    useEffect: (effect: () => void) => effect(),
+    // Runs again only when its dependencies change, as React does.
+    useEffect: (effect: () => void, deps: readonly unknown[] = []) => {
+      const slot = mocks.cursor++;
+      const before = mocks.state[slot] as readonly unknown[] | undefined;
+      if (before !== undefined && deps.every((dep, index) => dep === before[index])) return;
+      mocks.state[slot] = deps;
+      effect();
+    },
     useState: (initial: unknown) => {
       const slot = mocks.cursor++;
       if (!(slot in mocks.state)) mocks.state[slot] = initial;
@@ -135,6 +142,23 @@ describe('Language screen', () => {
     (rows[10].props.onPress as () => void)();
     expect(mocks.save).toHaveBeenCalledWith('id');
     await flush();
+  });
+
+  it('reads the voices again once a trial language is chosen, so the note names its voice', async () => {
+    mocks.language = { status: 'loaded', language: 'en', trialLanguages: ['id'] };
+    render();
+    await flush();
+    // The server lists the Indonesian voices only to a person who already speaks it.
+    mocks.listVoices.mockResolvedValue({
+      ...voices,
+      voices: [...voices.voices, { id: 'siti', label: 'Siti', languages: ['id'] }],
+    });
+    mocks.language = { status: 'loaded', language: 'id', trialLanguages: ['id'] };
+    render();
+    await flush();
+    const note = elements(render()).find((element) => element.type === 'NoticeLine');
+    expect(note?.props.text).toContain('Calls will use Siti.');
+    expect(mocks.listVoices).toHaveBeenCalledTimes(2);
   });
 
   it('shows no note when the default voice speaks it', async () => {

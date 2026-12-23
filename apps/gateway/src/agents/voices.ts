@@ -80,13 +80,13 @@ export const CARTESIA_VOICES: readonly CartesiaVoiceEntry[] = [
  */
 const CARTESIA_INDONESIAN_VOICES: readonly CartesiaVoiceEntry[] = [
   {
-    id: 'cartesia-siti-id',
+    id: 'cartesia-siti-en',
     label: 'Siti · Indonesian',
     voiceUuid: 'b441c4fd-4910-4c55-ae56-f0291057e2cc',
     locale: 'id-ID',
   },
   {
-    id: 'cartesia-galang-id',
+    id: 'cartesia-galang-en',
     label: 'Galang · Indonesian',
     voiceUuid: '04b567df-2923-4b0c-896b-4b7df0a07e1a',
     locale: 'id-ID',
@@ -94,7 +94,7 @@ const CARTESIA_INDONESIAN_VOICES: readonly CartesiaVoiceEntry[] = [
 ];
 
 /** The voice that speaks for an Indonesian speaker whose agent's voice cannot (ADR-059). */
-export const INDONESIAN_DEFAULT_VOICE_ID = 'cartesia-siti-id';
+export const INDONESIAN_DEFAULT_VOICE_ID = 'cartesia-siti-en';
 
 /** True for the trial's Indonesian voices (ADR-059). */
 export function isIndonesianVoice(voiceId: string): boolean {
