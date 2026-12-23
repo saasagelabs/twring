@@ -105,7 +105,7 @@ describe('Indonesian hearing (ADR-059)', () => {
     await stt.open(() => undefined, new AbortController().signal);
     expect(fakes.get('deepgram:twring-dg')!.opens).toBe(1);
     expect(failovers).toEqual([
-      expect.objectContaining({ from: 'cartesia_preview', to: 'deepgram', own_key: false }),
+      expect.objectContaining({ from: 'cartesia_preview', to: 'deepgram_id', own_key: false }),
     ]);
     expect(health.isDown('cartesia_preview')).toBe(true);
     // ink-2 for everyone else is untouched.
@@ -151,6 +151,27 @@ describe('Indonesian hearing (ADR-059)', () => {
     fakes.get('deepgram:own-dg')!.failNextOpen = { code: 'auth_failed', recoverable: false };
     await expect(stt.open(() => undefined, new AbortController().signal)).rejects.toThrow();
     expect(fakes.get('cartesia:cart')!.opens).toBe(0);
+  });
+
+  it("keeps a refusal of the Indonesian model on its own link, not on everyone's Deepgram", async () => {
+    const { sttFor, fakes, health, made } = chain({ first: 'deepgram', backup: 'dg-b' });
+    const stt = sttFor([], undefined, TWRING);
+    fakes.get('deepgram:twring-dg')!.failNextOpen = {
+      code: 'provider_error',
+      recoverable: false,
+      providerStatus: 400,
+    };
+    // Whether or not a later link takes over, only the Indonesian link is marked down.
+    await stt.open(() => undefined, new AbortController().signal).catch(() => undefined);
+    expect(health.isDown('deepgram_id')).toBe(true);
+    expect(health.isDown('deepgram')).toBe(false);
+    made.length = 0;
+    sttFor([], undefined, { deepgram: TWRING.deepgram! });
+    expect(made[0]).toEqual({
+      link: 'deepgram:twring-dg',
+      model: 'flux-general-en',
+      language: undefined,
+    });
   });
 
   it('never hears Indonesian on ink-2 when the trial hearing is not configured', () => {

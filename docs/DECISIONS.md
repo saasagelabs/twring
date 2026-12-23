@@ -2096,5 +2096,11 @@ ten languages: any other code in a response breaks the whole parse.
 ### Consequences
 
 - Production stays as it is until the trial is switched on there.
+- The server cannot tell an old app from a new one, so an Indonesian speaker must use the new app
+  on every device: an old app cannot read their language or voice list. The fix is switching the
+  trial off or picking another language.
+- Deepgram's Indonesian links have their own health ids, like ink-preview, so a refusal of the v1.5
+  model or the `id` hint never moves other callers' hearing.
 - Before Indonesian is offered to everyone: tests with native speakers on real calls, a stable
-  (not preview) hearing model, and the app's language list checked on Android and iOS.
+  (not preview) hearing model, the app's language list checked on Android and iOS, and a gate on
+  the app version (or a client capability header) so old apps never receive `id`.

@@ -113,11 +113,15 @@ export function createCallStt(
         const primary = deepgramOn(speech?.deepgram?.apiKey ?? config.apiKey);
         const fallback = options.fallback;
         if (fallback === undefined) return primary;
-        const links: SttLink[] = [{ id: 'deepgram', vendor: 'deepgram', provider: primary }];
+        // Indonesian has its own health links: a v1.5 or id-hint refusal must not take every
+        // other caller's Deepgram link down (ADR-059).
+        const links: SttLink[] = [
+          { id: indonesian ? 'deepgram_id' : 'deepgram', vendor: 'deepgram', provider: primary },
+        ];
         // A person's own key never moves to Twring's backup Deepgram key (ADR-037, ADR-056).
         if (!ownKey && fallback.deepgramBackupApiKey !== undefined)
           links.push({
-            id: 'deepgram_backup',
+            id: indonesian ? 'deepgram_id_backup' : 'deepgram_backup',
             vendor: 'deepgram',
             provider: deepgramOn(fallback.deepgramBackupApiKey),
           });
