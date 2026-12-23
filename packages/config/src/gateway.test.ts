@@ -338,6 +338,8 @@ describe('loadGatewayEnv', () => {
       SPEECH_KEYS_IGNORED: false,
       SPEECH_KEY_WRITE_RATE_PER_MINUTE: 5,
       STT_FALLBACK: 'off',
+      TRIAL_LANGUAGES: [],
+      TRIAL_ID_STT: 'cartesia',
       CORD_PUBLIC_URL: 'http://localhost:8080',
       THREAD_WRITE_RATE_PER_MINUTE: 30,
       THREAD_READ_RATE_PER_MINUTE: 120,
@@ -1381,6 +1383,26 @@ describe('hearing fallback settings (ADR-056)', () => {
     expect(() =>
       loadGatewayEnv(gatewayEnvFixture({ ...DEEPGRAM, STT_FALLBACK: 'cartesia' })),
     ).toThrow(/STT_FALLBACK/);
+  });
+});
+
+describe('trial languages (ADR-059)', () => {
+  const load = (overrides: Record<string, string | undefined> = {}) =>
+    loadGatewayEnv(gatewayEnvFixture(overrides));
+  it('offers no trial language and hears Indonesian on Cartesia first by default', () => {
+    expect(load().TRIAL_LANGUAGES).toEqual([]);
+    expect(load({ TRIAL_LANGUAGES: '' }).TRIAL_LANGUAGES).toEqual([]);
+    expect(load().TRIAL_ID_STT).toBe('cartesia');
+  });
+  it('reads a comma list of known trial codes', () => {
+    expect(load({ TRIAL_LANGUAGES: 'id' }).TRIAL_LANGUAGES).toEqual(['id']);
+    expect(load({ TRIAL_LANGUAGES: ' id , id' }).TRIAL_LANGUAGES).toEqual(['id']);
+    expect(load({ TRIAL_ID_STT: 'deepgram' }).TRIAL_ID_STT).toBe('deepgram');
+  });
+  it('refuses an open language, an unknown code or an unknown hearing service', () => {
+    for (const value of ['en', 'ta', 'id,xx'])
+      expect(() => load({ TRIAL_LANGUAGES: value })).toThrow(/TRIAL_LANGUAGES/);
+    expect(() => load({ TRIAL_ID_STT: 'xai' })).toThrow(/TRIAL_ID_STT/);
   });
 });
 

@@ -12,6 +12,7 @@ export const LANGUAGE_NAMES: Record<SpeakerLanguage, string> = {
   ja: '日本語',
   it: 'Italiano',
   nl: 'Nederlands',
+  id: 'Bahasa Indonesia',
 };
 
 /** English name for screen readers set to another language. */
@@ -26,6 +27,7 @@ const ENGLISH_NAMES: Record<SpeakerLanguage, string> = {
   ja: 'Japanese',
   it: 'Italian',
   nl: 'Dutch',
+  id: 'Indonesian',
 };
 
 export const LANGUAGE_EXPLANATION =

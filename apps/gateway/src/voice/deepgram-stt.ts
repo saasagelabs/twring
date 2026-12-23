@@ -51,6 +51,8 @@ const malformed: VoiceError = {
 export interface DeepgramSttOptions {
   apiKey: string;
   model: string;
+  /** The provider name in logs; `deepgram-flux` unless a caller names the model (ADR-059). */
+  name?: string;
   /** `flux-general-multi` only: bias recognition toward these languages. */
   languageHints?: readonly string[];
   /** Words or phrases to favour (names, places). */
@@ -93,7 +95,7 @@ export function createDeepgramStt(options: DeepgramSttOptions): SttProvider {
   const connect = options.socketFactory ?? wsSocketFactory;
   const base = options.baseUrl ?? 'wss://api.deepgram.com/v2/listen';
   return {
-    name: 'deepgram-flux',
+    name: options.name ?? 'deepgram-flux',
     async open(onEvent, signal) {
       const url = new URL(base);
       url.searchParams.set('model', options.model);

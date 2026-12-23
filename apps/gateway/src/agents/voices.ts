@@ -1,4 +1,9 @@
-import { SPEAKER_LANGUAGES, type Voice, type VoiceListResponse } from '@twring/contracts';
+import {
+  SPEAKER_LANGUAGES,
+  type SpeakerLanguage,
+  type Voice,
+  type VoiceListResponse,
+} from '@twring/contracts';
 
 import type { CartesiaVoice } from '../voice/cartesia-tts';
 import type { XaiVoice } from '../voice/xai-tts';
@@ -68,6 +73,34 @@ export const CARTESIA_VOICES: readonly CartesiaVoiceEntry[] = [
   ...CARTESIA_VERIFIED_VOICES,
 ];
 
+/**
+ * Native Indonesian voices for the Indonesian trial (ADR-059), checked against the live
+ * `GET /voices` library on 2026-12-23. Offered only on a server with the trial on, to a person
+ * who speaks Indonesian; they are not in VOICES.
+ */
+const CARTESIA_INDONESIAN_VOICES: readonly CartesiaVoiceEntry[] = [
+  {
+    id: 'cartesia-siti-id',
+    label: 'Siti · Indonesian',
+    voiceUuid: 'b441c4fd-4910-4c55-ae56-f0291057e2cc',
+    locale: 'id-ID',
+  },
+  {
+    id: 'cartesia-galang-id',
+    label: 'Galang · Indonesian',
+    voiceUuid: '04b567df-2923-4b0c-896b-4b7df0a07e1a',
+    locale: 'id-ID',
+  },
+];
+
+/** The voice that speaks for an Indonesian speaker whose agent's voice cannot (ADR-059). */
+export const INDONESIAN_DEFAULT_VOICE_ID = 'cartesia-siti-id';
+
+/** True for the trial's Indonesian voices (ADR-059). */
+export function isIndonesianVoice(voiceId: string): boolean {
+  return CARTESIA_INDONESIAN_VOICES.some((voice) => voice.id === voiceId);
+}
+
 interface XaiVoiceEntry extends Voice {
   xaiVoice: XaiVoice;
 }
@@ -98,14 +131,30 @@ export const XAI_DEFAULT_VOICE_ID = 'xai-eve-en';
 /** Default when Cartesia is configured (ADR-022: lowest first-audio latency measured on staging). */
 export const CARTESIA_DEFAULT_VOICE_ID = 'cartesia-janvi-en';
 
-/** The gate: a voice id reaches a provider only if it is on one of the lists above. */
-export function isAllowedVoice(voiceId: string): boolean {
-  return VOICES.some((voice) => voice.id === voiceId);
+/**
+ * The gate: a voice id reaches a provider only if it is on one of the lists above. The Indonesian
+ * voices pass only when the server offers the Indonesian trial (`trialLanguages`, ADR-059).
+ */
+export function isAllowedVoice(
+  voiceId: string,
+  trialLanguages: readonly SpeakerLanguage[] = [],
+): boolean {
+  return (
+    VOICES.some((voice) => voice.id === voiceId) ||
+    (trialLanguages.includes('id') && isIndonesianVoice(voiceId))
+  );
+}
+
+/** A known voice's label, the trial's voices included; undefined for an unknown id. */
+export function voiceLabel(voiceId: string): string | undefined {
+  return [...VOICES, ...CARTESIA_INDONESIAN_VOICES].find((voice) => voice.id === voiceId)?.label;
 }
 
 /** The Cartesia voice for a Twring id, or undefined when the id is not a Cartesia voice. */
 export function cartesiaVoice(voiceId: string): CartesiaVoice | undefined {
-  const entry = CARTESIA_VOICES.find((voice) => voice.id === voiceId);
+  const entry = [...CARTESIA_VOICES, ...CARTESIA_INDONESIAN_VOICES].find(
+    (voice) => voice.id === voiceId,
+  );
   return entry && { voiceUuid: entry.voiceUuid, locale: entry.locale };
 }
 
@@ -126,6 +175,11 @@ export interface VoiceListOptions {
   xaiServer?: boolean;
   /** With `xaiServer`: the caller has their own Deepgram key. */
   deepgram?: boolean;
+  /**
+   * The caller's language. Only `id` changes the list (ADR-059): the Indonesian voices are added
+   * and Grok voices list `id` too. The repository reads `id` only while the trial is on.
+   */
+  language?: SpeakerLanguage;
 }
 
 /** The voice a new agent gets when it names none. Existing agents keep their saved voice. */
@@ -143,12 +197,26 @@ export function voiceList(options: VoiceListOptions = { cartesia: false }): Voic
     options.xaiServer && !options.deepgram
       ? []
       : DEEPGRAM_VOICES.map(({ id, label }): Voice => ({ id, label, languages: ENGLISH_ONLY }));
+  // `id` appears only in an Indonesian speaker's list: apps before the trial reject the code.
+  const indonesian = options.language === 'id';
   const cartesia = options.cartesia
-    ? CARTESIA_VOICES.map(({ id, label }): Voice => ({ id, label, languages: ALL_LANGUAGES }))
+    ? [
+        ...(indonesian
+          ? CARTESIA_INDONESIAN_VOICES.map(({ id, label }): Voice => ({
+              id,
+              label,
+              languages: ['id'],
+            }))
+          : []),
+        ...CARTESIA_VOICES.map(({ id, label }): Voice => ({ id, label, languages: ALL_LANGUAGES })),
+      ]
     : [];
+  const xaiLanguages: Voice['languages'] = indonesian
+    ? [...SPEAKER_LANGUAGES, 'id']
+    : ALL_LANGUAGES;
   const xai =
     options.xai || options.xaiServer
-      ? XAI_VOICES.map(({ id, label }): Voice => ({ id, label, languages: ALL_LANGUAGES }))
+      ? XAI_VOICES.map(({ id, label }): Voice => ({ id, label, languages: xaiLanguages }))
       : [];
   return {
     voices: [...deepgram, ...cartesia, ...xai],

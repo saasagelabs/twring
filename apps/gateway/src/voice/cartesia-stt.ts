@@ -32,6 +32,11 @@ import {
  * Keyterms are not sent yet.
  */
 export const CARTESIA_STT_MODEL = 'ink-2';
+/**
+ * Cartesia's preview model on the same endpoint, used only for Indonesian (ADR-059), which ink-2
+ * does not hear. Cartesia may change it without notice.
+ */
+export const CARTESIA_PREVIEW_STT_MODEL = 'ink-preview';
 /** The languages ink-2 hears (https://docs.cartesia.ai/use-the-api/stt/compare-endpoints). */
 export const CARTESIA_STT_LANGUAGES: readonly SpeakerLanguage[] = ['en', 'es', 'fr', 'hi', 'ja'];
 const SAMPLE_RATE = 16_000;
@@ -65,6 +70,8 @@ const realTimer: Timer = (callback, ms) => {
 
 export interface CartesiaSttOptions {
   apiKey: string;
+  /** ink-2 unless set; `ink-preview` only for Indonesian (ADR-059). */
+  model?: typeof CARTESIA_STT_MODEL | typeof CARTESIA_PREVIEW_STT_MODEL;
   socketFactory?: SocketFactory;
   /** Override for tests; production always uses Cartesia's endpoint. */
   baseUrl?: string;
@@ -93,11 +100,12 @@ export function cartesiaSttError(status: number | undefined): VoiceError {
 export function createCartesiaStt(options: CartesiaSttOptions): SttProvider {
   const connect = options.socketFactory ?? wsSocketFactory;
   const base = options.baseUrl ?? 'wss://api.cartesia.ai/stt/turns/websocket';
+  const model = options.model ?? CARTESIA_STT_MODEL;
   return {
-    name: 'cartesia-ink-2',
+    name: `cartesia-${model}`,
     async open(onEvent, signal) {
       const url = new URL(base);
-      url.searchParams.set('model', CARTESIA_STT_MODEL);
+      url.searchParams.set('model', model);
       url.searchParams.set('encoding', 'pcm_s16le');
       url.searchParams.set('sample_rate', String(SAMPLE_RATE));
       url.searchParams.set('cartesia_version', CARTESIA_API_VERSION);

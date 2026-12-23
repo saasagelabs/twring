@@ -448,6 +448,11 @@ describe('which speech providers each call used (speech_providers)', () => {
     expect(item.speech_providers).toEqual({ stt: 'deepgram', tts: 'cartesia' });
   });
 
+  it('leaves the listener out for an Indonesian caller (ADR-059), so installed apps still parse', async () => {
+    const item = await endedWith('flux-haley-en', { ...own(OWN_DG), language: 'id' });
+    expect(item.speech_providers).toEqual({ tts: 'cartesia' });
+  });
+
   it('records a call that moved to the backup voice', async () => {
     const item = await endedWith(cartesiaId, own(OWN_DG), false, true);
     expect(item.speech_providers).toEqual({

@@ -2,6 +2,7 @@ import {
   isTwringHttpsUrl,
   SERVICE_NOTICE_MAX_TEXT,
   serviceNoticeIdSchema,
+  TRIAL_LANGUAGES,
   twringEnvironmentSchema,
   type ServiceNotice,
 } from '@twring/contracts';
@@ -602,6 +603,26 @@ export const gatewayEnvSchema = z
      * for voice notes) or `off`. Unset: `cartesia` on hosted servers with a Cartesia key, else off.
      */
     STT_FALLBACK: z.enum(['cartesia', 'off']).optional(),
+    /**
+     * Trial languages this server offers (ADR-059), comma-separated, e.g. `id`. Only known trial
+     * codes are accepted. Unset: none, and the language list is exactly the ten open languages.
+     */
+    TRIAL_LANGUAGES: z
+      .string()
+      .optional()
+      .transform((value) =>
+        (value ?? '')
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== ''),
+      )
+      .pipe(z.array(z.enum(TRIAL_LANGUAGES)))
+      .transform((codes) => [...new Set(codes)]),
+    /**
+     * Which service hears Indonesian first on calls (ADR-059): `cartesia` (ink-preview, the
+     * default) or `deepgram` (flux-general-multi-v1.5). The other is its fallback.
+     */
+    TRIAL_ID_STT: z.enum(['cartesia', 'deepgram']).default('cartesia'),
     /** Self-hosted: the server's own xAI key for listening and voice (hosted people bring theirs). */
     XAI_API_KEY: z.string().min(1).optional(),
     DEEPGRAM_STT_MODEL: z

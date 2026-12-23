@@ -6,9 +6,10 @@
  * A link that failed is down for a cooldown (10 minutes for a key problem, 60 seconds for an
  * outage). After it, the next call that would use it starts one background probe and still uses
  * the next link; only a probe that opens a session marks the link up again (livekit/agents
- * `stt/fallback_adapter.py` recovers the same way, in the background).
+ * `stt/fallback_adapter.py` recovers the same way, in the background). Cartesia's ink-preview
+ * (Indonesian, ADR-059) has its own link, so a preview outage never takes ink-2 down.
  */
-export type SttLinkId = 'deepgram' | 'deepgram_backup' | 'cartesia';
+export type SttLinkId = 'deepgram' | 'deepgram_backup' | 'cartesia' | 'cartesia_preview';
 export type SttFailureClass = 'key' | 'outage';
 
 export const KEY_COOLDOWN_MS = 10 * 60_000;

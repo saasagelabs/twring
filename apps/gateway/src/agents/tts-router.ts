@@ -8,7 +8,14 @@ import type { TtsProvider, VoiceError } from '../voice/types';
 import type { CallLogger } from '../calls/runtime';
 import type { ResolvedSpeech } from '../voice/speech-resolver';
 
-import { CARTESIA_DEFAULT_VOICE_ID, DEEPGRAM_VOICES, cartesiaVoice, xaiVoice } from './voices';
+import {
+  CARTESIA_DEFAULT_VOICE_ID,
+  DEEPGRAM_VOICES,
+  INDONESIAN_DEFAULT_VOICE_ID,
+  cartesiaVoice,
+  isIndonesianVoice,
+  xaiVoice,
+} from './voices';
 
 export interface TtsRouterOptions {
   deepgram: { apiKey: string; ttsModel: string };
@@ -95,12 +102,23 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
       const canCartesia = keys.cartesia !== undefined && cartesiaSettings !== undefined;
       // Deepgram voices speak English only (ADR-036): a non-English speaker hears the default
       // Cartesia voice instead when Cartesia can speak, else the Deepgram voice as before.
+      // Indonesian (ADR-059): only the Indonesian voices and Grok voices speak it, so any other
+      // voice is spoken by Siti; an Indonesian voice never reads another language, so it gives
+      // way to the default voice when its owner no longer speaks Indonesian.
       const voiceId =
-        language !== undefined &&
-        canCartesia &&
-        DEEPGRAM_VOICES.some((voice) => voice.id === requestedVoiceId)
-          ? CARTESIA_DEFAULT_VOICE_ID
-          : requestedVoiceId;
+        language === 'id'
+          ? canCartesia &&
+            xaiVoice(requestedVoiceId) === undefined &&
+            !isIndonesianVoice(requestedVoiceId)
+            ? INDONESIAN_DEFAULT_VOICE_ID
+            : requestedVoiceId
+          : isIndonesianVoice(requestedVoiceId)
+            ? CARTESIA_DEFAULT_VOICE_ID
+            : language !== undefined &&
+                canCartesia &&
+                DEEPGRAM_VOICES.some((voice) => voice.id === requestedVoiceId)
+              ? CARTESIA_DEFAULT_VOICE_ID
+              : requestedVoiceId;
       const defaultDeepgram = () =>
         deepgram({ apiKey: keys.deepgram, model: options.deepgram.ttsModel });
       const provider = exact(voiceId, keys, language);
@@ -143,9 +161,14 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
       }
       return defaultDeepgram();
     },
-    // Samples stay in English: they show how a voice sounds.
-    forSample: (voiceId, speech) => exact(voiceId, keysFor(speech)),
-    forCallVoice: (voiceId, speech) => exact(voiceId, keysFor(speech), speech?.language),
+    // Samples stay in English: they show how a voice sounds. The Indonesian voices speak only
+    // Indonesian, so their samples are in it (ADR-059).
+    forSample: (voiceId, speech) =>
+      exact(voiceId, keysFor(speech), isIndonesianVoice(voiceId) ? 'id' : undefined),
+    forCallVoice: (voiceId, speech) =>
+      isIndonesianVoice(voiceId) && speech?.language !== 'id'
+        ? undefined
+        : exact(voiceId, keysFor(speech), speech?.language),
   };
 }
 

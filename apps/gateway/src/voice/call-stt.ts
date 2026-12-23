@@ -1,6 +1,11 @@
 import type { AccountKeyterms, DeepgramConfig } from '@twring/config/gateway';
 
-import { cartesiaHears, createCartesiaStt, type CartesiaSttOptions } from './cartesia-stt';
+import {
+  CARTESIA_PREVIEW_STT_MODEL,
+  cartesiaHears,
+  createCartesiaStt,
+  type CartesiaSttOptions,
+} from './cartesia-stt';
 import { createDeepgramStt, type DeepgramSttOptions } from './deepgram-stt';
 import { createFailoverStt, type SttLink } from './failover-stt';
 import type { ResolvedSpeech } from './speech-resolver';
@@ -23,6 +28,11 @@ export interface CallSttOptions {
   ) => string[];
   /** Hearing's fallback chain (ADR-056); absent means Deepgram alone, as before. */
   fallback?: SttFallback;
+  /**
+   * The Indonesian trial's hearing (ADR-059), set only while the trial is on: which service hears
+   * Indonesian first, and the server's Cartesia key (ink-preview), whatever STT_FALLBACK says.
+   */
+  indonesian?: { first: 'cartesia' | 'deepgram'; cartesia?: { apiKey: string } };
   createDeepgram?: (options: DeepgramSttOptions) => SttProvider;
   createXai?: (options: XaiSttOptions) => SttProvider;
   createCartesia?: (options: CartesiaSttOptions) => SttProvider;
@@ -45,6 +55,11 @@ export interface SttFallback {
 
 /** Deepgram Flux model that hears the non-English languages (ADR-036). */
 export const MULTILINGUAL_STT_MODEL = 'flux-general-multi';
+/**
+ * Deepgram Flux model that hears Indonesian (ADR-059); the `flux-general-multi` alias refuses the
+ * `id` hint.
+ */
+export const INDONESIAN_STT_MODEL = 'flux-general-multi-v1.5';
 
 /** A call's STT: the resolved listening provider, xAI only on the person's own xAI key. */
 export function createCallStt(
@@ -79,10 +94,17 @@ export function createCallStt(
         // hint (ADR-036); English keeps the configured model and hints exactly.
         const language = speech?.language;
         const ownKey = speech?.deepgram?.source === 'own';
+        const indonesian = language === 'id';
         const deepgramOn = (apiKey: string) =>
           deepgram({
             apiKey,
-            model: language === undefined ? config.sttModel : MULTILINGUAL_STT_MODEL,
+            model:
+              language === undefined
+                ? config.sttModel
+                : indonesian
+                  ? INDONESIAN_STT_MODEL
+                  : MULTILINGUAL_STT_MODEL,
+            ...(indonesian && { name: `deepgram-${INDONESIAN_STT_MODEL}` }),
             languageHints: language === undefined ? config.sttLanguageHints : [language],
             keyterms,
             ...(config.sttEotThreshold !== undefined && { eotThreshold: config.sttEotThreshold }),
@@ -99,19 +121,32 @@ export function createCallStt(
             vendor: 'deepgram',
             provider: deepgramOn(fallback.deepgramBackupApiKey),
           });
+        const serverCartesia = indonesian
+          ? (options.indonesian?.cartesia ?? fallback.cartesia)
+          : fallback.cartesia;
         const cartesiaKey =
           ownKey && speech?.cartesia?.source === 'own'
             ? speech.cartesia.apiKey
-            : fallback.cartesia?.apiKey;
+            : serverCartesia?.apiKey;
         // ink-2 hears five of Twring's languages; for the others the chain ends at Deepgram, as
-        // a fallback that mishears is worse than none.
-        if (cartesiaKey !== undefined && cartesiaHears(language))
+        // a fallback that mishears is worse than none. Indonesian is heard by ink-preview, first
+        // when TRIAL_ID_STT=cartesia, except on the person's own Deepgram key: Twring's Cartesia
+        // key never takes over their hearing unasked, only an outage moves it (ADR-056, ADR-059).
+        if (cartesiaKey !== undefined && indonesian && options.indonesian !== undefined) {
+          const link: SttLink = {
+            id: 'cartesia_preview',
+            vendor: 'cartesia',
+            provider: cartesia({ apiKey: cartesiaKey, model: CARTESIA_PREVIEW_STT_MODEL }),
+          };
+          if (options.indonesian.first === 'cartesia' && !ownKey) links.unshift(link);
+          else links.push(link);
+        } else if (cartesiaKey !== undefined && cartesiaHears(language))
           links.push({
             id: 'cartesia',
             vendor: 'cartesia',
             provider: cartesia({ apiKey: cartesiaKey }),
           });
-        if (links.length === 1) return primary;
+        if (links.length === 1) return links[0]!.provider;
         return createFailoverStt(links, {
           ...(ownKey
             ? { failsOver: (error: VoiceError) => error.code !== 'auth_failed' }

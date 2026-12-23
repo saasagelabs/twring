@@ -54,7 +54,7 @@ import {
   type LiveKitCalls,
 } from './livekit';
 import { createLoggerOptions, setLogTap } from './logger';
-import { createCallStt, type SttFallback } from './voice/call-stt';
+import { createCallStt, type CallSttOptions, type SttFallback } from './voice/call-stt';
 import { SttHealth } from './voice/stt-health';
 import { checkSpeechKey } from './voice/key-check';
 import { createCartesiaTranscriber } from './voice/cartesia-prerecorded';
@@ -166,6 +166,13 @@ const sttFallback: SttFallback = {
   health: sttHealth,
   logger: callsLogger,
 };
+// The Indonesian trial's hearing (ADR-059): only while TRIAL_LANGUAGES offers it.
+const sttIndonesian: CallSttOptions['indonesian'] = env.TRIAL_LANGUAGES.includes('id')
+  ? {
+      first: env.TRIAL_ID_STT,
+      ...(cartesia !== undefined && { cartesia: { apiKey: cartesia.apiKey } }),
+    }
+  : undefined;
 const tts =
   deepgram &&
   createTtsRouter({
@@ -211,6 +218,7 @@ const xaiCallVoice =
             deepgram: sttSettings,
             xai: xaiSttSettings,
             fallback: sttFallback,
+            ...(sttIndonesian && { indonesian: sttIndonesian }),
             keyterms: (agentTerms, agentName, account) =>
               agentSttKeyterms(sttSettings, agentTerms, agentName, account),
           }),
@@ -468,6 +476,7 @@ const sharedAgents =
 // The language each person speaks (ADR-036); absent or unreadable means English.
 const languages = new LanguageRepository(
   new JsonFileCollection(join(env.CORD_DATA_DIR, 'languages.json'), languageRecordSchema),
+  env.TRIAL_LANGUAGES,
 );
 if (env.SPEECH_KEYS_IGNORED) {
   storeLogger.warn(
@@ -538,6 +547,7 @@ const calls: LiveKitCalls | undefined =
             deepgram,
             xai: xaiSttSettings,
             fallback: sttFallback,
+            ...(sttIndonesian && { indonesian: sttIndonesian }),
             keyterms: () => [...deepgram.sttKeyterms],
           })([]),
           tts: createDeepgramTts({ apiKey: deepgram.apiKey, model: deepgram.ttsModel }),
@@ -545,6 +555,7 @@ const calls: LiveKitCalls | undefined =
         sttForKeyterms: createCallStt({
           deepgram,
           fallback: sttFallback,
+          ...(sttIndonesian && { indonesian: sttIndonesian }),
           xai: {
             endpointingMs: env.XAI_STT_ENDPOINTING_MS,
             ...(env.XAI_STT_SMART_TURN !== undefined && { smartTurn: env.XAI_STT_SMART_TURN }),
@@ -1034,6 +1045,7 @@ const app = buildApp({
         auth.userFor,
         sharedAgents,
         auth.profileFor,
+        env.TRIAL_LANGUAGES,
       ),
       connectorStatus: connectorCallStatus(stores.connectors, connectorHub),
     }),
@@ -1049,6 +1061,10 @@ const app = buildApp({
     cartesiaVoices: cartesia !== undefined,
     ...(xaiKey !== undefined && { serverXaiVoices: true }),
     ...(ownSpeech && { speech: ownSpeech }),
+    ...(env.TRIAL_LANGUAGES.length > 0 && {
+      trialLanguages: env.TRIAL_LANGUAGES,
+      languageFor: (userId: string) => languages.get(userId),
+    }),
     ...(keys && { avatars: new AvatarStore(env.CORD_DATA_DIR, keys) }),
   },
   ...(threadService &&
@@ -1166,10 +1182,12 @@ const app = buildApp({
       ),
       ratePerMinute: env.VOICE_SAMPLE_RATE_PER_MINUTE,
       enabled: env.VOICE_SAMPLES_ENABLED,
+      // The Indonesian voices only while the trial is on (ADR-059).
       offered: (voiceId) =>
         voiceList({
           cartesia: cartesia !== undefined,
           ...(xaiKey !== undefined && { xaiServer: true }),
+          ...(env.TRIAL_LANGUAGES.includes('id') && { language: 'id' as const }),
         }).voices.some((v) => v.id === voiceId),
       // A voice the server cannot make is sampled with the person's own key, never cached.
       ...(ownSpeech && {

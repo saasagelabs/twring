@@ -6,7 +6,8 @@ import type { ApprovalAction, SpeakerLanguage } from '@twring/contracts';
  * language marks it (Hindi, Russian), because Twring speaks in the agent's voice.
  *
  * Spoken yes/no answers to approvals exist for `en`, `hi` and `es`; every other language asks
- * the person to answer on the phone, and a spoken answer is not taken as a decision.
+ * the person to answer on the phone, and a spoken answer is not taken as a decision. In the
+ * PHONE_ONLY_APPROVALS languages not even an English "yes" or "no" counts (ADR-059).
  */
 export type LineLanguage = SpeakerLanguage;
 
@@ -120,6 +121,22 @@ const NL_PHRASES: Phrases = {
   fetch_web: 'een webpagina openen',
   other: 'iets doen waarvoor je toestemming nodig is',
 };
+
+/** Indonesian, after "{agent} ingin" ("{agent} wants to ..."); trial language (ADR-059). */
+const ID_PHRASES: Phrases = {
+  edit_files: 'mengubah file',
+  delete_files: 'menghapus file',
+  run_command: 'menjalankan perintah',
+  read_files: 'membaca file',
+  fetch_web: 'membuka halaman web',
+  other: 'melakukan sesuatu yang perlu izin Anda',
+};
+
+/**
+ * Languages whose approvals are answered on the phone only: no spoken answer is a decision, as
+ * the hearing tested can lose a "not" (ADR-059).
+ */
+export const PHONE_ONLY_APPROVALS: ReadonlySet<LineLanguage> = new Set(['id']);
 
 export const LINES: Record<LineLanguage, Lines> = {
   en: {
@@ -251,6 +268,19 @@ export const LINES: Record<LineLanguage, Lines> = {
     approvalReask: 'Antwoord alsjeblieft op je telefoon.',
     approvalTimeout: 'Geen antwoord, dus ik heb geweigerd.',
     approvalDenied: 'Oké, ik heb geweigerd.',
+  },
+  id: {
+    ack: ['Baik, sebentar ya.', 'Oke, saya cek dulu.', 'Baik, saya pikirkan dulu.'],
+    progress: 'Masih saya kerjakan.',
+    stopped: 'Baik, saya berhenti.',
+    replyBroken: 'Maaf, sisa jawaban tadi terputus.',
+    minuteLeft: 'Waktu tersisa sekitar satu menit.',
+    codeOnScreen: 'Kodenya saya tampilkan di layar.',
+    approvalPrompt: (agent, action) =>
+      `${agent} ingin ${ID_PHRASES[action]}. Silakan jawab di ponsel Anda.`,
+    approvalReask: 'Silakan jawab di ponsel Anda.',
+    approvalTimeout: 'Tidak ada jawaban, jadi saya menolaknya.',
+    approvalDenied: 'Baik, saya menolaknya.',
   },
 };
 
