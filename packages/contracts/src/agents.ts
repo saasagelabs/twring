@@ -32,7 +32,8 @@ export type AgentProtocol = z.infer<typeof agentProtocolSchema>;
 
 /**
  * A voice id: `flux-*` (Deepgram) or `cartesia-*` (Cartesia, ADR-020). The gateway accepts only
- * the ids `GET /v1/voices` lists.
+ * the ids `GET /v1/voices` lists. Every id ends in `-en`, whatever the voice speaks: apps hide a
+ * voice whose id does not match, so a new voice follows this pattern too.
  */
 export const voiceIdSchema = z.string().regex(/^(flux|cartesia|xai)-[a-z]+-en$/);
 export type VoiceId = z.infer<typeof voiceIdSchema>;

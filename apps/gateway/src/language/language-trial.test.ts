@@ -1,4 +1,10 @@
-import { errorResponseSchema, languageSettingsSchema } from '@twring/contracts';
+import {
+  errorResponseSchema,
+  languageSettingsSchema,
+  updateAgentRequestSchema,
+  voiceIdSchema,
+  voiceListResponseSchema,
+} from '@twring/contracts';
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -10,6 +16,7 @@ import {
   CARTESIA_VOICES,
   INDONESIAN_DEFAULT_VOICE_ID,
   isAllowedVoice,
+  isIndonesianVoice,
   voiceList,
 } from '../agents/voices';
 import { approvalVoiceDecision } from '../conversation/approvals';
@@ -113,7 +120,7 @@ describe('Indonesian trial: voices (ADR-059)', () => {
   it('lists exactly the same voices as before for everyone not on id', () => {
     expect(listFor('hi')).toEqual(listFor());
     expect(listFor().voices.some((voice) => voice.languages?.includes('id'))).toBe(false);
-    expect(listFor().voices.some((voice) => voice.id.endsWith('-id'))).toBe(false);
+    expect(listFor().voices.some((voice) => isIndonesianVoice(voice.id))).toBe(false);
   });
 
   it('an old app parses the voice list of anyone not on id', () => {
@@ -124,13 +131,13 @@ describe('Indonesian trial: voices (ADR-059)', () => {
 
   it('adds Siti and Galang for an Indonesian speaker; the rest stay as they were', () => {
     const list = listFor('id');
-    const indonesian = list.voices.filter((v) => v.id.endsWith('-id'));
+    const indonesian = list.voices.filter((v) => isIndonesianVoice(v.id));
     expect(indonesian).toEqual([
-      { id: 'cartesia-siti-id', label: 'Siti · Indonesian', languages: ['id'] },
-      { id: 'cartesia-galang-id', label: 'Galang · Indonesian', languages: ['id'] },
+      { id: 'cartesia-siti-en', label: 'Siti · Indonesian', languages: ['id'] },
+      { id: 'cartesia-galang-en', label: 'Galang · Indonesian', languages: ['id'] },
     ]);
     const before = listFor().voices;
-    const rest = list.voices.filter((v) => !v.id.endsWith('-id'));
+    const rest = list.voices.filter((v) => !isIndonesianVoice(v.id));
     expect(rest.filter((v) => !v.id.startsWith('xai-'))).toEqual(
       before.filter((v) => !v.id.startsWith('xai-')),
     );
@@ -139,22 +146,32 @@ describe('Indonesian trial: voices (ADR-059)', () => {
     expect(list.default_voice_id).toBe(listFor().default_voice_id);
   });
 
+  it('gives every voice an id the app shows and the server saves', () => {
+    const list = voiceList({ cartesia: true, xai: true, language: 'id' });
+    expect(voiceListResponseSchema.parse(list).voices).toHaveLength(list.voices.length);
+    // The app hides a voice whose id fails this, and a PATCH with it would be refused.
+    for (const { id } of list.voices) {
+      expect(voiceIdSchema.safeParse(id).success, id).toBe(true);
+      expect(updateAgentRequestSchema.safeParse({ voice_id: id }).success, id).toBe(true);
+    }
+  });
+
   it('lists no Indonesian voice without Cartesia', () => {
     expect(
-      voiceList({ cartesia: false, language: 'id' }).voices.some((v) => v.id.endsWith('-id')),
+      voiceList({ cartesia: false, language: 'id' }).voices.some((v) => isIndonesianVoice(v.id)),
     ).toBe(false);
   });
 
   it('allows the Indonesian voices only while the trial is on', () => {
-    expect(isAllowedVoice('cartesia-siti-id')).toBe(false);
-    expect(isAllowedVoice('cartesia-galang-id', [])).toBe(false);
-    expect(isAllowedVoice('cartesia-siti-id', ['id'])).toBe(true);
-    expect(isAllowedVoice('cartesia-galang-id', ['id'])).toBe(true);
+    expect(isAllowedVoice('cartesia-siti-en')).toBe(false);
+    expect(isAllowedVoice('cartesia-galang-en', [])).toBe(false);
+    expect(isAllowedVoice('cartesia-siti-en', ['id'])).toBe(true);
+    expect(isAllowedVoice('cartesia-galang-en', ['id'])).toBe(true);
     expect(isAllowedVoice('flux-haley-en', ['id'])).toBe(true);
   });
 
   it('samples the Indonesian voices in Indonesian, every other voice as before', () => {
-    expect(sampleText('Siti · Indonesian', 'cartesia-siti-id')).toBe(
+    expect(sampleText('Siti · Indonesian', 'cartesia-siti-en')).toBe(
       'Halo, saya Siti. Seperti inilah suara saya di panggilan Anda.',
     );
     expect(sampleText('Janvi · Indian', 'cartesia-janvi-en')).toBe(
@@ -194,34 +211,34 @@ describe('Indonesian trial: TTS router (ADR-059)', () => {
     r.forCall('flux-gemma-en', { language: 'id' });
     r.forCall('cartesia-archie-en', { language: 'id' });
     expect(made).toEqual([`cartesia ${SITI} id`, `cartesia ${SITI} id`]);
-    expect(INDONESIAN_DEFAULT_VOICE_ID).toBe('cartesia-siti-id');
+    expect(INDONESIAN_DEFAULT_VOICE_ID).toBe('cartesia-siti-en');
   });
 
   it('keeps Galang and Grok voices for an Indonesian speaker', () => {
     const { r, made } = router();
-    r.forCall('cartesia-galang-id', { language: 'id' });
+    r.forCall('cartesia-galang-en', { language: 'id' });
     r.forCall('xai-eve-en', { language: 'id', xai: { apiKey: 'x', source: 'own' } });
     expect(made).toEqual([`cartesia ${GALANG} id`, 'xai eve id']);
   });
 
   it('never lets an Indonesian voice read another language: the default voice speaks', () => {
     const { r, made } = router();
-    r.forCall('cartesia-siti-id');
-    r.forCall('cartesia-galang-id', { language: 'hi' });
+    r.forCall('cartesia-siti-en');
+    r.forCall('cartesia-galang-en', { language: 'hi' });
     expect(made).toEqual([`cartesia ${DEFAULT} -`, `cartesia ${DEFAULT} hi`]);
-    expect(r.forCallVoice('cartesia-siti-id', { language: 'hi' })).toBeUndefined();
+    expect(r.forCallVoice('cartesia-siti-en', { language: 'hi' })).toBeUndefined();
   });
 
   it('falls back to Deepgram without Cartesia, as for other voices', () => {
     const { r, made } = router(false);
     r.forCall('flux-gemma-en', { language: 'id' });
-    r.forCall('cartesia-siti-id');
+    r.forCall('cartesia-siti-en');
     expect(made).toEqual(['deepgram flux-gemma-en', 'deepgram flux-haley-en']);
   });
 
   it('samples an Indonesian voice in Indonesian', () => {
     const { r, made } = router();
-    r.forSample('cartesia-siti-id');
+    r.forSample('cartesia-siti-en');
     r.forSample('cartesia-janvi-en');
     expect(made).toEqual([`cartesia ${SITI} id`, `cartesia ${DEFAULT} -`]);
   });
