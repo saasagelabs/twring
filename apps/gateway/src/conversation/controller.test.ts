@@ -6478,10 +6478,79 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     const noise = await pausing();
     noise.conversation.callerVoiceSustained(VOICE);
     noise.conversation.userSpeechStarted();
+    noise.conversation.callerVoiceEnded(ENDED); // quiet for 700 ms already
     noise.conversation.userSpeechDiscarded();
+    noise.scheduler.advance(299);
+    expect(noise.speech.calls).not.toContain('resume');
+    noise.scheduler.advance(1);
     expect(noise.speech.calls).toContain('resume');
     expect(noise.speech.calls).not.toContain('cancel barge_in');
     expect(resumed(noise.logger)[0]?.reason).toBe('discarded');
+  });
+
+  // Staging call 2026-12-23, Cartesia: turn.start came 212 ms in, its first word 1.7 s later.
+  it('pauses when STT heard the turn start but no word yet; the first word cuts', async () => {
+    const { speech, conversation, logger, scheduler } = await pausing();
+    conversation.callerOnset({ peakDbfs: -20, floorDbfs: -40 });
+    conversation.userSpeechStarted();
+    conversation.callerVoiceSustained(VOICE);
+    expect(speech.calls.at(-1)).toBe('pause');
+    scheduler.advance(1_640);
+    expect(speech.calls).not.toContain('resume');
+    conversation.userPartial('Tunggu');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(resumed(logger)).toEqual([]);
+    expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields.source).toBe('voice');
+  });
+
+  it('a pause STT was already in ends by itself: noise when quiet, else at the cap', async () => {
+    const noise = await pausing();
+    noise.conversation.userSpeechStarted();
+    noise.conversation.callerVoiceSustained(VOICE);
+    noise.conversation.callerVoiceEnded(ENDED);
+    noise.scheduler.advance(2_000);
+    expect(noise.speech.calls).not.toContain('resume'); // STT is still in the turn
+    noise.conversation.userSpeechDiscarded();
+    noise.scheduler.advance(0);
+    expect(resumed(noise.logger).map((e) => e.reason)).toEqual(['discarded']);
+
+    const stuck = await pausing();
+    stuck.conversation.userSpeechStarted();
+    stuck.conversation.callerVoiceSustained(VOICE);
+    stuck.scheduler.advance(6_000);
+    expect(resumed(stuck.logger).map((e) => e.reason)).toEqual(['cap']);
+  });
+
+  // The same call: a turn with no words was dropped in the breath after "Tunggu,", and the answer
+  // played for 55 ms before the rest of the sentence paused it again.
+  it('stays paused when STT drops a wordless turn while the caller is still talking', async () => {
+    const { speech, conversation, logger, scheduler } = await pausing();
+    conversation.callerVoiceSustained(VOICE);
+    conversation.userSpeechStarted();
+    scheduler.advance(787);
+    conversation.userSpeechDiscarded();
+    scheduler.advance(55);
+    conversation.callerOnset({ peakDbfs: -16, floorDbfs: -41 });
+    scheduler.advance(262);
+    conversation.userSpeechStarted();
+    conversation.userPartial('berhenti dulu');
+    expect(speech.calls).not.toContain('resume');
+    expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(1);
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(resumed(logger)).toEqual([]);
+  });
+
+  it('after a dropped wordless turn, resumes 1 s after the voice ends', async () => {
+    const { speech, conversation, logger, scheduler } = await pausing();
+    conversation.callerVoiceSustained(VOICE);
+    conversation.userSpeechStarted();
+    conversation.userSpeechDiscarded();
+    scheduler.advance(500);
+    conversation.callerVoiceEnded(ENDED);
+    scheduler.advance(299);
+    expect(speech.calls).not.toContain('resume');
+    scheduler.advance(1);
+    expect(resumed(logger).map((e) => e.reason)).toEqual(['quiet']);
   });
 
   it('a backchannel resumes it, is not sent, and is not counted', async () => {
@@ -6547,7 +6616,7 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields.source).toBe('stt');
   });
 
-  it('never in the first second, muted, over Twring lines, or with STT in a turn', async () => {
+  it('never in the first second, muted, over Twring lines, or on words STT judged echo', async () => {
     const early = await speaking();
     early.speech.played.set('gen_1', 999);
     early.conversation.callerVoiceSustained(VOICE);
@@ -6558,6 +6627,7 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
 
     const stt = await pausing();
     stt.conversation.userSpeechStarted(); // pending barge-in, STT in a turn
+    stt.conversation.userPartial('part one');
     stt.conversation.callerVoiceSustained(VOICE);
     expect(stt.speech.calls).not.toContain('pause');
 

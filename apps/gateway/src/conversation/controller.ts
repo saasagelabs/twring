@@ -271,8 +271,10 @@ interface VoicePause {
   generationId: string;
   at: number;
   voiceMs: number;
-  /** STT heard a turn start since the pause: only its words (or the cap) end it. */
+  /** STT is in a turn it heard start: only its words (or the cap) end the pause. */
   stt: boolean;
+  /** When the caller's voice ended, unless they are talking now. */
+  voiceEndedAt: number | undefined;
   cancelResume: (() => void) | undefined;
   cancelCap: () => void;
 }
@@ -784,7 +786,8 @@ export class ConversationController {
    * The caller's voice held over the echo bar for VOICE_CUT_MS since an onset (ADR-015 voice
    * pause, LiveKit Agents' pattern): the turn's speech playing now pauses at once, without waiting
    * for STT. Nothing is cancelled. STT's first word that is not echo turns it into the barge-in;
-   * with no word it resumes VOICE_RESUME_MS after the caller's voice ends.
+   * with no word it resumes VOICE_RESUME_MS after the caller's voice ends. STT may already have
+   * heard the turn start without a word yet (Cartesia, about 200 ms in): that pauses too.
    */
   callerVoiceSustained(voice: SustainedVoice): void {
     if (this.closed) return;
@@ -812,7 +815,8 @@ export class ConversationController {
       generationId,
       at: scheduler.now(),
       voiceMs: voice.voiceMs,
-      stt: false,
+      stt: this.pendingBargeIn !== undefined,
+      voiceEndedAt: undefined,
       cancelResume: undefined,
       cancelCap: scheduler.setTimeout(() => this.resumeVoicePause('cap'), VOICE_PAUSE_MAX_MS),
     };
@@ -829,8 +833,20 @@ export class ConversationController {
   private holdVoicePause(): void {
     const pause = this.voicePause;
     if (pause === undefined) return;
+    pause.voiceEndedAt = undefined;
     pause.cancelResume?.();
     pause.cancelResume = undefined;
+  }
+
+  /** Resumes VOICE_RESUME_MS after the caller's voice ended, unless they talk again. */
+  private resumeWhenQuiet(pause: VoicePause, reason: 'quiet' | 'discarded'): void {
+    if (pause.voiceEndedAt === undefined) return; // still talking: their end of speech starts it
+    const quietMs = this.options.scheduler.now() - pause.voiceEndedAt;
+    pause.cancelResume?.();
+    pause.cancelResume = this.options.scheduler.setTimeout(
+      () => this.resumeVoicePause(reason),
+      Math.max(0, VOICE_RESUME_MS - quietMs),
+    );
   }
 
   /**
@@ -878,13 +894,10 @@ export class ConversationController {
   callerVoiceEnded(stats: VoiceEpisodeStats): void {
     this.voiceDiag.ended(stats);
     const pause = this.voicePause;
-    if (pause === undefined || pause.stt || this.closed) return;
-    pause.cancelResume?.();
+    if (pause === undefined || this.closed) return;
     // Counted from the caller's last loud frame, not from when the episode closed.
-    pause.cancelResume = this.options.scheduler.setTimeout(
-      () => this.resumeVoicePause('quiet'),
-      Math.max(0, VOICE_RESUME_MS - stats.endQuietMs),
-    );
+    pause.voiceEndedAt = this.options.scheduler.now() - stats.endQuietMs;
+    if (!pause.stt) this.resumeWhenQuiet(pause, 'quiet');
   }
 
   /** The turn's generation, if it is audible now. */
@@ -900,7 +913,11 @@ export class ConversationController {
   ): Exclude<EpisodeDuckOutcome, 'ducked' | 'already_ducked' | 'disabled'> | undefined {
     if (this.voicePause !== undefined) return 'paused';
     // STT already heard the start of a turn: the barge-in is being judged on its words now.
-    if (this.pendingBargeIn !== undefined || this.userSpeaking) return 'stt_started';
+    // Until a word comes nothing is judged yet, so a sustained voice may still pause.
+    const wordless = this.pendingBargeIn !== undefined && this.utterance?.lastWords === undefined;
+    if ((this.pendingBargeIn !== undefined || this.userSpeaking) && !(voicePause && wordless)) {
+      return 'stt_started';
+    }
     const generationId = this.turn?.generationId;
     if (generationId === undefined) return 'no_speech';
     if (this.turn?.muted === true) return 'muted';
@@ -1039,7 +1056,13 @@ export class ConversationController {
 
   private discardSpeech(): void {
     this.endDuck('discarded');
-    this.resumeVoicePause('discarded');
+    const pause = this.voicePause;
+    if (pause !== undefined) {
+      // STT dropped a turn with no words, often the breath between two parts of a sentence: a
+      // paused answer waits for the caller's voice to end, as if STT had heard nothing.
+      pause.stt = false;
+      this.resumeWhenQuiet(pause, 'discarded');
+    }
     this.speechStartedAt = undefined;
     this.utterance = undefined;
     this.pendingBargeIn = undefined;
