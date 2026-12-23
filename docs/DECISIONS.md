@@ -2075,7 +2075,8 @@ ten languages: any other code in a response breaks the whole parse.
   code `id` appears in a response only to a person whose saved language is already `id`, which only
   a new app can save. New apps read voice languages and `trial_languages` tolerantly: unknown codes
   are dropped, never an error.
-- Hearing on calls: Cartesia `ink-preview` on the same turns endpoint, or Deepgram
+- Hearing on calls: Cartesia `ink-preview` with `language_hint=id` on the same turns endpoint (it
+  guessed the language of accented callers without it: 58 wrong words of 92, 37 with), or Deepgram
   `flux-general-multi-v1.5` with the `id` hint. Both are offered because neither is proven for
   Indonesian yet: the trial compares them, and each is the other's fallback. Flux v1.5 keeps the
   turn model most calls already use; ink-preview is Cartesia's only model that hears Indonesian.

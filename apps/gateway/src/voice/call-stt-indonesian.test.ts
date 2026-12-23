@@ -57,7 +57,12 @@ function chain(options: {
     },
     createCartesia: (o) => {
       const link = `cartesia:${o.apiKey}`;
-      made.push({ link, model: o.model ?? CARTESIA_STT_MODEL, keyterms: o.keyterms });
+      made.push({
+        link,
+        model: o.model ?? CARTESIA_STT_MODEL,
+        keyterms: o.keyterms,
+        language: o.languageHint,
+      });
       const fake = new FakeSttProvider(`cartesia-${o.model ?? CARTESIA_STT_MODEL}`);
       fakes.set(link, fake);
       return fake;
@@ -87,7 +92,7 @@ describe('Indonesian hearing (ADR-059)', () => {
       ['deepgram:dg-b', INDONESIAN_STT_MODEL],
       ['cartesia:cart', CARTESIA_PREVIEW_STT_MODEL],
     ]);
-    expect(made[2]!.keyterms).toEqual(['Twring']);
+    expect(made[2]).toMatchObject({ keyterms: ['Twring'], language: 'id' });
     expect(stt.name).toBe(`cartesia-${CARTESIA_PREVIEW_STT_MODEL}`);
   });
 
