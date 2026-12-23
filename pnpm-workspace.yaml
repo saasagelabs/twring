@@ -91,6 +91,18 @@ auditConfig:
     # Expo CLI file watcher, eslint's glob); no server package depends on it and it is not bundled
     # into the app. Patterns come from our own config, never from users. Remove once 4.0.8 ships.
     - GHSA-fc5q-39xc-vjpf # picomatch 2.3.2 and 4.0.7 (via metro, @expo/cli, typescript-eslint)
+    # 2026-12-23. domutils <=4.0.2 (slow on huge untrusted HTML, or on nested RSS feeds): reached only
+    # through react-native-svg's separate `react-native-svg/css` entry (css-select 5), which the app
+    # never imports, so it is not in the app bundle; no server package has it. The fixed 4.x is ESM
+    # only and css-select 5 loads domutils with require(). Remove once react-native-svg moves to a
+    # css-select that takes domutils 4.0.3 or newer.
+    - GHSA-42h4-gpjh-8xhf # domutils 3.2.2 (via react-native-svg > css-select)
+    - GHSA-67qx-9g9r-35qr # domutils 3.2.2 (via react-native-svg > css-select)
+    # 2026-12-23. plist <5.0.1 (crash on a crafted binary plist): the flaw is in parseBinary, which
+    # 3.1.1 does not have (it reads XML only). It is build tooling (Expo config plugins > xcode >
+    # simple-plist) reading our own iOS project files. Fixed only in the ESM-only 5.x. Remove once
+    # xcode or simple-plist takes it.
+    - GHSA-rwwr-mcmf-whxp # plist 3.1.1 (via @expo/config-plugins > xcode > simple-plist)
 
 patchedDependencies:
   '@livekit/react-native@3.0.0': patches/@livekit__react-native@3.0.0.patch
