@@ -277,7 +277,8 @@ When someone asks by email to delete their account, the operator runs the app's 
 2. `node dist/admin-cli.js account:delete <email> --user <id>` prints what would go and deletes nothing. Add `--yes` to delete. A person on a call is refused unless `--end-live-calls` is added. If an earlier run already removed the place, repeat with `--allow-missing-place` (the sequence is safe to repeat).
 3. Delete before the nightly backup when possible. Otherwise backups keep a copy until they rotate; say so in the reply.
 4. Delete the sign-in account (the Supabase auth user) right after.
-5. Reply to the person last.
+5. Search the data folder for the user id and the email (`grep -rla`). The command clears the live stores only, so remove the person's rows by hand from side files: `*.rejected`, `*.bak*`, and the old invite files (`waitlist.json`, `invite-redemptions.json`, `beta-members.json`), which the gateway reads only at the first places import.
+6. Reply to the person last.
 
 Logs carry the event code and counts, never the email. Billing claims stay on purpose (keyed hashes, ADR-057). Daily usage rows (`daily-usage.json`, `demo-usage.json`) are pruned after a day; `demo-month-usage.json` keeps a user id for the month.
 
