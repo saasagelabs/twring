@@ -35,7 +35,7 @@ export interface AccountAdminDeps {
 }
 
 export type AccountAdminErrorCode =
-  'invalid_request' | 'place_not_found' | 'live_call' | 'delete_in_progress';
+  'invalid_request' | 'place_not_found' | 'live_call' | 'delete_in_progress' | 'internal';
 
 const emailSchema = z.string().trim().toLowerCase().max(320).pipe(z.email());
 const findSchema = z.object({ email: emailSchema }).strict();
@@ -63,6 +63,20 @@ export function buildAccountAdminServer(
   // This listener's own runs, so two deletes of one person never interleave.
   const running = new Set<string>();
   const liveCalls = (userId: string) => deps.liveCalls?.liveCallCount(userId) ?? 0;
+
+  // A delete that fails part way must be seen and repeated: log the error, answer a stable code.
+  app.setErrorHandler<Error & { statusCode?: number }>((error, _request, reply) => {
+    if (error.statusCode !== undefined && error.statusCode < 500) {
+      return fail(reply, error.statusCode, 'invalid_request', 'Send a small JSON body.');
+    }
+    log.error({ event: 'account_admin_failed', err: error }, 'account admin request failed');
+    return fail(
+      reply,
+      500,
+      'internal',
+      'It failed part way. Some data may remain: repeat it (safe to repeat).',
+    );
+  });
 
   app.post('/accounts/find', async (request, reply) => {
     const parsed = findSchema.safeParse(request.body);

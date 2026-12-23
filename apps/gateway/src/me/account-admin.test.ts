@@ -132,6 +132,35 @@ describe('account admin routes', () => {
     expect(extra.json<Reply>().error.code).toBe('invalid_request');
   });
 
+  it('a delete that fails part way answers internal, logs no email, and can be repeated', async () => {
+    const { places, deletions } = await setup();
+    const lines: string[] = [];
+    let calls = 0;
+    const app = buildAccountAdminServer(
+      {
+        places,
+        deletions,
+        deleter: () => {
+          calls += 1;
+          return Promise.reject(new Error('disk full'));
+        },
+        counts: () => Promise.resolve({}),
+      },
+      pino({ level: 'info' }, { write: (line: string) => void lines.push(line) }),
+    );
+    cleanup.push(() => app.close());
+    const payload = { user_id: 'u1', email: 'ann@example.com' };
+    for (let i = 0; i < 2; i += 1) {
+      const res = await app.inject({ method: 'POST', url: '/accounts/delete', payload });
+      expect(res.statusCode).toBe(500);
+      expect(res.json<Reply>().error.code).toBe('internal');
+      expect(res.body).not.toContain('disk full');
+    }
+    expect(calls).toBe(2);
+    expect(lines.join('')).toContain('account_admin_failed');
+    expect(lines.join('')).not.toContain('ann@example.com');
+  });
+
   it('deletes the person with the app sequence and reports what is left', async () => {
     const { post, stores, places } = await setup();
     const res = await post('/accounts/delete', { user_id: 'u1', email: 'Ann@Example.com' });
