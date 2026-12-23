@@ -86,8 +86,14 @@ export function buildAccountAdminServer(
       return fail(reply, 400, 'invalid_request', 'Send {"user_id":"...","email":"..."}.');
     }
     const { user_id: userId, email } = parsed.data;
-    const place = (await deps.places.read()).some((r) => r.user_id === userId && r.email === email);
-    if (!place && parsed.data.allow_missing_place !== true) {
+    // allow_missing_place only covers the case where neither the user id nor the
+    // email has a place left; a place for either one must be this same record.
+    const records = await deps.places.read();
+    const byId = records.find((r) => r.user_id === userId);
+    const byEmail = records.find((r) => r.email === email);
+    const paired = byId !== undefined && byId === byEmail;
+    const neither = byId === undefined && byEmail === undefined;
+    if (!paired && !(neither && parsed.data.allow_missing_place === true)) {
       log.warn(
         { event: 'account_admin_refused', code: 'place_not_found' },
         'account admin refused',

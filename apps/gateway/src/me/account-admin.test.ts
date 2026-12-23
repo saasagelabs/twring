@@ -179,6 +179,19 @@ describe('account admin routes', () => {
     expect(retry.json<Reply>().deleted.agents).toBe(0);
   });
 
+  it('allow_missing_place never deletes another person whose place still exists', async () => {
+    const { post, stores, places } = await setup();
+    // u1 still has a place (ann); the operator mistypes bob's email and forces the retry flag.
+    const res = await post('/accounts/delete', {
+      user_id: 'u1',
+      email: 'bob@example.com',
+      allow_missing_place: true,
+    });
+    expect(res.json<Reply>().error?.code).toBe('place_not_found');
+    expect(await stores.agents.list('u1')).toHaveLength(1);
+    expect((await places.read()).map((r) => r.user_id)).toEqual(['u1', 'u2']);
+  });
+
   it('refuses while a delete of the same person is running', async () => {
     const { post, deletions } = await setup();
     deletions.begin('u1');
