@@ -292,6 +292,15 @@ export class CallRegistry {
     return false;
   }
 
+  /** How many of `userId`'s calls are live (operator account deletion, ADR-058). */
+  liveCallCount(userId: string): number {
+    let count = 0;
+    for (const record of this.calls.values()) {
+      if (record.ownerId === userId && isLive(record.status)) count += 1;
+    }
+    return count;
+  }
+
   /**
    * True while `userId` has a call someone is on, or one still starting. A live call with no caller
    * in it (never joined, or gone and in its rejoin grace) does not count: a new call replaces it.

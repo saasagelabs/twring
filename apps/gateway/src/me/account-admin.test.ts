@@ -1,0 +1,266 @@
+import { spawn } from 'node:child_process';
+import { lstat, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import pino from 'pino';
+
+import { runAdminCli } from '../admin-cli';
+import { createPlaceService, type PlaceRecord } from '../places/places';
+import { MemoryCollection } from '../store/collection';
+import { createMemoryStores } from '../store/repositories';
+
+import { buildAccountAdminServer, startAccountAdminSocket } from './account-admin';
+import { createUserDataDeleter } from './routes';
+import { UserDeletions } from './user-deletions';
+
+const keys = { currentVersion: 1, keys: new Map([[1, Buffer.alloc(32, 3).toString('base64')]]) };
+interface Reply {
+  error: { code: string };
+  deleted: Record<string, number>;
+  remaining: Record<string, number>;
+  live_calls_ended: number;
+  accounts: unknown[];
+}
+const log = pino({ level: 'silent' });
+const windows = process.platform === 'win32';
+let seq = 0;
+const cleanup: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  while (cleanup.length > 0) await cleanup.pop()!();
+});
+
+async function socketPath(): Promise<string> {
+  seq += 1;
+  if (windows) return `\\\\.\\pipe\\twring-acct-test-${process.pid}-${seq}`;
+  const dir = await mkdtemp(join(tmpdir(), 'acct-'));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  return join(dir, 'a.sock');
+}
+
+async function setup(options: { live?: number } = {}) {
+  const stores = createMemoryStores(keys);
+  const places = new MemoryCollection<PlaceRecord>();
+  await places.update(() => ({
+    items: [
+      {
+        user_id: 'u1',
+        email: 'ann@example.com',
+        joined_at: '2026-12-01T00:00:00.000Z',
+        via: 'app',
+      },
+      {
+        user_id: 'u2',
+        email: 'bob@example.com',
+        joined_at: '2026-12-02T00:00:00.000Z',
+        via: 'app',
+      },
+    ],
+    result: undefined,
+  }));
+  const now = new Date().toISOString();
+  await stores.agents.create({
+    id: 'agt_aaaaaaaaaaaaaaaaaaaa',
+    user_id: 'u1',
+    name: 'Agent',
+    protocol: 'cord-rest',
+    endpoint_url: 'https://example.com/agent',
+    voice_id: 'flux-haley-en',
+    status: 'ready',
+    created_at: now,
+    updated_at: now,
+  });
+  let live = options.live ?? 0;
+  const ended: string[] = [];
+  const deletions = new UserDeletions();
+  const deleter = createUserDataDeleter({
+    stores,
+    deletions,
+    deleteRatePerMinute: 10,
+    places: createPlaceService({ places, limit: { read: () => Promise.resolve(null) } }),
+    liveCalls: {
+      endCallsForUser: (userId) => {
+        ended.push(userId);
+        const n = live;
+        live = 0;
+        return Promise.resolve(n);
+      },
+    },
+  });
+  const app = buildAccountAdminServer(
+    {
+      places,
+      deleter,
+      deletions,
+      liveCalls: { liveCallCount: () => live },
+      counts: async (userId) => ({ agents: (await stores.agents.list(userId)).length }),
+    },
+    log,
+  );
+  cleanup.push(() => app.close());
+  const post = (url: string, payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url, payload });
+  return { app, stores, places, post, ended, deletions };
+}
+
+describe('account admin routes', () => {
+  it('find lists matching accounts with counts, case-insensitive, without names or emails', async () => {
+    const { post } = await setup();
+    const res = await post('/accounts/find', { email: '  ANN@example.com ' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<Reply>()).toEqual({
+      accounts: [
+        {
+          user_id: 'u1',
+          joined_at: '2026-12-01T00:00:00.000Z',
+          live_calls: 0,
+          counts: { agents: 1 },
+        },
+      ],
+    });
+    expect(res.body).not.toContain('Agent');
+  });
+
+  it('rejects unknown fields and bad emails with invalid_request', async () => {
+    const { post } = await setup();
+    expect((await post('/accounts/find', { email: 'x' })).json<Reply>().error.code).toBe(
+      'invalid_request',
+    );
+    const extra = await post('/accounts/delete', { user_id: 'u1', email: 'ann@example.com', x: 1 });
+    expect(extra.json<Reply>().error.code).toBe('invalid_request');
+  });
+
+  it('deletes the person with the app sequence and reports what is left', async () => {
+    const { post, stores, places } = await setup();
+    const res = await post('/accounts/delete', { user_id: 'u1', email: 'Ann@Example.com' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<Reply>();
+    expect(body.deleted.agents).toBe(1);
+    expect(body.remaining).toEqual({ agents: 0, places: 0 });
+    expect(await stores.agents.list('u1')).toEqual([]);
+    expect((await places.read()).map((r) => r.user_id)).toEqual(['u2']);
+  });
+
+  it('refuses when user id and email do not belong to one place', async () => {
+    const { post, stores } = await setup();
+    const res = await post('/accounts/delete', { user_id: 'u1', email: 'bob@example.com' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json<Reply>().error.code).toBe('place_not_found');
+    expect(await stores.agents.list('u1')).toHaveLength(1);
+  });
+
+  it('refuses a person on a live call unless end_live_calls is set', async () => {
+    const { post, ended } = await setup({ live: 1 });
+    const refused = await post('/accounts/delete', { user_id: 'u1', email: 'ann@example.com' });
+    expect(refused.json<Reply>().error.code).toBe('live_call');
+    expect(ended).toEqual([]);
+    const ok = await post('/accounts/delete', {
+      user_id: 'u1',
+      email: 'ann@example.com',
+      end_live_calls: true,
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json<Reply>().live_calls_ended).toBe(1);
+  });
+
+  it('a repeat after the place is gone needs allow_missing_place and is safe', async () => {
+    const { post } = await setup();
+    await post('/accounts/delete', { user_id: 'u1', email: 'ann@example.com' });
+    const again = await post('/accounts/delete', { user_id: 'u1', email: 'ann@example.com' });
+    expect(again.json<Reply>().error.code).toBe('place_not_found');
+    const retry = await post('/accounts/delete', {
+      user_id: 'u1',
+      email: 'ann@example.com',
+      allow_missing_place: true,
+    });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json<Reply>().deleted.agents).toBe(0);
+  });
+
+  it('refuses while a delete of the same person is running', async () => {
+    const { post, deletions } = await setup();
+    deletions.begin('u1');
+    const res = await post('/accounts/delete', { user_id: 'u1', email: 'ann@example.com' });
+    expect(res.json<Reply>().error.code).toBe('delete_in_progress');
+    deletions.end('u1');
+  });
+});
+
+describe('account admin socket', () => {
+  it('listens, sets mode 0600, and the CLI finds and deletes through it', async () => {
+    const { app, stores } = await setup();
+    const path = await socketPath();
+    expect(await startAccountAdminSocket(app, path, log)).toBe(true);
+    if (!windows) expect((await stat(path)).mode & 0o777).toBe(0o600);
+    const lines: string[] = [];
+    const env = { ACCOUNT_ADMIN_SOCKET: path };
+    const deps = { token: undefined, env, out: (t: string) => lines.push(t) };
+    expect(await runAdminCli(['account:find', 'ann@example.com'], deps)).toBe(0);
+    expect(lines[0]).toContain('"user_id":"u1"');
+
+    // Without --yes nothing is deleted and the exit is non-zero.
+    expect(await runAdminCli(['account:delete', 'ann@example.com', '--user', 'u1'], deps)).toBe(1);
+    expect(await stores.agents.list('u1')).toHaveLength(1);
+
+    lines.length = 0;
+    const code = await runAdminCli(
+      ['account:delete', 'ann@example.com', '--user', 'u1', '--yes'],
+      deps,
+    );
+    expect(code).toBe(0);
+    expect(await stores.agents.list('u1')).toEqual([]);
+    expect(lines.join('\n')).toContain('Supabase auth user');
+  });
+
+  it('the CLI explains a missing socket and an unset variable', async () => {
+    const lines: string[] = [];
+    const out = (t: string) => lines.push(t);
+    expect(
+      await runAdminCli(['account:find', 'a@example.com'], { token: undefined, env: {}, out }),
+    ).toBe(2);
+    const path = await socketPath();
+    const env = { ACCOUNT_ADMIN_SOCKET: path };
+    expect(
+      await runAdminCli(['account:find', 'a@example.com'], { token: undefined, env, out }),
+    ).toBe(3);
+    expect(lines.join('\n')).toContain('No account socket');
+  });
+
+  it('a failure to listen resolves false instead of throwing', async () => {
+    const { app } = await setup();
+    const path = windows ? '\\\\.\\pipe\\' : '/nonexistent-dir-twring/a.sock';
+    expect(await startAccountAdminSocket(app, path, log)).toBe(false);
+  });
+
+  it.skipIf(windows)('removes a stale socket file nobody answers on', async () => {
+    const path = await socketPath();
+    // A clean close unlinks the file, so leave one behind the way a crash does: SIGKILL.
+    const child = spawn(process.execPath, [
+      '-e',
+      `require('node:net').createServer().listen(${JSON.stringify(path)}, () => console.log('up'))`,
+    ]);
+    await new Promise<void>((resolve) => child.stdout.once('data', () => resolve()));
+    child.kill('SIGKILL');
+    await new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    expect((await lstat(path)).isSocket()).toBe(true);
+    const { app } = await setup();
+    expect(await startAccountAdminSocket(app, path, log)).toBe(true);
+  });
+
+  it.skipIf(windows)('refuses a path that answers, and leaves a regular file alone', async () => {
+    const busy = await socketPath();
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(busy, resolve));
+    cleanup.push(() => new Promise((resolve) => other.close(resolve)));
+    const first = await setup();
+    expect(await startAccountAdminSocket(first.app, busy, log)).toBe(false);
+
+    const file = await socketPath();
+    await writeFile(file, 'keep me');
+    const second = await setup();
+    expect(await startAccountAdminSocket(second.app, file, log)).toBe(false);
+    expect((await stat(file)).isFile()).toBe(true);
+  });
+});

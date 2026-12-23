@@ -125,6 +125,7 @@ const LIVEKIT_KEYS = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'] as
 /** Settings a self-hosted server cannot use: they belong to Twring's own hosted service. */
 const SELFHOST_FORBIDDEN = [
   'SUPABASE_URL',
+  'ACCOUNT_ADMIN_SOCKET',
   'APPLE_SIGNIN_KEY_FILE',
   'FCM_SERVICE_ACCOUNT_FILE',
   'APNS_KEY_FILE',
@@ -253,6 +254,17 @@ export const gatewayEnvSchema = z
       }),
     /** Hosted Twring: only people with a place may use /v1 (places.json). Self-hosted leaves it off. */
     PLACES_ENABLED: envBoolean.default(false),
+    /**
+     * Hosted Twring: the operator's account deletion socket (ADR-058), a Unix socket path. Unset:
+     * nothing listens. A self-hosted server has its own admin listener instead.
+     */
+    ACCOUNT_ADMIN_SOCKET: z
+      .string()
+      .max(200)
+      .refine((path) => path.startsWith('/') || path.startsWith('\\\\.\\pipe\\'), {
+        message: 'must be an absolute socket path',
+      })
+      .optional(),
     /**
      * Sender of every email Twring sends: alerts, the no-agent reminder and the feedback digest
      * (default WAITLIST_NOTIFY_FROM).

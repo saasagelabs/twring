@@ -9,6 +9,7 @@ import { buildPairLink } from '@twring/contracts';
 import { BillingAccounts, billingAccountSchema, claimSchema } from './billing/accounts';
 import { BillingAdminUsageError, runAdmin as runBillingAdmin } from './billing/admin';
 import { MinuteMeter, usageRowSchema } from './billing/meter';
+import { runAccountCommand } from './me/account-admin-cli';
 import { readRows } from './report/read-rows';
 import { usageReport } from './report/usage';
 import { livekitMonthRowSchema } from './calls/livekit-month';
@@ -45,6 +46,10 @@ import {
  * BILLING_HASH_KEY); see `billing/admin.ts`. The running gateway keeps these files in memory, so
  * these commands run with the gateway stopped: stop it, run them, start it.
  *
+ * `account:find <email>` and `account:delete <email> --user <id> [--end-live-calls]
+ * [--allow-missing-place] --yes` (hosted only, ADR-058) talk to the running gateway over
+ * ACCOUNT_ADMIN_SOCKET and need no token; see `me/account-admin-cli.ts`.
+ *
  * Offline commands talk to Twring's relay, not the admin listener, so the installer can run them
  * with `docker run` before the server starts (Ruling R3). They read `TWRING_RELAY_URL`,
  * `TWRING_SERVER_KEY_FILE` and `TWRING_RELAY_KEY_FILE`, and never print a key:
@@ -76,6 +81,7 @@ export async function runAdminCli(
   if (OFFLINE.has(argv[0] ?? '')) return runOffline(argv, { ...deps, out });
   if (argv[0] === 'usage') return printUsage(argv[1], deps.env ?? process.env, out);
   if (argv[0]?.startsWith('billing:')) return runBilling(argv, deps.env ?? process.env, out);
+  if (argv[0]?.startsWith('account:')) return runAccountCommand(argv, deps.env ?? process.env, out);
   if (deps.token === undefined) {
     out('TWRING_ADMIN_TOKEN is not set.');
     return 2;
@@ -125,7 +131,7 @@ export async function runAdminCli(
       break;
     default:
       out(
-        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], billing:show <id>, billing:grant <id>, billing:testers, billing:founding, billing:backfill, ip, register, address, probe, unregister',
+        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], billing:show <id>, billing:grant <id>, billing:testers, billing:founding, billing:backfill, account:find <email>, account:delete <email> --user <id> --yes, ip, register, address, probe, unregister',
       );
       return 2;
   }

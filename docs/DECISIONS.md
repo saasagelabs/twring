@@ -2031,3 +2031,24 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
 - Production can run the code months before it charges.
 - A billing failure admits the call and logs it (fails open), as the daily limits do.
 - Old apps and connectors get today's error codes with the new message.
+
+## ADR-058: Operator account deletion through a local socket (2026-12-23)
+
+**Status:** Accepted
+
+### Context
+
+Hosted Twring gets account deletion requests by email. The running gateway keeps its JSON stores in memory, so deleting by hand meant stopping the gateway, editing files and starting it again: slow, error-prone, and it cut live calls.
+
+### Decision
+
+- An optional operator listener on a Unix domain socket (`ACCOUNT_ADMIN_SOCKET`), never TCP. Unset: nothing listens. The config refuses it on a self-hosted server, which has its own admin listener.
+- The socket file's mode (0600) is the access control; no token. If the mode cannot be set the listener closes. A stale socket is removed only when it is a socket and nothing answers; a regular file or symlink is left alone. A failure to open it never stops the gateway.
+- `POST /accounts/find` and `POST /accounts/delete` run the app's own Delete account sequence (`createUserDataDeleter` with the account scope), so both paths delete exactly the same data. Delete needs a place matching both the user id and the email, refuses a person on a live call unless told to end it, and refuses a second delete of the same person while one runs. `allow_missing_place` retries a run whose place is already gone.
+- `admin-cli.js account:find` and `account:delete ... --yes` talk to it; without `--yes` nothing is deleted.
+
+### Consequences
+
+- Deletion requests are handled with no restart and no dropped calls.
+- The sign-in account (Supabase) is still deleted separately, right after.
+- Backups keep a copy until they rotate.
