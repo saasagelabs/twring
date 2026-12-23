@@ -73,6 +73,22 @@ describe('Cartesia ink-2 STT', () => {
     expect(stt.name).toBe('cartesia-ink-2');
   });
 
+  it('sends the language hint to ink-preview, never to ink-2', async () => {
+    const hintOf = async (model: 'ink-2' | 'ink-preview') => {
+      const factory = fakeSocketFactory();
+      const stt = createCartesiaStt({
+        apiKey: KEY,
+        socketFactory: factory,
+        model,
+        languageHint: 'id',
+      });
+      await stt.open(() => {}, new AbortController().signal);
+      return new URL(factory.sockets[0]!.url).searchParams.getAll('language_hint');
+    };
+    expect(await hintOf('ink-preview')).toEqual(['id']);
+    expect(await hintOf('ink-2')).toEqual([]);
+  });
+
   it('sends each keyterm as its own parameter', async () => {
     const factory = fakeSocketFactory();
     const stt = createCartesiaStt({

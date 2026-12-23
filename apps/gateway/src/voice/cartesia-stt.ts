@@ -28,7 +28,8 @@ import {
  * TURN_END_TIMEOUT_MS without new text), Twring ends the turn with the text so far and ignores the
  * rest of Cartesia's turn.
  *
- * ink-2 hears CARTESIA_STT_LANGUAGES and detects which one itself: there is no language parameter.
+ * ink-2 hears CARTESIA_STT_LANGUAGES and detects which one itself: it refuses `language_hint`, which
+ * only ink-preview takes. Without the hint ink-preview guesses, and guesses wrong on accents.
  * Keyterms go in the URL, one `keyterm` parameter each
  * (https://docs.cartesia.ai/use-the-api/stt/keyterms), within KEYTERM_LIMITS.
  */
@@ -80,6 +81,8 @@ export interface CartesiaSttOptions {
   apiKey: string;
   /** ink-2 unless set; `ink-preview` only for Indonesian (ADR-059). */
   model?: CartesiaSttModel;
+  /** The language to expect, `ink-preview` only: ink-2 answers a hint with an error. */
+  languageHint?: string;
   /** Words or phrases to favour (names, places). */
   keyterms?: readonly string[];
   socketFactory?: SocketFactory;
@@ -136,6 +139,8 @@ export function createCartesiaStt(options: CartesiaSttOptions): SttProvider {
       url.searchParams.set('sample_rate', String(SAMPLE_RATE));
       url.searchParams.set('cartesia_version', CARTESIA_API_VERSION);
       url.searchParams.set('turn_end_timeout_ms', String(TURN_END_TIMEOUT_MS));
+      if (options.languageHint !== undefined && model === CARTESIA_PREVIEW_STT_MODEL)
+        url.searchParams.set('language_hint', options.languageHint);
       for (const term of cartesiaKeyterms(options.keyterms ?? [], model))
         url.searchParams.append('keyterm', term);
       const socket = connect(url.toString(), { 'X-API-Key': options.apiKey });

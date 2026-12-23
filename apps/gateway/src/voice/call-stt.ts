@@ -143,6 +143,7 @@ export function createCallStt(
             provider: cartesia({
               apiKey: cartesiaKey,
               model: CARTESIA_PREVIEW_STT_MODEL,
+              languageHint: 'id',
               keyterms,
             }),
           };
