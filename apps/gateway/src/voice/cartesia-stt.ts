@@ -29,7 +29,8 @@ import {
  * rest of Cartesia's turn.
  *
  * ink-2 hears CARTESIA_STT_LANGUAGES and detects which one itself: there is no language parameter.
- * Keyterms are not sent yet.
+ * Keyterms go in the URL, one `keyterm` parameter each
+ * (https://docs.cartesia.ai/use-the-api/stt/keyterms), within KEYTERM_LIMITS.
  */
 export const CARTESIA_STT_MODEL = 'ink-2';
 /**
@@ -39,6 +40,11 @@ export const CARTESIA_STT_MODEL = 'ink-2';
 export const CARTESIA_PREVIEW_STT_MODEL = 'ink-preview';
 /** The languages ink-2 hears (https://docs.cartesia.ai/use-the-api/stt/compare-endpoints). */
 export const CARTESIA_STT_LANGUAGES: readonly SpeakerLanguage[] = ['en', 'es', 'fr', 'hi', 'ja'];
+/** Most keyterms, and characters of them in all, each model takes. */
+const KEYTERM_LIMITS = {
+  [CARTESIA_STT_MODEL]: { terms: 100, chars: 1_200 },
+  [CARTESIA_PREVIEW_STT_MODEL]: { terms: 500, chars: 5_000 },
+} as const;
 const SAMPLE_RATE = 16_000;
 /**
  * Cartesia ends a turn this long after the last new words (`turn_end_timeout_ms`, 640 to 11200,
@@ -68,10 +74,14 @@ const realTimer: Timer = (callback, ms) => {
   return () => clearTimeout(handle);
 };
 
+type CartesiaSttModel = typeof CARTESIA_STT_MODEL | typeof CARTESIA_PREVIEW_STT_MODEL;
+
 export interface CartesiaSttOptions {
   apiKey: string;
   /** ink-2 unless set; `ink-preview` only for Indonesian (ADR-059). */
-  model?: typeof CARTESIA_STT_MODEL | typeof CARTESIA_PREVIEW_STT_MODEL;
+  model?: CartesiaSttModel;
+  /** Words or phrases to favour (names, places). */
+  keyterms?: readonly string[];
   socketFactory?: SocketFactory;
   /** Override for tests; production always uses Cartesia's endpoint. */
   baseUrl?: string;
@@ -82,6 +92,22 @@ export interface CartesiaSttOptions {
 /** True when ink-2 hears this language; English when unset (ADR-036). */
 export function cartesiaHears(language: SpeakerLanguage | undefined): boolean {
   return CARTESIA_STT_LANGUAGES.includes(language ?? 'en');
+}
+
+/**
+ * The keyterms that fit the model's limits, in order. The longest go first when there are too many
+ * characters: Twring's own terms (names, "stop") are short and must stay.
+ */
+export function cartesiaKeyterms(terms: readonly string[], model: CartesiaSttModel): string[] {
+  const limit = KEYTERM_LIMITS[model];
+  const kept = terms.slice(0, limit.terms);
+  let chars = kept.reduce((sum, term) => sum + term.length, 0);
+  while (chars > limit.chars) {
+    const longest = kept.reduce((at, term, i) => (term.length > kept[at]!.length ? i : at), 0);
+    chars -= kept[longest]!.length;
+    kept.splice(longest, 1);
+  }
+  return kept;
 }
 
 /** A Cartesia status as a Twring error: 401/403 refuse the key, 402/429 are this account's. */
@@ -110,6 +136,8 @@ export function createCartesiaStt(options: CartesiaSttOptions): SttProvider {
       url.searchParams.set('sample_rate', String(SAMPLE_RATE));
       url.searchParams.set('cartesia_version', CARTESIA_API_VERSION);
       url.searchParams.set('turn_end_timeout_ms', String(TURN_END_TIMEOUT_MS));
+      for (const term of cartesiaKeyterms(options.keyterms ?? [], model))
+        url.searchParams.append('keyterm', term);
       const socket = connect(url.toString(), { 'X-API-Key': options.apiKey });
       try {
         await waitForOpen(socket, signal);

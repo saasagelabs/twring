@@ -4,6 +4,7 @@ import {
   SAFETY_NET_MS,
   TURN_END_TIMEOUT_MS,
   cartesiaHears,
+  cartesiaKeyterms,
   createCartesiaStt,
 } from './cartesia-stt';
 import { CARTESIA_API_VERSION } from './cartesia-tts';
@@ -70,6 +71,31 @@ describe('Cartesia ink-2 STT', () => {
     expect(socket.headers).toEqual({ 'X-API-Key': KEY });
     expect(socket.url).not.toContain(KEY);
     expect(stt.name).toBe('cartesia-ink-2');
+  });
+
+  it('sends each keyterm as its own parameter', async () => {
+    const factory = fakeSocketFactory();
+    const stt = createCartesiaStt({
+      apiKey: KEY,
+      socketFactory: factory,
+      keyterms: ['Twring', 'Claude Code'],
+    });
+    await stt.open(() => {}, new AbortController().signal);
+    const url = new URL(factory.sockets[0]!.url);
+    expect(url.searchParams.getAll('keyterm')).toEqual(['Twring', 'Claude Code']);
+    expect(new URL((await openSession()).socket.url).searchParams.has('keyterm')).toBe(false);
+  });
+
+  it('keeps keyterms within the model limits, dropping the longest first', () => {
+    const long = Array.from({ length: 30 }, (_, i) => `${i}`.padStart(2, '0').repeat(24));
+    const terms = [...long, 'stop', 'Twring'];
+    const kept = cartesiaKeyterms(terms, 'ink-2');
+    expect(kept.join('').length).toBeLessThanOrEqual(1_200);
+    expect(kept.slice(-2)).toEqual(['stop', 'Twring']);
+    expect(kept).toHaveLength(26);
+    expect(cartesiaKeyterms(terms, 'ink-preview')).toEqual(terms);
+    const many = Array.from({ length: 120 }, (_, i) => `t${i}`);
+    expect(cartesiaKeyterms(many, 'ink-2')).toEqual(many.slice(0, 100));
   });
 
   it('hears the five ink-2 languages, English when unset', () => {

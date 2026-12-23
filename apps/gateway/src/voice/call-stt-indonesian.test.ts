@@ -24,7 +24,7 @@ function chain(options: {
   fallbackCartesia?: string;
   backup?: string;
 }) {
-  const made: { link: string; model: unknown; language?: unknown }[] = [];
+  const made: { link: string; model: unknown; language?: unknown; keyterms?: unknown }[] = [];
   const fakes = new Map<string, FakeSttProvider>();
   const failovers: unknown[] = [];
   const health = new SttHealth(() => 0);
@@ -57,7 +57,7 @@ function chain(options: {
     },
     createCartesia: (o) => {
       const link = `cartesia:${o.apiKey}`;
-      made.push({ link, model: o.model ?? CARTESIA_STT_MODEL });
+      made.push({ link, model: o.model ?? CARTESIA_STT_MODEL, keyterms: o.keyterms });
       const fake = new FakeSttProvider(`cartesia-${o.model ?? CARTESIA_STT_MODEL}`);
       fakes.set(link, fake);
       return fake;
@@ -81,12 +81,13 @@ describe('Indonesian hearing (ADR-059)', () => {
 
   it('starts with Cartesia ink-preview, then Deepgram, then the backup key', () => {
     const { sttFor, made } = chain({ first: 'cartesia', trialCartesia: 'cart', backup: 'dg-b' });
-    const stt = sttFor([], undefined, TWRING);
+    const stt = sttFor(['Twring'], undefined, TWRING);
     expect(made.map((m) => [m.link, m.model])).toEqual([
       ['deepgram:twring-dg', INDONESIAN_STT_MODEL],
       ['deepgram:dg-b', INDONESIAN_STT_MODEL],
       ['cartesia:cart', CARTESIA_PREVIEW_STT_MODEL],
     ]);
+    expect(made[2]!.keyterms).toEqual(['Twring']);
     expect(stt.name).toBe(`cartesia-${CARTESIA_PREVIEW_STT_MODEL}`);
   });
 

@@ -140,7 +140,11 @@ export function createCallStt(
           const link: SttLink = {
             id: 'cartesia_preview',
             vendor: 'cartesia',
-            provider: cartesia({ apiKey: cartesiaKey, model: CARTESIA_PREVIEW_STT_MODEL }),
+            provider: cartesia({
+              apiKey: cartesiaKey,
+              model: CARTESIA_PREVIEW_STT_MODEL,
+              keyterms,
+            }),
           };
           if (options.indonesian.first === 'cartesia' && !ownKey) links.unshift(link);
           else links.push(link);
@@ -148,7 +152,7 @@ export function createCallStt(
           links.push({
             id: 'cartesia',
             vendor: 'cartesia',
-            provider: cartesia({ apiKey: cartesiaKey }),
+            provider: cartesia({ apiKey: cartesiaKey, keyterms }),
           });
         if (links.length === 1) return links[0]!.provider;
         return createFailoverStt(links, {

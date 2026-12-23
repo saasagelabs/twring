@@ -83,6 +83,7 @@ describe('createCallStt fallback chain (ADR-056)', () => {
   };
   function chain(fallback: { backup?: string; cartesia?: string }) {
     const keys: string[] = [];
+    const words: (readonly string[] | undefined)[] = [];
     const fakes: FakeSttProvider[] = [];
     const sttFor = createCallStt({
       deepgram: DEEPGRAM,
@@ -102,10 +103,11 @@ describe('createCallStt fallback chain (ADR-056)', () => {
       },
       createCartesia: (options) => {
         keys.push(`cartesia:${options.apiKey}`);
+        words.push(options.keyterms);
         return new FakeSttProvider('cartesia-ink-2');
       },
     });
-    return { sttFor, keys, fakes };
+    return { sttFor, keys, words, fakes };
   }
 
   it('chains the server key, the backup key and Cartesia for Twring keys', () => {
@@ -114,6 +116,12 @@ describe('createCallStt fallback chain (ADR-056)', () => {
     expect(keys).toEqual(['deepgram:twring-dg', 'deepgram:dg-backup', 'cartesia:cart']);
     expect(stt).not.toBeInstanceOf(FakeSttProvider);
     expect(stt.name).toBe('deepgram-flux');
+  });
+
+  it("gives Cartesia the call's keyterms too", () => {
+    const { sttFor, words } = chain({ cartesia: 'cart' });
+    sttFor(['Rishfits'], undefined, { deepgram: { apiKey: 'twring-dg', source: 'twring' } });
+    expect(words).toEqual([['Rishfits']]);
   });
 
   it('leaves Cartesia out for a language ink-2 does not hear', () => {
