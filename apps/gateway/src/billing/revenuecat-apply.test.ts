@@ -301,6 +301,24 @@ describe('applying RevenueCat events', () => {
     expect((await accounts.get(USER))!.topup_seconds).toBe(6000);
   });
 
+  it('a top-up moved to another account by a restore is not credited a second time', async () => {
+    const { rest, sync, accounts } = await setup();
+    const bought = {
+      ...emptyTruth(),
+      non_subscriptions: { twring_topup_minutes: [missedTopup()] },
+    };
+    rest.set(OTHER, bought);
+    await sync.refresh(OTHER);
+    expect((await accounts.get(OTHER))!.topup_seconds).toBe(6000);
+    rest.set(OTHER, emptyTruth());
+    rest.set(USER, bought);
+    await sync.apply(
+      ev('TRANSFER', { app_user_id: undefined, transferred_from: [OTHER], transferred_to: [USER] }),
+    );
+    expect((await accounts.get(USER))!.topup_seconds).toBe(0);
+    expect((await accounts.get(OTHER))!.topup_seconds).toBe(6000);
+  });
+
   it('a refresh never credits a refunded, sandbox, untagged or old top-up', async () => {
     const { rest, sync, accounts } = await setup();
     await sync.apply(refund({ transaction_id: 'GPA.7' }));

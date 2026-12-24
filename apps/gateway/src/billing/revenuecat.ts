@@ -257,7 +257,7 @@ export class RevenueCatSync {
     const truth = await this.opts.fetchSubscriber(userId);
     const found = entitlementFrom(truth, this.now(), this.opts.acceptSandbox(userId));
     const checkedAt = this.now().toISOString();
-    const missed = this.paidTopups(truth, userId);
+    const missed = await this.notCreditedElsewhere(userId, this.paidTopups(truth, userId));
     await this.opts.accounts.update(userId, (a) => {
       let next = { ...a };
       delete next.plan_check_due;
@@ -304,6 +304,24 @@ export class RevenueCatSync {
       }
     }
     return found;
+  }
+
+  /**
+   * Leaves out purchases another account was already credited (or refunded) for: a restore on a
+   * second account moves the purchase list there, and its minutes must not count twice.
+   */
+  private async notCreditedElsewhere<T extends { transactionId: string }>(
+    userId: string,
+    purchases: T[],
+  ): Promise<T[]> {
+    if (purchases.length === 0) return purchases;
+    const used = new Set<string>();
+    for (const other of await this.opts.accounts.list()) {
+      if (other.user_id === userId) continue;
+      for (const id of other.credited_transactions) used.add(id);
+      for (const id of other.refunded_transactions ?? []) used.add(id);
+    }
+    return purchases.filter(({ transactionId }) => !used.has(transactionId));
   }
 
   async apply(event: RevenueCatEvent): Promise<ApplyOutcome> {
