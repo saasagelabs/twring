@@ -23,8 +23,11 @@ vi.mock('@/theme/tokens', () => ({
     textSecondary: 'secondary',
     textTertiary: 'tertiary',
     danger: 'danger',
+    accentTintStrong: 'tintStrong',
   }),
 }));
+
+vi.mock('./MiniWave', () => ({ MiniWave: 'MiniWave' }));
 
 import { ListRow } from './ListRow';
 
@@ -113,4 +116,47 @@ it('lets an action title take two lines with titleLines', () => {
     accessibilityLabel: 'x',
   });
   expect(texts(row)[0]?.props.numberOfLines).toBe(2);
+});
+
+function all(node: ReactNode, out: ReactElement<Record<string, unknown>>[] = []) {
+  Children.forEach(node, (child) => {
+    if (!isValidElement(child)) return;
+    const el = child as ReactElement<{ children?: ReactNode }>;
+    out.push(el as ReactElement<Record<string, unknown>>);
+    all(el.props.children, out);
+  });
+  return out;
+}
+const isDivider = (el: ReactElement<Record<string, unknown>>) =>
+  el.props.importantForAccessibility === 'no';
+
+it('draws a divider on a plain row, and none on the card or a Recents row', () => {
+  const base = { avatar: null, title: 'Hermes', accessibilityLabel: 'Hermes' };
+  expect(all(ListRow(base)).some(isDivider)).toBe(true);
+  expect(all(ListRow({ ...base, look: 'hero' })).some(isDivider)).toBe(false);
+  expect(all(ListRow({ ...base, look: 'compact' })).some(isDivider)).toBe(false);
+});
+
+it('shows the wave on the card only while the line says the agent is working', () => {
+  const base = { avatar: null, title: 'Ant', accessibilityLabel: 'Ant', line: 'Working' };
+  const wave = (props: Parameters<typeof ListRow>[0]) =>
+    all(ListRow(props)).some((el) => el.type === 'MiniWave');
+  expect(wave({ ...base, look: 'hero', lineTone: 'working' })).toBe(true);
+  expect(wave({ ...base, look: 'hero', lineTone: 'secondary' })).toBe(false);
+  expect(wave({ ...base, lineTone: 'working' })).toBe(false);
+});
+
+it('keeps the same label and taps on the card', () => {
+  const onPress = vi.fn();
+  const row = ListRow({
+    avatar: null,
+    title: 'Ant',
+    accessibilityLabel: 'Ant, working',
+    onPress,
+    look: 'hero',
+  });
+  const main = all(row).find((el) => el.props.accessibilityRole === 'button');
+  expect(main?.props.accessibilityLabel).toBe('Ant, working');
+  (main?.props.onPress as () => void)();
+  expect(onPress).toHaveBeenCalledTimes(1);
 });

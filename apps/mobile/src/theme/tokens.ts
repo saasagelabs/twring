@@ -20,6 +20,8 @@ export const type = {
   screenTitle: { fontFamily: font.display, fontSize: 37, letterSpacing: -1.2 },
   title: { fontFamily: font.title, fontSize: 24, letterSpacing: -0.5 },
   headline: { fontFamily: font.headline, fontSize: 19, letterSpacing: -0.3 },
+  /** The name on the large agent card at the top of Agents. */
+  heroName: { fontFamily: font.headline, fontSize: 19, letterSpacing: -0.3 },
   /** The name on a list row. */
   rowTitle: { fontFamily: font.bodyEmphasis, fontSize: 17, letterSpacing: -0.3 },
   /** A row inside a settings card, and the words on a button. */

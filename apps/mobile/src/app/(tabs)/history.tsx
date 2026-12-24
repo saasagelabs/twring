@@ -23,6 +23,7 @@ import { Waveform } from '@/components/Waveform';
 import { useNow } from '@/hooks/useNow';
 import { useResource } from '@/hooks/useResource';
 import {
+  DAY_GROUP_LABELS,
   DAY_GROUPS,
   groupHistory,
   historyListRow,
@@ -159,7 +160,7 @@ export default function HistoryScreen() {
     >
       {summary !== undefined && (
         <View style={styles.summaryRow}>
-          <Text style={[type.caption, styles.summary, { color: palette.textTertiary }]}>
+          <Text style={[type.support, styles.summary, { color: palette.textSecondary }]}>
             {summary}
           </Text>
           {entries.length > 0 && (
@@ -201,8 +202,11 @@ export default function HistoryScreen() {
         (group) =>
           groups[group].length > 0 && (
             <View key={group} style={styles.group}>
-              <Text style={[type.microLabel, styles.groupLabel, { color: palette.textTertiary }]}>
-                {group}
+              <Text
+                accessibilityRole="header"
+                style={[type.sectionLabel, styles.groupLabel, { color: palette.textSecondary }]}
+              >
+                {DAY_GROUP_LABELS[group]}
               </Text>
               <View>
                 {groups[group].map((item) => {
@@ -212,7 +216,7 @@ export default function HistoryScreen() {
                       id={item.agent_id}
                       name={row.agentName}
                       avatarVersion={avatarVersion(item.agent_id)}
-                      size={44}
+                      size={40}
                     />
                   );
                   const tap = recentsTap(item, agents.data);
@@ -220,6 +224,7 @@ export default function HistoryScreen() {
                   const reason = item.reason?.trim();
                   const listRow = (
                     <ListRow
+                      look="compact"
                       avatar={avatar}
                       title={row.agentName}
                       line={
@@ -334,6 +339,6 @@ const styles = StyleSheet.create({
   loading: { gap: space.xs },
   empty: { alignItems: 'center', gap: space.lg, paddingTop: 72 },
   emptyText: { textAlign: 'center' },
-  group: { gap: space.xs },
-  groupLabel: { paddingLeft: space.xs, letterSpacing: 1 },
+  group: { gap: space.xs, paddingTop: space.sm },
+  groupLabel: { paddingTop: space.sm },
 });

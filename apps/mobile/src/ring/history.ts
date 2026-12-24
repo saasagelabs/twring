@@ -60,6 +60,13 @@ export function historyListRow(entry: HistoryEntry, now: Date): HistoryListRow {
 export type DayGroup = 'TODAY' | 'YESTERDAY' | 'EARLIER';
 export const DAY_GROUPS: readonly DayGroup[] = ['TODAY', 'YESTERDAY', 'EARLIER'];
 
+/** The heading drawn above a day group: sentence case, the same words (look v2). */
+export const DAY_GROUP_LABELS: Readonly<Record<DayGroup, string>> = {
+  TODAY: 'Today',
+  YESTERDAY: 'Yesterday',
+  EARLIER: 'Earlier',
+};
+
 /** Bucket by the phone's calendar day, including across month and year boundaries. */
 export function groupHistory(
   entries: readonly HistoryEntry[],

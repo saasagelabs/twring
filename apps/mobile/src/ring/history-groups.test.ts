@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupHistory, historySummary } from './history';
+import { DAY_GROUP_LABELS, DAY_GROUPS, groupHistory, historySummary } from './history';
 import type { HistoryEntry } from './protocol';
 
 function entry(date: Date, kind: 'call' | 'missed_invite', duration_s: number): HistoryEntry {
@@ -44,4 +44,12 @@ describe('history presentation data', () => {
   it('hides the summary when no entries are loaded', () => {
     expect(historySummary([])).toBeUndefined();
   });
+});
+
+it('heads each day group in sentence case with the same words', () => {
+  expect(DAY_GROUPS.map((group) => DAY_GROUP_LABELS[group])).toEqual([
+    'Today',
+    'Yesterday',
+    'Earlier',
+  ]);
 });

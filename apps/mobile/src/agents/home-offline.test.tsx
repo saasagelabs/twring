@@ -30,6 +30,7 @@ vi.mock('react-native', () => ({
   StyleSheet: { create: (styles: unknown) => styles },
   Text: 'Text',
   View: 'View',
+  Pressable: 'Pressable',
 }));
 vi.mock('expo-router', () => ({
   router: { push: mocks.push, replace: mocks.replace },
@@ -127,6 +128,8 @@ for (const name of [
 
 type Props = {
   label?: string;
+  look?: string;
+  variant?: string;
   children?: ReactNode;
   avatar?: ReactNode;
   right?: ReactNode;
@@ -295,5 +298,40 @@ describe('agents home help and demo rows', () => {
     const tree = await render();
     expect(demoRow(tree)).toBeUndefined();
     expect(tree.some((e) => e.type === 'ListRow')).toBe(false);
+  });
+});
+
+describe('agents home look v2', () => {
+  const second = { id: 'a2', name: 'Second agent' };
+
+  it('draws the first agent as the card with the filled call button, the rest as rows', async () => {
+    mocks.resource = { data: [agent, second], stale: false, error: undefined, loading: false };
+    const tree = await render();
+    const rows = tree.filter((e) => e.type === 'ListRow');
+    expect(rows.map((e) => [e.props.title, e.props.look ?? 'row'])).toEqual([
+      ['Home agent', 'hero'],
+      ['Second agent', 'row'],
+      ['Twring guide', 'row'],
+    ]);
+    const calls = tree.filter((e) => e.type === 'CallButton').map((e) => e.props.variant);
+    expect(calls).toEqual(['fill', 'outline', 'outline']);
+    expect(JSON.stringify(tree.map((e) => e.props.children))).toContain('Other agents');
+  });
+
+  it('shows no Other agents label when nothing sits under the card', async () => {
+    mocks.resource = { data: [agent], stale: false, error: undefined, loading: false };
+    mocks.demo = { enabled: false };
+    const tree = await render();
+    expect(JSON.stringify(tree.map((e) => e.props.children))).not.toContain('Other agents');
+  });
+
+  it('keeps Connect another agent as the last line, going to Connect', async () => {
+    mocks.resource = { data: [agent], stale: false, error: undefined, loading: false };
+    const tree = await render();
+    const add = tree.find(
+      (e) => e.type === 'Pressable' && e.props.accessibilityLabel === 'Connect another agent',
+    );
+    add?.props.onPress?.();
+    expect(mocks.push).toHaveBeenCalledWith('/connect');
   });
 });
