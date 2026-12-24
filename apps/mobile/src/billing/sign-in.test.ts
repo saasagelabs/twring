@@ -197,4 +197,15 @@ describe('billing at sign-in: waiting for a place', () => {
     await taken.billing.signedIn('user-1', true);
     expect(taken.api.startTrial).toHaveBeenCalledTimes(1);
   });
+
+  it('a no-place refusal (403 not_invited) is asked again once the person has a place', async () => {
+    const { billing, api } = setup({ trial: true });
+    api.claimDevice.mockRejectedValueOnce(
+      new ApiError('http', 'not_invited', undefined, undefined, 403),
+    );
+    await billing.signedIn('user-1', true);
+    await billing.signedIn('user-1', true);
+    expect(api.claimDevice).toHaveBeenCalledTimes(2);
+    expect(api.startTrial).toHaveBeenCalledTimes(1);
+  });
 });

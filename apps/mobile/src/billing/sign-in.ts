@@ -38,7 +38,9 @@ function final(error: unknown): boolean {
     error.status >= 400 &&
     error.status < 500 &&
     error.status !== 408 &&
-    error.status !== 429
+    error.status !== 429 &&
+    // No place yet: asked again once the person has one.
+    error.code !== 'not_invited'
   );
 }
 
