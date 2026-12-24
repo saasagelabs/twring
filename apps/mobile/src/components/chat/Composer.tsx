@@ -402,7 +402,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: callPalette.danger },
+  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: callPalette.dangerFill },
   timer: { flex: 1, fontFamily: font.mono, fontSize: type.body.fontSize },
   action: {
     minHeight: 48,

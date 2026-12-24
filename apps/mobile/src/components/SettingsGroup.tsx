@@ -12,11 +12,11 @@ export function SettingsGroup({ title, children }: { title: string; children: Re
     <View style={styles.group}>
       <Text
         accessibilityRole="header"
-        style={[type.microLabel, styles.heading, { color: palette.textTertiary }]}
+        style={[type.sectionLabel, styles.heading, { color: palette.textSecondary }]}
       >
-        {title.toUpperCase()}
+        {title}
       </Text>
-      <View style={[styles.card, { borderColor: palette.border }]}>{children}</View>
+      <View style={[styles.card, { backgroundColor: palette.surface }]}>{children}</View>
     </View>
   );
 }
@@ -52,9 +52,11 @@ export function SettingsRow({
   const palette = usePalette();
   const { fontScale } = useWindowDimensions();
   const inline = layout === 'inline' && fontScale <= 1.3;
+  // Look v2: the divider is inset to the text, not edge to edge.
   const line = {
     borderColor: palette.border,
     borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0,
+    marginHorizontal: space.lg,
   };
   const content = (
     <>
@@ -80,7 +82,7 @@ export function SettingsRow({
               styles.value,
               mono && styles.mono,
               inline && styles.inlineValue,
-              { color: palette.textTertiary },
+              { color: palette.textSecondary },
             ]}
           >
             {value}
@@ -89,7 +91,7 @@ export function SettingsRow({
       </View>
       {onPress !== undefined && (
         <View importantForAccessibility="no" accessibilityElementsHidden>
-          <Icon name="chev" size={14} color={palette.textTertiary} />
+          <Icon name="chev" size={16} color={palette.textSecondary} />
         </View>
       )}
     </>
@@ -117,26 +119,20 @@ export function SettingsRow({
 
 const styles = StyleSheet.create({
   group: { gap: space.sm },
-  heading: { paddingLeft: space.xs, letterSpacing: 1 },
-  card: {
-    backgroundColor: callPalette.surfaceSunken,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.md,
-    overflow: 'hidden',
-  },
+  heading: { paddingLeft: space.xs },
+  card: { borderRadius: radius.card, overflow: 'hidden' },
   row: {
-    minHeight: 52,
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
   iconBox: {
     width: 28,
     height: 28,
     borderRadius: radius.xs,
-    backgroundColor: callPalette.surface,
+    backgroundColor: callPalette.surfaceRaised,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -144,7 +140,7 @@ const styles = StyleSheet.create({
   inline: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md },
   inlineLabel: { flex: 1 },
   inlineValue: { maxWidth: '55%', textAlign: 'right' },
-  label: { fontFamily: font.body, fontSize: type.body.fontSize },
-  value: { fontFamily: font.caption, fontSize: type.caption.fontSize, lineHeight: 17 },
+  label: { fontFamily: font.bodyEmphasis, fontSize: type.rowLabel.fontSize, letterSpacing: -0.2 },
+  value: { fontFamily: font.body, fontSize: type.support.fontSize, lineHeight: 19 },
   mono: { fontFamily: font.mono },
 });

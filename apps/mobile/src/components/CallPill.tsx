@@ -29,8 +29,7 @@ export function CallPill({
         style={[
           styles.pill,
           {
-            borderColor: disabled ? palette.border : palette.borderAccent,
-            backgroundColor: disabled ? 'transparent' : palette.accentTint,
+            backgroundColor: disabled ? palette.surface : palette.accentTintStrong,
             boxShadow: disabled ? undefined : glow.accentFaint,
           },
         ]}
@@ -51,7 +50,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
   },
-  label: { fontFamily: font.interMedium, fontSize: type.caption.fontSize },
+  label: { fontFamily: font.bodyEmphasis, fontSize: type.caption.fontSize },
 });

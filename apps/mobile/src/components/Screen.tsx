@@ -26,7 +26,7 @@ interface Props {
   /** Extra controls on the right of the header. */
   headerRight?: ReactNode;
   headerLeft?: ReactNode;
-  /** With `title`: one header row, the title on the left and the Twring lockup on the right. */
+  /** With `title`: the Twring lockup row on top (extra controls on its right), the big title below. */
   brand?: boolean;
   refreshing?: boolean;
   onRefresh?: () => void;
@@ -74,14 +74,20 @@ export function Screen({
     >
       {branded ? (
         <View style={styles.brandHeader}>
+          {/* Look v2: the lockup row on top, the big title under it (spec 2, 4). */}
+          <View style={styles.lockupRow}>
+            <TwringLockup size={19} glow={false} />
+            <View style={styles.lockupRight}>{chip ?? headerRight}</View>
+          </View>
           <Text
             accessibilityRole="header"
             numberOfLines={1}
-            style={[type.screenTitle, styles.brandTitle, { color: palette.textPrimary }]}
+            adjustsFontSizeToFit
+            minimumFontScale={0.6}
+            style={[type.screenTitle, { color: palette.textPrimary }]}
           >
             {title}
           </Text>
-          {chip ?? headerRight ?? <TwringLockup size={18} glow={false} />}
         </View>
       ) : onCall.active ||
         (back !== undefined && back !== false) ||
@@ -139,15 +145,10 @@ const styles = StyleSheet.create({
     paddingTop: 4,
     paddingBottom: 12,
   },
-  // Grows for wider controls (the connect steps' progress); empty slots keep the title centred.
-  brandHeader: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 22,
-  },
-  brandTitle: { flex: 1 },
+  brandHeader: { paddingHorizontal: 22, paddingTop: 8, gap: 14 },
+  // The right slot grows for wider controls (search, the on-call chip).
+  lockupRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  lockupRight: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' },
   headerSlot: { minWidth: 36, alignItems: 'center' },
   headerCenter: { flex: 1, alignItems: 'center' },
   content: { paddingHorizontal: 22, paddingVertical: 16, gap: 18 },

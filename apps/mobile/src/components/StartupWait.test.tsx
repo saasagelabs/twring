@@ -52,7 +52,7 @@ it('draws the splash logo at the native splash size, on the splash background', 
   });
   const config = readFileSync(new URL('../../app.config.ts', import.meta.url), 'utf8');
   expect(config).toMatch(new RegExp(`imageWidth: ${SPLASH_IMAGE_WIDTH},`));
-  expect(config).toContain("backgroundColor: '#000000'");
+  expect(config).toContain("backgroundColor: '#060910'");
 });
 
 it('hands the native splash off once its logo has loaded', () => {

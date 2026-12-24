@@ -30,7 +30,7 @@ export function Skeleton({ height, width }: { height: number; width?: number }) 
       accessible={false}
       style={[
         styles.block,
-        { height, width, backgroundColor: palette.surface, borderColor: palette.border },
+        { height, width, backgroundColor: palette.surface, borderColor: 'transparent' },
         motion,
       ]}
     />

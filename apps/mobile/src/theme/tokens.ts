@@ -2,12 +2,22 @@ import { font } from './fonts';
 
 /** Design tokens (docs/DESIGN_SYSTEM.md §3–4). Feature code uses these, never raw values. */
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 } as const;
-export const radius = { xs: 10, sm: 12, md: 14, lg: 18, xl: 22, xxl: 28, pill: 999 } as const;
+export const radius = {
+  xs: 10,
+  sm: 12,
+  md: 14,
+  lg: 18,
+  xl: 22,
+  /** Cards: settings groups, the hero card, sheets (look v2). */
+  card: 24,
+  xxl: 28,
+  pill: 999,
+} as const;
 
 export const type = {
   display: { fontFamily: font.display, fontSize: 36, letterSpacing: -1.2 },
   /** The title at the top of a screen: every tab and page uses this one size. */
-  screenTitle: { fontFamily: font.display, fontSize: 36, letterSpacing: -1.2 },
+  screenTitle: { fontFamily: font.display, fontSize: 37, letterSpacing: -1.2 },
   title: { fontFamily: font.title, fontSize: 24, letterSpacing: -0.5 },
   headline: { fontFamily: font.headline, fontSize: 19, letterSpacing: -0.3 },
   /** The name on a list row. */
@@ -19,8 +29,8 @@ export const type = {
   /** The heading above a group: sentence case, never capitals. */
   sectionLabel: { fontFamily: font.bodyEmphasis, fontSize: 14, letterSpacing: 0 },
   tabLabel: { fontFamily: font.bodyEmphasis, fontSize: 12 },
-  body: { fontFamily: font.body, fontSize: 15, lineHeight: 22 },
-  bodyEmphasis: { fontFamily: font.bodyEmphasis, fontSize: 15, lineHeight: 22 },
+  body: { fontFamily: font.body, fontSize: 16, lineHeight: 22 },
+  bodyEmphasis: { fontFamily: font.bodyEmphasis, fontSize: 16, lineHeight: 22 },
   caption: { fontFamily: font.caption, fontSize: 13 },
   mono: { fontFamily: font.mono, fontSize: 13, letterSpacing: 0.5 },
   microLabel: { fontFamily: font.microLabel, fontSize: 11, letterSpacing: 1.4 },
@@ -77,6 +87,9 @@ export interface Palette {
   dangerFill: string;
   /** The track of a switch that is off. */
   toggleOff: string;
+  /** The knob of a switch that is off (white) and on (dark, on the cyan track). */
+  toggleKnobOff: string;
+  toggleKnobOn: string;
   onDanger: string;
   listening: string;
   reconnecting: string;
@@ -136,6 +149,8 @@ const dark: Palette = {
   danger: '#F5808F',
   dangerFill: '#FF4D5E',
   toggleOff: '#A3ABBB',
+  toggleKnobOff: '#FFFFFF',
+  toggleKnobOn: '#060910',
   onDanger: '#FFFFFF',
   listening: '#19D6F2',
   reconnecting: '#FFB547',

@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
-    backgroundColor: callPalette.glass,
+    backgroundColor: callPalette.surface,
   },
   label: { fontFamily: font.headline, fontSize: type.body.fontSize, fontStyle: 'italic' },
   detail: { fontFamily: font.caption, fontSize: type.caption.fontSize, marginTop: 4 },

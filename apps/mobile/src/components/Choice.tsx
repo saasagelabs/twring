@@ -27,7 +27,7 @@ export function Choice({ label, description, example, selected, onPress }: Props
         styles.choice,
         {
           backgroundColor: selected ? palette.accentTint : palette.surface,
-          borderColor: selected ? palette.borderAccent : palette.border,
+          borderColor: selected ? palette.borderAccent : 'transparent',
           opacity: pressed ? 0.8 : 1,
         },
       ]}

@@ -59,6 +59,20 @@ import { FONT_ASSETS } from '@/theme/fonts';
 import '@/demo/demo-line-wiring';
 import { callPalette } from '@/theme/tokens';
 
+/** The navigator's own colours follow the app's, so no screen edge shows the stock black. */
+const NAV_THEME = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    primary: callPalette.accent,
+    background: callPalette.background,
+    card: callPalette.surface,
+    text: callPalette.textPrimary,
+    border: callPalette.border,
+    notification: callPalette.dangerFill,
+  },
+};
+
 /** Back from a screen opened with no history (a notification, a shortcut) lands on the tabs. */
 export const unstable_settings = { anchor: '(tabs)' };
 
@@ -261,7 +275,7 @@ function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       {/* No preload: it hangs launch for about 2 s (react-native-keyboard-controller issue 1202, TWRING-APP-D). */}
       <KeyboardProvider preload={false}>
-        <ThemeProvider value={DarkTheme}>
+        <ThemeProvider value={NAV_THEME}>
           <View
             style={{ flex: 1 }}
             onLayout={() => {

@@ -40,7 +40,7 @@ function PreviewButton({ voiceId, label }: { voiceId: string; label: string }) {
         style={({ pressed }) => [
           styles.previewButton,
           {
-            borderColor: status === 'playing' ? palette.borderAccent : palette.border,
+            borderColor: status === 'playing' ? palette.borderAccent : 'transparent',
             backgroundColor: status === 'playing' ? palette.accentTintStrong : palette.surface,
             opacity: pressed ? 0.7 : 1,
           },
@@ -167,7 +167,7 @@ export default function VoiceScreen() {
                   styles.row,
                   {
                     backgroundColor: selected === voice.id ? palette.accentTint : palette.surface,
-                    borderColor: selected === voice.id ? palette.borderAccent : palette.border,
+                    borderColor: selected === voice.id ? palette.borderAccent : 'transparent',
                   },
                 ]}
               >

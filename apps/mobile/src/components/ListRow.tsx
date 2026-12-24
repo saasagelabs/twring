@@ -82,7 +82,7 @@ export function ListRow({
             <Text
               numberOfLines={1}
               style={[
-                type.caption,
+                type.support,
                 { color: metaTone === 'accent' ? palette.accent : palette.textTertiary },
               ]}
             >
@@ -108,7 +108,7 @@ export function ListRow({
           </View>
         )}
         {line2 !== undefined && (
-          <Text numberOfLines={2} style={[type.caption, { color: palette.textTertiary }]}>
+          <Text numberOfLines={2} style={[type.support, { color: palette.textTertiary }]}>
             {line2}
           </Text>
         )}
@@ -116,7 +116,7 @@ export function ListRow({
     </>
   );
   return (
-    <View style={[styles.row, { borderColor: palette.border }]}>
+    <View style={styles.row}>
       {onPress !== undefined || onLongPress !== undefined ? (
         <Pressable
           {...(onPress !== undefined && { accessibilityRole: 'button' as const })}
@@ -145,30 +145,40 @@ export function ListRow({
       <View testID="list-row-right" style={styles.right}>
         {right}
       </View>
+      {/* Look v2: the divider starts under the text, not under the photo. */}
+      <View
+        importantForAccessibility="no"
+        accessibilityElementsHidden
+        style={[styles.divider, { backgroundColor: palette.border }]}
+      />
     </View>
   );
 }
 
+/** A 44 point photo plus the gap to the text. */
+const DIVIDER_INSET = 44 + space.lg;
+
 const styles = StyleSheet.create({
-  row: {
-    minHeight: 72,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  row: { minHeight: 84, flexDirection: 'row', alignItems: 'center', gap: space.md },
+  divider: {
+    position: 'absolute',
+    left: DIVIDER_INSET,
+    right: 0,
+    bottom: 0,
+    height: StyleSheet.hairlineWidth,
   },
   main: {
     flex: 1,
-    minHeight: 72,
+    minHeight: 84,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.md,
-    paddingVertical: space.sm,
+    gap: space.lg,
+    paddingVertical: space.md,
   },
   text: { flex: 1, gap: 2 },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  title: { flex: 1, fontFamily: font.bodyEmphasis, fontSize: type.body.fontSize },
-  sub: { flex: 1, fontFamily: font.body, fontSize: type.caption.fontSize },
+  title: { flex: 1, ...type.rowTitle },
+  sub: { flex: 1, fontFamily: font.body, fontSize: type.body.fontSize },
   italic: { fontStyle: 'italic' },
   badge: {
     minWidth: 20,

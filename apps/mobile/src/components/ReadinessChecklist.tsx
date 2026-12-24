@@ -16,7 +16,7 @@ export function ReadinessChecklist({
 }) {
   const palette = usePalette();
   return (
-    <View style={[styles.list, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+    <View style={[styles.list, { backgroundColor: palette.surface, borderColor: 'transparent' }]}>
       {rows.map((row) => {
         const hint = !row.done && row.hint !== undefined ? row.hint : undefined;
         const state = row.done ? 'done' : 'not allowed yet';

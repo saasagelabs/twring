@@ -9,7 +9,7 @@ vi.mock('@/theme/fonts', () => ({ font: {} }));
 vi.mock('@/theme/tokens', () => ({
   usePalette: () => ({}),
   radius: { pill: 1 },
-  type: { body: { fontSize: 15 } },
+  type: { rowLabel: { fontSize: 16 } },
 }));
 
 import { GhostButton } from './GhostButton';

@@ -1,13 +1,13 @@
 import { Redirect, Tabs } from 'expo-router';
 import { useSyncExternalStore } from 'react';
-import type { ColorValue } from 'react-native';
+import { StyleSheet, View, type ColorValue } from 'react-native';
 
 import { totalUnread } from '@/agents/order';
 import { Icon, type IconName } from '@/components/Icon';
 import { firstRunOpening, subscribeFirstRunOpening } from '@/onboarding/state';
 import { useUnseenMissed } from '@/ring/use-missed';
 import { useChatList } from '@/threads/chats';
-import { usePalette } from '@/theme/tokens';
+import { radius, type, usePalette } from '@/theme/tokens';
 
 export default function TabsLayout() {
   const palette = usePalette();
@@ -17,8 +17,17 @@ export default function TabsLayout() {
   // Opening straight on first run: the tabs are never drawn first (spec 5.3).
   const opening = useSyncExternalStore(subscribeFirstRunOpening, firstRunOpening);
   const icon = (name: IconName) =>
-    function TabIcon({ color, size }: { color: ColorValue; size: number }) {
-      return <Icon name={name} color={String(color)} size={size} />;
+    function TabIcon({ color, focused }: { color: ColorValue; focused: boolean }) {
+      // The active tab sits on a soft pill behind its icon (look v2, spec 3).
+      return (
+        <View
+          style={[styles.pill, focused && { backgroundColor: palette.accentTintStrong }]}
+          importantForAccessibility="no"
+          accessibilityElementsHidden
+        >
+          <Icon name={name} color={String(color)} size={24} />
+        </View>
+      );
     };
 
   if (opening !== undefined) return <Redirect href="/onboarding" />;
@@ -29,7 +38,13 @@ export default function TabsLayout() {
         tabBarShowLabel: true,
         tabBarActiveTintColor: palette.accent,
         tabBarInactiveTintColor: palette.textSecondary,
-        tabBarStyle: { backgroundColor: palette.background, borderTopColor: palette.border },
+        tabBarStyle: {
+          backgroundColor: palette.surface,
+          borderTopColor: palette.border,
+          borderTopWidth: StyleSheet.hairlineWidth,
+        },
+        tabBarLabelStyle: type.tabLabel,
+        tabBarIconStyle: styles.iconSlot,
       }}
     >
       <Tabs.Screen
@@ -47,7 +62,7 @@ export default function TabsLayout() {
           title: 'Recents',
           tabBarIcon: icon('history'),
           tabBarBadge: missedCount > 0 ? (missedCount > 99 ? '99+' : missedCount) : undefined,
-          tabBarBadgeStyle: { backgroundColor: palette.danger, color: palette.onAccent },
+          tabBarBadgeStyle: { backgroundColor: palette.dangerFill, color: palette.onDanger },
           tabBarAccessibilityLabel:
             missedCount > 0
               ? `Recents, ${missedCount} missed ${missedCount === 1 ? 'call' : 'calls'}`
@@ -58,3 +73,14 @@ export default function TabsLayout() {
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  iconSlot: { width: 64, height: 32 },
+  pill: {
+    width: 60,
+    height: 30,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

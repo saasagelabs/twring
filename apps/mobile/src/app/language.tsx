@@ -95,7 +95,7 @@ export default function LanguageScreen() {
                 styles.row,
                 {
                   backgroundColor: chosen ? palette.accentTint : palette.surface,
-                  borderColor: chosen ? palette.borderAccent : palette.border,
+                  borderColor: chosen ? palette.borderAccent : 'transparent',
                   opacity: pressed ? 0.7 : 1,
                 },
               ]}

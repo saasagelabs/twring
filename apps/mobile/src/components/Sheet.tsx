@@ -9,7 +9,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { font } from '@/theme/fonts';
-import { usePalette, type, callPalette } from '@/theme/tokens';
+import { usePalette, radius, type, callPalette } from '@/theme/tokens';
 
 export function Sheet({
   visible,
@@ -55,11 +55,7 @@ export function Sheet({
         />
         <Animated.View
           accessibilityViewIsModal
-          style={[
-            styles.sheet,
-            { backgroundColor: palette.sheet, borderColor: palette.border },
-            motion,
-          ]}
+          style={[styles.sheet, { backgroundColor: palette.sheet }, motion]}
         >
           <View style={styles.handle} />
           {title && <Text style={[styles.title, { color: palette.textPrimary }]}>{title}</Text>}
@@ -79,9 +75,8 @@ const styles = StyleSheet.create({
     maxHeight: '80%',
     paddingTop: 12,
     paddingBottom: 26,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderTopLeftRadius: radius.xxl,
+    borderTopRightRadius: radius.xxl,
   },
   handle: {
     alignSelf: 'center',

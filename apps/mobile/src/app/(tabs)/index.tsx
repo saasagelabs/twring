@@ -9,7 +9,6 @@ import { twringApi } from '@/api';
 import { useAuth } from '@/auth';
 import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
-import { TwringLockup } from '@/components/Brand';
 import { CallButton } from '@/components/CallButton';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { HelpButton } from '@/components/HelpButton';
@@ -154,16 +153,13 @@ export default function AgentsScreen() {
       brand
       title="Agents"
       headerRight={
-        <View style={styles.header}>
-          {chats.available && (
-            <IconButton
-              icon="search"
-              accessibilityLabel="Search your chats"
-              onPress={() => router.push('/chats/search')}
-            />
-          )}
-          <TwringLockup size={18} glow={false} />
-        </View>
+        chats.available ? (
+          <IconButton
+            icon="search"
+            accessibilityLabel="Search your chats"
+            onPress={() => router.push('/chats/search')}
+          />
+        ) : undefined
       }
       refreshing={agents.refreshing}
       onRefresh={() => {
@@ -299,7 +295,6 @@ export default function AgentsScreen() {
 
 const styles = StyleSheet.create({
   loading: { gap: space.sm },
-  header: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   add: {
     width: 48,
     height: 48,

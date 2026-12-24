@@ -17,8 +17,12 @@ interface Props {
 export function CallButton({ name, onPress, disabled = false, variant = 'outline' }: Props) {
   const palette = usePalette();
   const fill = variant === 'fill' && !disabled;
-  const background = fill ? palette.accent : palette.surfaceRaised;
-  const border = disabled || fill ? 'transparent' : palette.borderAccent;
+  // Look v2: solid rounds, no outline; the quiet one sits on the teal tint.
+  const background = fill
+    ? palette.accent
+    : disabled
+      ? palette.surfaceRaised
+      : palette.accentTintStrong;
   const iconColor = disabled ? palette.textMuted : fill ? palette.onAccent : palette.accent;
   return (
     <Pressable
@@ -30,10 +34,10 @@ export function CallButton({ name, onPress, disabled = false, variant = 'outline
       onPressIn={disabled ? undefined : warmCall}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: background, borderColor: border, opacity: pressed ? 0.7 : 1 },
+        { backgroundColor: background, opacity: pressed ? 0.7 : 1 },
       ]}
     >
-      <Icon name="phone" size={20} color={iconColor} />
+      <Icon name="phone" size={22} color={iconColor} />
     </Pressable>
   );
 }
@@ -43,7 +47,6 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

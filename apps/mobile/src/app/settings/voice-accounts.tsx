@@ -196,7 +196,13 @@ export default function VoiceAccountsScreen() {
           const added =
             keys.data?.providers.find((row) => row.provider === provider)?.added ?? null;
           return (
-            <View key={provider} style={[styles.card, { borderColor: palette.border }]}>
+            <View
+              key={provider}
+              style={[
+                styles.card,
+                { borderColor: 'transparent', backgroundColor: palette.surface },
+              ]}
+            >
               <Text style={[type.title, { color: palette.textPrimary }]}>
                 {providerLabel(provider)}
               </Text>
