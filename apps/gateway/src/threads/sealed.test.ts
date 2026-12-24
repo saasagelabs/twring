@@ -294,6 +294,42 @@ describe('server features that read text skip private chats', () => {
     expect(push.mock.calls.at(-1)![1].preview).toBe('New message');
   });
 
+  it('a settled ring on a sealed agent result pushes the fixed text', async () => {
+    const t = await privateThread();
+    const { message } = await t.g.threads!.store.appendSealedMessage('u1', t.agentId, {
+      author: 'agent',
+      sealed: envelope(),
+    });
+    const push = vi.spyOn(t.g.ring!.service, 'pushMessage');
+    await t.g.threads!.service.pushSettledResult({
+      user_id: 'u1',
+      agent_id: t.agentId,
+      agent_name: 'Laptop Claude',
+      status: 'declined',
+      message_id: message.id,
+    });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push.mock.calls[0]![1].preview).toBe('New message');
+  });
+
+  it('a settled ring on a sealed approval card sends no message push of its own', async () => {
+    const t = await privateThread();
+    const { message } = await t.g.threads!.store.appendSealedMessage('u1', t.agentId, {
+      author: 'agent',
+      sealed: envelope(),
+      approvalExpiresAt: '2099-01-01T00:00:00.000Z',
+    });
+    const push = vi.spyOn(t.g.ring!.service, 'pushMessage');
+    await t.g.threads!.service.pushSettledResult({
+      user_id: 'u1',
+      agent_id: t.agentId,
+      agent_name: 'Laptop Claude',
+      status: 'missed',
+      message_id: message.id,
+    });
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it('a chat that is not private keeps its preview', async () => {
     const t = await thread();
     const push = vi.spyOn(t.g.ring!.service, 'pushMessage');

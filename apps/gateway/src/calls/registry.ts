@@ -232,6 +232,8 @@ interface CallRecord {
   refunding?: Promise<void>;
   /** Ended by `releaseUnjoinedCalls`; the next `create` logs `call_replaced` for it. */
   replacedUnlogged?: boolean;
+  /** The voice-minute debit in flight, so a new call's admission can wait for it. */
+  debiting?: Promise<void>;
 }
 
 /** Endings before any turn that mean the user's computer, not the user, stopped the call. */
@@ -245,6 +247,9 @@ const MAX_FINISHED_RECORDS = 200;
 
 /** How long graceful shutdown waits for the history of the calls it ended before exiting. */
 export const SHUTDOWN_HISTORY_WAIT_MS = 3_000;
+
+/** How long a new call's admission waits for a dropped call's voice minutes to be written. */
+export const DROPPED_DEBIT_WAIT_MS = 2_000;
 
 /**
  * Owns every call this process runs: creation limits, the room and tokens, the runtime, and
@@ -470,6 +475,34 @@ export class CallRegistry {
     // A start racing this one may have ended the same call: wait for its give-back too.
     const owned = [...this.calls.values()].filter((record) => record.ownerId === userId);
     await Promise.all(owned.map((record) => record.refunding ?? Promise.resolve()));
+  }
+
+  /**
+   * Ends `userId`'s live calls whose caller joined and then dropped (nobody in them now, in their
+   * rejoin grace) and waits, bounded, for their voice minutes to be written, so the new call's
+   * admission reads minutes that include them. `create` would replace these calls anyway; a call
+   * someone is on is left alone. A dropped phone rejoining its own room does not come through here.
+   */
+  async releaseDroppedCalls(userId: string): Promise<void> {
+    const dropped = [...this.calls.values()].filter(
+      (record) =>
+        record.ownerId === userId &&
+        isLive(record.status) &&
+        record.status !== 'ending' &&
+        record.callerJoined === true &&
+        !inUse(record),
+    );
+    await Promise.all(dropped.map((record) => this.end(record.ids.callId, 'replaced')));
+    const debits = [...this.calls.values()].flatMap((record) =>
+      record.ownerId === userId && record.debiting !== undefined ? [record.debiting] : [],
+    );
+    if (debits.length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled(debits),
+      new Promise((resolve) => (timer = setTimeout(resolve, DROPPED_DEBIT_WAIT_MS))),
+    ]);
+    clearTimeout(timer);
   }
 
   /** Ends `owner`'s live calls that nobody is on, for the new call `newCallId`. */
@@ -834,8 +867,12 @@ export class CallRegistry {
       const debit = Promise.resolve()
         .then(() => billingDebit(answeredS, record.createdAt))
         .catch(() => undefined)
-        .finally(() => this.pendingHistory.delete(debit));
+        .finally(() => {
+          this.pendingHistory.delete(debit);
+          if (record.debiting === debit) delete record.debiting;
+        });
       this.pendingHistory.add(debit);
+      record.debiting = debit;
     }
     if (onCallFinished === undefined || ownerId === undefined) return;
     const write = onCallFinished({ ownerId, startedAt: record.createdAt, durationS })

@@ -247,6 +247,36 @@ describe('voice minutes at call admission', () => {
   });
 });
 
+describe('voice minutes when calling again after a dropped call', () => {
+  it('the dropped call is ended and debited before the new call reads the minutes', async () => {
+    const { createCall, useUp, scheduler, transports, usageRows, answer } = setup();
+    await useUp(860);
+    expect((await createCall(NEW_APP)).statusCode).toBe(201);
+    await answer();
+    scheduler.advance(39_500);
+    await flushMicrotasks();
+    // The phone dropped: the call waits in its rejoin grace with nobody in it.
+    transports[0]!.emit({ type: 'caller_left' });
+    await flushMicrotasks();
+    const update = usageRows.update.bind(usageRows);
+    vi.spyOn(usageRows, 'update').mockImplementation(async (fn) => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return update(fn);
+    });
+    const res = await createCall(NEW_APP);
+    expect(res.statusCode).toBe(429);
+    expect(errorResponseSchema.parse(res.json()).error.code).toBe('minutes_used_up');
+  });
+
+  it('a call someone is on is never ended by calling again', async () => {
+    const { createCall, registry, answer } = setup();
+    expect((await createCall(NEW_APP)).statusCode).toBe(201);
+    await answer();
+    expect((await createCall(NEW_APP)).statusCode).toBe(409);
+    expect(registry.hasCallInUse('dev-user')).toBe(true);
+  });
+});
+
 describe('voice minutes on a graceful shutdown (verifier)', () => {
   it('a call ended by a restart has its minutes debited before shutdown resolves', async () => {
     const { createCall, useUp, scheduler, registry, secondsLeft, usageRows, answer } = setup();

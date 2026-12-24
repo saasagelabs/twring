@@ -277,6 +277,71 @@ describe('applying RevenueCat events', () => {
     expect((await accounts.get(USER))!.topup_seconds).toBe(12000);
   });
 
+  const missedTopup = (fields: Record<string, unknown> = {}) => ({
+    id: 'a',
+    is_sandbox: false,
+    store: 'play_store',
+    store_transaction_id: 'GPA.7',
+    purchase_date: '2027-02-09T12:00:00Z',
+    ...fields,
+  });
+
+  it('a paid top-up whose webhook never came is credited by a refresh, once, and the late webhook adds nothing', async () => {
+    const { rest, sync, accounts } = await setup();
+    rest.set(USER, {
+      ...emptyTruth(),
+      non_subscriptions: { twring_topup_minutes: [missedTopup()] },
+    });
+    await sync.refresh(USER);
+    await sync.refresh(USER);
+    expect((await accounts.get(USER))!.topup_seconds).toBe(6000);
+    await sync.apply(
+      ev('NON_RENEWING_PURCHASE', { product_id: 'twring_topup_minutes', transaction_id: 'GPA.7' }),
+    );
+    expect((await accounts.get(USER))!.topup_seconds).toBe(6000);
+  });
+
+  it('a top-up moved to another account by a restore is not credited a second time', async () => {
+    const { rest, sync, accounts } = await setup();
+    const bought = {
+      ...emptyTruth(),
+      non_subscriptions: { twring_topup_minutes: [missedTopup()] },
+    };
+    rest.set(OTHER, bought);
+    await sync.refresh(OTHER);
+    expect((await accounts.get(OTHER))!.topup_seconds).toBe(6000);
+    rest.set(OTHER, emptyTruth());
+    rest.set(USER, bought);
+    await sync.apply(
+      ev('TRANSFER', { app_user_id: undefined, transferred_from: [OTHER], transferred_to: [USER] }),
+    );
+    expect((await accounts.get(USER))!.topup_seconds).toBe(0);
+    expect((await accounts.get(OTHER))!.topup_seconds).toBe(6000);
+  });
+
+  it('a refresh never credits a refunded, sandbox, untagged or old top-up', async () => {
+    const { rest, sync, accounts } = await setup();
+    await sync.apply(refund({ transaction_id: 'GPA.7' }));
+    rest.set(USER, {
+      ...emptyTruth(),
+      non_subscriptions: {
+        twring_topup_minutes: [
+          missedTopup(),
+          missedTopup({ id: 'b', store_transaction_id: 'GPA.8', is_sandbox: true }),
+          missedTopup({ id: 'c', store_transaction_id: null }),
+          missedTopup({
+            id: 'd',
+            store_transaction_id: 'GPA.9',
+            purchase_date: '2026-12-01T00:00:00Z',
+          }),
+          missedTopup({ id: 'e', store_transaction_id: 'GPA.10', purchase_date: null }),
+        ],
+      },
+    });
+    await sync.refresh(USER);
+    expect((await accounts.get(USER))!.topup_seconds).toBe(0);
+  });
+
   it('a top-up whose store transaction RevenueCat lists differently is not credited', async () => {
     const { rest, sync, accounts } = await setup();
     rest.set(USER, {

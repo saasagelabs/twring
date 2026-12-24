@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-import { MAX_CREDITED_TRANSACTIONS, type BillingAccounts, type Entitlement } from './accounts';
+import {
+  MAX_CREDITED_TRANSACTIONS,
+  type BillingAccount,
+  type BillingAccounts,
+  type Entitlement,
+} from './accounts';
 import { productFor } from './products';
 
 const idText = z.string().max(200);
@@ -69,6 +74,7 @@ const subscriberAnswerSchema = z.object({
               is_sandbox: z.boolean().nullish(),
               store: z.string().max(32).nullish(),
               store_transaction_id: idText.nullish(),
+              purchase_date: dateText.nullish(),
             }),
           )
           .max(1000),
@@ -96,6 +102,11 @@ export class RevenueCatError extends Error {
 }
 
 const REVENUECAT_API = 'https://api.revenuecat.com/v1/subscribers/';
+/**
+ * How far back a refresh looks for a paid top-up whose webhook never came. Older purchases are
+ * left alone: the account remembers only its latest credited transactions.
+ */
+const MISSED_TOPUP_WINDOW_MS = 30 * 86_400_000;
 const READ_TIMEOUT_MS = 10_000;
 
 /**
@@ -246,11 +257,17 @@ export class RevenueCatSync {
     const truth = await this.opts.fetchSubscriber(userId);
     const found = entitlementFrom(truth, this.now(), this.opts.acceptSandbox(userId));
     const checkedAt = this.now().toISOString();
+    const missed = await this.notCreditedElsewhere(userId, this.paidTopups(truth, userId));
     await this.opts.accounts.update(userId, (a) => {
-      const next = { ...a };
+      let next = { ...a };
       delete next.plan_check_due;
       if (found === undefined) delete next.entitlement;
       else next.entitlement = { ...found, checked_at: checkedAt };
+      // A top-up whose webhook never came is credited here, under the same lock and once-only
+      // rule as the webhook path.
+      for (const { transactionId, seconds } of missed) {
+        next = addTopupOnce(next, transactionId, seconds);
+      }
       return next;
     });
     if (found?.founding_product === true && !account.founding) {
@@ -261,6 +278,50 @@ export class RevenueCatSync {
       );
     }
     return 'updated';
+  }
+
+  /**
+   * Recent top-ups RevenueCat lists with a store transaction id (the same id the webhook carries),
+   * production only unless sandbox is accepted for this person.
+   */
+  private paidTopups(
+    truth: SubscriberTruth,
+    userId: string,
+  ): { transactionId: string; seconds: number }[] {
+    const acceptSandbox = this.opts.acceptSandbox(userId);
+    const since = this.now().getTime() - MISSED_TOPUP_WINDOW_MS;
+    const found: { transactionId: string; seconds: number }[] = [];
+    for (const [productId, purchases] of Object.entries(truth.non_subscriptions)) {
+      const product = productFor(productId);
+      if (product?.kind !== 'topup') continue;
+      for (const purchase of purchases) {
+        if (purchase.is_sandbox === true && !acceptSandbox) continue;
+        const transactionId = purchase.store_transaction_id;
+        if (typeof transactionId !== 'string' || transactionId === '') continue;
+        const boughtAt = isoOrUndefined(purchase.purchase_date);
+        if (boughtAt === undefined || boughtAt < since) continue;
+        found.push({ transactionId, seconds: product.seconds });
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Leaves out purchases another account was already credited (or refunded) for: a restore on a
+   * second account moves the purchase list there, and its minutes must not count twice.
+   */
+  private async notCreditedElsewhere<T extends { transactionId: string }>(
+    userId: string,
+    purchases: T[],
+  ): Promise<T[]> {
+    if (purchases.length === 0) return purchases;
+    const used = new Set<string>();
+    for (const other of await this.opts.accounts.list()) {
+      if (other.user_id === userId) continue;
+      for (const id of other.credited_transactions) used.add(id);
+      for (const id of other.refunded_transactions ?? []) used.add(id);
+    }
+    return purchases.filter(({ transactionId }) => !used.has(transactionId));
   }
 
   async apply(event: RevenueCatEvent): Promise<ApplyOutcome> {
@@ -344,17 +405,7 @@ export class RevenueCatSync {
     ).length;
     const confirmed = tagged.has(transactionId) || untagged > creditedUntagged;
     if (!confirmed) throw new RevenueCatError('revenuecat_topup_unconfirmed');
-    await this.opts.accounts.update(userId, (a) => {
-      if (a.credited_transactions.includes(transactionId)) return a;
-      if (a.refunded_transactions?.includes(transactionId) === true) return a;
-      return {
-        ...a,
-        topup_seconds: a.topup_seconds + seconds,
-        credited_transactions: [...a.credited_transactions, transactionId].slice(
-          -MAX_CREDITED_TRANSACTIONS,
-        ),
-      };
-    });
+    await this.opts.accounts.update(userId, (a) => addTopupOnce(a, transactionId, seconds));
     return 'applied';
   }
   /**
@@ -392,4 +443,17 @@ export class RevenueCatSync {
     }
     return 'applied';
   }
+}
+
+/** Adds a top-up's seconds unless its transaction was already credited or refunded. */
+function addTopupOnce(a: BillingAccount, transactionId: string, seconds: number): BillingAccount {
+  if (a.credited_transactions.includes(transactionId)) return a;
+  if (a.refunded_transactions?.includes(transactionId) === true) return a;
+  return {
+    ...a,
+    topup_seconds: a.topup_seconds + seconds,
+    credited_transactions: [...a.credited_transactions, transactionId].slice(
+      -MAX_CREDITED_TRANSACTIONS,
+    ),
+  };
 }

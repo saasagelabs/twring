@@ -18,7 +18,9 @@ export function planBlock(
     id: s.plan.id,
     period_seconds_allowed: rules.periodSeconds,
     period_seconds_used: Math.floor(s.periodUsed),
-    period_resets_at: s.plan.period?.endsAt.toISOString() ?? null,
+    // Its minutes never come back, so it shows no reset date.
+    period_resets_at:
+      s.plan.freeBlocked === true ? null : (s.plan.period?.endsAt.toISOString() ?? null),
     day_seconds_allowed: rules.daySeconds,
     day_seconds_used: Math.floor(s.dayUsed),
     topup_seconds: Math.floor(s.topup),
