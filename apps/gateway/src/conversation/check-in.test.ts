@@ -1,0 +1,341 @@
+import type { TwringAgentAdapter } from '@twring/agent-adapter';
+import { SPEAKER_LANGUAGES, type AgentEvent, type UserTurn } from '@twring/contracts';
+import { describe, expect, it } from 'vitest';
+
+import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/testing';
+
+import { ConversationController, isCheckIn, isFloorControl, type SpeechOutput } from './controller';
+import { echoWords } from './echo';
+import { CHECK_IN_WORDS, LINES, type LineLanguage } from './lines';
+
+/** One sent turn: the test feeds its events by hand. */
+class Run {
+  private readonly events: AgentEvent[] = [];
+  private wake: (() => void) | undefined;
+  private seq = 0;
+
+  constructor(
+    readonly turn: UserTurn,
+    readonly signal: AbortSignal,
+  ) {
+    signal.addEventListener('abort', () => this.wake?.());
+  }
+
+  async push(event: object): Promise<void> {
+    this.seq += 1;
+    this.events.push({
+      event_id: `evt_${this.seq}`,
+      turn_id: this.turn.turnId,
+      seq: this.seq,
+      ...event,
+    } as AgentEvent);
+    this.wake?.();
+    await flushMicrotasks();
+  }
+
+  activity = () => this.push({ type: 'activity', label: 'Thinking' });
+  tool = () => this.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'search' });
+  text = (delta: string) => this.push({ type: 'text.delta', message_id: 'm', delta });
+  done = () => this.push({ type: 'done', status: 'completed' });
+
+  async *[Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
+    for (;;) {
+      const next = this.events.shift();
+      if (next !== undefined) yield next;
+      else if (this.signal.aborted) throw new Error('aborted');
+      else await new Promise<void>((resolve) => (this.wake = resolve));
+    }
+  }
+}
+
+function setup(options: { cues?: boolean; language?: LineLanguage; toolEvents?: boolean } = {}) {
+  const runs: Run[] = [];
+  const spoken: string[] = [];
+  let tones = 0;
+  let generation = 0;
+  const adapter: TwringAgentAdapter = {
+    name: 'scripted',
+    capabilities: {
+      streamingText: true,
+      cancellation: true,
+      resumableStream: false,
+      activityEvents: true,
+      toolEvents: options.toolEvents ?? true,
+      approvals: false,
+      conversationResume: false,
+      serverInitiatedCalls: false,
+    },
+    connect: () => Promise.resolve(),
+    sendTurn: (turn, signal) => {
+      const run = new Run(turn, signal);
+      runs.push(run);
+      return run;
+    },
+    cancelTurn: () => Promise.resolve(),
+    close: () => Promise.resolve(),
+  };
+  const speech: SpeechOutput = {
+    begin: () => `gen_${(generation += 1)}`,
+    append: (_id, text) => void spoken.push(text),
+    end: () => undefined,
+    cancel: () => undefined,
+    callerOnsetAt: () => undefined,
+    playedMs: () => 0,
+    totalAudioMs: () => undefined,
+    playTone: () => void (tones += 1),
+  };
+  const scheduler = new ManualScheduler();
+  const logger = recordingLogger();
+  const conversation = new ConversationController({
+    callId: 'call_aaaaaaaaaaaaaaaaaaaa',
+    adapter,
+    speech,
+    scheduler,
+    logger,
+    send: () => undefined,
+    agentName: 'Hermes',
+    shortTurnHoldMs: 800,
+    ...(options.cues === true && { presenceCues: true, acknowledge: true }),
+    ...(options.language !== undefined && { language: options.language }),
+  });
+  /** The caller says `text`; a short one is held first, as on a real call. */
+  const say = async (text: string) => {
+    conversation.userSpeechStarted();
+    conversation.userTurn(text);
+    scheduler.advance(800);
+    await flushMicrotasks();
+  };
+  const sent = () => runs.map((run) => run.turn.text);
+  const said = () => spoken.join('');
+  return { conversation, scheduler, logger, runs, sent, said, say, tones: () => tones };
+}
+
+describe('a check-in while the agent works (the calls of 2026-12-23 and 24)', () => {
+  it('"hello", then "hello?" before any event: the agent is not restarted and its answer is heard', async () => {
+    const { say, runs, sent, said, logger } = setup();
+    await say('hello');
+    await say('hello?');
+    await say('Hello? Are you there?');
+    expect(sent()).toEqual(['hello']);
+    expect(runs[0]!.signal.aborted).toBe(false);
+    await runs[0]!.text('Hi, how can I help?');
+    await runs[0]!.done();
+    expect(said()).toContain('Hi, how can I help?');
+    expect(sent()).toEqual(['hello']);
+    const kept = logger.events.filter((e) => e.fields.event === 'turn_kept');
+    expect(kept.map((e) => e.fields)).toEqual([
+      expect.objectContaining({ turn_id: 'turn_1', kind: 'check_in', words: 1 }),
+      expect.objectContaining({ turn_id: 'turn_1', kind: 'check_in', words: 4 }),
+    ]);
+    expect(JSON.stringify(kept).toLowerCase()).not.toContain('hello');
+  });
+
+  it('after the agent reported an activity: still not restarted', async () => {
+    const { say, runs, sent, said } = setup();
+    await say('what is on my calendar');
+    await runs[0]!.activity();
+    await say('hello?');
+    expect(runs[0]!.signal.aborted).toBe(false);
+    await runs[0]!.text('Two meetings.');
+    await runs[0]!.done();
+    expect(said()).toContain('Two meetings.');
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('while a tool runs: not queued as a request of its own', async () => {
+    const { say, runs, sent } = setup();
+    await say('what is on my calendar');
+    await runs[0]!.tool();
+    await say('Hermes, are you there?');
+    await runs[0]!.done();
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('the answer that arrived while the caller was checking in plays, and "hello?" is not sent', async () => {
+    const { conversation, scheduler, say, runs, sent, said } = setup();
+    await say('what is on my calendar');
+    conversation.userSpeechStarted();
+    await runs[0]!.text('Two meetings.');
+    await runs[0]!.done();
+    expect(said()).not.toContain('Two meetings.');
+    conversation.userTurn('hello?');
+    scheduler.advance(800);
+    await flushMicrotasks();
+    expect(said()).toContain('Two meetings.');
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('an "okay" before the answer is not a request; after the agent spoke it is an answer', async () => {
+    const { conversation, say, runs, sent } = setup();
+    await say('what is on my calendar');
+    await say('okay');
+    expect(sent()).toHaveLength(1);
+    await runs[0]!.text('Shall I read them out?');
+    conversation.speechState('gen_1', 'playing');
+    await runs[0]!.done();
+    conversation.speechState('gen_1', 'finished');
+    await say('okay');
+    expect(sent().at(-1)).toBe('okay');
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('with nothing in progress, "hello" is the greeting and goes to the agent', async () => {
+    const { conversation, say, runs, sent } = setup();
+    await say('hello');
+    await runs[0]!.text('Hi.');
+    conversation.speechState('gen_1', 'playing');
+    await runs[0]!.done();
+    conversation.speechState('gen_1', 'finished');
+    await say('hello?');
+    expect(sent()).toEqual(['hello', 'hello?']);
+  });
+
+  it('a held "hello" followed by the request goes as one request', async () => {
+    const { conversation, scheduler, sent } = setup();
+    conversation.userTurn('hello');
+    scheduler.advance(300);
+    conversation.userSpeechStarted();
+    conversation.userTurn('what is the weather');
+    await flushMicrotasks();
+    expect(sent()).toEqual(['hello what is the weather']);
+  });
+
+  it('"stop" still stops the agent', async () => {
+    const { say, runs } = setup();
+    await say('delete the old files');
+    await runs[0]!.activity();
+    await say('stop');
+    expect(runs[0]!.signal.aborted).toBe(true);
+  });
+
+  it('a check-in after an answer the caller cut goes to the agent: that answer is gone', async () => {
+    const { conversation, say, runs, sent, scheduler } = setup();
+    await say('tell me a story');
+    await runs[0]!.text('Once upon a time there was a fox.');
+    conversation.speechState('gen_1', 'playing');
+    conversation.userSpeechStarted();
+    conversation.userPartial('are you there');
+    conversation.userTurn('are you there');
+    scheduler.advance(2_000);
+    await flushMicrotasks();
+    expect(sent()).toEqual(['tell me a story', 'are you there']);
+  });
+});
+
+describe('the caller hears that the agent is still there', () => {
+  it('says each of its own lines once, then only the tone', async () => {
+    const { say, said, tones, conversation } = setup({ cues: true });
+    await say('what is on my calendar');
+    await say('hello?');
+    expect(said()).toBe(LINES.en.ack[0]);
+    conversation.speechState('gen_1', 'finished');
+    await say('hello?');
+    expect(said()).toBe(LINES.en.ack[0] + LINES.en.progress);
+    conversation.speechState('gen_2', 'finished');
+    const before = tones();
+    await say('hello?');
+    expect(said()).toBe(LINES.en.ack[0] + LINES.en.progress);
+    expect(tones()).toBe(before + 1);
+  });
+
+  it('stays quiet for an "okay", and with the cues off', async () => {
+    const on = setup({ cues: true });
+    await on.say('what is on my calendar');
+    await on.say('okay');
+    expect(on.said()).toBe('');
+    const off = setup();
+    await off.say('what is on my calendar');
+    await off.say('hello?');
+    expect(off.said()).toBe('');
+  });
+});
+
+describe('real words while the agent works are never lost', () => {
+  it('after an activity they wait for the answer; the first request is not cancelled', async () => {
+    const { conversation, say, runs, sent, said } = setup();
+    await say('what is on my calendar');
+    await runs[0]!.activity();
+    await say('and what is the weather in Chennai');
+    expect(runs[0]!.signal.aborted).toBe(false);
+    expect(sent()).toHaveLength(1);
+    await runs[0]!.text('Two meetings.');
+    conversation.speechState('gen_1', 'playing');
+    await runs[0]!.done();
+    expect(said()).toContain('Two meetings.');
+    expect(sent()).toEqual(['what is on my calendar', 'and what is the weather in Chennai']);
+  });
+
+  it('with an agent that reports no tools too', async () => {
+    const { say, runs, sent } = setup({ toolEvents: false });
+    await say('book a table for two');
+    await say('and order some flowers');
+    expect(runs[0]!.signal.aborted).toBe(false);
+    await runs[0]!.done();
+    expect(sent()).toEqual(['book a table for two', 'and order some flowers']);
+  });
+
+  it('before any event they still join the request (keep talking)', async () => {
+    const { say, runs, sent } = setup();
+    await say('book a table for two');
+    await say('at seven tonight');
+    expect(runs[0]!.signal.aborted).toBe(true);
+    expect(sent()[1]).toContain('book a table for two at seven tonight');
+  });
+
+  it('talking over an answer that was heard still interrupts it', async () => {
+    const { conversation, say, runs, sent } = setup();
+    await say('tell me a story');
+    await runs[0]!.activity();
+    await runs[0]!.text('Once upon a time there was a fox.');
+    conversation.speechState('gen_1', 'playing');
+    conversation.userSpeechStarted();
+    conversation.userPartial('tell me the weather');
+    conversation.userTurn('tell me the weather');
+    await flushMicrotasks();
+    expect(runs[0]!.signal.aborted).toBe(true);
+    expect(sent()).toEqual(['tell me a story', 'tell me the weather']);
+  });
+});
+
+describe('isCheckIn', () => {
+  const check = (text: string, language?: LineLanguage, name?: string) =>
+    isCheckIn(echoWords(text), language, name);
+
+  it('takes only words that ask whether anyone is there', () => {
+    for (const text of ['Hello?', 'hello, hello', 'Hey, are you still there?', 'Can you hear me?'])
+      expect(check(text), text).toBe(true);
+    for (const text of [
+      '',
+      'yes',
+      'no',
+      'hello world program',
+      'are you there yet with it',
+      'stop',
+    ])
+      expect(check(text), text).toBe(false);
+  });
+
+  it("allows the agent's name, but one word of a longer name alone is not a check-in", () => {
+    expect(check('Hey Hermes', 'en', 'Hermes')).toBe(true);
+    expect(check('Hermes?', 'en', 'Hermes')).toBe(true);
+    expect(check('Hello Claude', 'en', 'Claude Code')).toBe(true);
+    expect(check('build', 'en', 'Build Agent')).toBe(false);
+    expect(check('Hermes?', 'en')).toBe(false);
+  });
+
+  it('knows every open language, and English in all of them', () => {
+    for (const language of [...SPEAKER_LANGUAGES, 'id'] as const) {
+      expect(check('hello?', language), language).toBe(true);
+      const own = CHECK_IN_WORDS[language] ?? [];
+      expect(own.length, language).toBeGreaterThan(0);
+      for (const phrase of own) {
+        expect(check(phrase, language), phrase).toBe(true);
+        expect(isFloorControl(echoWords(phrase), language), phrase).toBe(false);
+      }
+    }
+    expect(check('¿Hola? ¿Estás ahí?', 'es')).toBe(true);
+    expect(check('हेलो, आप सुन रहे हैं?', 'hi')).toBe(true);
+    expect(check('もしもし、聞こえますか？', 'ja')).toBe(true);
+    expect(check('hola')).toBe(false);
+  });
+});

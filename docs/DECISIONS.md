@@ -642,6 +642,9 @@ policy-aware for working agents.
   owner is talking.
 - **Agent working, no tool started yet:** unchanged. The turn is superseded and its unheard text
   merged ("keep talking"), since nothing has been acted on.
+  (Amended 2026-12-24, ADR-060.) Only when the agent has reported nothing at all. Once it has
+  reported an activity, its unheard text can't be merged, so the new words queue as they do after a
+  tool.
 - **Stop request:** a short utterance (at most 4 words) made only of stop words
   (`STOP_REQUEST_WORDS`: the STT interruption keyterms plus `cancel`, `never mind`, `nevermind`,
   `stop it`, `cancel that`), compared case- and punctuation-insensitively, cancels the running turn
@@ -2107,3 +2110,43 @@ ten languages: any other code in a response breaks the whole parse.
 - Before Indonesian is offered to everyone: tests with native speakers on real calls, a stable
   (not preview) hearing model, the app's language list checked on Android and iOS, and a gate on
   the app version (or a client capability header) so old apps never receive `id`.
+
+## ADR-060: Talking to a slow agent never loses its answer (2026-12-24)
+
+**Status:** Accepted for staging; production waits for the owner
+**Date:** 2026-12-24
+
+### Context
+
+Some agents take 10 seconds or more to say anything. In two weeks of production calls, 68 of 685
+lost a request that way (99 times): the agent had reported an activity, so it may have acted. New
+words cancelled it, and its request could not be sent again with them (ADR-026), so nobody ever
+answered it. Another 92 times a one or two word turn restarted an agent that had not reported
+anything yet, and the wait began again. In the calls looked at closely, people said "hello" into the
+silence and then hung up.
+
+### Decision
+
+- **A check-in leaves the agent working.** Words that only ask whether anyone is there
+  (`CHECK_IN_WORDS`: "hello?", "are you there?", "can you hear me?", in the call's language and in
+  English, with or without the agent's name) are not sent, queued or merged while the turn still
+  owes its answer. Logged as `turn_kept` with the number of words, never the words.
+- **So does a backchannel** ("okay", "yeah"), but only before the agent has said anything on this
+  turn. After that it may be an answer.
+- **The caller hears that the agent is there:** a check-in brings forward the acknowledgement or
+  "Still working on it." the turn would get anyway. Once both are used, only the soft tone plays.
+- **Real words wait instead of cancelling** when the turn is unheard and its request can't be merged
+  (the agent reported an activity, or it never reports tools). They go out as ADR-026's queue does.
+- Unchanged: a stop request, talking over an answer that is playing, "keep talking" before the agent
+  has reported anything, and "hello" as the first words of a call or after an answer.
+
+### Alternatives
+
+- Send the first request again with the new words: may repeat an action. Rejected (ADR-026).
+- Ignore every one or two word turn while the agent works: "tomorrow" or "in Chennai" is a real
+  addition. Rejected.
+
+### Consequences
+
+- A correction made after the agent reported an activity waits for the first answer, as it already
+  did after a tool. The way out of a long answer is "stop".

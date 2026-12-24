@@ -2713,6 +2713,10 @@ describe('ConversationController keep talking (merged unanswered turns)', () => 
     await flushMicrotasks();
     skipped.adapter.channels[0]!.push({ type: 'activity', label: 'Working' });
     await flushMicrotasks();
+    skipped.adapter.channels[0]!.text('Done.');
+    skipped.adapter.channels[0]!.done();
+    await flushMicrotasks();
+    // Answered, but not heard yet: the request is not sent again.
     skipped.conversation.userTurn('new request');
     await flushMicrotasks();
     expect(skipped.adapter.channels[1]!.turn.text).toBe('new request');
@@ -3216,7 +3220,7 @@ describe('ConversationController short normal turn hold (ADR-017 amendment)', ()
     );
     conversation.userTurn('Check the build');
     conversation.userSpeechStarted();
-    conversation.userTurn('Okay.');
+    conversation.userTurn('Tests too.');
     expect(floors().at(-1)).toBe('listening');
     scheduler.advance(799);
     await flushMicrotasks();
@@ -3947,7 +3951,8 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     await flushMicrotasks();
     adapter.channels[0]!.push(toolStart);
     await flushMicrotasks();
-    conversation.userTurn('hello?');
+    conversation.userTurn('hello?'); // the agent is about to speak first anyway (ADR-060)
+    conversation.userTurn('is this about the build');
     conversation.openingTurn('[again]'); // ignored: a turn exists
     await flushMicrotasks();
     expect(adapter.channels).toHaveLength(1);
@@ -3955,7 +3960,7 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     await flushMicrotasks();
     expect(adapter.channels.map((c) => c.turn.text)).toEqual([
       '[The owner answered your call.]',
-      'hello?',
+      'is this about the build',
     ]);
   });
 
@@ -5001,14 +5006,11 @@ describe('ConversationController instant acknowledgement, review pass (ADR-032)'
     p.scheduler.advance(ACK_LINE_FIRST_AFTER_MS);
     p.conversation.speechState('gen_1', 'playing');
     p.conversation.speechState('gen_1', 'finished');
-    // The agent reported an activity, so the follow-up is not merged with the first request.
-    p.agent.push({ type: 'activity', label: 'Reading the logs' });
-    await flushMicrotasks();
     p.scheduler.advance(ECHO_TAIL_MS + 1);
     p.conversation.userSpeechStarted();
     p.conversation.userTurn('and tell me about the tests');
     await flushMicrotasks();
-    expect(p.logger.names()).toContain('turn_merge_skipped');
+    expect(p.logger.names()).toContain('turn_merged');
     expect(p.adapter.channels).toHaveLength(2);
     p.scheduler.advance(ACK_LINE_FIRST_AFTER_MS * 2);
     expect(p.acks()).toHaveLength(1);
