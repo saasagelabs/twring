@@ -139,7 +139,8 @@ const styles = StyleSheet.create({
   text: { flex: 1, gap: 2 },
   inline: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md },
   inlineLabel: { flex: 1 },
-  inlineValue: { maxWidth: '55%', textAlign: 'right' },
+  // Look v2: a value on the right of a row reads at body size, as in the picture.
+  inlineValue: { maxWidth: '55%', textAlign: 'right', fontSize: type.body.fontSize },
   label: { fontFamily: font.bodyEmphasis, fontSize: type.rowLabel.fontSize, letterSpacing: -0.2 },
   value: { fontFamily: font.body, fontSize: type.support.fontSize, lineHeight: 19 },
   mono: { fontFamily: font.mono },

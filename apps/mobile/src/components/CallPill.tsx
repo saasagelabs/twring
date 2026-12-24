@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { font } from '@/theme/fonts';
-import { usePalette, type, glow } from '@/theme/tokens';
+import { glow, radius, space, type, usePalette } from '@/theme/tokens';
 
 import { Icon } from './Icon';
 
@@ -9,12 +9,40 @@ export function CallPill({
   onPress,
   accessibilityLabel,
   disabled = false,
+  wide = false,
 }: {
   onPress: () => void;
   accessibilityLabel: string;
   disabled?: boolean;
+  /** Look v2 agent details: the full-width cyan Call button under the name. */
+  wide?: boolean;
 }) {
   const palette = usePalette();
+  if (wide) {
+    const ink = disabled ? palette.textMuted : palette.onAccent;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.wide,
+          {
+            backgroundColor: disabled
+              ? palette.surfaceRaised
+              : pressed
+                ? palette.accentDim
+                : palette.accent,
+          },
+        ]}
+      >
+        <Icon name="phone" size={20} color={ink} strokeWidth={1.8} />
+        <Text style={[styles.wideLabel, { color: ink }]}>{'Call'}</Text>
+      </Pressable>
+    );
+  }
   const color = disabled ? palette.textMuted : palette.accent;
   return (
     <Pressable
@@ -52,4 +80,15 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   label: { fontFamily: font.bodyEmphasis, fontSize: type.caption.fontSize },
+  wide: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.md,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.sm,
+    borderRadius: radius.pill,
+  },
+  wideLabel: { fontFamily: font.bodyEmphasis, fontSize: type.headline.fontSize },
 });

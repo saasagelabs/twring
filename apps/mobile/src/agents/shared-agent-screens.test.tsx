@@ -184,6 +184,8 @@ type Props = {
   accessibilityLabel?: string;
   online?: boolean;
   disabled?: boolean;
+  wide?: boolean;
+  size?: number;
   children?: ReactNode;
   footer?: ReactNode;
   headerRight?: ReactNode;
@@ -408,6 +410,16 @@ describe('agent detail screen', () => {
     expect(label?.props.label).toBe('Waiting for network');
     expect(tree.find((e) => e.type === 'Avatar')?.props.online).toBeUndefined();
     expect(tree.find((e) => e.type === 'CallPill')?.props.disabled).toBe(true);
+  });
+
+  it('draws Call as the full-width button with its label, a big photo and the big name', async () => {
+    detail({ connector_online: true });
+    const render = await screen('index');
+    const tree = elements(render());
+    const call = tree.find((e) => e.type === 'CallPill');
+    expect(call?.props.wide).toBe(true);
+    expect(call?.props.accessibilityLabel).toBe('Call Home agent');
+    expect(tree.find((e) => e.type === 'Avatar')?.props.size).toBe(84);
   });
 
   it('shows the shared note for a shared agent the person owns, with controls', async () => {

@@ -22,6 +22,8 @@ export const type = {
   headline: { fontFamily: font.headline, fontSize: 19, letterSpacing: -0.3 },
   /** The name on the large agent card at the top of Agents. */
   heroName: { fontFamily: font.headline, fontSize: 19, letterSpacing: -0.3 },
+  /** The big name beside the photo on Agent details. */
+  detailName: { fontFamily: font.display, fontSize: 32, letterSpacing: -0.9 },
   /** The name on a list row. */
   rowTitle: { fontFamily: font.bodyEmphasis, fontSize: 17, letterSpacing: -0.3 },
   /** A row inside a settings card, and the words on a button. */

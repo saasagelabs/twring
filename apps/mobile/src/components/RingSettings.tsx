@@ -75,8 +75,8 @@ function LabeledSwitch({
       style={[styles.switchRow, { borderColor: palette.border }]}
     >
       <View style={styles.flex}>
-        <Text style={[type.body, { color: palette.textPrimary }]}>{label}</Text>
-        <Text style={[type.caption, { color: palette.textSecondary }]}>{hint}</Text>
+        <Text style={[type.rowLabel, { color: palette.textPrimary }]}>{label}</Text>
+        <Text style={[type.support, { color: palette.textSecondary }]}>{hint}</Text>
       </View>
       <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
         <Toggle
@@ -408,17 +408,18 @@ export function RingSettings({
 }
 
 const styles = StyleSheet.create({
-  notice: { paddingHorizontal: 14, paddingVertical: 12 },
-  explainer: { paddingHorizontal: 14, paddingVertical: 8 },
+  notice: { paddingHorizontal: space.lg, paddingVertical: 12 },
+  explainer: { paddingHorizontal: space.lg, paddingVertical: 8 },
   choices: { gap: space.md },
-  flex: { flex: 1, gap: space.xs },
+  flex: { flex: 1, gap: 2 },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
     minHeight: 56,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    // Look v2: the divider is inset to the text, as in SettingsRow.
+    marginHorizontal: space.lg,
+    paddingVertical: 14,
   },
 });
