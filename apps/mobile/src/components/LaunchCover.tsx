@@ -146,6 +146,8 @@ export function LaunchCover({
 
   return (
     <Animated.View
+      // Once it is leaving, a tap belongs to the app under it.
+      pointerEvents={lifts ? 'none' : 'auto'}
       style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }, coverStyle]}
       onLayout={onLayout}
     >

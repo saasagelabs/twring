@@ -421,8 +421,15 @@ function RootLayout() {
   // One root for every state, so neither the app nor the cover remounts when the other changes.
   return (
     <View style={{ flex: 1 }}>
-      {gate === 'startup-wait' && <StartupWait />}
-      {gate === 'app' && app}
+      {/* While the launch covers it, a screen reader hears the launch only. */}
+      <View
+        style={{ flex: 1 }}
+        accessibilityElementsHidden={launch !== 'skip'}
+        importantForAccessibility={launch !== 'skip' ? 'no-hide-descendants' : 'auto'}
+      >
+        {gate === 'startup-wait' && <StartupWait />}
+        {gate === 'app' && app}
+      </View>
       {cover}
     </View>
   );
