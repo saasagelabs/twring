@@ -188,20 +188,38 @@ export class MinuteMeter {
     const when = at ?? this.now();
     const account = await this.accounts.ensure(userId);
     const plan = resolvePlan(account, when, this.opts.complimentary(userId));
-    const rules = rulesFor(plan);
-    if (plan.id === 'complimentary' || (!rules.countsSpeech && kind !== 'call')) return;
+    const paidRules = rulesFor(plan);
+    if (plan.id === 'complimentary' || (!paidRules.countsSpeech && kind !== 'call')) return;
     const now = this.now();
+    // The plan `when` fell under had the account not bought anything: a trial, or Free whose
+    // month row shows it was really used then. A Free row is required so a renewal with no earlier
+    // usage row still counts in the new period.
+    const unpaid = resolvePlan({ ...account, entitlement: undefined }, when, false);
+    const unpaidBucket = (items: readonly UsageRow[]) => {
+      if (unpaid.id === 'trial') return { key: dayPeriodKey('trial'), rules: rulesFor(unpaid) };
+      if (unpaid.id !== 'free' || unpaid.period === null) return undefined;
+      const freeKey = unpaid.period.key;
+      const used = items.some((r) => r.user_id === userId && r.period === freeKey);
+      return used ? { key: freeKey, rules: rulesFor(unpaid) } : undefined;
+    };
     // A call counts on the UTC day it started, so a trial call across midnight uses that day.
     const day = utcDay(when);
     const fromPlan = await this.rows.update((items) => {
       // The account may already hold a renewed entitlement whose period starts after `when`; the
-      // call then belongs to the earlier store period, if one was ever debited.
-      const key =
-        plan.period === null
-          ? dayPeriodKey(plan.id)
-          : when < plan.period.startsAt
-            ? (earlierStorePeriodKey(items, userId, when) ?? plan.period.key)
-            : plan.period.key;
+      // call then belongs to the earlier store period, if one was ever debited, else to the trial
+      // or Free allowance it began under (a first purchase made mid-call).
+      let rules = paidRules;
+      let key: string;
+      if (plan.period === null) {
+        key = dayPeriodKey(plan.id);
+      } else if (when < plan.period.startsAt) {
+        const storeKey = earlierStorePeriodKey(items, userId, when);
+        const before = storeKey === undefined ? unpaidBucket(items) : undefined;
+        key = storeKey ?? before?.key ?? plan.period.key;
+        if (before !== undefined) rules = before.rules;
+      } else {
+        key = plan.period.key;
+      }
       const row = items.find((r) => r.user_id === userId && r.period === key);
       const periodUsed = row?.period_seconds ?? 0;
       // A row keeps its latest day only: a late debit for an earlier day than the row's counts
