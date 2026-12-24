@@ -205,9 +205,10 @@ export async function downloadTurnFiles(
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 export function cleanName(value: string): string {
-  // Path separators, control characters, and the characters Windows refuses in a file name.
+  // Path separators, control characters, the characters Windows refuses in a file name, and the
+  // ones cmd.exe expands even inside quotes (Codex on Windows runs through a .cmd shim).
   // eslint-disable-next-line no-control-regex -- attachment names may contain control characters
-  const replaced = value.replace(/[\\/<>:"|?*\x00-\x1f\x7f-\x9f]/gu, '_');
+  const replaced = value.replace(/[\\/<>:"|?*%!\x00-\x1f\x7f-\x9f]/gu, '_');
   // A long name loses the end of its stem, not its extension.
   const trimmed = replaced.trim();
   const ext = /\.[A-Za-z0-9]{1,5}$/u.exec(trimmed)?.[0] ?? '';

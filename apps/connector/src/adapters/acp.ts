@@ -118,7 +118,13 @@ export class AcpAdapter implements LocalAgentAdapter {
   private readonly pending = new Map<number, Pending>();
   private turn: Turn | null = null;
   private closed = false;
-  private approval: { id: string; finish: (decision: 'approve' | 'deny') => void } | null = null;
+  private approval: {
+    id: string;
+    turn: Turn;
+    finish: (decision: 'approve' | 'deny') => void;
+  } | null = null;
+  /** The session to load on the next start: the ring's, or one whose process was replaced. */
+  private resume: string | undefined;
   /** The agent refused to load the session to resume: later starts open new sessions. */
   private resumeFailed = false;
   private newSession = false;
@@ -129,7 +135,9 @@ export class AcpAdapter implements LocalAgentAdapter {
     embeddedContext: false,
   };
 
-  constructor(private readonly options: AcpOptions) {}
+  constructor(private readonly options: AcpOptions) {
+    this.resume = options.resume;
+  }
 
   supportsInlineImages(): boolean {
     return this.promptCapabilities.image;
@@ -332,7 +340,7 @@ export class AcpAdapter implements LocalAgentAdapter {
         throw new LocalAgentError('protocol_violation', 'The agent did not open a session');
       }
       this.sessionId = sessionId;
-      if (this.options.resume !== undefined) this.newSession = true;
+      if (this.resume !== undefined) this.newSession = true;
       return sessionId;
     } catch (error) {
       if (this.child === child) {
@@ -349,7 +357,7 @@ export class AcpAdapter implements LocalAgentAdapter {
    * again after a refusal).
    */
   private async loadSession(init: unknown, timeout: Promise<never>): Promise<string | undefined> {
-    const sessionId = this.options.resume;
+    const sessionId = this.resume;
     if (sessionId === undefined || this.resumeFailed) return undefined;
     const capabilities =
       isRecord(init) && isRecord(init.agentCapabilities) ? init.agentCapabilities : {};
@@ -380,7 +388,7 @@ export class AcpAdapter implements LocalAgentAdapter {
   private cancel(turn: Turn, sessionId: string): void {
     if (turn.cancelling || turn.queue.isEnded) return;
     turn.cancelling = true;
-    this.approval?.finish('deny');
+    if (this.approval?.turn === turn) this.approval.finish('deny');
     if (this.child !== null) {
       writeJsonLine(this.child, {
         jsonrpc: '2.0',
@@ -389,11 +397,24 @@ export class AcpAdapter implements LocalAgentAdapter {
       });
     }
     // The agent should answer the prompt with stopReason "cancelled"; don't wait forever.
-    turn.cancelTimer = setTimeout(() => this.finish(turn), this.options.cancelTimeoutMs ?? 5_000);
+    turn.cancelTimer = setTimeout(() => {
+      // It ignored the cancel: drop it so its late output cannot reach the next turn, and open
+      // the same session again in a new process.
+      const child = this.child;
+      if (child !== null) {
+        this.child = null;
+        this.resume = sessionId;
+        this.resumeFailed = false;
+        this.sessionId = null;
+        this.failPending(new LocalAgentError('agent_failed', 'The agent did not stop'));
+        child.killTree();
+      }
+      this.finish(turn);
+    }, this.options.cancelTimeoutMs ?? 5_000);
   }
 
   private finish(turn: Turn, error?: Error): void {
-    this.approval?.finish('deny');
+    if (this.approval?.turn === turn) this.approval.finish('deny');
     clearTimeout(turn.cancelTimer);
     for (const id of turn.openTools) turn.queue.push({ type: 'tool.end', id, status: 'cancelled' });
     turn.openTools.clear();
@@ -480,7 +501,7 @@ export class AcpAdapter implements LocalAgentAdapter {
       this.approval = null;
       reply(outcome(decision));
     };
-    this.approval = { id: approval, finish };
+    this.approval = { id: approval, turn, finish };
     turn.queue.push({
       type: 'approval.required',
       id: approval,

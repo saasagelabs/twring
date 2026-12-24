@@ -102,6 +102,7 @@ import {
   REPLACED_EXIT,
   rotateLog,
   SERVICE_ENV,
+  serviceKeyNotes,
   serviceSpecFor,
   stopRunning,
   stopService,
@@ -925,6 +926,7 @@ async function messageCommand(
             local_agent: agent.id,
             sealed: sealed.sealed,
             origin: 'agent',
+            ...(envSessionScope() !== undefined && { session_scope: envSessionScope() }),
             ...(sealed.fileIds.length > 0 && { file_ids: sealed.fileIds }),
           }),
           `${idempotencyKey}:sealed`,
@@ -978,6 +980,7 @@ async function messageCommand(
               text: text.trim(),
               origin: 'agent',
               file_ids: fileIds,
+              ...(envSessionScope() !== undefined && { session_scope: envSessionScope() }),
             }),
             idempotencyKey,
             true,
@@ -1165,6 +1168,7 @@ async function setupCommand(values: Record<string, string | boolean | undefined>
       }
       skillLines(results, home).forEach(say);
     }
+    serviceKeyNotes(config.agents, SCRIPT_NAME).forEach(say);
     const agents = status.agents.length > 0 ? status.agents : config.agents.map((a) => a.label);
     say(
       `Twring is ready. Your phone can call: ${agents.join(', ')}. It keeps running in the background.`,

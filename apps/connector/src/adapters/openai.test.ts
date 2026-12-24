@@ -84,6 +84,21 @@ describe('OpenAI compatible adapter', () => {
     expect(fresh.sessionRef()).not.toBe(adapter.sessionRef());
   });
 
+  it('says the key is not set when its variable is empty, without calling the agent', async () => {
+    const requests: RequestData[] = [];
+    const url = await fakeServer((request, res) => {
+      requests.push(request);
+      res.writeHead(500);
+      res.end();
+    });
+    const adapter = new OpenAIAdapter({ id: 'goose', url, model: 'm', keyEnv: 'TWRING_TEST_KEY' });
+    await expect(turn(adapter)).rejects.toMatchObject({
+      code: 'agent_key_missing',
+      message: 'TWRING_TEST_KEY is not set on this computer',
+    });
+    expect(requests).toEqual([]);
+  });
+
   it('reports HTTP and malformed stream errors', async () => {
     const http = await fakeServer((_request, res) => {
       res.writeHead(503);

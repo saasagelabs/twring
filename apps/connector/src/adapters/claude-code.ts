@@ -267,6 +267,12 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
   }
 
   private async start(): Promise<ChildLike> {
+    // A replacement process (slow stop, crash, line too long) continues this adapter's session,
+    // then reports its own id.
+    if (this.sessionId !== undefined) {
+      this.resume = this.sessionId;
+      this.sessionId = undefined;
+    }
     const child = this.options.spawn({
       command: this.options.command,
       args: buildClaudeArgs(

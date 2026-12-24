@@ -2,7 +2,9 @@ import { access, readFile, stat } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import type { TurnAttachment } from '@twring/contracts';
 import { MAX_FILE_BYTES, MAX_FILE_NAME_CHARS } from '@twring/contracts';
-import { downloadTurnFiles } from './turn-files';
+import { buildCodexArgs } from './adapters/codex';
+import { cmdQuote } from './process';
+import { cleanName, downloadTurnFiles } from './turn-files';
 
 const attachment = (
   name: string,
@@ -140,5 +142,15 @@ describe('turn files', () => {
     );
     expect(result.files).toEqual([]);
     await result.cleanup();
+  });
+
+  it('cleans names Codex can pass through cmd.exe on Windows', () => {
+    for (const raw of ['100% done!.png', 'a%PATH%b.jpg', 'wow!!.png']) {
+      const name = cleanName(raw);
+      expect(name).not.toMatch(/[%!]/u);
+      for (const arg of buildCodexArgs('read-only', 'th_1', [`C:\\tmp\\${name}`])) {
+        expect(() => cmdQuote(arg)).not.toThrow();
+      }
+    }
   });
 });

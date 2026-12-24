@@ -998,6 +998,62 @@ describe('adapters: crashes, hangs, and races', () => {
     adapter.close();
   });
 
+  it('claude-code: a replaced process resumes the session and follows the id it reports', async () => {
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new ClaudeCodeAdapter({
+      command: 'claude',
+      cwd: '/w',
+      tools: READ_ONLY_TOOLS,
+      spawn,
+      interruptTimeoutMs: 30,
+    });
+    const ready = async (index: number) => {
+      const child = await spawned[index]!;
+      const init = await child.next((m) => m.type === 'control_request');
+      child.out({
+        type: 'control_response',
+        response: { subtype: 'success', request_id: init.request_id },
+      });
+      await child.next((m) => m.type === 'user');
+      return child;
+    };
+    const controller = new AbortController();
+    const first = collect(adapter.sendTurn('long task', controller.signal));
+    const child = await ready(0);
+    expect(child.request.args).not.toContain('--resume');
+    child.out({ type: 'system', subtype: 'init', session_id: 'sess_one' });
+    controller.abort();
+    await first;
+    expect(adapter.sessionRef()).toBe('sess_one');
+
+    const second = collect(adapter.sendTurn('next', new AbortController().signal));
+    const fresh = await ready(1);
+    const args = fresh.request.args;
+    expect(args[args.indexOf('--resume') + 1]).toBe('sess_one');
+    fresh.out({ type: 'system', subtype: 'init', session_id: 'sess_two' });
+    fresh.out({ type: 'result', subtype: 'success' });
+    await second;
+    expect(adapter.sessionRef()).toBe('sess_two');
+    expect(adapter.takeNewSession()).toBe(false);
+
+    // The replacement cannot resume: a new session, marked once.
+    const gone = new Promise((resolve) => fresh.once('exit', resolve));
+    fresh.exit(1);
+    await gone;
+    const third = collect(adapter.sendTurn('again', new AbortController().signal));
+    const failed = await spawned[2]!;
+    expect(failed.request.args[failed.request.args.indexOf('--resume') + 1]).toBe('sess_two');
+    failed.exit(1);
+    const newer = await ready(3);
+    expect(newer.request.args).not.toContain('--resume');
+    newer.out({ type: 'system', subtype: 'init', session_id: 'sess_three' });
+    newer.out({ type: 'result', subtype: 'success' });
+    await third;
+    expect(adapter.sessionRef()).toBe('sess_three');
+    expect(adapter.takeNewSession()).toBe(true);
+    adapter.close();
+  });
+
   it('claude-code: close() mid-turn ends the turn and kills the process', async () => {
     const { spawn, spawned } = fakeSpawner();
     const adapter = new ClaudeCodeAdapter({
@@ -1058,6 +1114,132 @@ describe('adapters: crashes, hangs, and races', () => {
     });
     child.exit(null);
     await expect(events).rejects.toBeInstanceOf(LocalAgentError);
+    adapter.close();
+  });
+
+  it('acp: an agent that ignores a cancel is replaced, reloads its session, and its late output is dropped', async () => {
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new AcpAdapter({
+      command: 'gemini',
+      args: ['--acp'],
+      cwd: '/w',
+      spawn,
+      cancelTimeoutMs: 30,
+    });
+    const open = async (index: number, load: boolean) => {
+      const child = await spawned[index]!;
+      const init = await child.next((m) => m.method === 'initialize');
+      child.out({
+        jsonrpc: '2.0',
+        id: init.id,
+        result: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+      });
+      if (load) {
+        const request = await child.next((m) => m.method === 'session/load');
+        expect(request.params).toMatchObject({ sessionId: 's1' });
+        child.out({ jsonrpc: '2.0', id: request.id, result: {} });
+      } else {
+        const session = await child.next((m) => m.method === 'session/new');
+        child.out({ jsonrpc: '2.0', id: session.id, result: { sessionId: 's1' } });
+      }
+      return { child, prompt: await child.next((m) => m.method === 'session/prompt') };
+    };
+    const controller = new AbortController();
+    const first = collect(adapter.sendTurn('long task', controller.signal));
+    const old = await open(0, false);
+    controller.abort();
+    await expect(first).resolves.toEqual([]);
+    expect(old.child.killed).toBe(true);
+
+    const second = collect(adapter.sendTurn('next', new AbortController().signal));
+    const fresh = await open(1, true);
+    expect(adapter.sessionRef()).toBe('s1');
+    expect(adapter.takeNewSession()).toBe(false);
+    // The old process's late output and answer never reach the new turn.
+    old.child.out({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 's1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } },
+      },
+    });
+    old.child.out({ jsonrpc: '2.0', id: old.prompt.id, result: { stopReason: 'cancelled' } });
+    fresh.child.out({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 's1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'new' } },
+      },
+    });
+    fresh.child.out({ jsonrpc: '2.0', id: fresh.prompt.id, result: { stopReason: 'end_turn' } });
+    expect(text(await second)).toBe('new');
+    adapter.close();
+  });
+
+  it('acp: a caller that stops reading after a cancel still gets the stuck agent replaced', async () => {
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new AcpAdapter({
+      command: 'gemini',
+      args: ['--acp'],
+      cwd: '/w',
+      spawn,
+      cancelTimeoutMs: 30,
+    });
+    const update = (t: string) => ({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 's1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } },
+      },
+    });
+    const controller = new AbortController();
+    // Like session.ts: stop reading at the first event after the abort.
+    const first = (async () => {
+      for await (const event of adapter.sendTurn('long task', controller.signal)) {
+        void event;
+        if (controller.signal.aborted) break;
+      }
+    })();
+    const old = await spawned[0]!;
+    const init = await old.next((m) => m.method === 'initialize');
+    old.out({
+      jsonrpc: '2.0',
+      id: init.id,
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+    });
+    const session = await old.next((m) => m.method === 'session/new');
+    old.out({ jsonrpc: '2.0', id: session.id, result: { sessionId: 's1' } });
+    await old.next((m) => m.method === 'session/prompt');
+    controller.abort();
+    await old.next((m) => m.method === 'session/cancel');
+    old.out(update('ignored'));
+    await first;
+
+    const second = collect(adapter.sendTurn('next', new AbortController().signal));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    // The stuck agent keeps talking: none of it may reach the new turn.
+    old.out(update('late'));
+    const fresh = await Promise.race([
+      spawned[1]!,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 200)),
+    ]);
+    expect(fresh).not.toBeNull();
+    const freshInit = await fresh!.next((m) => m.method === 'initialize');
+    fresh!.out({
+      jsonrpc: '2.0',
+      id: freshInit.id,
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+    });
+    const load = await fresh!.next((m) => m.method === 'session/load');
+    fresh!.out({ jsonrpc: '2.0', id: load.id, result: {} });
+    const prompt = await fresh!.next((m) => m.method === 'session/prompt');
+    fresh!.out(update('new'));
+    fresh!.out({ jsonrpc: '2.0', id: prompt.id, result: { stopReason: 'end_turn' } });
+    expect(text(await second)).toBe('new');
+    expect(old.killed).toBe(true);
     adapter.close();
   });
 
