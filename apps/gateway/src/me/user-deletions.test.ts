@@ -10,7 +10,7 @@ import { TEST_KEYS } from '../connectors/harness';
 import { MemoryCollection } from '../store/collection';
 import { createMemoryStores } from '../store/repositories';
 
-import { UserDeletions } from './user-deletions';
+import { DELETED_TOMBSTONE_MS, UserDeletions } from './user-deletions';
 
 const apps: ReturnType<typeof buildApp>[] = [];
 afterEach(async () => {
@@ -39,6 +39,29 @@ describe('UserDeletions', () => {
     expect(deletions.interrupted('alice', now)).toBe(true);
     deletions.end('alice');
     expect(deletions.interrupted('alice', now)).toBe(false);
+  });
+
+  it('remembers an operator deletion for two hours, by user id only', () => {
+    let now = 1_000_000;
+    const deletions = new UserDeletions(() => now);
+    expect(deletions.recentlyDeleted('alice')).toBe(false);
+    deletions.markDeleted('alice');
+    expect(deletions.recentlyDeleted('alice')).toBe(true);
+    expect(deletions.recentlyDeleted('bob')).toBe(false);
+    now += DELETED_TOMBSTONE_MS - 1;
+    expect(deletions.recentlyDeleted('alice')).toBe(true);
+    now += 1;
+    expect(deletions.recentlyDeleted('alice')).toBe(false);
+  });
+
+  it('prunes expired tombstones so the record cannot grow for ever', () => {
+    let now = 0;
+    const deletions = new UserDeletions(() => now);
+    for (let i = 0; i < 100; i++) deletions.markDeleted(`u${i}`);
+    expect(deletions.tombstoneCount()).toBe(100);
+    now += DELETED_TOMBSTONE_MS;
+    deletions.markDeleted('late');
+    expect(deletions.tombstoneCount()).toBe(1);
   });
 });
 

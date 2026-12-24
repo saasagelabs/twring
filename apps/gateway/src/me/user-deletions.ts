@@ -1,4 +1,10 @@
 /**
+ * How long an operator deletion keeps the person out (ADR-058): longer than the 1 hour access token,
+ * so a token issued before the delete cannot sign them back in and recreate their place or agents.
+ */
+export const DELETED_TOMBSTONE_MS = 2 * 60 * 60_000;
+
+/**
  * In-process record of Delete my data runs, shared by the routes that delete a person's data and
  * the routes that save it after a slow check (a speech key). A save that started before, or
  * finishes during, a deletion is dropped instead of re-adding what was just removed.
@@ -6,6 +12,40 @@
 export class UserDeletions {
   private readonly running = new Map<string, number>();
   private readonly epochs = new Map<string, number>();
+  /**
+   * Operator deletions by user id and when they finished. In memory only: a restart clears it,
+   * which is acceptable since a restart takes longer than most stale tokens have left.
+   */
+  private readonly deleted = new Map<string, number>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  /** An operator deletion finished: refuse this account id for DELETED_TOMBSTONE_MS. */
+  markDeleted(userId: string): void {
+    this.prune();
+    this.deleted.delete(userId);
+    this.deleted.set(userId, this.now());
+  }
+
+  /** True within DELETED_TOMBSTONE_MS of `markDeleted`. A new sign-up has a new id, never this. */
+  recentlyDeleted(userId: string): boolean {
+    const at = this.deleted.get(userId);
+    return at !== undefined && this.now() - at < DELETED_TOMBSTONE_MS;
+  }
+
+  /** How many tombstones are kept (tests). */
+  tombstoneCount(): number {
+    return this.deleted.size;
+  }
+
+  /** Drops expired tombstones; the map is in insertion (and so time) order. */
+  private prune(): void {
+    const now = this.now();
+    for (const [userId, at] of this.deleted) {
+      if (now - at < DELETED_TOMBSTONE_MS) break;
+      this.deleted.delete(userId);
+    }
+  }
 
   /** Marks a deletion as running; call `end` when its sweeps are done. */
   begin(userId: string): void {

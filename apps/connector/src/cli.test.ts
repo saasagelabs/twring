@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { RELAY_CLOSE, type SealedPayload } from '@twring/contracts';
+import { RELAY_CLOSE, RELAY_REFUSAL, type SealedPayload } from '@twring/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 
@@ -488,6 +488,77 @@ describe('cord-connect', () => {
     // 79: a service is not started again, or the two copies would keep replacing each other.
     expect(code).toBe(79);
     expect(await exists(path)).toBe(true);
+  }, 30_000);
+
+  it('a second run with --command replaces the saved command agent, never adds a twin', async () => {
+    const dir = await tempDir();
+    const path = join(dir, 'config.json');
+    const hellos: unknown[] = [];
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    cleanups.push(() => new Promise((resolve) => wss.close(() => resolve())));
+    await new Promise((resolve) => wss.once('listening', resolve));
+    wss.on('connection', (ws) =>
+      ws.once('message', (data: Buffer) => {
+        hellos.push((JSON.parse(data.toString('utf8')) as { agents: unknown }).agents);
+        ws.close(RELAY_CLOSE.replaced, 'bye');
+      }),
+    );
+    await saveConfig(path, config(`http://localhost:${(wss.address() as AddressInfo).port}`, dir));
+    for (const [script, label] of [
+      ['a.mjs', 'First'],
+      ['b.mjs', 'Second'],
+    ] as const) {
+      await runCli(dir, [
+        '--command',
+        `node ${script}`,
+        '--command-label',
+        label,
+        '--agents',
+        'custom',
+      ]);
+    }
+    // The file itself, not loadConfig: loading would hide a twin by repairing it.
+    const saved = JSON.parse(await readFile(path, 'utf8')) as ConnectorConfig;
+    expect(saved.agents.map(({ id, label, args }) => ({ id, label, args }))).toEqual([
+      { id: 'custom', label: 'Second', args: ['b.mjs'] },
+    ]);
+    expect(hellos).toEqual([
+      [{ id: 'custom', label: 'First', kind: 'command' }],
+      [{ id: 'custom', label: 'Second', kind: 'command' }],
+    ]);
+  }, 60_000);
+
+  it('says what is wrong, once, when the server refuses its hello, and keeps trying', async () => {
+    const dir = await tempDir();
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    cleanups.push(() => new Promise((resolve) => wss.close(() => resolve())));
+    await new Promise((resolve) => wss.once('listening', resolve));
+    let connections = 0;
+    let problem: string | undefined;
+    wss.on('connection', (ws) => {
+      connections += 1;
+      const nth = connections;
+      ws.once('message', () => {
+        if (nth < 3) return ws.close(RELAY_CLOSE.protocolError, RELAY_REFUSAL.tooManyAgents);
+        // `setup` reads the reason from the status file.
+        void (async () => {
+          for (let i = 0; i < 100 && problem === undefined; i++) {
+            problem = (await readStatus(dir))?.problem;
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          ws.close(RELAY_CLOSE.replaced, 'bye');
+        })();
+      });
+    });
+    const server = `http://localhost:${(wss.address() as AddressInfo).port}`;
+    await saveConfig(join(dir, 'config.json'), config(server, dir));
+    const { stdout } = await runCli(dir);
+    expect(connections).toBe(3);
+    expect(stdout.split('more than 16 agents')).toHaveLength(2);
+    expect(stdout.split('Still refused. Trying again in')).toHaveLength(2);
+    expect(stdout).not.toContain('Connection lost');
+    expect(problem).toContain('more than 16 agents');
+    expect(await exists(join(dir, 'config.json'))).toBe(true);
   }, 30_000);
 
   it('setup without a link or a code says how to get one, and installs nothing', async () => {

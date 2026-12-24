@@ -454,6 +454,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       publicUrl: env.CORD_PUBLIC_URL,
       supabaseUrl: env.SUPABASE_URL,
       authenticate: (request) => options.mcp!.authenticate(request),
+      recentlyDeleted: (userId) => deletions.recentlyDeleted(userId),
       contacts: mcpContacts,
       agents: agents!.stores!.agents,
       threads: threads.service,
@@ -832,6 +833,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       profileFor: auth.profileFor,
       userFor: auth.userFor,
       ...(places?.statusLimiter !== undefined && { statusLimiter: places.statusLimiter }),
+      recentlyDeleted: (userId: string) => deletions.recentlyDeleted(userId),
       ...(agentReminder !== undefined && {
         onMemberSeen: (userId: string, email: string | undefined) => {
           // Opened while Delete my data runs: note nothing. One that starts later stops the write.

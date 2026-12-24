@@ -49,6 +49,14 @@ export function publicAgent(config: LocalAgentConfig): LocalAgent {
   return { id: config.id, label: config.label, kind: config.kind };
 }
 
+/**
+ * One agent per id: a later one replaces an earlier one, in its place. The server refuses a
+ * computer that offers two agents with the same id.
+ */
+export function keepNewest(agents: readonly LocalAgentConfig[]): LocalAgentConfig[] {
+  return [...new Map(agents.map((agent) => [agent.id, agent])).values()];
+}
+
 interface KnownAgent {
   id: string;
   label: string;

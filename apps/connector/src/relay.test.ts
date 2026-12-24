@@ -5,8 +5,10 @@ import { join } from 'node:path';
 
 import {
   RELAY_CLOSE,
+  RELAY_NO_HELLO_REASON,
   RELAY_PAIRING_HEADER,
   RELAY_PAIRING_REVOKED,
+  RELAY_REFUSAL,
   SEALED_WORKING_FEATURE,
   type AgentEvent,
 } from '@twring/contracts';
@@ -485,6 +487,52 @@ describe('relay client', () => {
       await waitFor(() => attempts >= 2);
       expect(s.some((x) => x.kind === 'stopped')).toBe(false);
     }
+  });
+
+  describe('a refused hello', () => {
+    const drops = (statuses: RelayStatus[]) => statuses.filter((s) => s.kind === 'disconnected');
+
+    it('reports the reason the server gave, or that it gave none this version knows', async () => {
+      for (const [sent, refused] of [
+        [RELAY_REFUSAL.duplicateAgents, 'duplicate_agent_ids'],
+        [RELAY_REFUSAL.unsupportedProtocol, 'unsupported_protocol'],
+        // An older server, and one newer than this connector.
+        ['bad frame', 'unknown'],
+        ['a_reason_from_later', 'unknown'],
+        ['', 'unknown'],
+      ] as const) {
+        const url = await server((ws) =>
+          ws.once('message', () => ws.close(RELAY_CLOSE.protocolError, sent)),
+        );
+        const statuses: RelayStatus[] = [];
+        client(url, statuses).start();
+        await waitFor(() => drops(statuses).length > 0);
+        expect(drops(statuses)[0]).toEqual({ kind: 'disconnected', retryInMs: 10, refused });
+      }
+    });
+
+    it('is not what a hello lost on the way, or a drop after the ready, looks like', async () => {
+      const lost = await server((ws) => ws.close(RELAY_CLOSE.protocolError, RELAY_NO_HELLO_REASON));
+      const afterReady = await server((ws) =>
+        ws.once('message', () => {
+          ws.send(
+            JSON.stringify({
+              type: 'connector.ready',
+              protocol: 'cord-relay/1',
+              connector_id: `con_${'a'.repeat(20)}`,
+              name: 'L',
+            }),
+          );
+          ws.close(RELAY_CLOSE.protocolError, 'bad frame');
+        }),
+      );
+      for (const url of [lost, afterReady]) {
+        const statuses: RelayStatus[] = [];
+        client(url, statuses).start();
+        await waitFor(() => drops(statuses).length > 0);
+        expect(drops(statuses)[0]).not.toHaveProperty('refused');
+      }
+    });
   });
 
   it('backs off to a ceiling with full jitter (0 up to the step)', async () => {
