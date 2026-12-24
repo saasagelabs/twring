@@ -358,6 +358,25 @@ export const RELAY_CLOSE = {
 } as const;
 
 /**
+ * The close reason sent with `protocolError` when a hello is refused, so the connector can tell the
+ * person what is wrong. Older gateways send `bad frame`: treat any other reason as unknown.
+ */
+export const RELAY_REFUSAL = {
+  duplicateAgents: 'duplicate_agent_ids',
+  tooManyAgents: 'too_many_agents',
+  /** An agent's id, label or kind is not one this gateway accepts, or the list is empty. */
+  invalidAgents: 'invalid_agents',
+  unsupportedProtocol: 'unsupported_protocol',
+  /** Anything else: not a hello, or not readable. */
+  invalidHello: 'invalid_hello',
+} as const;
+export const relayRefusalSchema = z.enum(RELAY_REFUSAL);
+export type RelayRefusal = z.infer<typeof relayRefusalSchema>;
+
+/** The close reason when no hello came in time: a slow network, not a refusal. */
+export const RELAY_NO_HELLO_REASON = 'no hello';
+
+/**
  * Sent with the 401 that refuses a socket upgrade when the token matches no pairing (the computer
  * was removed). A 401 or 403 without it (a proxy, a deploy, a clock) is retried, never unpaired.
  */

@@ -589,6 +589,8 @@ export interface RunStatus {
   agents: string[];
   at: string;
   pid: number;
+  /** Why the server refuses this computer, in the person's words; unset when it does not. */
+  problem?: string;
 }
 
 export function pidPath(configDir: string): string {
@@ -650,6 +652,7 @@ export async function readStatus(configDir: string): Promise<RunStatus | undefin
       at: parsed.at,
       pid: parsed.pid,
       agents: parsed.agents.filter((a): a is string => typeof a === 'string'),
+      ...(typeof parsed.problem === 'string' && { problem: parsed.problem }),
     };
   } catch {
     return undefined;

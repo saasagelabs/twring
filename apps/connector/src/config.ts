@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { connectorIdSchema, inviteIdSchema } from '@twring/contracts';
 import { z } from 'zod';
 
-import { localAgentConfigSchema } from './agents';
+import { keepNewest, localAgentConfigSchema } from './agents';
 import { e2eConfigSchema } from './e2e/keys';
 
 // Internal directory name, kept for existing installs; it is not the public CLI name.
@@ -52,7 +52,8 @@ export async function loadConfig(path: string): Promise<ConnectorConfig | undefi
   }
   const parsed = connectorConfigSchema.safeParse(JSON.parse(text));
   if (!parsed.success) throw new Error(`${path} is damaged. Pair again with --code.`);
-  return parsed.data;
+  // Until 2026-12 a second run with --command saved a second agent with the same id.
+  return { ...parsed.data, agents: keepNewest(parsed.data.agents) };
 }
 
 /** Writes via a temp file (mode 600) and renames, so a crash never leaves half a token. */

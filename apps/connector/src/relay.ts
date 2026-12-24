@@ -2,14 +2,17 @@ import {
   MAX_RELAY_MESSAGE_BYTES,
   NATIVE_PROTOCOL,
   RELAY_CLOSE,
+  RELAY_NO_HELLO_REASON,
   RELAY_PAIRING_HEADER,
   RELAY_PAIRING_REVOKED,
   RELAY_PROTOCOL,
   relayGatewayMessageSchema,
+  relayRefusalSchema,
   SCOPED_SESSIONS_FEATURE,
   type LocalAgent,
   type RelayConnectorMessage,
   type RelayGatewayMessage,
+  type RelayRefusal,
 } from '@twring/contracts';
 import WebSocket from 'ws';
 
@@ -37,9 +40,16 @@ export const SILENCE_TIMEOUT_MS = 42_000;
 export type RelayStatus =
   | { kind: 'connecting'; attempt: number }
   | { kind: 'connected'; name: string }
-  | { kind: 'disconnected'; retryInMs: number }
+  /** `refused`: the server did not accept this computer's hello, and why if it said. */
+  | { kind: 'disconnected'; retryInMs: number; refused?: RelayRefusal | 'unknown' }
   /** Final: the token was refused, revoked, or another copy took over. */
   | { kind: 'stopped'; reason: 'unauthorized' | 'revoked' | 'replaced' };
+
+/** Why the server closed before its ready; undefined when it was not about the hello. */
+function refusalOf(code: number, reason: string): RelayRefusal | 'unknown' | undefined {
+  if (code !== RELAY_CLOSE.protocolError || reason === RELAY_NO_HELLO_REASON) return undefined;
+  return relayRefusalSchema.safeParse(reason).data ?? 'unknown';
+}
 
 export interface RelayClientOptions {
   url: string;
@@ -150,6 +160,7 @@ export class RelayClient {
     });
     this.ws = ws;
     let fatal: 'unauthorized' | 'revoked' | 'replaced' | undefined;
+    let accepted = false;
 
     ws.on('unexpected-response', (req, res) => {
       // Only the gateway's explicit word unpairs. A bare 401 or 403 can come from a proxy, a
@@ -178,9 +189,11 @@ export class RelayClient {
         return;
       }
       const frame = relayGatewayMessageSchema.safeParse(parsed);
-      if (frame.success) this.onFrame(ws, frame.data);
+      if (!frame.success) return;
+      if (frame.data.type === 'connector.ready') accepted = true;
+      this.onFrame(ws, frame.data);
     });
-    ws.on('close', (code: number) => {
+    ws.on('close', (code: number, reason: Buffer) => {
       if (this.ws !== ws) return;
       this.ws = null;
       // The next gateway may be older: until its ready, assume it supports nothing new.
@@ -194,7 +207,11 @@ export class RelayClient {
         this.stop();
         return;
       }
-      this.scheduleReconnect(RESTART_CLOSE_CODES.has(code));
+      // Still retried when refused: a server update can fix it, and this may run as a service.
+      this.scheduleReconnect(
+        RESTART_CLOSE_CODES.has(code),
+        accepted ? undefined : refusalOf(code, reason.toString('utf8')),
+      );
     });
   }
 
@@ -312,7 +329,7 @@ export class RelayClient {
     }, this.options.silenceTimeoutMs ?? SILENCE_TIMEOUT_MS);
   }
 
-  private scheduleReconnect(serverRestart: boolean): void {
+  private scheduleReconnect(serverRestart: boolean, refused?: RelayRefusal | 'unknown'): void {
     if (this.stopped) return;
     const random = (this.options.random ?? Math.random)();
     const delays = this.options.delaysMs ?? RECONNECT_DELAYS_MS;
@@ -322,7 +339,11 @@ export class RelayClient {
       serverRestart && this.attempt <= 1
         ? Math.round(RESTART_RETRY_MS * (1 + random))
         : Math.round(ceiling * random);
-    this.options.onStatus?.({ kind: 'disconnected', retryInMs: wait });
+    this.options.onStatus?.({
+      kind: 'disconnected',
+      retryInMs: wait,
+      ...(refused !== undefined && { refused }),
+    });
     this.retryTimer = setTimeout(() => this.connect(), wait);
   }
 

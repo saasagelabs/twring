@@ -497,7 +497,7 @@ Socket: `wss://<gateway>/v1/connectors/socket` with `Authorization: Bearer <toke
 
 | Direction | Frame |
 | --- | --- |
-| connector → gateway, first | `{ type: "connector.hello", protocol: "cord-relay/1", agent_protocol: "cord-agent/1", agents, version? }` (within 10 s, or close 4400) |
+| connector → gateway, first | `{ type: "connector.hello", protocol: "cord-relay/1", agent_protocol: "cord-agent/1", agents, version? }` (within 10 s, or close 4400). A refused hello also closes 4400, with the close reason `duplicate_agent_ids`, `too_many_agents`, `invalid_agents`, `unsupported_protocol` or `invalid_hello`: the connector tells the person what is wrong and keeps retrying |
 | gateway → connector | `{ type: "connector.ready", protocol, connector_id, name }` |
 | gateway → connector | `{ type: "channel.open", channel, agent }`: one call to local agent `agent` |
 | both | `{ type: "channel.message", channel, message }`: one `cord-agent/1` frame |

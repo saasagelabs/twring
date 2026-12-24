@@ -15,7 +15,13 @@ import {
   relinkResponseSchema,
 } from '@twring/contracts';
 
-import { createAdapter, detectAgents, publicAgent, type LocalAgentConfig } from './agents';
+import {
+  createAdapter,
+  detectAgents,
+  keepNewest,
+  publicAgent,
+  type LocalAgentConfig,
+} from './agents';
 import { checkOpenAIUrl } from './adapters/openai';
 import { fetchRegistry, registryAgent, splitCommandLine, uniqueId } from './discovery';
 import { doctor } from './doctor';
@@ -51,6 +57,7 @@ import { uploadFile, UploadError } from './upload';
 import { systemSpawn } from './process';
 import { AgentPool } from './pool';
 import { ResultOutbox } from './outbox';
+import { refusalLines } from './refusal';
 import { RelayClient } from './relay';
 import { ensureDeviceKey } from './e2e/keys';
 import { askSameNumber, pairPhone } from './e2e/pair';
@@ -232,7 +239,7 @@ async function gatherAgents(
   saved: LocalAgentConfig[] = [],
 ): Promise<LocalAgentConfig[]> {
   const cwd = (values.cwd as string | undefined) ?? process.cwd();
-  const found = [
+  let found = [
     ...saved,
     ...detectAgents(cwd).filter((agent) => !saved.some((item) => item.id === agent.id)),
   ];
@@ -240,14 +247,16 @@ async function gatherAgents(
   if (command !== undefined) {
     const [bin, ...args] = splitCommandLine(command);
     if (bin !== undefined && bin !== '') {
-      found.push({
+      // There is one `custom` agent: this command replaces the one saved by an earlier run.
+      const custom: LocalAgentConfig = {
         id: 'custom',
         label: ((values['command-label'] as string | undefined) ?? 'My agent').slice(0, 60),
         kind: 'command',
         command: bin,
         args,
         cwd,
-      });
+      };
+      found = keepNewest([...found, custom]);
     }
   }
   if (typeof values.acp === 'string') {
@@ -493,9 +502,10 @@ function run(config: ConnectorConfig): Promise<number> {
   const labels = config.agents.map((a) => a.label).join(', ');
   // A pid file lets `setup` stop this copy; the status file tells it when the service connected.
   const dir = configDir();
-  const report = (connected: boolean) =>
+  const report = (connected: boolean, problem?: string) =>
     void writeStatus(dir, {
       connected,
+      ...(problem !== undefined && { problem }),
       agents: config.agents.map((a) => a.label),
       at: new Date().toISOString(),
       pid: process.pid,
@@ -515,6 +525,8 @@ function run(config: ConnectorConfig): Promise<number> {
   // Forgetting a revoked pairing is async: `main` exits right after `run`, so it waits for it.
   let forgetting: Promise<unknown> = Promise.resolve();
   let exitCode = 0;
+  // Why the server refuses this computer: said once, not at every try.
+  let refused: string | undefined;
   const log = (line: string) => print(`  ${line}`);
   // This copy's Twring skill replaces an older one an agent already has (never adds one). Done
   // before the relay starts, so no agent starts while its skill folder is being swapped.
@@ -592,16 +604,30 @@ function run(config: ConnectorConfig): Promise<number> {
           if (status.attempt === 1) print(`Connecting to ${new URL(config.server).host}…`);
           return;
         case 'connected':
+          refused = undefined;
           report(true);
           void outbox.flush();
           void syncPrivate().catch(() => undefined);
           print(`Connected as "${status.name}". Your phone can call: ${labels}.`);
           if (!inService) print('Keep this window open. Press Ctrl+C to disconnect.');
           return;
-        case 'disconnected':
-          report(false);
-          print(`Connection lost. Trying again in ${Math.round(status.retryInMs / 1000)} s…`);
+        case 'disconnected': {
+          const wait = `${Math.round(status.retryInMs / 1000)} s…`;
+          if (status.refused === undefined) {
+            report(false);
+            print(`Connection lost. Trying again in ${wait}`);
+            return;
+          }
+          const lines = refusalLines(status.refused, config.server);
+          report(false, lines.join(' '));
+          if (refused === status.refused) {
+            print(`Still refused. Trying again in ${wait}`);
+            return;
+          }
+          refused = status.refused;
+          lines.forEach(print);
           return;
+        }
         case 'stopped':
           report(false);
           if (status.reason === 'replaced') {
@@ -1121,6 +1147,11 @@ async function setupCommand(values: Record<string, string | boolean | undefined>
     const status = await waitConnected(dir, since);
     installed.notes.forEach(say);
     if (status === undefined) {
+      const problem = (await readStatus(dir))?.problem;
+      if (problem !== undefined) {
+        say(`Twring is installed but not connected. ${problem}`);
+        return 1;
+      }
       say(
         `Twring is installed but did not connect within 20 seconds. Check this machine's internet connection. Details: ${installed.kind === 'systemd-system' || installed.kind === 'systemd-user' ? `journalctl ${installed.kind === 'systemd-user' ? '--user ' : ''}-u cord-connect` : logPath(dir)}`,
       );

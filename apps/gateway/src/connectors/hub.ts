@@ -6,7 +6,9 @@ import {
   MAX_RELAY_CHANNELS,
   MAX_RELAY_MESSAGE_BYTES,
   RELAY_CLOSE,
+  RELAY_NO_HELLO_REASON,
   RELAY_PROTOCOL,
+  RELAY_REFUSAL,
   relayConnectorMessageSchema,
   SCOPED_SESSIONS_FEATURE,
   DEVICES_CHANGED_FEATURE,
@@ -15,6 +17,7 @@ import {
   type LocalAgent,
   type RelayConnectorMessage,
   type RelayGatewayMessage,
+  type RelayRefusal,
 } from '@twring/contracts';
 import type WebSocket from 'ws';
 
@@ -90,6 +93,46 @@ export function logSafeVersion(version: string | undefined): string | undefined 
   if (version === undefined) return undefined;
   const clean = version.replace(/[^\w.+-]/g, '').slice(0, 32);
   return clean === '' ? undefined : clean;
+}
+
+/** A refused computer retries within 15 s, for ever: the same reason is logged this often. */
+export const REFUSAL_LOG_EVERY_MS = 60 * 60_000;
+
+/** A hello this gateway does not accept, with the reason the connector is told. */
+class HelloRefused extends Error {
+  constructor(
+    readonly reason: RelayRefusal,
+    readonly version?: string,
+  ) {
+    super(reason);
+  }
+}
+
+/**
+ * Which part of a hello was wrong, from where the schema failed. Never the values themselves: they
+ * come from the person's computer.
+ */
+function helloRefusal(
+  frame: unknown,
+  issues: readonly { path: readonly PropertyKey[]; code?: string }[],
+): HelloRefused {
+  const hello = (typeof frame === 'object' && frame !== null ? frame : {}) as {
+    type?: unknown;
+    version?: unknown;
+  };
+  if (hello.type !== 'connector.hello') return new HelloRefused(RELAY_REFUSAL.invalidHello);
+  const version = logSafeVersion(typeof hello.version === 'string' ? hello.version : undefined);
+  const inAgents = issues.filter((issue) => issue.path[0] === 'agents');
+  const list = inAgents.filter((issue) => issue.path.length === 1);
+  const reason = list.some((issue) => issue.code === 'too_big')
+    ? RELAY_REFUSAL.tooManyAgents
+    : // The list's one custom check: its ids must be unique (`localAgentListSchema`).
+      list.some((issue) => issue.code === 'custom')
+      ? RELAY_REFUSAL.duplicateAgents
+      : inAgents.length > 0
+        ? RELAY_REFUSAL.invalidAgents
+        : RELAY_REFUSAL.invalidHello;
+  return new HelloRefused(reason, version);
 }
 
 /** Like LiveKit's worker reconnect grace: how long a dropped computer counts as reconnecting. */
@@ -249,6 +292,8 @@ export class ConnectorHub {
   private readonly droppedOnClock = new Map<string, number>();
   /** Callers waiting for a computer's hello (reconnect grace). */
   private readonly helloWaiters = new Map<string, Set<() => void>>();
+  /** The last refusal logged for each computer that has not got in since. */
+  private readonly refusals = new Map<string, { reason: string; at: number }>();
   private readonly scheduler: Pick<Scheduler, 'now' | 'setTimeout'>;
   private readonly startedAt: number;
   private readonly grace: { windowMs: number; waitMs: number };
@@ -413,7 +458,7 @@ export class ConnectorHub {
     };
     this.live.set(identity.connectorId, entry);
     entry.helloTimer = setTimeout(
-      () => this.drop(entry, RELAY_CLOSE.protocolError, 'no hello'),
+      () => this.refuse(entry, RELAY_NO_HELLO_REASON),
       this.helloTimeoutMs,
     );
     ws.on('message', (data: WebSocket.RawData, isBinary: boolean) => {
@@ -422,8 +467,10 @@ export class ConnectorHub {
       entry.missedPongs = 0;
       try {
         this.onMessage(entry, data, isBinary);
-      } catch {
-        this.drop(entry, RELAY_CLOSE.protocolError, 'bad frame');
+      } catch (error) {
+        if (entry.ready) this.drop(entry, RELAY_CLOSE.protocolError, 'bad frame');
+        else if (error instanceof HelloRefused) this.refuse(entry, error.reason, error.version);
+        else this.refuse(entry, RELAY_REFUSAL.invalidHello);
       }
     });
     ws.on('pong', () => {
@@ -558,21 +605,22 @@ export class ConnectorHub {
         ? data
         : Buffer.from(data);
     if (buffer.byteLength > MAX_RELAY_MESSAGE_BYTES) throw new Error('oversized frame');
-    const parsed = relayConnectorMessageSchema.safeParse(JSON.parse(buffer.toString('utf8')));
-    if (!parsed.success) throw new Error('malformed frame');
+    const frame: unknown = JSON.parse(buffer.toString('utf8'));
+    const parsed = relayConnectorMessageSchema.safeParse(frame);
+    if (!parsed.success) throw helloRefusal(frame, parsed.error.issues);
     const message = parsed.data;
     if (!entry.ready) {
+      if (message.type !== 'connector.hello') throw new HelloRefused(RELAY_REFUSAL.invalidHello);
+      const version = logSafeVersion(message.version);
       if (
-        message.type !== 'connector.hello' ||
         !isSupportedRelayProtocol(message.protocol) ||
         !isSupportedNativeProtocol(message.agent_protocol)
       ) {
-        throw new Error('expected hello');
+        throw new HelloRefused(RELAY_REFUSAL.unsupportedProtocol, version);
       }
       clearTimeout(entry.helloTimer);
       entry.agents = message.agents;
       entry.features = new Set(message.features ?? []);
-      const version = logSafeVersion(message.version);
       if (version !== undefined) entry.version = version;
       void this.greet(entry, message.agents);
       return;
@@ -614,6 +662,7 @@ export class ConnectorHub {
       return;
     }
     entry.ready = true;
+    this.refusals.delete(entry.connectorId);
     entry.readyAt = this.scheduler.now();
     const ready: RelayGatewayMessage = {
       type: 'connector.ready',
@@ -664,6 +713,28 @@ export class ConnectorHub {
     if (!allowed && this.live.get(entry.connectorId) === entry) {
       this.drop(entry, RELAY_CLOSE.revoked, 'revoked');
     }
+  }
+
+  /** Ends a socket that never became ready, telling the computer why and logging it. */
+  private refuse(entry: LiveConnector, closeReason: string, version?: string): void {
+    if (this.live.get(entry.connectorId) === entry) {
+      const reason = closeReason.replace(/ /g, '_');
+      const now = this.scheduler.now();
+      const last = this.refusals.get(entry.connectorId);
+      if (last?.reason !== reason || now - last.at >= REFUSAL_LOG_EVERY_MS) {
+        this.refusals.set(entry.connectorId, { reason, at: now });
+        this.options.logger?.warn(
+          {
+            event: 'connector_refused',
+            connector_id: entry.connectorId,
+            reason,
+            ...(version !== undefined && { version }),
+          },
+          'connector refused before it was ready',
+        );
+      }
+    }
+    this.drop(entry, RELAY_CLOSE.protocolError, closeReason);
   }
 
   private drop(entry: LiveConnector, code: number, reason: string): void {

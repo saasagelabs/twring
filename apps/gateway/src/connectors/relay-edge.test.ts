@@ -3,11 +3,14 @@ import { EventEmitter } from 'node:events';
 import { isAdapterError } from '@twring/agent-adapter';
 import {
   claimResponseSchema,
+  MAX_CONNECTOR_AGENTS,
   MAX_RELAY_CHANNELS,
   NATIVE_PROTOCOL,
   pairingResponseSchema,
   RELAY_CLOSE,
+  RELAY_NO_HELLO_REASON,
   RELAY_PROTOCOL,
+  RELAY_REFUSAL,
   type AgentEvent,
   type LocalAgent,
   type UserTurn,
@@ -41,15 +44,17 @@ const IDENTITY = { connectorId: CONNECTOR, userId: 'alice', name: 'Laptop' };
 class ScriptedSocket extends EventEmitter {
   readonly sent: Record<string, unknown>[] = [];
   closedWith: number | undefined;
+  closeReason: string | undefined;
   terminated = false;
   pings = 0;
 
   send(data: string): void {
     this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
-  close(code: number): void {
+  close(code: number, reason?: string): void {
     if (this.closedWith !== undefined || this.terminated) return;
     this.closedWith = code;
+    this.closeReason = reason;
     queueMicrotask(() => this.emit('close', code));
   }
   terminate(): void {
@@ -196,6 +201,101 @@ describe('connector hub: handshake races', () => {
     h.accept(asWs(ws), IDENTITY);
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(ws.closedWith).toBe(RELAY_CLOSE.protocolError);
+  });
+});
+
+describe('connector hub: a refused hello', () => {
+  const agent = (id: string, label = 'Agent'): LocalAgent => ({ id, label, kind: 'command' });
+  const hello = (fields: Record<string, unknown> = {}) => ({
+    type: 'connector.hello',
+    protocol: RELAY_PROTOCOL,
+    agent_protocol: NATIVE_PROTOCOL,
+    agents: FAKE_AGENTS,
+    ...fields,
+  });
+  function logging() {
+    const logged: Record<string, unknown>[] = [];
+    const logger = {
+      info: () => undefined,
+      warn: (fields: Record<string, unknown>) => logged.push(fields),
+    };
+    return { logged, logger };
+  }
+  function refuse(h: ConnectorHub, message: unknown): ScriptedSocket {
+    const ws = new ScriptedSocket();
+    h.accept(asWs(ws), IDENTITY);
+    ws.frame(message);
+    return ws;
+  }
+
+  it('closes with the reason and logs it', () => {
+    const many = Array.from({ length: MAX_CONNECTOR_AGENTS + 1 }, (_, i) => agent(`a${i}`));
+    for (const [message, reason] of [
+      [hello({ agents: [agent('custom', 'First'), agent('custom', 'Second')] }), 'duplicateAgents'],
+      [hello({ agents: many }), 'tooManyAgents'],
+      [hello({ agents: [agent('custom', 'a\u0007b')] }), 'invalidAgents'],
+      [hello({ agents: [] }), 'invalidAgents'],
+      [hello({ agents: undefined }), 'invalidAgents'],
+      [hello({ protocol: 'cord-relay/2' }), 'unsupportedProtocol'],
+      [hello({ agent_protocol: 'cord-agent/2' }), 'unsupportedProtocol'],
+      [hello({ features: 'all' }), 'invalidHello'],
+      [{ type: 'channel.close', channel: 'ch_x' }, 'invalidHello'],
+      ['hello', 'invalidHello'],
+      [null, 'invalidHello'],
+    ] as const) {
+      const { logged, logger } = logging();
+      const ws = refuse(hub({ logger }), message);
+      expect(ws.closedWith).toBe(RELAY_CLOSE.protocolError);
+      expect(ws.closeReason).toBe(RELAY_REFUSAL[reason]);
+      expect(logged).toEqual([
+        { event: 'connector_refused', connector_id: CONNECTOR, reason: RELAY_REFUSAL[reason] },
+      ]);
+    }
+  });
+
+  it('logs the cleaned version, and nothing else the computer sent', () => {
+    const { logged, logger } = logging();
+    const twin = { ...agent('custom', 'My secret label'), command: 'node secret.mjs' };
+    refuse(hub({ logger }), hello({ agents: [twin, twin], version: '0.9.1 <x>' }));
+    expect(logged).toEqual([
+      {
+        event: 'connector_refused',
+        connector_id: CONNECTOR,
+        reason: RELAY_REFUSAL.duplicateAgents,
+        version: '0.9.1x',
+      },
+    ]);
+    expect(JSON.stringify(logged)).not.toContain('secret');
+  });
+
+  it('logs a computer that keeps trying once an hour, and again after it got in', async () => {
+    const { logged, logger } = logging();
+    let now = 0;
+    const scheduler = { now: () => now, setTimeout: () => () => undefined };
+    const h = hub({ logger, scheduler });
+    const bad = hello({ agents: [] });
+    for (let i = 0; i < 5; i++) refuse(h, bad);
+    expect(logged).toHaveLength(1);
+    refuse(h, hello({ protocol: 'cord-relay/2' }));
+    expect(logged).toHaveLength(2);
+    now += 60 * 60_000;
+    refuse(h, hello({ protocol: 'cord-relay/2' }));
+    expect(logged).toHaveLength(3);
+    await readyConnector(h);
+    refuse(h, hello({ protocol: 'cord-relay/2' }));
+    expect(logged).toHaveLength(4);
+  });
+
+  it('logs a computer that never says hello', async () => {
+    const { logged, logger } = logging();
+    const h = hub({ helloTimeoutMs: 5, logger });
+    const ws = new ScriptedSocket();
+    h.accept(asWs(ws), IDENTITY);
+    await new Promise((resolve) => ws.once('close', resolve));
+    expect(ws.closeReason).toBe(RELAY_NO_HELLO_REASON);
+    expect(logged).toEqual([
+      { event: 'connector_refused', connector_id: CONNECTOR, reason: 'no_hello' },
+    ]);
   });
 });
 
