@@ -344,8 +344,8 @@ Decided 2026-10-07: `com.twring.app` (owner).
   3. **App:** signed out, the only screens are Sign in (one action, "Continue with Google") and Privacy; the splash stays up until the stored session is read, so protected screens never flash. On 401 `auth_invalid` the API clients refresh the session and retry once (safe: the gateway rejects before any handler runs), then sign out with "Your session ended". Signing out ends a live call first.
   4. **Dev mode:** `AUTH_MODE=dev` (default and only allowed in `CORD_ENV=development`) keeps every request as `dev-user`. The app runs signed out of Supabase when its `EXPO_PUBLIC_SUPABASE_*`/`EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` values are not all set (development only; config refuses that elsewhere). Staging and production refuse to start without `AUTH_MODE=supabase` and an https `SUPABASE_URL`.
   5. **Data from the dev-user era** stays under `user_id = dev-user` in `CORD_DATA_DIR`. It is **not migrated** to any signed-in account and no signed-in user can reach it. Delete it on staging with the data folder, or keep it for `AUTH_MODE=dev`.
-- **Nonce:** Supabase's nonce check stays on. The free Google Sign-In API used here issues Android ID tokens without a nonce and Twring sends none, which Supabase accepts. The iOS Google SDK adds a nonce the app cannot read, so iOS needs *Skip nonce checks* or the library's paid Universal Sign-In; decided when iOS sign-in is tested.
-- **Amendment 2026-10-20 (owner OK): Skip nonce checks is ON.** The first iPhone TestFlight sign-in failed with "Passed nonce and nonce in id_token should either both exist or not". The owner chose to turn on Supabase's *Skip nonce checks* (Google provider) so iOS testing could start. Supabase still verifies the Google signature, the audience (our client ids, now including the iOS client `605371988164-38pec6tfak…`) and expiry; what is lost is replay protection for a Google ID token within its one-hour life. Applies to Android too. **Before the App Store release:** move iOS sign-in to the browser OAuth flow (Supabase `signInWithOAuth` with PKCE, which also opens the way to Sign in with Apple, App Store guideline 4.8) and turn the nonce check back on.
+- **Nonce:** Supabase's nonce check stays on. The free Google Sign-In API used here issues Android ID tokens without a nonce and Twring sends none, which Supabase accepts. The iOS Google SDK adds a nonce the app cannot read, so iOS needs _Skip nonce checks_ or the library's paid Universal Sign-In; decided when iOS sign-in is tested.
+- **Amendment 2026-10-20 (owner OK): Skip nonce checks is ON.** The first iPhone TestFlight sign-in failed with "Passed nonce and nonce in id_token should either both exist or not". The owner chose to turn on Supabase's _Skip nonce checks_ (Google provider) so iOS testing could start. Supabase still verifies the Google signature, the audience (our client ids, now including the iOS client `605371988164-38pec6tfak…`) and expiry; what is lost is replay protection for a Google ID token within its one-hour life. Applies to Android too. **Before the App Store release:** move iOS sign-in to the browser OAuth flow (Supabase `signInWithOAuth` with PKCE, which also opens the way to Sign in with Apple, App Store guideline 4.8) and turn the nonce check back on.
 - **Amendment 2026-10-20 (later; owner OK): the nonce check is back ON** (plan kept in the private notes).
   - On the iPhone, Google sign-in now runs in Apple's sign-in sheet: Supabase `signInWithOAuth` with PKCE, `expo-web-browser` `openAuthSessionAsync`, and the return address `<scheme>://auth/callback`. ID tokens from the iOS Google SDK are no longer used.
   - Sign in with Apple sits beside it (App Store guideline 4.8): native `expo-apple-authentication`, with a random nonce whose SHA-256 Apple signs and whose raw value Supabase checks.
@@ -514,7 +514,7 @@ Scanning a QR code (ADR-025) needs a screen next to the phone, which a VPS does 
   stops any copy already running for this config (pid file in the config folder), waits up to
   20 s for the running service to write `status.json` saying it is connected, and prints a line
   the agent relays: `Twring is ready. Your phone can call: Hermes. It keeps running in the
-  background.` or the reason it failed. Running it again replaces what it installed.
+background.` or the reason it failed. Running it again replaces what it installed.
   `cord-connect uninstall [--forget]` removes the service (and with `--forget` the link).
 - No service file ever holds the token; the service runs the plain daemon, which reads the saved
   pairing (mode 600). As a service (`CORD_CONNECT_SERVICE=1`) it never prompts or shows a QR code.
@@ -535,7 +535,7 @@ Scanning a QR code (ADR-025) needs a screen next to the phone, which a VPS does 
   agents from the body, and answers 200 `{connector_id, reused: true}`. Another account's code
   gets 403 `pairing_other_account` (the code stays open), and setup prints
   `This machine is linked to another Twring account. Run: node cord-connect.mjs uninstall --forget,
-  then send the message again.` and exits 2; an unknown or revoked token gets 401
+then send the message again.` and exits 2; an unknown or revoked token gets 401
   `connector_invalid`; a wrong, used, or expired code 400 `pairing_invalid`. Without a bearer the
   claim is unchanged. The phone's poll then reports that connector and moves to "Choose your
   agents"; agents of that computer already on the phone show checked and locked ("Already on your
@@ -736,6 +736,7 @@ All of this is gateway-side (`conversation/presence.ts`, `ConversationController
 - Twring now speaks a few fixed English lines of its own; they are limited to the strings above.
 - A bare "wait" with nothing running no longer reaches the agent.
 - TTS characters for the lines count in voice usage (they are real synthesis), not in agent turns.
+
 ## ADR-029: Approving agent actions on a call (2026-10-06)
 
 - ACP agents can request one pending approval during a live turn; other adapters do not emit approvals in v0.01. The owner decides by a short yes/no voice response or an owner-scoped phone tap. The first decision wins.
@@ -764,6 +765,7 @@ Answering a ring also felt slow: the agent's opening words needed several second
 ### Decision
 
 **The connector keeps one adapter per agent, across calls** (`pool.ts`):
+
 - A call reuses the agent's live adapter: the same process and the same session, so the agent
   remembers earlier calls and starts warm.
 - An idle adapter (no call, no running turn) closes after 30 minutes.
@@ -774,9 +776,11 @@ Answering a ring also felt slow: the agent's opening words needed several second
 **Amendment (2026-10-19):** The owner can start a new conversation per connector agent. The
 gateway persists that request and sends `fresh_session` on the next channel open. The connector
 forgets the saved session and does not cut a running turn.
+
 - Turns on one adapter run one at a time: a call's turn waits for a still-running background turn.
 
 **Hanging up does not cancel the agent's work:**
+
 - When a call ends (or the relay drops) during a turn the owner did not stop, the turn is detached.
   It keeps running for up to 30 minutes, pending approvals are denied (ADR-029: no approval
   without the owner), and its text is collected.
@@ -968,11 +972,11 @@ phone (Apple and Google deliver push only to our app, with our keys).
   stay open too (license to choose before publishing; Apache-2.0 preferred). Adoption comes first.
 - **Three ways to use Twring, one app:**
 
-  | Who | Download | What they pay |
-  | --- | --- | --- |
-  | Subscription (hosted Twring) | Free | A monthly plan with included voice minutes, then per use |
-  | BYOK (hosted Twring, their own speech keys) | Free | Dropped 2026-12-09: own keys are self-host only (ADR-055); no unlock |
-  | Self-hosted (their own server, LiveKit, speech-to-text and voice) | Free | Free now; a possible later yearly charge for app upkeep and the ring service, sold on twring.com only, never in the apps (amended 2026-10-29 and 2026-12-09, ADR-034) |
+  | Who                                                               | Download | What they pay                                                                                                                                                         |
+  | ----------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Subscription (hosted Twring)                                      | Free     | A monthly plan with included voice minutes, then per use                                                                                                              |
+  | BYOK (hosted Twring, their own speech keys)                       | Free     | Dropped 2026-12-09: own keys are self-host only (ADR-055); no unlock                                                                                                  |
+  | Self-hosted (their own server, LiveKit, speech-to-text and voice) | Free     | Free now; a possible later yearly charge for app upkeep and the ring service, sold on twring.com only, never in the apps (amended 2026-10-29 and 2026-12-09, ADR-034) |
 
 - **The app is free to download for everyone.** App Store and Play charge one price per app, so the
   difference is an in-app purchase: "Use my own server / my own keys" unlocks self-hosted and BYOK
@@ -1316,7 +1320,6 @@ and outside pull requests need a review path that does not slow the maintainers'
 - Contributors need no paperwork beyond the sign-off.
 - Every reply waits for the owner, so answers can take a day or more.
 
-
 ## ADR-042: Account words and held audio while hearing reconnects (2026-11-24)
 
 **Status:** Accepted (amends the keyterm order of ADR-017)
@@ -1524,12 +1527,14 @@ Connector and app must both ship before the feature turns on.
 ## ADR-045: Private chats: silence timeout, approving an already-paired phone, sealed files and the computer's own messages (2026-11-26)
 
 ### Context
+
 The first device walkthrough of private chats (ADR-044) found a private reply that stays
 "Working" forever when the computer drops mid-reply, two phones that each paired with the
 computer but never trust each other, and photos, files and the computer's own messages going
 into a private chat readable by the server.
 
 ### Decision
+
 - A computer that says `sealed_working` sends a content-free "still working" frame every 20 s
   during a private turn; the gateway marks a private turn interrupted after 60 s with no reply
   chunk or frame. A late reply or frame revives it. Computers without the word are never timed out.
@@ -1548,6 +1553,7 @@ into a private chat readable by the server.
   without the mark keep the "Sent through Twring" marker.
 
 ### Consequences
+
 The server still sees file sizes, counts and timing (as ADR-044's threat model says). A private
 reply from a computer that is gone for over a minute shows "Interrupted". Photos to a computer
 with an older connector fail with "update Twring on your computer". The Media screen shows
@@ -1556,6 +1562,7 @@ ordinary-chat photos only.
 ## ADR-046: Second-phone approval: commit, then reveal (2026-11-27)
 
 ### Context
+
 Approving a second phone (ADR-044, ADR-045) had both phones show a 6-digit code computed from
 the two static public keys. The code has about 20 bits and nothing in it was fixed before the
 server saw both keys, so a hostile server could replace the new phone's key with its own,
@@ -1563,6 +1570,7 @@ searching offline (about 10^6 tries, seconds) for a key that gives the same 6 di
 approving phone would then trust a server key and tell every other device to trust it.
 
 ### Decision
+
 - The new phone makes a random 32-byte secret and sends SHA-256("twring-approval-commit-v1" ||
   key || secret) with its request. It keeps the secret in the keychain until the approval ends.
 - The approving phone claims the request and, only once it holds that commitment, sends its own
@@ -1579,6 +1587,7 @@ approving phone would then trust a server key and tell every other device to tru
   minute per account so both phones can poll every 2 s.
 
 ### Consequences
+
 Both phones need an app with this change: build 38 and earlier cannot read the new fields
 (`phoneApprovalSchema` is strict), so mixing versions fails closed with "update Twring".
 Computer pairing by QR or typed code is unchanged: it is keyed by the QR secret the server never
@@ -1590,6 +1599,7 @@ sees. `safetyCode` itself is left unchanged.
 **Amends:** ADR-029
 
 ### Context
+
 ADR-029 lets an agent ask for one approval during a live turn, answered by voice or a phone tap,
 and only ACP agents could ask. Hermes asks for approvals wherever it runs: the terminal, Telegram,
 a scheduled job. Away from the computer the owner cannot answer, so the command waits or is denied.
@@ -1597,6 +1607,7 @@ Hermes 0.21 lets a plugin replace its approval prompt (`register_approval_transp
 question can reach the owner's phone without Twring ever running the command.
 
 ### Decision
+
 - A linked computer may ask its owner for an approval outside a call:
   `POST /v1/connectors/approvals` (connector token, `Idempotency-Key` equal to `request_id`) with a
   title (at most 80 characters), a description (at most 500), an optional origin label (at most
@@ -1617,6 +1628,7 @@ question can reach the owner's phone without Twring ever running the command.
   the command: the agent does (rule 2).
 
 ### Consequences
+
 Approvals need no relay and no live connector channel: the decision is stored and the computer
 reads it. Hermes plugin 0.2.0 uses this as an opt-in approval transport and falls back to the
 desk prompt whenever the route is missing (an older server), full, private or unreachable. Other
@@ -1628,6 +1640,7 @@ connectors (Claude Code, Codex) can use the same route later without a server ch
 scope (every Android phone or a model list) is decided after the staging device test.
 
 ### Context
+
 On a moto g86 on loudspeaker, words the owner said right after the agent stopped talking (or
 right after the waiting tone) were never heard: no caption, no turn, and they had to repeat
 themselves. Server logs showed no lost audio and no turn started; with headphones every word was
@@ -1639,6 +1652,7 @@ while far-end audio plays and for a moment after, it silences the near-end talke
 been on all along.
 
 ### Decision
+
 - A pnpm patch (`patches/@livekit__react-native@3.0.0.patch`) builds the audio module with the
   built-in echo canceller and noise suppressor off on every Android phone. WebRTC's software echo
   canceller (AEC3) runs instead, switched on by `echoCancellation: true` in the app's capture
@@ -1651,6 +1665,7 @@ been on all along.
   and silence through long answers with no turn from the agent's own voice.
 
 ### Consequences
+
 This is the usual fix for faulty built-in echo cancellers in react-native-webrtc, flutter-webrtc,
 Twilio and 100ms apps. Software AEC3 can leave more residual echo on a loud speaker than a good
 built-in canceller, and some providers switch only listed models for that reason; if the staging
@@ -1664,6 +1679,7 @@ it is missing).
 builds follow the staging device test and the owner's OK.
 
 ### Context
+
 Two writers shared one Android communication route: Twring's audio route module
 (`setCommunicationDevice`) and LiveKit's AudioSwitch, which on its own handler called the
 deprecated `setSpeakerphoneOn` and `startBluetoothSco` / `stopBluetoothSco` on start, on every
@@ -1674,6 +1690,7 @@ Seen in production on a moto g86 with a HUAWEI FreeClip (builds 37 to 41). LiveK
 also posted to its handler, so `startAudioSession` resolved before the call mode was set.
 
 ### Decision
+
 - The existing pnpm patch on `@livekit/react-native@3.0.0` (ADR-048, its echo canceller change is
   kept) stops AudioSwitch from being created on Android 12 (API 31) and later. There,
   `AudioSwitchManager.start()` synchronously saves the audio mode and mic mute, sets
@@ -1685,6 +1702,7 @@ also posted to its handler, so `startAudioSession` resolved before the call mode
 - Below Android 12 and on iOS nothing changes: AudioSwitch routes exactly as before.
 
 ### Consequences
+
 On 12+ no LiveKit path reaches the deprecated speaker and SCO calls, and the mode is set before
 the first route write. The app must not rely on LiveKit's device list or selection there. A
 LiveKit upgrade must remake the patch (`apps/mobile/scripts/livekit-react-native-patch.test.mjs`
@@ -1730,7 +1748,6 @@ left only a card (length, outcome) in the chat.
 This reverses ADR-031's "card only" for people who turn transcripts on. Privacy and security docs
 describe the stored transcript; deleting the chat, the agent or the account deletes it.
 
-
 ## ADR-051: Open sign-up with email codes and a daily limit (2026-11-29)
 
 ### Context
@@ -1745,14 +1762,14 @@ while the owner can still cap how many new people arrive each day.
 - **Places.** A hosted gateway runs with `PLACES_ENABLED=true`. `places.json` in `CORD_DATA_DIR`
   holds one place per Supabase user id (`user_id`, `email`, `joined_at`, `via`: `site`, `app` or
   `migrated`). `GET /v1/me/access?via=site|app` asks for a place and answers `{member, email?,
-  full?, opens_at?}`; 30 an hour per user and 60 an hour per IP.
+full?, opens_at?}`; 30 an hour per user and 60 an hour per IP.
 - **A live daily limit.** `signup-limit.json` in `CORD_DATA_DIR` holds `{"perDay": n|null}` and is
   read on every ask, so changing it needs no restart. An owner script writes it. When the file is
   missing the env `SIGNUP_DAILY_LIMIT` (`off` or a number) applies. An invalid file logs
   `signup_limit_invalid` at most once a minute. After the official launch the owner sets it off.
   When today's places are used up, the answer is `full: true` with `opens_at` (the next UTC day).
 - **Status for the site.** `GET /v1/signup/status` is public, hosted only, answers `{full,
-  opens_at?}` and never a count; 60 a minute per IP. A self-hosted gateway answers 404.
+opens_at?}` and never a count; 60 a minute per IP. A self-hosted gateway answers 404.
 - **The gate.** Without a place, a signed-in user gets 403 `not_invited` ("You haven't joined
   Twring yet. Open the app to join."). CORS for `/v1/me/access` and `/v1/signup/status` is for
   `SITE_ALLOWED_ORIGINS` only, and OPTIONS preflights skip auth.
@@ -2150,7 +2167,8 @@ silence and then hung up.
   longer answer stays on screen, `unheard_answer_not_carried`), and a stop request drops them.
 - Queued words go out at the answer's first sound, not when the agent is done, for the same reason.
 - An approval question is never cut: the agent's words that were waiting, or that come while it is
-  being asked, play once it is settled. Before, text during the question cut it.
+  being asked, play once it is settled. Before, text during the question cut it. An agent that goes
+  on after the question was asked in full, without waiting for the answer, is heard at once.
 - "Stop" also drops a short turn still held.
 
 ### Alternatives

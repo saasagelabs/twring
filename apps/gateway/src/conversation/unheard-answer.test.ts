@@ -99,6 +99,7 @@ function setup(options: { cues?: boolean } = {}) {
     playTone: () => undefined,
   };
   const hangups = { count: 0 };
+  const shown: string[] = [];
   const scheduler = new ManualScheduler();
   const logger = recordingLogger();
   const conversation = new ConversationController({
@@ -107,7 +108,9 @@ function setup(options: { cues?: boolean } = {}) {
     speech,
     scheduler,
     logger,
-    send: () => undefined,
+    send: (message) => {
+      if (message.type === 'agent_text') shown.push(message.text);
+    },
     onAgentHangup: () => (hangups.count += 1),
     agentName: 'Hermes',
     shortTurnHoldMs: 800,
@@ -127,7 +130,19 @@ function setup(options: { cues?: boolean } = {}) {
     await say('what is on my calendar today');
     return runs[0]!;
   };
-  return { conversation, scheduler, runs, sent, kept, say, events, start, generations, hangups };
+  return {
+    conversation,
+    scheduler,
+    runs,
+    sent,
+    kept,
+    say,
+    events,
+    start,
+    generations,
+    hangups,
+    shown,
+  };
 }
 
 const ANSWER = 'You have two meetings today.';
@@ -434,7 +449,7 @@ describe('answers of agents that speak before they work', () => {
   });
 
   it('an answer that arrives whole while "thank you" is held plays before the next one', async () => {
-    const { conversation, scheduler, run, runs, kept } = await afterPreamble();
+    const { conversation, scheduler, run, runs, kept, shown } = await afterPreamble();
     conversation.userSpeechStarted();
     conversation.userTurn('thank you');
     await run.text(ANSWER);
@@ -444,6 +459,7 @@ describe('answers of agents that speak before they work', () => {
     await runs[1]!.text('Welcome.');
     await runs[1]!.done();
     expect(kept().join(' ')).toBe(`Let me check. ${ANSWER} Welcome.`);
+    expect(shown.join(' ')).toContain(ANSWER);
   });
 
   it('a queued request waits for the first sound of the answer, so "hello?" cannot cut it', async () => {
@@ -504,6 +520,59 @@ describe('answers of agents that speak before they work', () => {
     await run.text(' Sent.');
     await run.done();
     expect(kept().slice(1).join(' ')).toContain('we accept');
+  });
+
+  it('an answer too long to carry is still shown whole', async () => {
+    const { conversation, scheduler, run, kept, shown, events } = await afterPreamble();
+    const long = 'It was a very long day with many meetings. '.repeat(20).trim();
+    conversation.userSpeechStarted();
+    conversation.userTurn('thank you');
+    await run.text(long);
+    await run.done();
+    scheduler.advance(800);
+    await flushMicrotasks();
+    expect(kept().join(' ')).not.toContain('very long day');
+    expect(events('unheard_answer_not_carried')).toHaveLength(1);
+    expect(shown.join(' ')).toContain(long);
+  });
+
+  for (const how of ['noise', 'hello?'] as const) {
+    it(`words held behind an approval do not start over a caller who talks over "I said no" (${how})`, async () => {
+      const { conversation, scheduler, start, kept, sent, generations } = setup();
+      const run = await start();
+      await run.text('Let me see. ');
+      await run.approval();
+      conversation.resolveApproval('appr_1', 'deny', 'tap');
+      const line = `gen_${generations.size}`;
+      conversation.speechState(line, 'playing');
+      conversation.userSpeechStarted();
+      conversation.speechState(line, 'finished');
+      expect(generations.size).toBe(Number(line.slice(4)));
+      conversation.userPartial('mm the');
+      if (how === 'noise') conversation.userSpeechDiscarded();
+      else conversation.userTurn(how);
+      scheduler.advance(800);
+      await run.text('Nothing was sent.');
+      await run.done();
+      const resumed = `gen_${generations.size}`;
+      conversation.speechState(resumed, 'playing');
+      conversation.speechState(resumed, 'finished');
+      expect(kept().join(' ')).toContain('Let me see.');
+      expect(kept().join(' ')).toContain('Nothing was sent.');
+      expect(sent()).toHaveLength(1);
+    });
+  }
+
+  it('an agent that goes on without settling its approval is heard once the question was asked', async () => {
+    const { conversation, start, kept } = setup();
+    const run = await start();
+    await run.approval();
+    conversation.speechState('gen_1', 'playing');
+    await run.text('You have two ');
+    expect(kept()).toHaveLength(1);
+    conversation.speechState('gen_1', 'finished');
+    await run.text('meetings today. ');
+    expect(kept().at(-1)).toBe('You have two meetings today.');
   });
 
   it('"stop" to an approval also drops a word still held', async () => {

@@ -1126,6 +1126,19 @@ export class ConversationController {
     );
   }
 
+  /**
+   * Twring's line is over: words that waited for it play, unless the caller is already talking over
+   * where it was. Nothing is left for them to cut, so they have the floor and the words wait on.
+   */
+  private releaseAfterCue(turn: Turn): void {
+    if (this.userSpeaking && turn.generationId === undefined && turn.heldSpeech.trim() !== '') {
+      this.pendingBargeIn = undefined;
+      this.updateFloor();
+      return;
+    }
+    this.releaseHeldSpeech(turn);
+  }
+
   /** The turn's own words are with the voice, and nothing of them has been heard yet. */
   private speechUnheard(turn: Turn): boolean {
     if (turn.inherited || turn.generationId === undefined) return false;
@@ -1693,7 +1706,9 @@ export class ConversationController {
       carry === undefined || superseded === undefined
         ? ''
         : heardPart
-          ? superseded.visible.slice(this.captionEnd(superseded)).trim() || carry
+          ? superseded.visible
+              .slice(visibleAt(superseded, superseded.spoken.length - superseded.heldSpeech.length))
+              .trim() || carry
           : superseded.answered
             ? joinText(superseded.carriedVisible, superseded.visible)
             : superseded.carriedVisible;
@@ -1856,7 +1871,7 @@ export class ConversationController {
         if (waiting !== undefined && (waiting.timers.has('cue') || ended.kind === 'approval')) {
           waiting.timers.get('cue')?.();
           waiting.timers.delete('cue');
-          this.releaseHeldSpeech(waiting);
+          this.releaseAfterCue(waiting);
         }
       }
       return;
@@ -2208,7 +2223,7 @@ export class ConversationController {
       this.speakCue(LINES[this.language].approvalDenied, 'approval');
     // Words that waited for the question play now; after a no, once Twring's line has ended
     // (speechState), and never on a stop.
-    else if (decision === 'approve' || !notifyAgent) this.releaseHeldSpeech(turn);
+    else if (decision === 'approve' || !notifyAgent) this.releaseAfterCue(turn);
     return true;
   }
 
@@ -2324,7 +2339,15 @@ export class ConversationController {
   private speak(turn: Turn, text: string): void {
     if (turn.muted) return;
     turn.spoken += text;
-    if (turn.generationEnded || (this.speechWaits && turn.generationId === undefined)) {
+    // New words after an approval question was asked in full: the agent went on without its answer
+    // (some never say so). They are spoken; words from before the question still wait for it.
+    const wentOn =
+      turn.approval !== undefined &&
+      text.trim() !== '' &&
+      this.cue === undefined &&
+      !this.userSpeaking &&
+      this.heldShort === undefined;
+    if (turn.generationEnded || (this.speechWaits && !wentOn && turn.generationId === undefined)) {
       turn.heldSpeech += text;
       return;
     }
@@ -2690,9 +2713,15 @@ export class ConversationController {
     this.log('agent_turn_superseded', { turn_id: turn.id });
     // Heard: what was heard goes in the transcript. Unheard: it is carried on, or was never said.
     if (turn.heard) this.recordAgent(turn, !turn.speechDone);
+    // A finished answer whose rest is still held: the next turn says it, or it is only read.
+    const restUnheard =
+      turn.answered &&
+      !turn.muted &&
+      turn.generationId === undefined &&
+      turn.heldSpeech.trim() !== '';
     this.stopTurn(turn, 'superseded');
     // Heard: the captions stay on what was heard. Never heard: its whole text, as before.
-    this.sendText(turn, true, turn.heard ? 'heard' : 'whole');
+    this.sendText(turn, true, turn.heard && !restUnheard ? 'heard' : 'whole');
     return turn;
   }
 
