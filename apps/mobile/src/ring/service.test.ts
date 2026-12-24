@@ -135,6 +135,10 @@ const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('expo-router', () => ({ router: { push: nav.push } }));
 vi.mock('@twring/config/mobile', () => ({ relayUrl: () => '' }));
 vi.mock('@/api', () => ({ twringApi: () => undefined }));
+vi.mock('../access/store', () => ({
+  getAccessState: () => ({ status: 'unknown' }),
+  subscribeAccess: () => () => undefined,
+}));
 vi.mock('@/api/client', () => ({ ApiError: class extends Error {}, createTwringApi: () => ({}) }));
 vi.mock('@/api/app-version', () => ({ appVersionLabel: () => 'test' }));
 vi.mock('@/auth/random-values', () => ({ installRandomValues: () => undefined }));

@@ -12,6 +12,7 @@ import { appVersionLabel } from '@/api/app-version';
 import { addBeforeSignOut, authController, hostedApiAuth } from '@/auth';
 import { installRandomValues } from '@/auth/random-values';
 import { mobileEnv } from '@/config/env';
+import { getAccessState, subscribeAccess } from '../access/store';
 import { createBillingSignIn } from '../billing/sign-in';
 import { billingBreadcrumb, reportSealSelfTestFailed } from '@/observability/sentry';
 import { purchases } from '../platform/purchases';
@@ -460,11 +461,21 @@ export function useBillingSignIn(): void {
     const check = () => {
       if (profileStore.active().kind !== 'hosted') return;
       const state = authController()?.getState();
-      if (state?.status === 'signed_in') void billingSignIn.signedIn(state.userId);
+      const member = getAccessState().status === 'member';
+      if (state?.status === 'signed_in') void billingSignIn.signedIn(state.userId, member);
     };
     check();
+    // A step refused or offline is tried again at the next access change or return to the app.
     const unsubscribe = authController()?.subscribe(check);
-    return () => unsubscribe?.();
+    const unsubscribeAccess = subscribeAccess(check);
+    const appState = AppState.addEventListener('change', (next) => {
+      if (next === 'active') check();
+    });
+    return () => {
+      unsubscribe?.();
+      unsubscribeAccess();
+      appState.remove();
+    };
   }, []);
 }
 
