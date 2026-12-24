@@ -1178,6 +1178,71 @@ describe('adapters: crashes, hangs, and races', () => {
     adapter.close();
   });
 
+  it('acp: a caller that stops reading after a cancel still gets the stuck agent replaced', async () => {
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new AcpAdapter({
+      command: 'gemini',
+      args: ['--acp'],
+      cwd: '/w',
+      spawn,
+      cancelTimeoutMs: 30,
+    });
+    const update = (t: string) => ({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 's1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } },
+      },
+    });
+    const controller = new AbortController();
+    // Like session.ts: stop reading at the first event after the abort.
+    const first = (async () => {
+      for await (const event of adapter.sendTurn('long task', controller.signal)) {
+        void event;
+        if (controller.signal.aborted) break;
+      }
+    })();
+    const old = await spawned[0]!;
+    const init = await old.next((m) => m.method === 'initialize');
+    old.out({
+      jsonrpc: '2.0',
+      id: init.id,
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+    });
+    const session = await old.next((m) => m.method === 'session/new');
+    old.out({ jsonrpc: '2.0', id: session.id, result: { sessionId: 's1' } });
+    await old.next((m) => m.method === 'session/prompt');
+    controller.abort();
+    await old.next((m) => m.method === 'session/cancel');
+    old.out(update('ignored'));
+    await first;
+
+    const second = collect(adapter.sendTurn('next', new AbortController().signal));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    // The stuck agent keeps talking: none of it may reach the new turn.
+    old.out(update('late'));
+    const fresh = await Promise.race([
+      spawned[1]!,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 200)),
+    ]);
+    expect(fresh).not.toBeNull();
+    const freshInit = await fresh!.next((m) => m.method === 'initialize');
+    fresh!.out({
+      jsonrpc: '2.0',
+      id: freshInit.id,
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+    });
+    const load = await fresh!.next((m) => m.method === 'session/load');
+    fresh!.out({ jsonrpc: '2.0', id: load.id, result: {} });
+    const prompt = await fresh!.next((m) => m.method === 'session/prompt');
+    fresh!.out(update('new'));
+    fresh!.out({ jsonrpc: '2.0', id: prompt.id, result: { stopReason: 'end_turn' } });
+    expect(text(await second)).toBe('new');
+    expect(old.killed).toBe(true);
+    adapter.close();
+  });
+
   it('codex: a thread id that is not a plain id is never put back on a command line', async () => {
     const { spawn, spawned } = fakeSpawner();
     const adapter = new CodexAdapter({ command: 'codex', cwd: '/w', spawn });
