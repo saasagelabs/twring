@@ -1,4 +1,4 @@
-import { generateSealKeyPair, isActive, userRef } from '@twring/contracts';
+import { generateSealKeyPair, INITIAL_CALL_STATE, isActive, userRef } from '@twring/contracts';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect } from 'react';
@@ -12,6 +12,7 @@ import { appVersionLabel } from '@/api/app-version';
 import { addBeforeSignOut, authController, hostedApiAuth } from '@/auth';
 import { installRandomValues } from '@/auth/random-values';
 import { mobileEnv } from '@/config/env';
+import { getAccessState, subscribeAccess } from '../access/store';
 import { createBillingSignIn } from '../billing/sign-in';
 import { billingBreadcrumb, reportSealSelfTestFailed } from '@/observability/sentry';
 import { purchases } from '../platform/purchases';
@@ -39,7 +40,7 @@ import { loadDeviceId } from './device-id';
 import { HandledRings } from './handled-rings';
 import { showsInAppRing } from './in-app-ring';
 import { answerSystemRing, type AnsweredRoute, type SystemAnswerDeps } from './system-answer';
-import { answeredRing, openedNotificationRoute } from './system-call';
+import { answeredRing, createSystemCallSync, openedNotificationRoute } from './system-call';
 
 const NOTIFICATIONS_ASKED_KEY = 'cord.ring_notifications_asked';
 const PENDING_DEVICE_KEY = 'cord.ring_pending_device';
@@ -310,7 +311,10 @@ function systemAnswerDeps(): SystemAnswerDeps {
       else ringPlatform.endSystemCall?.();
     },
     endSystemCall: () => ringPlatform.endSystemCall?.(),
-    joinCall: (target, session) => startCall(target, session, { open: false }),
+    joinCall: (target, session) => {
+      systemCallSync.answering();
+      startCall(target, session, { open: false });
+    },
     showWhenActive,
     notify: (title, body) => ringPlatform.notify?.(title, body),
   };
@@ -354,25 +358,18 @@ function takeOpenedNotification(): void {
 }
 
 /** iOS: hang-up and mute on the system call screen drive the app's call, and back. */
+const systemCallSync = createSystemCallSync({
+  view: () => callController()?.getView() ?? { call: INITIAL_CALL_STATE, muted: false },
+  endSystemCall: () => ringPlatform.endSystemCall?.(),
+  setSystemCallMuted: (muted) => ringPlatform.setSystemCallMuted?.(muted),
+  hangUp: () => void callController()?.hangUp(),
+  setMuted: (muted) => void callController()?.setMuted(muted),
+});
+
 function syncSystemCall(): () => void {
-  let wasActive = false;
-  let wasMuted = false;
-  const controller = callController();
-  const unsubscribe = controller?.subscribe(() => {
-    const view = controller.getView();
-    const active = isActive(view.call);
-    if (wasActive && !active) ringPlatform.endSystemCall?.();
-    if (active && view.muted !== wasMuted) ringPlatform.setSystemCallMuted?.(view.muted);
-    wasActive = active;
-    wasMuted = view.muted;
-  });
-  const ended = ringPlatform.onSystemCallEnded?.(() => {
-    const call = callController();
-    if (call !== undefined && isActive(call.getView().call)) void call.hangUp();
-  });
-  const muted = ringPlatform.onSystemCallMuted?.((value) => {
-    void callController()?.setMuted(value);
-  });
+  const unsubscribe = callController()?.subscribe(() => systemCallSync.changed());
+  const ended = ringPlatform.onSystemCallEnded?.(() => systemCallSync.systemCallEnded());
+  const muted = ringPlatform.onSystemCallMuted?.((value) => systemCallSync.systemCallMuted(value));
   return () => {
     unsubscribe?.();
     ended?.();
@@ -464,11 +461,21 @@ export function useBillingSignIn(): void {
     const check = () => {
       if (profileStore.active().kind !== 'hosted') return;
       const state = authController()?.getState();
-      if (state?.status === 'signed_in') void billingSignIn.signedIn(state.userId);
+      const member = getAccessState().status === 'member';
+      if (state?.status === 'signed_in') void billingSignIn.signedIn(state.userId, member);
     };
     check();
+    // A step refused or offline is tried again at the next access change or return to the app.
     const unsubscribe = authController()?.subscribe(check);
-    return () => unsubscribe?.();
+    const unsubscribeAccess = subscribeAccess(check);
+    const appState = AppState.addEventListener('change', (next) => {
+      if (next === 'active') check();
+    });
+    return () => {
+      unsubscribe?.();
+      unsubscribeAccess();
+      appState.remove();
+    };
   }, []);
 }
 

@@ -96,6 +96,56 @@ describe('outbox', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(send).toHaveBeenCalledTimes(2);
   });
+  it.each(['minutes_used_up', 'daily_limit_reached'] as const)(
+    'fails at once on %s so Retry and Delete show',
+    async (code) => {
+      vi.useFakeTimers();
+      const refusal = new ApiError(
+        'http',
+        code,
+        undefined,
+        new Date(Date.now() + 3_600_000),
+        429,
+        undefined,
+        'Out of minutes.',
+      );
+      const send = vi
+        .fn<
+          (
+            agentId: string,
+            request: { clientId: string; text: string },
+            signal: AbortSignal,
+          ) => Promise<ThreadMessage>
+        >()
+        .mockRejectedValue(refusal);
+      const box = new Outbox(send, () => undefined, timers);
+      box.send(agent, 'hello');
+      await flush();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(box.list(agent)[0]).toMatchObject({ state: 'failed', error: refusal });
+    },
+  );
+  it('caps the wait for any other 429 at a minute', async () => {
+    vi.useFakeTimers();
+    const send = vi
+      .fn<
+        (
+          agentId: string,
+          request: { clientId: string; text: string },
+          signal: AbortSignal,
+        ) => Promise<ThreadMessage>
+      >()
+      .mockRejectedValueOnce(
+        new ApiError('http', undefined, undefined, new Date(Date.now() + 3_600_000), 429),
+      )
+      .mockImplementationOnce((_agent, request) => Promise.resolve(message(request.clientId)));
+    const box = new Outbox(send, () => undefined, timers);
+    box.send(agent, 'hello');
+    await flush();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
   it('uploads in order, preserves upload ids on retry, then sends the message', async () => {
     const ids = ['fil_aaaaaaaaaaaaaaaaaaaa', 'fil_bbbbbbbbbbbbbbbbbbbb'];
     const uploaded: string[] = [];
