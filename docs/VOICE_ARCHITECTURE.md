@@ -228,6 +228,10 @@ Exception (ADR-032, owner-approved): when an owner turn still has no agent text 
 says one short acknowledgement in the agent's voice ("Okay, one moment."), once per turn, cut by the
 agent's first words. It claims nothing about the work. `PRESENCE_ACK=off` disables it.
 
+A caller who only checks in while the agent works ("hello?", "are you there?") does not restart it
+(ADR-060). Twring answers with the line above or "Still working on it.", each at most once per turn,
+then only with the tone.
+
 ## 14. TTS cancellation contract
 
 TTS session exposes conceptually:

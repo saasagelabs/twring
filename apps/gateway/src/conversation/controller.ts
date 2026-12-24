@@ -68,7 +68,7 @@ import {
   progressLine,
   spokenActivityLabel,
 } from './presence';
-import { LINES, STOP_WORDS, type LineLanguage } from './lines';
+import { CHECK_IN_WORDS, LINES, STOP_WORDS, type LineLanguage } from './lines';
 import { SpeechTextFilter } from './speech-text';
 import {
   APPROVAL_TIMEOUT_MS,
@@ -264,6 +264,36 @@ const BACKCHANNEL_PHRASES = BACKCHANNEL_WORDS.map((w) => echoWords(w));
 /** `words` only acknowledge ("yeah", "okay got it"), asking nothing. */
 function isBackchannel(words: readonly string[]): boolean {
   return consistsOf(words, BACKCHANNEL_PHRASES, false);
+}
+
+const CHECK_IN_BY_LANGUAGE = new Map<LineLanguage, readonly (readonly string[])[]>();
+/** English check-in phrases plus the call language's, longest first. */
+function checkInPhrases(language: LineLanguage): readonly (readonly string[])[] {
+  let phrases = CHECK_IN_BY_LANGUAGE.get(language);
+  if (phrases === undefined) {
+    phrases = [...(CHECK_IN_WORDS.en ?? []), ...(CHECK_IN_WORDS[language] ?? [])]
+      .map((w) => echoWords(w))
+      .sort((a, b) => b.length - a.length);
+    CHECK_IN_BY_LANGUAGE.set(language, phrases);
+  }
+  return phrases;
+}
+
+/**
+ * `words` only ask whether anyone is there ("hello?", "Hermes, can you hear me?"): check-in phrases
+ * with or without the agent's name, or its whole name alone.
+ */
+export function isCheckIn(
+  words: readonly string[],
+  language: LineLanguage = 'en',
+  agentName?: string,
+): boolean {
+  if (words.length === 0) return false;
+  const name = agentName === undefined ? [] : echoWords(agentName);
+  const rest = words.filter((w) => !name.includes(w));
+  // One word of a longer name may be a request of its own ("build" to "Build Agent").
+  if (rest.length === 0) return words.join(' ') === name.join(' ');
+  return consistsOf(rest, checkInPhrases(language), false);
 }
 
 /** A voice pause in progress (ADR-015): the turn's speech waits, nothing cancelled. */
@@ -1397,8 +1427,67 @@ export class ConversationController {
   }
 
   /**
-   * Sends `text` to the agent as a new turn, superseding any turn in progress, unless that turn is
-   * working with tools (ADR-026): then `text` waits behind it, and only a stop request cancels it.
+   * The turn still owes the caller its answer and `text` asks for nothing new (ADR-060): "hello?"
+   * or "are you there?" into the silence, or an "okay" before the agent has said a word. The agent
+   * carries on, and anything held while the caller spoke plays now. True when that was so.
+   */
+  private keepsWorking(turn: Turn, text: string): boolean {
+    // An agent that failed owes nothing more: the caller's words go to it as a new turn.
+    const owed =
+      !turn.agentDone || (turn.answered && (!turn.heard || turn.heldSpeech.trim() !== ''));
+    if (turn.muted || !owed) return false;
+    const words = echoWords(text);
+    const checkIn = isCheckIn(words, this.language, this.options.agentName);
+    // Once the agent has spoken (this answer, or the one before it still playing), an "okay" may
+    // answer what it said.
+    if (!checkIn && (turn.heard || turn.sentEarly || !isBackchannel(words))) return false;
+    this.log('turn_kept', {
+      turn_id: turn.id,
+      kind: checkIn ? 'check_in' : 'backchannel',
+      words: words.length,
+    });
+    turn.yielded = false;
+    this.releaseHeldSpeech(turn);
+    this.sendQueued(); // the agent may have finished while the caller spoke
+    if (checkIn) this.answerCheckIn(turn);
+    this.updateFloor();
+    return true;
+  }
+
+  /**
+   * The caller asked whether anyone is there: one of the lines the turn would get anyway, now
+   * instead of later, and only the soft tone once those are used up (ADR-060).
+   */
+  private answerCheckIn(turn: Turn): void {
+    if (this.options.presenceCues !== true || this.turn !== turn || turn.agentDone) return;
+    if (turn.generationId !== undefined || turn.heldSpeech.trim() !== '' || this.cue !== undefined)
+      return;
+    if (this.options.acknowledge === true && !turn.acked && turn.visible === '') {
+      this.acknowledge(turn);
+      return;
+    }
+    if (turn.genericProgressSaid || turn.progressLines >= MAX_PROGRESS_LINES) {
+      this.playTone(turn);
+      return;
+    }
+    turn.genericProgressSaid = true;
+    this.sayProgress(turn, undefined, 'generic');
+  }
+
+  /**
+   * Must the caller's next words wait behind `turn`? Yes while it works with tools (ADR-026), and
+   * while its answer is unheard but its request could not be sent again with the new words
+   * (mergeSkip): cancelling it then would lose the request (ADR-060).
+   */
+  private mustWaitBehind(turn: Turn): boolean {
+    if (turn.agentDone) return false;
+    return turn.toolStarted || (!turn.heard && !turn.muted && this.mergeSkip(turn) !== undefined);
+  }
+
+  /**
+   * Sends `text` to the agent as a new turn, superseding any turn in progress, unless that turn
+   * must finish first (mustWaitBehind): then `text` waits, and only a stop request cancels it.
+   * Words that ask for nothing new leave the turn alone (keepsWorking).
    */
   private commitTurn(
     text: string,
@@ -1412,7 +1501,8 @@ export class ConversationController {
       return;
     }
     const current = this.turn;
-    if (current !== undefined && !current.agentDone && current.toolStarted) {
+    if (source === 'owner' && current !== undefined && this.keepsWorking(current, text)) return;
+    if (current !== undefined && this.mustWaitBehind(current)) {
       this.queueTurn(current, text, startedAt);
       return;
     }
@@ -1484,7 +1574,7 @@ export class ConversationController {
     this.sendTurn(queued.text, queued.startedAt, queued.turns, 'queued', undefined, current);
   }
 
-  /** The owner spoke while the agent works with tools: their words wait for the next turn. */
+  /** The owner spoke while the agent works (mustWaitBehind): their words wait for the next turn. */
   private queueTurn(current: Turn, text: string, startedAt: number): void {
     const previous = this.queued;
     const queued = {
@@ -2660,14 +2750,19 @@ export class ConversationController {
     const labelKind = label === undefined ? 'generic' : (turn.activityKind ?? 'activity');
     if (label === undefined) turn.genericProgressSaid = true;
     else turn.lastSpokenProgressLabel = label;
+    this.sayProgress(turn, turn.activity, labelKind);
+  }
+
+  /** Speaks one progress line, counts it, and arms the next. */
+  private sayProgress(turn: Turn, activity: string | undefined, labelKind: string): void {
     turn.progressLines += 1;
-    turn.lastLineAt = now;
+    turn.lastLineAt = this.options.scheduler.now();
     this.log('progress_line', {
       turn_id: turn.id,
       label_kind: labelKind,
       line: turn.progressLines,
     });
-    this.speakCue(progressLine(turn.activity, this.language), 'progress', turn);
+    this.speakCue(progressLine(activity, this.language), 'progress', turn);
     this.scheduleProgress(turn);
   }
 
