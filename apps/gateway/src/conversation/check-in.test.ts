@@ -335,6 +335,8 @@ describe('a check-in or a wait in the awkward moments', () => {
     conversation.userTurn('hello?');
     scheduler.advance(800);
     await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
+    await flushMicrotasks();
     // Sent while the answer plays, as ADR-026 does.
     expect(said()).toBe('Two meetings.');
     expect(sent()).toEqual([calendar, weather]);

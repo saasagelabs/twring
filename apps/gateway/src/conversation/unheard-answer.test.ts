@@ -98,6 +98,7 @@ function setup(options: { cues?: boolean } = {}) {
     totalAudioMs: () => undefined,
     playTone: () => undefined,
   };
+  const hangups = { count: 0 };
   const scheduler = new ManualScheduler();
   const logger = recordingLogger();
   const conversation = new ConversationController({
@@ -107,6 +108,7 @@ function setup(options: { cues?: boolean } = {}) {
     scheduler,
     logger,
     send: () => undefined,
+    onAgentHangup: () => (hangups.count += 1),
     agentName: 'Hermes',
     shortTurnHoldMs: 800,
     ...(options.cues === true && { presenceCues: true, acknowledge: true }),
@@ -125,7 +127,7 @@ function setup(options: { cues?: boolean } = {}) {
     await say('what is on my calendar today');
     return runs[0]!;
   };
-  return { conversation, scheduler, runs, sent, kept, say, events, start, generations };
+  return { conversation, scheduler, runs, sent, kept, say, events, start, generations, hangups };
 }
 
 const ANSWER = 'You have two meetings today.';
@@ -402,6 +404,135 @@ describe('the awkward moments of a held answer', () => {
     await run.done();
     expect(kept()).toEqual([ANSWER]);
     expect(sent()).toHaveLength(1);
+  });
+});
+
+describe('answers of agents that speak before they work', () => {
+  /** "Let me check." was heard, then a tool ran: gen_1 is over, the answer is still to come. */
+  async function afterPreamble() {
+    const s = setup();
+    const run = await s.start();
+    await run.text('Let me check.');
+    await run.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'x' });
+    s.conversation.speechState('gen_1', 'playing');
+    s.conversation.speechState('gen_1', 'finished');
+    await run.push({ type: 'tool.end', tool_call_id: 't', status: 'success' });
+    return { ...s, run };
+  }
+
+  it('"hello?" before the answer makes a sound does not cut it', async () => {
+    const { conversation, scheduler, run, kept, sent } = await afterPreamble();
+    await run.text(ANSWER);
+    await run.done();
+    conversation.userSpeechStarted();
+    conversation.userPartial('hello');
+    conversation.userTurn('hello?');
+    scheduler.advance(800);
+    await flushMicrotasks();
+    expect(kept()).toEqual(['Let me check.', ANSWER]);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('an answer that arrives whole while "thank you" is held plays before the next one', async () => {
+    const { conversation, scheduler, run, runs, kept } = await afterPreamble();
+    conversation.userSpeechStarted();
+    conversation.userTurn('thank you');
+    await run.text(ANSWER);
+    await run.done();
+    scheduler.advance(800);
+    await flushMicrotasks();
+    await runs[1]!.text('Welcome.');
+    await runs[1]!.done();
+    expect(kept().join(' ')).toBe(`Let me check. ${ANSWER} Welcome.`);
+  });
+
+  it('a queued request waits for the first sound of the answer, so "hello?" cannot cut it', async () => {
+    const { conversation, scheduler, run, sent, kept } = await afterPreamble();
+    await runsQueued(conversation, scheduler);
+    await run.text(ANSWER);
+    await run.done();
+    expect(sent()).toHaveLength(1);
+    conversation.userSpeechStarted();
+    conversation.userPartial('hello');
+    conversation.userTurn('hello?');
+    scheduler.advance(800);
+    await flushMicrotasks();
+    expect(kept()).toEqual(['Let me check.', ANSWER]);
+    conversation.speechState('gen_3', 'playing');
+    await flushMicrotasks();
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('a queued request still goes when the voice loses the answer before its first sound', async () => {
+    const { conversation, scheduler, run, sent } = await afterPreamble();
+    await runsQueued(conversation, scheduler);
+    await run.text(ANSWER);
+    await run.done();
+    conversation.speechState('gen_2', 'failed');
+    await flushMicrotasks();
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('an answer waiting for its voice to come back plays after "hello?"', async () => {
+    const { conversation, scheduler, start, kept, sent, generations } = setup();
+    const run = await start();
+    await run.text(ANSWER);
+    await run.done();
+    generations.get('gen_1')!.cut = true; // the pipeline drops it as the caller speaks
+    conversation.speechState('gen_1', 'failed', false, true);
+    conversation.userSpeechStarted();
+    conversation.userTurn('hello?');
+    scheduler.advance(800);
+    await flushMicrotasks();
+    expect(kept()).toEqual([ANSWER]);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('words written before an approval play after it, not over the question', async () => {
+    const { conversation, start, kept } = setup();
+    const run = await start();
+    await run.text('Let me look.');
+    await run.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'x' });
+    conversation.speechState('gen_1', 'playing');
+    await run.push({ type: 'tool.end', tool_call_id: 't', status: 'success' });
+    await run.text('The draft says: we accept.');
+    await run.approval();
+    expect(kept().join(' ')).not.toContain('we accept');
+    conversation.speechState('gen_2', 'playing');
+    conversation.speechState('gen_2', 'finished');
+    expect(conversation.resolveApproval('appr_1', 'approve', 'tap')).toBe(true);
+    await run.text(' Sent.');
+    await run.done();
+    expect(kept().slice(1).join(' ')).toContain('we accept');
+  });
+
+  it('"stop" to an approval also drops a word still held', async () => {
+    const { conversation, scheduler, start, sent } = setup();
+    const run = await start();
+    await run.activity();
+    conversation.userSpeechStarted();
+    conversation.userTurn('in Chennai');
+    await run.approval();
+    conversation.userSpeechStarted();
+    conversation.userTurn('stop');
+    scheduler.advance(3000);
+    await flushMicrotasks();
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('"hello?" then "sorry" leaves the turn as it was: a goodbye still hangs up', async () => {
+    const { conversation, scheduler, start, hangups } = setup();
+    const run = await start();
+    conversation.userSpeechStarted();
+    conversation.userTurn('hello?');
+    await run.text('Goodbye. ⟪hangup⟫');
+    await run.done();
+    conversation.userSpeechStarted();
+    conversation.userTurn('sorry');
+    conversation.speechState('gen_1', 'playing');
+    conversation.speechState('gen_1', 'finished');
+    scheduler.advance(20_000);
+    expect(hangups.count).toBe(1);
   });
 });
 

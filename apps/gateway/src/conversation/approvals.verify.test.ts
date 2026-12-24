@@ -244,18 +244,22 @@ describe('approvals: the prompt and the agent speech it interrupts', () => {
 });
 
 describe('approvals: Twring lines never silently replace the agent speaking', () => {
-  it('a tap deny while the agent talks skips the "I said no" line and the reply still ends', async () => {
+  it('what the agent says while it waits never cuts the question; it plays after the "I said no" line', async () => {
     const { speech, conversation, play, floors, pending } = setup();
     const channel = await pending();
     const prompt = promptOf(speech)!;
     play(prompt, 'playing');
-    // The agent talks while it waits (its words win over Twring's line).
     channel.text('While you decide, I am listing what is in there. ');
     await flushMicrotasks();
-    const talking = speech.active!;
-    play(talking, 'playing');
+    expect(speech.active).toBe(prompt);
     expect(conversation.resolveApproval('apr_1', 'deny', 'tap')).toBe(true);
-    expect(speech.calls).not.toContain(`replaced ${talking}`);
+    const no = speech.active!;
+    expect(speech.texts.get(no)).not.toContain('listing');
+    play(no, 'playing');
+    play(no, 'finished');
+    const talking = speech.active!;
+    expect(speech.texts.get(talking)).toContain('listing what is in there');
+    play(talking, 'playing');
     channel.text('Okay, leaving it.');
     channel.done();
     await flushMicrotasks();

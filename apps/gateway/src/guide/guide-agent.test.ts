@@ -354,3 +354,22 @@ it('a question sent inside the `done` of the last answer finds that answer in th
   expect(requests[1]!.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
   expect(agent.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
 });
+
+it('an answer the caller cut stays before their next question in the history', async () => {
+  const cut: Script = async function* (signal) {
+    yield delta('Plus costs');
+    await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve()));
+  };
+  const { agent, requests } = await connected([cut, say('Answer two.')]);
+  const abort = new AbortController();
+  const first = collect(agent.sendTurn(turn(1), abort.signal));
+  await new Promise((resolve) => setImmediate(resolve));
+  abort.abort();
+  const second = collect(agent.sendTurn(turn(2), new AbortController().signal));
+  await Promise.all([first, second]);
+  expect(requests[1]!.messages.map((m) => m.content)).toEqual([
+    'question 1',
+    'Plus costs',
+    'question 2',
+  ]);
+});

@@ -94,6 +94,8 @@ export class GuideAgent implements TwringAgentAdapter {
   private readonly client: GuideClient;
   private readonly model: string;
   private readonly history: MessageParam[] = [];
+  /** Puts the running turn's answer so far in the history (sendTurn). */
+  private rememberAnswer?: () => void;
   private connected = false;
   private closed = false;
   private readonly now: () => number;
@@ -126,6 +128,8 @@ export class GuideAgent implements TwringAgentAdapter {
   async *sendTurn(turn: UserTurn, signal: AbortSignal): AsyncIterable<AgentEvent> {
     if (this.closed || !this.connected) throw new AdapterError('not_connected');
     if (signal.aborted) return;
+    // An answer the caller cut has not unwound yet: what it said goes before their next words.
+    this.rememberAnswer?.();
     this.history.push({ role: 'user', content: turn.text });
     this.trim();
     const guard = new AgentStreamGuard(turn.turnId);
@@ -142,6 +146,7 @@ export class GuideAgent implements TwringAgentAdapter {
       remembered = true;
       this.history.push({ role: 'assistant', content: text });
     };
+    this.rememberAnswer = remember;
     const emit = function* (chunk: string): Generator<AgentEvent> {
       if (!started) {
         started = true;

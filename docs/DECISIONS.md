@@ -2144,11 +2144,14 @@ silence and then hung up.
 
 - While a short turn is held (`SHORT_TURN_HOLD_MS`), the agent's answer waits for it, as it does
   while the caller talks. Before, it began and was cut when the hold ran out. Queued words wait too.
-- Speech over an answer that has not made a sound yet takes it back instead of muting it
-  (`speech_taken_back`). The caller's words then decide: it plays after a check-in or noise, plays
-  first when they ask for more, and a stop request drops it.
-- Words still waiting when an approval is asked give way to the question, as playing speech does.
-- "Stop" right after a held short turn stops the agent, as "stop" alone does.
+- Speech over words that have not made a sound yet takes them back instead of muting them
+  (`speech_taken_back`), also after a spoken "let me check". The caller's words then decide: they
+  play after a check-in or noise, play first when the caller asks for more (up to 600 characters; a
+  longer answer stays on screen, `unheard_answer_not_carried`), and a stop request drops them.
+- Queued words go out at the answer's first sound, not when the agent is done, for the same reason.
+- An approval question is never cut: the agent's words that were waiting, or that come while it is
+  being asked, play once it is settled. Before, text during the question cut it.
+- "Stop" also drops a short turn still held.
 
 ### Alternatives
 

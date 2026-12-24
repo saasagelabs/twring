@@ -3314,7 +3314,9 @@ describe('ConversationController ADR-017 and keep talking, milestone 5 pass (ver
     expect(adapter.channels).toHaveLength(1);
     agent.done();
     await flushMicrotasks();
-    conversation.speechState('gen_2', 'finished');
+    // Not a sound of gen_2 was out when they spoke: it was taken back, and plays again (ADR-060).
+    conversation.speechState('gen_3', 'playing');
+    await flushMicrotasks();
     expect(adapter.channels).toHaveLength(2);
     expect(adapter.channels[1]!.turn.text).toBe('yes');
   });
@@ -3454,6 +3456,8 @@ describe('ConversationController a working agent is not interrupted by more talk
     first.push({ type: 'tool.end', tool_call_id: 't', status: 'success' });
     first.text('The build is green.');
     first.done();
+    await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
     await flushMicrotasks();
     expect(speech.calls.filter((c) => c.startsWith('append gen_1')).join('')).toMatch(
       /build.*green/,
@@ -3637,6 +3641,8 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     first.text('The build passed.');
     first.done();
     await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
+    await flushMicrotasks();
     expect(adapter.channels.map((c) => c.turn.text)).toEqual(['check the build', 'and the tests']);
     expect(fields(logger, 'queued_turn_sent')).toEqual([
       expect.objectContaining({ queued_turns: 1, early: true }),
@@ -3721,6 +3727,8 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     first.text('The build is green and the report is ready to go out now.');
     first.done();
     await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
+    await flushMicrotasks();
     expect(adapter.channels.map((c) => c.turn.text)).toEqual(['check the build', 'also email Ram']);
     conversation.speechState('gen_1', 'playing');
     conversation.userSpeechStarted();
@@ -3764,6 +3772,8 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     first.text('All green so far and more to say about it.');
     first.done();
     await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
+    await flushMicrotasks();
     expect(adapter.channels).toHaveLength(2);
     conversation.speechState('gen_1', 'playing');
     conversation.userSpeechStarted();
@@ -3800,6 +3810,8 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     const { adapter, conversation, first, logger } = await working('and delete the old ones');
     first.text('Found twelve files in the folder that match.');
     first.done();
+    await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
     await flushMicrotasks();
     expect(adapter.channels).toHaveLength(2);
     conversation.speechState('gen_1', 'playing');
@@ -4069,8 +4081,9 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     first.text('The build passed.');
     first.done();
     await flushMicrotasks();
-    expect(s.adapter.channels).toHaveLength(2);
     s.conversation.speechState('gen_1', 'playing');
+    await flushMicrotasks();
+    expect(s.adapter.channels).toHaveLength(2);
     return { ...s, first, second: s.adapter.channels[1]! };
   }
 
@@ -4083,6 +4096,8 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     conversation.userTurn('and a cab');
     adapter.channels[0]!.text('Booked. Bye ⟪hangup⟫');
     adapter.channels[0]!.done();
+    await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
     await flushMicrotasks();
     expect(adapter.channels).toHaveLength(2);
     expect(fields(logger, 'queued_turn_sent')).toEqual([
@@ -4185,6 +4200,8 @@ describe('ConversationController ADR-026 queue, verifier pass', () => {
     second.push({ ...toolEnd, tool_call_id: 't2' });
     second.text('Tests pass.');
     second.done();
+    await flushMicrotasks();
+    conversation.speechState('gen_2', 'playing');
     await flushMicrotasks();
     expect(adapter.channels.map((c) => c.turn.text)).toEqual([
       'check the build',
