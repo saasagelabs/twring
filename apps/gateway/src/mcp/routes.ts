@@ -166,6 +166,8 @@ export interface McpRoutesOptions {
   publicUrl: string;
   supabaseUrl: string;
   authenticate(request: FastifyRequest): Promise<McpIdentity>;
+  /** Deleted by the operator within the tombstone (ADR-058): refused before any agent is made. */
+  recentlyDeleted?: (userId: string) => boolean;
   contacts: McpContacts;
   agents: AgentRepository;
   threads: ThreadService;
@@ -189,6 +191,9 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
       if (!requestLimit.tryAcquire(`${identity.id}\0${identity.clientId}`)) {
         reply.code(429).send(rpcError(null, -32000, 'Too many requests. Try again in a minute.'));
         return undefined;
+      }
+      if (options.recentlyDeleted?.(identity.id)) {
+        throw new AuthError(401, 'auth_invalid', 'Your session has ended. Sign in again.');
       }
       const contact = await options.contacts.getOrCreate(identity.id, identity.clientId);
       await options.contacts.touch(identity.id, contact);

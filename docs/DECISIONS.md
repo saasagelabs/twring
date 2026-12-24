@@ -2054,6 +2054,17 @@ Hosted Twring gets account deletion requests by email. The running gateway keeps
 - The sign-in account (Supabase) is still deleted separately, right after.
 - Backups keep a copy until they rotate.
 
+### Amendment (2026-12-24)
+
+- After a successful operator delete the gateway keeps the user id out for 2 hours (longer than the
+  1 hour access token): `GET /v1/me/access` answers the places full shape and creates no place or
+  reminder row, and `/mcp` refuses with 401 before it creates an agent. Keyed by user id only, so a
+  new sign-up with the same email (a new id) gets in. In memory: a restart clears it. In-app
+  deletion is unchanged.
+- A place found by email that carries another user id stays, and the signed-in account gets its own
+  row, so `account:find` lists both ids. Delete each: the first delete removes every row with that
+  email, so the second needs `--allow-missing-place`.
+
 ## ADR-059: Indonesian as a trial language (2026-12-23)
 
 **Status:** Accepted (trial, off by default)

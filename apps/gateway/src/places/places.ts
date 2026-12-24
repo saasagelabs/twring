@@ -73,12 +73,21 @@ export function createPlaceService(options: {
       const iso = at.toISOString();
       const day = iso.slice(0, 10);
       return options.places.update<AskResult>((items) => {
+        if (items.some((record) => record.user_id === userId)) {
+          return { items, result: { status: 'in' } };
+        }
+        // Found by email only. An imported row becomes this account's. One that belongs to another
+        // account id (an earlier account, or someone whose sign-in email changed since) stays, and
+        // this account gets its own: account tools then find both ids, and nobody loses a place.
         const index = items.findIndex((record) => matches(record, userId, normalized));
         if (index !== -1) {
           const found = items[index]!;
-          if (found.user_id !== undefined) return { items, result: { status: 'in' } };
+          const own = { ...found, user_id: userId };
+          if (found.user_id !== undefined) {
+            return { items: [...items, own], result: { status: 'in' } };
+          }
           const next = [...items];
-          next[index] = { ...found, user_id: userId };
+          next[index] = own;
           return { items: next, result: { status: 'in' } };
         }
         if (limit !== null && takenOn(items, day) >= limit) {

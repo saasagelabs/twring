@@ -103,10 +103,9 @@ export function buildAccountAdminServer(
     // allow_missing_place only covers the case where neither the user id nor the
     // email has a place left; a place for either one must be this same record.
     const records = await deps.places.read();
-    const byId = records.find((r) => r.user_id === userId);
-    const byEmail = records.find((r) => r.email === email);
-    const paired = byId !== undefined && byId === byEmail;
-    const neither = byId === undefined && byEmail === undefined;
+    // One email can have a place under two account ids (places.ts `ask`).
+    const paired = records.some((r) => r.user_id === userId && r.email === email);
+    const neither = !records.some((r) => r.user_id === userId || r.email === email);
     if (!paired && !(neither && parsed.data.allow_missing_place === true)) {
       log.warn(
         { event: 'account_admin_refused', code: 'place_not_found' },
@@ -130,6 +129,8 @@ export function buildAccountAdminServer(
     running.add(userId);
     try {
       const result = await deps.deleter(userId, log, { account: true, email });
+      // A token issued before this delete stays valid up to an hour: keep the id out meanwhile.
+      deps.deletions.markDeleted(userId);
       const remaining = await deps.counts(userId);
       const placesLeft = (await deps.places.read()).filter(
         (r) => r.user_id === userId || r.email === email,

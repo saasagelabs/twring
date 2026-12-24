@@ -157,14 +157,18 @@ describe('account admin routes', () => {
       expect(res.body).not.toContain('disk full');
     }
     expect(calls).toBe(2);
+    expect(deletions.recentlyDeleted('u1')).toBe(false);
     expect(lines.join('')).toContain('account_admin_failed');
     expect(lines.join('')).not.toContain('ann@example.com');
   });
 
   it('deletes the person with the app sequence and reports what is left', async () => {
-    const { post, stores, places } = await setup();
+    const { post, stores, places, deletions } = await setup();
     const res = await post('/accounts/delete', { user_id: 'u1', email: 'Ann@Example.com' });
     expect(res.statusCode).toBe(200);
+    // A still-valid access token must not bring the account back (ADR-058).
+    expect(deletions.recentlyDeleted('u1')).toBe(true);
+    expect(deletions.recentlyDeleted('u2')).toBe(false);
     const body = res.json<Reply>();
     expect(body.deleted.agents).toBe(1);
     expect(body.remaining).toEqual({ agents: 0, places: 0 });
@@ -305,4 +309,26 @@ describe('account admin socket', () => {
     expect(await startAccountAdminSocket(second.app, file, log)).toBe(false);
     expect((await stat(file)).isFile()).toBe(true);
   });
+});
+
+it('one email under two account ids: find lists both, and each can be deleted', async () => {
+  const { post, places } = await setup();
+  await places.update((items) => ({
+    items: [...items, { ...items[0]!, user_id: 'u9' }],
+    result: undefined,
+  }));
+  const found = await post('/accounts/find', { email: 'ann@example.com' });
+  expect(found.json<{ accounts: { user_id: string }[] }>().accounts.map((a) => a.user_id)).toEqual([
+    'u1',
+    'u9',
+  ]);
+  const second = await post('/accounts/delete', { user_id: 'u9', email: 'ann@example.com' });
+  expect(second.statusCode).toBe(200);
+  const first = await post('/accounts/delete', {
+    user_id: 'u1',
+    email: 'ann@example.com',
+    allow_missing_place: true,
+  });
+  expect(first.statusCode).toBe(200);
+  expect((await places.read()).map((p) => p.user_id)).toEqual(['u2']);
 });

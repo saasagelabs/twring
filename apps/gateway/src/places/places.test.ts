@@ -29,6 +29,32 @@ describe('places', () => {
       opensAt: '2026-11-30T00:00:00.000Z',
     });
   });
+  it('an email known under another account id gives this account its own place, and keeps the other', async () => {
+    const { service, places } = setup(null);
+    await places.update(() => ({
+      result: undefined,
+      items: [
+        { user_id: 'old', email: 'a@x.co', joined_at: '2026-11-01T00:00:00.000Z', via: 'app' },
+      ],
+    }));
+    expect(await service.ask('new', 'a@x.co', 'app')).toEqual({ status: 'in' });
+    expect(await service.ask('new', 'a@x.co', 'app')).toEqual({ status: 'in' });
+    expect((await places.read()).map((p) => p.user_id)).toEqual(['old', 'new']);
+    // The other one signs in with a new address now: still in.
+    expect(await service.isIn('old', 'b@x.co')).toBe(true);
+  });
+  it('adds nothing when the account already has its own row', async () => {
+    const { service, places } = setup(null);
+    await places.update(() => ({
+      result: undefined,
+      items: [
+        { user_id: 'old', email: 'a@x.co', joined_at: '2026-11-01T00:00:00.000Z', via: 'app' },
+        { user_id: 'new', email: 'b@x.co', joined_at: '2026-11-02T00:00:00.000Z', via: 'app' },
+      ],
+    }));
+    expect(await service.ask('new', 'a@x.co', 'app')).toEqual({ status: 'in' });
+    expect((await places.read()).map((p) => p.user_id)).toEqual(['old', 'new']);
+  });
   it('forget removes only that person, by account id or sign-in email', async () => {
     const { service, places } = setup(null);
     await service.ask('u1', 'a@x.co', 'app');
