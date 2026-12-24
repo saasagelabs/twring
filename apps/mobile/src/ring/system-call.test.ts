@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import type { CallState } from '@twring/contracts';
+import { describe, expect, it, vi } from 'vitest';
 
-import { answeredRing, openedNotificationRoute } from './system-call';
+import { answeredRing, createSystemCallSync, openedNotificationRoute } from './system-call';
 
 const ring = {
   type: 'cord.ring',
@@ -63,5 +64,69 @@ describe('iOS system call', () => {
       pathname: '/chats/[agentId]',
       params: { agentId: 'agt_1' },
     });
+  });
+});
+
+describe('iOS system call sync', () => {
+  const live = {
+    status: 'RECONNECTING',
+    callId: 'call_old',
+    readiness: { media: false, gateway: false },
+  } as const;
+  function setup() {
+    let view: { call: CallState; muted: boolean } = { call: { status: 'IDLE' }, muted: false };
+    const endSystemCall = vi.fn();
+    const hangUp = vi.fn();
+    const sync = createSystemCallSync({
+      view: () => view,
+      endSystemCall,
+      setSystemCallMuted: vi.fn(),
+      hangUp,
+      setMuted: vi.fn(),
+    });
+    const show = (call: CallState) => {
+      view = { call, muted: false };
+      sync.changed();
+    };
+    return { sync, show, endSystemCall, hangUp };
+  }
+
+  it('keeps the answered system call when it replaces a reconnecting call', () => {
+    const { sync, show, endSystemCall, hangUp } = setup();
+    show(live);
+    sync.answering();
+    show({ status: 'ENDING', callId: 'call_old' });
+    show({ status: 'ENDED', callId: 'call_old' });
+    sync.systemCallEnded();
+    show({ status: 'PREPARING' });
+    expect(endSystemCall).not.toHaveBeenCalled();
+    expect(hangUp).not.toHaveBeenCalled();
+    show({ status: 'LISTENING', callId: 'call_new' });
+    sync.systemCallEnded();
+    expect(hangUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('still ends the system call when the app or the agent ends the call', () => {
+    const { show, endSystemCall } = setup();
+    show({ status: 'LISTENING', callId: 'call_1' });
+    show({ status: 'ENDED', callId: 'call_1' });
+    expect(endSystemCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('hangs up the app call when the system call screen ends it', () => {
+    const { sync, show, endSystemCall, hangUp } = setup();
+    show({ status: 'LISTENING', callId: 'call_1' });
+    sync.systemCallEnded();
+    expect(hangUp).toHaveBeenCalledTimes(1);
+    show({ status: 'ENDED', callId: 'call_1' });
+    expect(endSystemCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends a newly answered call that fails to start', () => {
+    const { sync, show, endSystemCall } = setup();
+    sync.answering();
+    show({ status: 'PREPARING' });
+    show({ status: 'FAILED', error: { code: 'MIC_PERMISSION_DENIED' } as never });
+    expect(endSystemCall).toHaveBeenCalledTimes(1);
   });
 });

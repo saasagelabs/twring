@@ -811,6 +811,9 @@ export class Outbox {
             'unsupported_file_type',
             'storage_full',
             'files_daily_limit',
+            // Plan limits: waiting cannot help, so Retry and Delete show with the server's words.
+            'minutes_used_up',
+            'daily_limit_reached',
           ].includes(error.code ?? '') &&
           (error.kind === 'network' ||
             error.kind === 'timeout' ||
@@ -832,7 +835,10 @@ export class Outbox {
         }
         const delay =
           error instanceof ApiError && error.status === 429
-            ? Math.max(0, error.resetsAt ? error.resetsAt.getTime() - this.timers.now() : 10_000)
+            ? Math.min(
+                60_000,
+                Math.max(0, error.resetsAt ? error.resetsAt.getTime() - this.timers.now() : 10_000),
+              )
             : delays[attempt];
         if (!(await this.wait(delay))) return;
       } finally {

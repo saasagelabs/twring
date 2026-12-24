@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Purchases } from '@/platform/purchases';
 
+import { ApiError } from '../api/client';
+
 import { createBillingSignIn } from './sign-in';
 
 const DEVICE = `android-${'a'.repeat(32)}`;
@@ -59,8 +61,8 @@ function setup(opts: { trial?: boolean; store?: boolean } = {}) {
 describe('billing at sign-in', () => {
   it('configures the store, claims the phone and starts the trial once', async () => {
     const { billing, store, api } = setup({ trial: true });
-    await billing.signedIn('user-1');
-    await billing.signedIn('user-1');
+    await billing.signedIn('user-1', true);
+    await billing.signedIn('user-1', true);
     expect(store.configure).toHaveBeenCalledWith('user-1');
     expect(store.configure).toHaveBeenCalledTimes(1);
     expect(api.claimDevice).toHaveBeenCalledWith(DEVICE);
@@ -70,14 +72,14 @@ describe('billing at sign-in', () => {
 
   it('claims the phone without a trial, and without a store key', async () => {
     const { billing, api } = setup({ trial: false, store: false });
-    await billing.signedIn('user-1');
+    await billing.signedIn('user-1', true);
     expect(api.claimDevice).toHaveBeenCalledTimes(1);
     expect(api.startTrial).not.toHaveBeenCalled();
   });
 
   it('billing off on the server: no plan, no trial', async () => {
     const { billing, api } = setup({});
-    await billing.signedIn('user-1');
+    await billing.signedIn('user-1', true);
     expect(api.startTrial).not.toHaveBeenCalled();
   });
 
@@ -85,7 +87,7 @@ describe('billing at sign-in', () => {
     const { billing, store, api, failed } = setup({ trial: true });
     store.configure.mockRejectedValueOnce(new Error('store down'));
     api.startTrial.mockRejectedValueOnce(new Error('409'));
-    await expect(billing.signedIn('user-1')).resolves.toBeUndefined();
+    await expect(billing.signedIn('user-1', true)).resolves.toBeUndefined();
     expect(api.claimDevice).toHaveBeenCalled();
     expect(failed.mock.calls).toEqual([['store'], ['trial']]);
   });
@@ -93,18 +95,18 @@ describe('billing at sign-in', () => {
   it('a refused device claim (billing off: 404) skips the trial', async () => {
     const { billing, api, failed } = setup({ trial: true });
     api.claimDevice.mockRejectedValueOnce(new Error('404'));
-    await billing.signedIn('user-1');
+    await billing.signedIn('user-1', true);
     expect(api.usage).not.toHaveBeenCalled();
     expect(failed).toHaveBeenCalledWith('device');
   });
 
   it('sign-out logs the store out; a new account runs again', async () => {
     const { billing, store, api } = setup({ trial: false });
-    await billing.signedIn('user-1');
+    await billing.signedIn('user-1', true);
     store.signOut.mockRejectedValueOnce(new Error('anonymous'));
     await expect(billing.signedOut()).resolves.toBeUndefined();
     expect(store.signOut).toHaveBeenCalledTimes(1);
-    await billing.signedIn('user-1');
+    await billing.signedIn('user-1', true);
     expect(api.claimDevice).toHaveBeenCalledTimes(2);
   });
 });
@@ -112,8 +114,8 @@ describe('billing at sign-in', () => {
 describe('billing at sign-in: edge cases', () => {
   it('a second account on the same phone, without a sign-out between, runs again for that account', async () => {
     const { billing, store, api } = setup({ trial: true });
-    await billing.signedIn('user-1');
-    await billing.signedIn('user-2');
+    await billing.signedIn('user-1', true);
+    await billing.signedIn('user-2', true);
     expect(store.configure.mock.calls).toEqual([['user-1'], ['user-2']]);
     expect(api.claimDevice).toHaveBeenCalledTimes(2);
     expect(api.startTrial).toHaveBeenCalledTimes(2);
@@ -123,7 +125,7 @@ describe('billing at sign-in: edge cases', () => {
     const { billing, store, api, failed } = setup({ trial: true });
     store.configure.mockRejectedValueOnce(new Error('store down'));
     api.usage.mockRejectedValueOnce(new Error('offline'));
-    await expect(billing.signedIn('user-1')).resolves.toBeUndefined();
+    await expect(billing.signedIn('user-1', true)).resolves.toBeUndefined();
     expect(failed.mock.calls).toEqual([['store'], ['trial']]);
     expect(api.startTrial).not.toHaveBeenCalled();
   });
@@ -131,7 +133,7 @@ describe('billing at sign-in: edge cases', () => {
   it('a failing trial start never throws', async () => {
     const { billing, api, failed } = setup({ trial: true });
     api.startTrial.mockRejectedValueOnce(new Error('409'));
-    await expect(billing.signedIn('user-1')).resolves.toBeUndefined();
+    await expect(billing.signedIn('user-1', true)).resolves.toBeUndefined();
     expect(failed).toHaveBeenCalledWith('trial');
   });
 
@@ -144,8 +146,66 @@ describe('billing at sign-in: edge cases', () => {
 
   it('two sign-ins at once for one account run the work once', async () => {
     const { billing, store, api } = setup({ trial: true });
-    await Promise.all([billing.signedIn('user-1'), billing.signedIn('user-1')]);
+    await Promise.all([billing.signedIn('user-1', true), billing.signedIn('user-1', true)]);
     expect(store.configure).toHaveBeenCalledTimes(1);
+    expect(api.startTrial).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('billing at sign-in: waiting for a place', () => {
+  const http = (status: number) => new ApiError('http', undefined, undefined, undefined, status);
+
+  it('runs the device and trial steps only once the person has a place', async () => {
+    const { billing, store, api } = setup({ trial: true });
+    await billing.signedIn('user-1', false);
+    expect(store.configure).toHaveBeenCalledTimes(1);
+    expect(api.claimDevice).not.toHaveBeenCalled();
+    await billing.signedIn('user-1', true);
+    expect(store.configure).toHaveBeenCalledTimes(1);
+    expect(api.claimDevice).toHaveBeenCalledTimes(1);
+    expect(api.startTrial).toHaveBeenCalledTimes(1);
+    await billing.signedIn('user-1', true);
+    expect(api.claimDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it('tries again at the next chance after a network error or a refusal', async () => {
+    const { billing, api } = setup({ trial: true });
+    api.claimDevice.mockRejectedValueOnce(new ApiError('network'));
+    await billing.signedIn('user-1', true);
+    expect(api.startTrial).not.toHaveBeenCalled();
+    api.startTrial.mockRejectedValueOnce(http(503));
+    await billing.signedIn('user-1', true);
+    expect(api.claimDevice).toHaveBeenCalledTimes(2);
+    await billing.signedIn('user-1', true);
+    expect(api.claimDevice).toHaveBeenCalledTimes(2);
+    expect(api.startTrial).toHaveBeenCalledTimes(2);
+    await billing.signedIn('user-1', true);
+    expect(api.startTrial).toHaveBeenCalledTimes(2);
+  });
+
+  it('a final answer (billing off 404, trial 409) is not asked again', async () => {
+    const off = setup({ trial: true });
+    off.api.claimDevice.mockRejectedValueOnce(http(404));
+    await off.billing.signedIn('user-1', true);
+    await off.billing.signedIn('user-1', true);
+    expect(off.api.claimDevice).toHaveBeenCalledTimes(1);
+    expect(off.api.usage).not.toHaveBeenCalled();
+
+    const taken = setup({ trial: true });
+    taken.api.startTrial.mockRejectedValueOnce(http(409));
+    await taken.billing.signedIn('user-1', true);
+    await taken.billing.signedIn('user-1', true);
+    expect(taken.api.startTrial).toHaveBeenCalledTimes(1);
+  });
+
+  it('a no-place refusal (403 not_invited) is asked again once the person has a place', async () => {
+    const { billing, api } = setup({ trial: true });
+    api.claimDevice.mockRejectedValueOnce(
+      new ApiError('http', 'not_invited', undefined, undefined, 403),
+    );
+    await billing.signedIn('user-1', true);
+    await billing.signedIn('user-1', true);
+    expect(api.claimDevice).toHaveBeenCalledTimes(2);
     expect(api.startTrial).toHaveBeenCalledTimes(1);
   });
 });
