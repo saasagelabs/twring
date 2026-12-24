@@ -169,6 +169,11 @@ describe('cord-connect', () => {
       text: 'A caption',
       file_ids: [`fil_${'a'.repeat(20)}`],
     });
+    requests.length = 0;
+    const scope = 'ab'.repeat(16);
+    const scoped = await runCli(dir, ['message', '--file', first], { TWRING_SESSION_SCOPE: scope });
+    expect(scoped.code).toBe(0);
+    expect(JSON.parse(requests[1]!.body)).toMatchObject({ session_scope: scope });
   }, 30_000);
 
   it('does not send a message after a file upload fails', async () => {
