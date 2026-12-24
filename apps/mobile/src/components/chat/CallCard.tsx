@@ -42,12 +42,16 @@ export function CallCard({
           styles.chip,
           {
             backgroundColor: highlighted ? palette.accentTint : palette.surface,
-            borderColor: highlighted ? palette.accent : palette.border,
+            borderColor: highlighted ? palette.accent : 'transparent',
           },
         ]}
       >
-        <Icon name={missed ? 'phoneMissed' : 'phone'} size={16} color={color} />
-        <Text numberOfLines={1} style={[styles.line, { color }]}>
+        <Icon
+          name={missed ? 'phoneMissed' : 'phone'}
+          size={20}
+          color={missed ? palette.danger : palette.accent}
+        />
+        <Text numberOfLines={2} style={[styles.line, { color }]}>
           {line}
         </Text>
         <Text style={[styles.time, { color: palette.textTertiary }]}>{time}</Text>
@@ -61,7 +65,7 @@ export function CallCard({
           onPress={onCallBack}
           style={[
             styles.callBack,
-            { borderColor: palette.border, opacity: callBackDisabled ? 0.5 : 1 },
+            { backgroundColor: palette.accentTintStrong, opacity: callBackDisabled ? 0.5 : 1 },
           ]}
         >
           <Text style={[styles.callBackText, { color: palette.accent }]}>Call back</Text>
@@ -73,25 +77,26 @@ export function CallCard({
 
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', gap: 4, paddingVertical: 4 },
+  // A solid card on surface (look v2): the edge shows only on a search hit.
   chip: {
-    maxWidth: '100%',
-    minHeight: 40,
+    alignSelf: 'stretch',
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: radius.card,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
-  line: { flexShrink: 1, fontFamily: font.interMedium, fontSize: type.caption.fontSize },
-  time: { fontFamily: font.mono, fontSize: type.microLabel.fontSize },
+  line: { flexShrink: 1, ...type.rowLabel },
+  time: { marginLeft: 'auto', fontFamily: font.body, fontSize: type.support.fontSize },
   callBack: {
     minHeight: 48,
-    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.pill,
     paddingHorizontal: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  callBackText: { fontFamily: font.interMedium, fontSize: type.caption.fontSize },
+  callBackText: { ...type.rowLabel },
 });

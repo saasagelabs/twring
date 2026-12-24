@@ -8,7 +8,14 @@ import { type, usePalette } from '@/theme/tokens';
 const CONFIRM_MS = 1_500;
 
 /** "Copy" on a code block: copies the block, then shows "Copied" briefly. */
-export function CopyCodeButton({ code }: { code: string }) {
+export function CopyCodeButton({
+  code,
+  color,
+}: {
+  code: string;
+  /** Inside the own cyan bubble the words switch to dark ink. */
+  color?: string;
+}) {
   const palette = usePalette();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -46,7 +53,7 @@ export function CopyCodeButton({ code }: { code: string }) {
     >
       <Text
         style={{
-          color: copied ? palette.textSecondary : palette.accent,
+          color: color ?? (copied ? palette.textSecondary : palette.accent),
           fontFamily: font.bodyEmphasis,
           fontSize: type.caption.fontSize,
         }}

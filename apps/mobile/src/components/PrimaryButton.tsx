@@ -39,11 +39,7 @@ export function PrimaryButton({
           : tone === 'accent'
             ? // Flat cyan: glow is kept for live things (the call orb, a ringing Answer).
               { backgroundColor: pressed ? palette.accentDim : palette.accent }
-            : {
-                backgroundColor: palette.surface,
-                borderWidth: 1,
-                borderColor: palette.borderStrong,
-              },
+            : { backgroundColor: palette.accentTintStrong },
         { transform: [{ scale: pressed && !disabled ? 0.97 : 1 }] },
       ]}
     >
@@ -60,5 +56,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { fontFamily: font.bodyEmphasis, fontSize: type.body.fontSize },
+  label: { fontFamily: font.bodyEmphasis, fontSize: type.rowLabel.fontSize },
 });

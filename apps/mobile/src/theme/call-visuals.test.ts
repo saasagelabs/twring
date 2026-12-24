@@ -36,6 +36,10 @@ const callPalette: Palette = {
   success: 'success',
   warning: 'warning',
   danger: 'danger',
+  dangerFill: 'dangerFill',
+  toggleOff: 'toggleOff',
+  toggleKnobOff: 'toggleKnobOff',
+  toggleKnobOn: 'toggleKnobOn',
   onDanger: 'onDanger',
   listening: 'listening',
   reconnecting: 'reconnecting',
@@ -62,6 +66,9 @@ const callPalette: Palette = {
   dotOffline: 'dotOffline',
   ringOutline: 'ringOutline',
   bubbleOwn: 'bubbleOwn',
+  bubbleOwnText: 'bubbleOwnText',
+  bubbleOwnTextSecondary: 'bubbleOwnTextSecondary',
+  bubbleOwnInset: 'bubbleOwnInset',
 };
 
 describe('orb roles and colors', () => {

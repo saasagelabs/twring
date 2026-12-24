@@ -32,6 +32,14 @@ vi.mock('@/theme/tokens', () => ({
     border: '#333',
     textSecondary: '#aaa',
     textTertiary: '#888',
+    textPrimary: '#fff',
+    accentTint: '#022',
+    danger: '#f88',
+    scrimSoft: '#0008',
+    bubbleOwn: '#19D6F2',
+    bubbleOwnText: '#001620',
+    bubbleOwnTextSecondary: '#0B4452',
+    bubbleOwnInset: '#0012',
   }),
 }));
 vi.mock('@/threads/presentation', () => import('../../threads/presentation'));
@@ -116,7 +124,8 @@ it('shows a quoted block above a reply: who wrote it and two lines at most', () 
   );
   const block = all.find((item) => item.props.testID === 'bubble-quote');
   expect(block).toBeDefined();
-  expect((block?.props.style as { borderLeftColor?: string }[])[1].borderLeftColor).toBe('#0ff');
+  // Inside the own cyan bubble the quote edge is dark ink, never cyan on cyan.
+  expect((block?.props.style as { borderLeftColor?: string }[])[1].borderLeftColor).toBe('#001620');
   const texts = all.filter((item) => item.type === 'Text');
   expect(textsOf(all)).toContain('Hermes');
   expect(textsOf(all)).toContain('Shall I book the table?');

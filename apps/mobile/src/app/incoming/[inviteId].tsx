@@ -719,7 +719,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   answerRound: { backgroundColor: palette.accent, boxShadow: glow.accent },
-  declineRound: { backgroundColor: palette.danger, boxShadow: glow.danger },
+  declineRound: { backgroundColor: palette.dangerFill, boxShadow: glow.danger },
   answerPulse: {
     position: 'absolute',
     top: -7,

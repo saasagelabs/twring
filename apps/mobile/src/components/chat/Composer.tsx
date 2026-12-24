@@ -272,7 +272,7 @@ export function Composer({
           </Pressable>
         </View>
       ) : (
-        <View style={styles.row}>
+        <View style={[styles.row, { backgroundColor: palette.surface }]}>
           {filesAvailable && (
             <Pressable
               accessibilityRole="button"
@@ -282,12 +282,12 @@ export function Composer({
               style={styles.attach}
             >
               <Svg
-                width={22}
-                height={22}
+                width={24}
+                height={24}
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke={palette.textPrimary}
-                strokeWidth={1.7}
+                strokeWidth={1.8}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
@@ -295,12 +295,7 @@ export function Composer({
               </Svg>
             </Pressable>
           )}
-          <View
-            style={[
-              styles.field,
-              { backgroundColor: palette.surface, borderColor: palette.border },
-            ]}
-          >
+          <View style={[styles.field, !filesAvailable && styles.fieldAlone]}>
             <TextInput
               accessibilityLabel={`Message ${name}`}
               multiline
@@ -365,22 +360,24 @@ export function Composer({
   );
 }
 const styles = StyleSheet.create({
+  // One rounded bar on surface holding attach, the text, and mic or send (look v2).
   row: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    gap: 4,
+    marginHorizontal: 16,
+    marginVertical: 10,
+    padding: 4,
+    borderRadius: radius.xxl,
   },
   attach: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   field: {
     flex: 1,
-    borderRadius: radius.xl,
-    borderWidth: 1,
     minHeight: 48,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
+    paddingHorizontal: 4,
+    paddingVertical: 13,
   },
+  fieldAlone: { paddingLeft: 14 },
   input: {
     fontFamily: font.body,
     fontSize: type.body.fontSize,
@@ -402,7 +399,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: callPalette.danger },
+  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: callPalette.dangerFill },
   timer: { flex: 1, fontFamily: font.mono, fontSize: type.body.fontSize },
   action: {
     minHeight: 48,

@@ -2,16 +2,39 @@ import { font } from './fonts';
 
 /** Design tokens (docs/DESIGN_SYSTEM.md §3–4). Feature code uses these, never raw values. */
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 } as const;
-export const radius = { xs: 10, sm: 12, md: 14, lg: 18, xl: 22, xxl: 28, pill: 999 } as const;
+export const radius = {
+  xs: 10,
+  sm: 12,
+  md: 14,
+  lg: 18,
+  xl: 22,
+  /** Cards: settings groups, the hero card, sheets (look v2). */
+  card: 24,
+  xxl: 28,
+  pill: 999,
+} as const;
 
 export const type = {
-  display: { fontFamily: font.display, fontSize: 34, letterSpacing: -1.2 },
+  display: { fontFamily: font.display, fontSize: 36, letterSpacing: -1.2 },
   /** The title at the top of a screen: every tab and page uses this one size. */
-  screenTitle: { fontFamily: font.display, fontSize: 30, letterSpacing: -0.8 },
-  title: { fontFamily: font.title, fontSize: 24, letterSpacing: -0.6 },
+  screenTitle: { fontFamily: font.display, fontSize: 37, letterSpacing: -1.2 },
+  title: { fontFamily: font.title, fontSize: 24, letterSpacing: -0.5 },
   headline: { fontFamily: font.headline, fontSize: 19, letterSpacing: -0.3 },
-  body: { fontFamily: font.body, fontSize: 15, lineHeight: 22 },
-  bodyEmphasis: { fontFamily: font.bodyEmphasis, fontSize: 15, lineHeight: 22 },
+  /** The name on the large agent card at the top of Agents. */
+  heroName: { fontFamily: font.headline, fontSize: 19, letterSpacing: -0.3 },
+  /** The big name beside the photo on Agent details. */
+  detailName: { fontFamily: font.display, fontSize: 32, letterSpacing: -0.9 },
+  /** The name on a list row. */
+  rowTitle: { fontFamily: font.bodyEmphasis, fontSize: 17, letterSpacing: -0.3 },
+  /** A row inside a settings card, and the words on a button. */
+  rowLabel: { fontFamily: font.bodyEmphasis, fontSize: 16, letterSpacing: -0.2 },
+  /** The line under a name, and the value at the end of a row. */
+  support: { fontFamily: font.body, fontSize: 14 },
+  /** The heading above a group: sentence case, never capitals. */
+  sectionLabel: { fontFamily: font.bodyEmphasis, fontSize: 14, letterSpacing: 0 },
+  tabLabel: { fontFamily: font.bodyEmphasis, fontSize: 12 },
+  body: { fontFamily: font.body, fontSize: 16, lineHeight: 22 },
+  bodyEmphasis: { fontFamily: font.bodyEmphasis, fontSize: 16, lineHeight: 22 },
   caption: { fontFamily: font.caption, fontSize: 13 },
   mono: { fontFamily: font.mono, fontSize: 13, letterSpacing: 0.5 },
   microLabel: { fontFamily: font.microLabel, fontSize: 11, letterSpacing: 1.4 },
@@ -56,14 +79,21 @@ export interface Palette {
   accentTintStrong: string;
   /** Inactive dots, handles and tracks: decoration only, never text. */
   inactive: string;
-  /** Low-emphasis supporting text. The quietest color that text people must read may use (6:1 on black). */
+  /** Low-emphasis supporting text. The quietest color that text people must read may use (4.5:1 or better on every surface). */
   textTertiary: string;
-  /** Disabled controls and decoration only (2.3:1 on black): never for text people must read. */
+  /** Disabled controls and decoration only (under 4.5:1): never for text people must read. */
   textMuted: string;
   onAccent: string;
   success: string;
   warning: string;
   danger: string;
+  /** The fill behind white on hang up and decline: a fuller red than the words use. */
+  dangerFill: string;
+  /** The track of a switch that is off. */
+  toggleOff: string;
+  /** The knob of a switch that is off (white) and on (dark, on the cyan track). */
+  toggleKnobOff: string;
+  toggleKnobOn: string;
   onDanger: string;
   listening: string;
   reconnecting: string;
@@ -96,56 +126,70 @@ export interface Palette {
   dotOffline: string;
   ringOutline: string;
   bubbleOwn: string;
+  /** Words, links and the quote edge inside the caller's own cyan bubble (11:1 on it). */
+  bubbleOwnText: string;
+  /** Times, quoted text and voice-note length inside the own bubble (6:1 on it, 4.8:1 on its inset). */
+  bubbleOwnTextSecondary: string;
+  /** Code blocks inside the own bubble: a slightly darker cyan, never a dark box. */
+  bubbleOwnInset: string;
 }
 
 const dark: Palette = {
-  background: '#000000',
-  surface: 'rgba(255,255,255,0.04)',
-  surfaceRaised: 'rgba(255,255,255,0.07)',
-  sheet: '#0A0C10',
-  textPrimary: '#FFFFFF',
-  textSecondary: 'rgba(255,255,255,0.62)',
-  textTertiary: 'rgba(255,255,255,0.54)',
-  textMuted: 'rgba(255,255,255,0.28)',
-  border: 'rgba(255,255,255,0.08)',
-  borderStrong: 'rgba(255,255,255,0.14)',
+  background: '#060910',
+  surface: '#111920',
+  surfaceRaised: '#18232C',
+  sheet: '#111920',
+  textPrimary: '#F6F9FF',
+  textSecondary: '#A7AFBC',
+  textTertiary: '#939CAA',
+  textMuted: '#5B6572',
+  border: '#252F37',
+  borderStrong: '#34414B',
   borderAccent: 'rgba(25,214,242,0.35)',
+  // Twring's own colour: never changes with a redesign (owner rule, 25 December 2026).
   accent: '#19D6F2',
   accentBright: '#5FF2FF',
   accentDim: '#0A8AAA',
-  accentTint: 'rgba(25,214,242,0.07)',
-  accentTintStrong: 'rgba(25,214,242,0.12)',
-  inactive: 'rgba(255,255,255,0.2)',
+  accentTint: '#0C1D26',
+  accentTintStrong: '#112F3A',
+  inactive: '#3A4650',
   onAccent: '#001620',
   success: '#19D6F2',
   warning: '#FFB547',
-  danger: '#FF4D5E',
+  danger: '#F5808F',
+  dangerFill: '#FF4D5E',
+  toggleOff: '#A3ABBB',
+  toggleKnobOff: '#FFFFFF',
+  toggleKnobOn: '#060910',
   onDanger: '#FFFFFF',
   listening: '#19D6F2',
   reconnecting: '#FFB547',
   userSpeaking: '#19D6F2',
   speaking: '#E8EAEE',
-  working: 'rgba(255,255,255,0.42)',
-  dangerBorder: '#FF4D5E55',
-  dangerBorderStrong: '#FF4D5E88',
+  working: '#A7AFBC',
+  dangerBorder: '#F5808F55',
+  dangerBorderStrong: '#F5808F88',
   warningBorder: '#FFB54755',
-  scrim: 'rgba(0,0,0,0.7)',
-  scrimSoft: 'rgba(0,0,0,0.4)',
-  fadeStart: 'rgba(0,0,0,0)',
-  fadeEnd: 'rgba(0,0,0,0.85)',
-  glass: 'rgba(10,12,16,0.6)',
-  glassStrong: 'rgba(10,12,16,0.82)',
+  scrim: 'rgba(3,5,9,0.76)',
+  scrimSoft: 'rgba(3,5,9,0.48)',
+  fadeStart: 'rgba(6,9,16,0)',
+  fadeEnd: 'rgba(6,9,16,0.9)',
+  glass: 'rgba(17,25,32,0.72)',
+  glassStrong: 'rgba(17,25,32,0.92)',
   accentFade: 'rgba(25,214,242,0.01)',
   accentRing: 'rgba(25,214,242,0.2)',
   warningRing: 'rgba(255,181,71,0.2)',
-  dangerTint: 'rgba(255,77,94,0.08)',
-  surfaceSunken: 'rgba(255,255,255,0.03)',
-  iconQuiet: 'rgba(255,255,255,0.85)',
-  iconMuted: 'rgba(255,255,255,0.7)',
-  textDisabled: '#6B7078',
-  dotOffline: '#3A3D42',
+  dangerTint: 'rgba(245,128,143,0.1)',
+  surfaceSunken: '#111920',
+  iconQuiet: '#F6F9FF',
+  iconMuted: '#A7AFBC',
+  textDisabled: '#6B7582',
+  dotOffline: '#4A5662',
   ringOutline: '#E8EAEE',
-  bubbleOwn: '#07303A',
+  bubbleOwn: '#19D6F2',
+  bubbleOwnText: '#001620',
+  bubbleOwnTextSecondary: '#0B4452',
+  bubbleOwnInset: 'rgba(0,22,32,0.12)',
 };
 
 /** The call screen shares the app's dark palette. */

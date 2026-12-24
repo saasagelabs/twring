@@ -159,9 +159,9 @@ describe('chat presentation', () => {
   });
   it('groups today, yesterday and older dates', () => {
     const now = new Date(2026, 9, 13, 12);
-    expect(dateLabel(new Date(2026, 9, 13, 8).toISOString(), now)).toBe('TODAY');
-    expect(dateLabel(new Date(2026, 9, 12, 8).toISOString(), now)).toBe('YESTERDAY');
-    expect(dateLabel(new Date(2026, 9, 11, 8).toISOString(), now)).toBe('11 OCT');
+    expect(dateLabel(new Date(2026, 9, 13, 8).toISOString(), now)).toBe('Today');
+    expect(dateLabel(new Date(2026, 9, 12, 8).toISOString(), now)).toBe('Yesterday');
+    expect(dateLabel(new Date(2026, 9, 11, 8).toISOString(), now)).toBe('11 Oct');
   });
   it('covers each status', () => {
     expect(

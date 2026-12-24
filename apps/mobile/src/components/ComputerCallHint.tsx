@@ -9,7 +9,7 @@ export function ComputerCallHint({ name }: { name: string }) {
   const palette = usePalette();
   const copy = computerCallHint(name);
   return (
-    <View style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+    <View style={[styles.card, { backgroundColor: palette.surface, borderColor: 'transparent' }]}>
       <Text style={[type.title, { color: palette.textPrimary }]}>{copy.title}</Text>
       <Text style={[type.body, { color: palette.textSecondary }]}>{copy.body}</Text>
       <GhostButton

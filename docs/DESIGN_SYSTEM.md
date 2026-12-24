@@ -30,6 +30,8 @@ Glow means "live". Buttons, switches, focused fields, progress bars and the head
 
 The website and the app are one product. A screen in either should be recognisable as the other's: black stage, white type, cyan for the user and for the one action on the screen.
 
+Since 2026-12-25 (ADR-061) the app's stage is a deep blue-black (#060910) with solid slate surfaces (#111920) and a teal tint (#112F3A) for the hero card, round call buttons and the active tab. Solid surfaces replace see-through white and hairlines around cards; dividers inside cards stay. Twring's own cyan stays exactly #19D6F2.
+
 ## 3. Tokens
 
 Use a 4-point spacing base.
@@ -49,23 +51,28 @@ Radii (the values in `apps/mobile/src/theme/tokens.ts`; this section used to sug
 ```text
 xs = 10
 sm = 12
-md = 14   rows, cards, fields
-lg = 18   agent cards, chat bubbles
+md = 14   rows, fields
+lg = 18   chat bubbles
 xl = 22
+card = 24 settings cards, the hero card (ADR-061)
 xxl = 28  sheets, primary buttons
 pill = 999
 ```
 
 Typography roles (family, size):
 
-- display (Manrope ExtraLight 34): one-off hero lines such as sign-in and the call outcome;
-- screenTitle (Manrope ExtraLight 30): the title at the top of every screen. Added in the 2026-11-12 audit: Agents and Chats drew their titles at 34 while Settings and Recents drew theirs at 30, so the title jumped when switching tabs;
-- title (Manrope Light 24);
-- headline (Manrope Regular 19);
-- body (Inter 15/22);
-- body-emphasis (Inter SemiBold 15/22);
+Since ADR-061 (2026-12-25) every role is Inter; the Manrope ExtraLight display face left the screens:
+
+- display and screenTitle (Inter Bold 37, tight tracking): the title under the lockup row on every tab, and one-off hero lines;
+- title (Inter SemiBold 24);
+- headline (Inter SemiBold 19): the hero card name;
+- rowTitle (Inter SemiBold 17): the name on a list row;
+- rowLabel (Inter SemiBold 16): a settings row and button words;
+- body (Inter 16/22), body-emphasis (Inter SemiBold 16/22);
+- support (Inter 14): the line under a name and the value at the end of a row;
+- sectionLabel (Inter SemiBold 14, sentence case, no tracking): group headings;
+- tabLabel (Inter SemiBold 12);
 - caption (Inter 13);
-- microLabel (Inter SemiBold 11, tracked): group headings;
 - diagnostic/mono (JetBrains Mono 13).
 
 Do not hardcode type sizes, radii or colors in feature components. The 2026-11-12 audit counted 14 distinct font sizes, 24 distinct radius values and about 50 raw color literals in screens and components. New and touched code uses the tokens; when a value is missing, add a token here first.
@@ -90,16 +97,18 @@ Define tokens:
 
 Brand palette remaps semantic tokens.
 
-Text colors and their contrast on the black background (WCAG AA needs 4.5:1 for text):
+Text colors and their contrast (WCAG AA needs 4.5:1 for text), from `tokens.ts` since ADR-061:
 
 ```text
-textPrimary    #FFFFFF          21:1
-textSecondary  white at 62%     7.8:1   supporting copy
-textTertiary   white at 54%     6.0:1   the quietest text people must read
-textMuted      white at 28%     2.3:1   disabled controls and decoration only
+textPrimary    #F6F9FF   on background #060910 and surface #111920, well above 7:1
+textSecondary  #A7AFBC   section labels, row values, supporting copy
+textTertiary   #939CAA   the quietest text people must read (4.5:1 or better on surface)
+textMuted      #5B6572   disabled controls and decoration only
+danger         #F5808F   words only: missed, failed, delete
+dangerFill     #FF4D5E   the fill behind white on hang up, decline and missed badges
 ```
 
-`textTertiary` was white at 42% (3.9:1) until the 2026-11-12 audit. It carried the explanation under every Settings row, the time and outcome lines in Recents, field labels and hints, and the live captions on the call screen, all at 11 to 13 px. `textMuted` is never used for text that must be read: the audit moved field placeholders and the Muted call status off it.
+A switch is grey (#A3ABBB) with a white knob when off, cyan with a dark knob when on.
 
 ## 5. Theme scope
 

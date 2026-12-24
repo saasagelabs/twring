@@ -135,14 +135,14 @@ export default function AgentDetailScreen() {
         id={agent.id}
         name={agent.name}
         avatarVersion={agent.avatar_version}
-        size={56}
+        size={84}
         online={phoneOnline ? agent.connector_online : undefined}
       />
       <View style={styles.identityText}>
         <Text
           accessibilityRole="header"
-          numberOfLines={1}
-          style={[type.title, { color: palette.textPrimary }]}
+          numberOfLines={2}
+          style={[type.detailName, { color: palette.textPrimary }]}
         >
           {agent.name}
         </Text>
@@ -180,6 +180,7 @@ export default function AgentDetailScreen() {
         )}
         {canCall(agent) && (
           <CallPill
+            wide
             accessibilityLabel={callDisabled ? `Call ${agent.name}, offline` : `Call ${agent.name}`}
             disabled={callDisabled}
             onPress={() => callAgent(agent)}
@@ -232,7 +233,7 @@ export default function AgentDetailScreen() {
         <SettingsGroup title="Calls">
           {calls.length === 0 && (
             <View accessible style={styles.history}>
-              <Text style={[type.body, { color: palette.textTertiary }]}>{'No calls yet'}</Text>
+              <Text style={[type.support, { color: palette.textSecondary }]}>{'No calls yet'}</Text>
             </View>
           )}
           {calls.slice(0, 5).map((call, index, shown) => {
@@ -261,11 +262,11 @@ export default function AgentDetailScreen() {
                   },
                 ]}
               >
-                <Text style={[type.caption, styles.historyText, { color: palette.textSecondary }]}>
+                <Text style={[type.rowLabel, styles.historyText, { color: palette.textPrimary }]}>
                   {row.when}
                 </Text>
                 <Text
-                  style={[type.caption, styles.historyText, { color: palette.textTertiary }]}
+                  style={[type.support, styles.historyText, { color: palette.textSecondary }]}
                 >{`${row.duration} · ${row.outcome}`}</Text>
               </Pressable>
             );
@@ -378,7 +379,7 @@ export default function AgentDetailScreen() {
               { opacity: deleting ? 0.5 : pressed ? 0.6 : 1 },
             ]}
           >
-            <Text style={[type.body, { color: palette.danger }]}>
+            <Text style={[type.rowLabel, { color: palette.danger }]}>
               {aiApp ? `Remove ${agent.name}` : 'Delete agent'}
             </Text>
           </Pressable>
@@ -468,12 +469,13 @@ export default function AgentDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  identityRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  identity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md },
-  identityTap: { minHeight: 56 },
+  // Look v2: the photo and name on one line, the full-width Call button under them.
+  identityRow: { gap: space.xl, paddingTop: space.lg },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: space.xl },
+  identityTap: { minHeight: 84 },
   identityText: { flex: 1, gap: space.xs },
   reach: { gap: space.sm },
-  note: { paddingHorizontal: 14, paddingVertical: space.sm },
+  note: { paddingHorizontal: space.lg, paddingVertical: space.sm },
   historyText: { flexShrink: 1 },
   history: {
     flexDirection: 'row',
@@ -481,14 +483,14 @@ const styles = StyleSheet.create({
     gap: space.sm,
     justifyContent: 'space-between',
     alignItems: 'center',
-    minHeight: 48,
-    paddingHorizontal: 14,
-    paddingVertical: space.sm,
+    minHeight: 56,
+    marginHorizontal: space.lg,
+    paddingVertical: space.md,
   },
   dangerRow: {
-    minHeight: 52,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    minHeight: 56,
+    paddingHorizontal: space.lg,
+    paddingVertical: 14,
     justifyContent: 'center',
   },
 });

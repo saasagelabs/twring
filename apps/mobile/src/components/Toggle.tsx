@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { usePalette, radius, callPalette } from '@/theme/tokens';
+import { usePalette, radius } from '@/theme/tokens';
 
 /** The knob rests at left 3 and slides this far when on (a transform, never a layout prop). */
-export const KNOB_TRAVEL = 18;
+export const KNOB_TRAVEL = 20;
 
 interface Props {
   value: boolean;
@@ -48,25 +48,33 @@ export function Toggle({ value, onValueChange, disabled, accessibilityLabel }: P
       style={[
         styles.track,
         {
-          backgroundColor: value ? palette.accent : palette.borderStrong,
+          backgroundColor: value ? palette.accent : palette.toggleOff,
           opacity: disabled ? 0.5 : 1,
         },
       ]}
     >
-      <Animated.View style={[styles.knob, { transform: [{ translateX: position }] }]} />
+      <Animated.View
+        style={[
+          styles.knob,
+          {
+            // Look v2: a white knob when off, a dark knob on the cyan track when on.
+            backgroundColor: value ? palette.toggleKnobOn : palette.toggleKnobOff,
+            transform: [{ translateX: position }],
+          },
+        ]}
+      />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  track: { width: 44, height: 26, borderRadius: radius.pill, justifyContent: 'center' },
+  track: { width: 48, height: 28, borderRadius: radius.pill, justifyContent: 'center' },
   knob: {
     position: 'absolute',
     top: 3,
     left: 3,
-    width: 20,
-    height: 20,
+    width: 22,
+    height: 22,
     borderRadius: radius.pill,
-    backgroundColor: callPalette.textPrimary,
   },
 });

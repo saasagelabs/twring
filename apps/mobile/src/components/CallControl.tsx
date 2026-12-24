@@ -37,12 +37,10 @@ export function CallControl({
           {
             backgroundColor:
               variant === 'danger'
-                ? palette.danger
+                ? palette.dangerFill
                 : variant === 'active'
                   ? palette.textPrimary
-                  : palette.surface,
-            borderWidth: variant === 'default' ? 1 : 0,
-            borderColor: palette.border,
+                  : palette.accentTintStrong,
             boxShadow: variant === 'danger' ? glow.danger : undefined,
           },
         ]}
@@ -55,7 +53,7 @@ export function CallControl({
             variant === 'active'
               ? palette.background
               : variant === 'danger'
-                ? palette.textPrimary
+                ? palette.onDanger
                 : palette.iconQuiet
           }
         />

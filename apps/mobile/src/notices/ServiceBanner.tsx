@@ -32,7 +32,7 @@ export function ServiceBanner({
     <View
       accessibilityRole="summary"
       accessibilityLiveRegion="polite"
-      style={[styles.banner, { backgroundColor: palette.surface, borderColor: palette.border }]}
+      style={[styles.banner, { backgroundColor: palette.surface, borderColor: 'transparent' }]}
     >
       <View style={styles.body}>
         <Icon name="info" size={16} color={palette.textSecondary} />

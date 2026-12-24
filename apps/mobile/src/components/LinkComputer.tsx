@@ -110,7 +110,7 @@ function AgentRow({
         styles.agent,
         {
           backgroundColor: palette.surface,
-          borderColor: selected ? palette.borderAccent : palette.border,
+          borderColor: selected ? palette.borderAccent : 'transparent',
           opacity: pressed ? 0.8 : 1,
         },
       ]}

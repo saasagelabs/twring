@@ -2192,3 +2192,28 @@ silence and then hung up.
 
 - A correction made after the agent reported an activity waits for the first answer, as it already
   did after a tool. The way out of a long answer is "stop".
+
+## ADR-061: The owner's new look replaces the plain black look (2026-12-25)
+
+**Status:** Accepted; on the `mobile/look-v2` branch, Twring Staging first, production after the owner approves it there
+**Date:** 2026-12-25
+
+### Context
+
+On 25 December the owner sent five finished screens and a launch animation and asked for them as
+they are: plain black looked dull. This replaces the 30 November decision to keep the old look.
+
+### Decision
+
+- The app moves to the new colours and type in `apps/mobile/src/theme/tokens.ts`: a blue-black
+  background, solid slate surfaces, a teal tint for the hero card, round call buttons and the active
+  tab, Inter SemiBold and Bold for titles, names, rows and buttons. See DESIGN_SYSTEM.md.
+- Only the design and background colours change. No option is added, removed, renamed, merged or
+  moved; words, order, taps and groups stay.
+- Twring's own colour stays exactly #19D6F2 everywhere, guarded by a test. The logo is not redrawn.
+- Danger splits in two: a soft pink for words, a fuller red (`dangerFill`) behind white.
+
+### Consequences
+
+- Every screen changes look at once; tests that locked the old look now lock the new one.
+- No gateway, contract or behaviour change.

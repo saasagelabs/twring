@@ -149,7 +149,7 @@ function connectionDetails(agent: Agent, palette: Palette) {
         Details
       </Text>
       <View
-        style={[styles.group, { backgroundColor: palette.surface, borderColor: palette.border }]}
+        style={[styles.group, { backgroundColor: palette.surface, borderColor: 'transparent' }]}
       >
         <Row
           label="Connection method"

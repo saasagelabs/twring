@@ -10,6 +10,7 @@ import { callDuration } from '@/threads/presentation';
 import type { Attachment } from '@twring/contracts';
 import type { PreparedFile } from '@/threads/files';
 import { Attachments } from './Attachments';
+import { bubbleTone } from './bubble-tone';
 
 export function Bubble({
   text,
@@ -60,6 +61,7 @@ export function Bubble({
   const [all, setAll] = useState(false);
   const [height, setHeight] = useState(0);
   const folded = shouldFold(height) && !all;
+  const tone = bubbleTone(palette, own, highlighted);
   return (
     <View style={[styles.wrap, { alignItems: own ? 'flex-end' : 'flex-start' }]}>
       <Pressable
@@ -70,36 +72,28 @@ export function Bubble({
         onLongPress={onLongPress}
         style={[
           styles.bubble,
-          {
-            backgroundColor: highlighted
-              ? palette.accentTint
-              : own
-                ? palette.accentTintStrong
-                : palette.surface,
-            borderColor: highlighted ? palette.accent : own ? palette.borderAccent : palette.border,
-            borderBottomRightRadius: own ? 6 : 18,
-            borderBottomLeftRadius: own ? 18 : 6,
-          },
+          own ? styles.own : styles.agent,
+          { backgroundColor: tone.background, borderColor: tone.border },
         ]}
       >
         {quote && (
           <View
             testID="bubble-quote"
-            style={[styles.quote, { borderLeftColor: palette.accent }]}
+            style={[styles.quote, { borderLeftColor: tone.quoteEdge }]}
             importantForAccessibility="no-hide-descendants"
           >
-            <Text numberOfLines={1} style={[styles.quoteFrom, { color: palette.accent }]}>
+            <Text numberOfLines={1} style={[styles.quoteFrom, { color: tone.quoteEdge }]}>
               {quote.from}
             </Text>
-            <Text numberOfLines={2} style={[styles.quoteText, { color: palette.textSecondary }]}>
+            <Text numberOfLines={2} style={[styles.quoteText, { color: tone.secondary }]}>
               {quote.text}
             </Text>
           </View>
         )}
         {voiceDuration !== undefined && (
           <View style={styles.voice}>
-            <Icon name="mic" size={15} color={palette.textSecondary} />
-            <Text style={[styles.voiceTime, { color: palette.textSecondary }]}>
+            <Icon name="mic" size={15} color={tone.secondary} />
+            <Text style={[styles.voiceTime, { color: tone.secondary }]}>
               {callDuration(voiceDuration)}
             </Text>
           </View>
@@ -109,25 +103,24 @@ export function Bubble({
             agentId={agentId}
             files={pendingFiles ?? attachments ?? []}
             pending={!!pendingFiles}
+            noteColor={tone.note}
           />
         )}
         {children}
         {!!text && muted && (
-          <Text style={[styles.muted, { color: palette.textSecondary, fontStyle: 'italic' }]}>
-            {text}
-          </Text>
+          <Text style={[styles.muted, { color: tone.secondary, fontStyle: 'italic' }]}>{text}</Text>
         )}
         {!!text && !muted && (
           // Clipped until Show all, so a tall message never flashes full height before it is
           // measured; the inner view keeps its full height, which decides the fold.
           <View style={all ? undefined : styles.fold}>
             <View onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-              <MessageText text={text} onLink={onLink} />
+              <MessageText text={text} onLink={onLink} tone={tone} strong={own} />
             </View>
             {folded && (
               <LinearGradient
                 pointerEvents="none"
-                colors={['transparent', own ? palette.bubbleOwn : palette.sheet]}
+                colors={['transparent', tone.background]}
                 style={styles.fade}
               />
             )}
@@ -135,10 +128,10 @@ export function Bubble({
         )}
         {folded && (
           <Pressable accessibilityRole="button" onPress={() => setAll(true)} style={styles.showAll}>
-            <Text style={{ color: palette.accent, fontFamily: font.body }}>Show all</Text>
+            <Text style={{ color: tone.action, fontFamily: font.bodyEmphasis }}>Show all</Text>
           </Pressable>
         )}
-        <Text style={[styles.time, { color: palette.textTertiary }]}>{time}</Text>
+        <Text style={[styles.time, { color: tone.secondary }]}>{time}</Text>
       </Pressable>
       {caption && <Text style={[styles.caption, { color: palette.textTertiary }]}>{caption}</Text>}
       {copied && (
@@ -154,20 +147,22 @@ export function Bubble({
 }
 const styles = StyleSheet.create({
   wrap: { width: '100%', marginVertical: 3 },
+  // Solid fills with large round corners (look v2); the edge shows only on a search hit.
   bubble: {
-    maxWidth: '82%',
     borderWidth: 1,
-    borderRadius: radius.lg,
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 8,
+    borderRadius: radius.card,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 9,
   },
+  own: { maxWidth: '82%' },
+  agent: { maxWidth: '90%' },
   fold: { maxHeight: FOLD_HEIGHT, overflow: 'hidden' },
   fade: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 56 },
   showAll: { minHeight: 48, justifyContent: 'center' },
   time: {
-    fontFamily: font.mono,
-    fontSize: type.microLabel.fontSize,
+    fontFamily: font.body,
+    fontSize: type.caption.fontSize - 1,
     alignSelf: 'flex-end',
     marginTop: 5,
   },

@@ -33,16 +33,16 @@ export function IconButton({
         {
           width: size,
           height: size,
-          backgroundColor: active ? palette.accentTintStrong : palette.surface,
-          borderColor: active ? palette.borderAccent : palette.border,
+          // Look v2: a bare icon on the background, a teal round only when active.
+          backgroundColor: active ? palette.accentTintStrong : 'transparent',
           opacity: pressed ? 0.75 : 1,
         },
       ]}
     >
       <Icon
         name={icon}
-        size={size * 0.5}
-        strokeWidth={1.7}
+        size={size * 0.62}
+        strokeWidth={1.8}
         color={active ? palette.accent : palette.iconQuiet}
       />
     </Pressable>
@@ -51,8 +51,7 @@ export function IconButton({
 
 const styles = StyleSheet.create({
   button: {
-    borderRadius: radius.sm,
-    borderWidth: 1,
+    borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },

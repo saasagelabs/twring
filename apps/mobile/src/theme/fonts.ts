@@ -10,6 +10,7 @@ import {
   Inter_400Regular,
   Inter_500Medium,
   Inter_600SemiBold,
+  Inter_700Bold,
 } from '@expo-google-fonts/inter';
 import {
   JetBrainsMono_400Regular,
@@ -26,14 +27,15 @@ export const FONT_ASSETS = {
   Inter_400Regular,
   Inter_500Medium,
   Inter_600SemiBold,
+  Inter_700Bold,
   JetBrainsMono_400Regular,
   JetBrainsMono_500Medium,
 } as const;
 
 export const font = {
-  display: 'Manrope_200ExtraLight',
-  title: 'Manrope_300Light',
-  headline: 'Manrope_400Regular',
+  display: 'Inter_700Bold',
+  title: 'Inter_600SemiBold',
+  headline: 'Inter_600SemiBold',
   body: 'Inter_400Regular',
   bodyEmphasis: 'Inter_600SemiBold',
   caption: 'Inter_400Regular',

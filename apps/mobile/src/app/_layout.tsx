@@ -4,9 +4,10 @@ import * as Linking from 'expo-linking';
 import { DarkTheme, Stack, ThemeProvider, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { LogBox, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, LogBox, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useReducedMotion } from 'react-native-reanimated';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { useAuth } from '@/auth';
@@ -14,6 +15,7 @@ import { agentCache } from '@/agents/agent-cache';
 import { systemTimers } from '@/call/timers';
 import { checkAccess, useAccess, useAccessIdentity } from '@/access/store';
 import { twringApi } from '@/api';
+import { LaunchCover } from '@/components/LaunchCover';
 import { StartupWait } from '@/components/StartupWait';
 import {
   consentForUser,
@@ -37,7 +39,11 @@ import {
 } from '@/onboarding/state';
 import { callBackgroundService } from '@/platform/call-service';
 import { useShortcutRouting } from '@/platform/shortcut-routing';
-import { claimShortcutsOwner, clearShortcutsOnAccountChange } from '@/platform/shortcuts';
+import {
+  claimShortcutsOwner,
+  clearShortcutsOnAccountChange,
+  openedFromShortcut,
+} from '@/platform/shortcuts';
 import {
   ringRouteQueued,
   ringState,
@@ -47,6 +53,7 @@ import {
 } from '@/ring/service';
 import { watchServerIdentity } from '@/servers/switching';
 import { appSplash } from '@/startup/app-splash';
+import { launchMode, type LaunchMode } from '@/startup/launch';
 import {
   isDeepLink,
   OPENING_LINK_CAP_MS,
@@ -58,6 +65,20 @@ import { FONT_ASSETS } from '@/theme/fonts';
 // Demo line store: resets on sign-out and server change, remembers whether the line was on.
 import '@/demo/demo-line-wiring';
 import { callPalette } from '@/theme/tokens';
+
+/** The navigator's own colours follow the app's, so no screen edge shows the stock black. */
+const NAV_THEME = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    primary: callPalette.accent,
+    background: callPalette.background,
+    card: callPalette.surface,
+    text: callPalette.textPrimary,
+    border: callPalette.border,
+    notification: callPalette.dangerFill,
+  },
+};
 
 /** Back from a screen opened with no history (a notification, a shortcut) lands on the tabs. */
 export const unstable_settings = { anchor: '(tabs)' };
@@ -89,6 +110,9 @@ if (!mobileEnv.ok || mobileEnv.env.CORD_ENV !== 'production') {
 }
 
 const savedAgents = agentCache();
+
+/** The launch is decided once per JavaScript run: a return to the app never plays it again. */
+let launchDecided = false;
 
 /** Mounted with the navigator, after the startup wait: a shortcut tap can only navigate then. */
 function ShortcutRouting() {
@@ -138,16 +162,41 @@ function RootLayout() {
   const inApp = consent === 'app';
   // The link the app was opened with: a screen link skips first run on this cold start.
   const [opened, setOpened] = useState<{ deepLink: boolean } | undefined>(undefined);
+  // The launch animation (spec 9) is decided with the opening link, in the same update, so the app
+  // is never drawn a frame before the cover; the app waits for the link anyway.
+  const reducedMotion = useReducedMotion();
+  const [launch, setLaunch] = useState<LaunchMode>('skip');
   useEffect(() => {
     let live = true;
     // Capped: past it there is no link, so a slow read never holds the app.
     void within(Linking.getInitialURL(), OPENING_LINK_CAP_MS, null, systemTimers).then((url) => {
-      if (live) setOpened({ deepLink: isDeepLink(url) });
+      if (!live) return;
+      const deepLink = isDeepLink(url);
+      setOpened({ deepLink });
+      const firstThisRun = !launchDecided;
+      launchDecided = true;
+      setLaunch(
+        REDESIGN
+          ? launchMode({
+              firstThisRun,
+              // A ring can start the app in the background; iOS may still say inactive at launch.
+              active: AppState.currentState !== 'background',
+              deepLink,
+              ringQueued: ringRouteQueued(),
+              shortcut: openedFromShortcut(),
+              reducedMotion,
+            })
+          : 'skip',
+      );
     });
     return () => {
       live = false;
     };
+    // Read once, on the first open: a later change of reduced motion does not replay it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const launchLaidOut = useCallback(() => appSplash.ready(), []);
+  const launchDone = useCallback(() => setLaunch('skip'), []);
   // Only the first account into the app on this cold start goes where the link points.
   const [linkUsed, setLinkUsed] = useState(false);
   const deepLink = opened?.deepLink === true && !linkUsed;
@@ -255,13 +304,11 @@ function RootLayout() {
   useRingCoordinator(ringState({ loading, signedIn, member, full }));
   useBillingSignIn();
 
-  if (gate === 'startup-wait') return <StartupWait />;
-  if (gate === 'nothing') return null;
-  return (
+  const app = (
     <GestureHandlerRootView style={{ flex: 1 }}>
       {/* No preload: it hangs launch for about 2 s (react-native-keyboard-controller issue 1202, TWRING-APP-D). */}
       <KeyboardProvider preload={false}>
-        <ThemeProvider value={DarkTheme}>
+        <ThemeProvider value={NAV_THEME}>
           <View
             style={{ flex: 1 }}
             onLayout={() => {
@@ -357,6 +404,34 @@ function RootLayout() {
         </ThemeProvider>
       </KeyboardProvider>
     </GestureHandlerRootView>
+  );
+
+  // Over everything, in one place in the tree, so it never restarts while the app below changes.
+  const cover =
+    launch === 'skip' ? null : (
+      <LaunchCover
+        mode={launch}
+        appReady={gate === 'app' && opening === undefined}
+        slow={slow}
+        ringQueued={ringRouteQueued}
+        onLaidOut={launchLaidOut}
+        onDone={launchDone}
+      />
+    );
+  // One root for every state, so neither the app nor the cover remounts when the other changes.
+  return (
+    <View style={{ flex: 1 }}>
+      {/* While the launch covers it, a screen reader hears the launch only. */}
+      <View
+        style={{ flex: 1 }}
+        accessibilityElementsHidden={launch !== 'skip'}
+        importantForAccessibility={launch !== 'skip' ? 'no-hide-descendants' : 'auto'}
+      >
+        {gate === 'startup-wait' && <StartupWait />}
+        {gate === 'app' && app}
+      </View>
+      {cover}
+    </View>
   );
 }
 

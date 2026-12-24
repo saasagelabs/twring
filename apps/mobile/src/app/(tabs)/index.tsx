@@ -1,7 +1,7 @@
 import type { Agent } from '@twring/contracts';
 import { router } from 'expo-router';
 import { useCallback, useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { agentCache, OFFLINE_SAVED_AGENTS } from '@/agents/agent-cache';
 import { BROKEN_BUILD, CONNECT_ANOTHER, CONNECT_FIRST, homeRow } from '@/agents/home-rows';
@@ -9,7 +9,6 @@ import { twringApi } from '@/api';
 import { useAuth } from '@/auth';
 import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
-import { TwringLockup } from '@/components/Brand';
 import { CallButton } from '@/components/CallButton';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { HelpButton } from '@/components/HelpButton';
@@ -30,7 +29,7 @@ import { DEMO_TARGET } from '@/onboarding/first-run';
 import { publishRecentShortcuts, shortcutsGeneration } from '@/platform/shortcuts';
 import { markAgentMissedSeen, missedGeneration, setMissedEntries } from '@/ring/missed-seen';
 import { useUnseenMissed } from '@/ring/use-missed';
-import { radius, space, type, usePalette } from '@/theme/tokens';
+import { space, type, usePalette } from '@/theme/tokens';
 import { useChatList } from '@/threads/chats';
 import { sortChatAgents } from '@/threads/presentation';
 import { demoBackPhrase, demoExhaustedA11yLabel } from '@/usage/copy';
@@ -118,7 +117,7 @@ export default function AgentsScreen() {
     : undefined;
   const guideRow = demoOff(demo) ? null : (
     <ListRow
-      avatar={<Avatar id={DEMO_TARGET.agentId} name={DEMO_TARGET.name} size={48} online />}
+      avatar={<Avatar id={DEMO_TARGET.agentId} name={DEMO_TARGET.name} size={44} online />}
       title={DEMO_TARGET.name}
       lineLines={2}
       line={guideBack !== undefined ? `Guide calls are back ${guideBack}` : GUIDE_LINE}
@@ -154,16 +153,13 @@ export default function AgentsScreen() {
       brand
       title="Agents"
       headerRight={
-        <View style={styles.header}>
-          {chats.available && (
-            <IconButton
-              icon="search"
-              accessibilityLabel="Search your chats"
-              onPress={() => router.push('/chats/search')}
-            />
-          )}
-          <TwringLockup size={18} glow={false} />
-        </View>
+        chats.available ? (
+          <IconButton
+            icon="search"
+            accessibilityLabel="Search your chats"
+            onPress={() => router.push('/chats/search')}
+          />
+        ) : undefined
       }
       refreshing={agents.refreshing}
       onRefresh={() => {
@@ -209,7 +205,9 @@ export default function AgentsScreen() {
       )}
       {empty && guideRow}
       <View>
-        {sorted.map((agent) => {
+        {sorted.map((agent, index) => {
+          // Look v2: the first agent of today's order is drawn as the large card; same row, same taps.
+          const hero = index === 0;
           const row = homeRow(
             agent,
             summaries.get(agent.id),
@@ -218,15 +216,16 @@ export default function AgentsScreen() {
             undefined,
             chats.preview(agent.id),
           );
-          return (
+          const listRow = (
             <ListRow
               key={agent.id}
+              look={hero ? 'hero' : 'row'}
               avatar={
                 <Avatar
                   id={agent.id}
                   name={agent.name}
                   avatarVersion={agent.avatar_version}
-                  size={48}
+                  size={hero ? 50 : 44}
                   online={row.aiApp || agents.stale ? undefined : !row.offline}
                 />
               }
@@ -251,7 +250,7 @@ export default function AgentsScreen() {
                 row.action === 'call' ? (
                   <CallButton
                     name={agent.name}
-                    variant="outline"
+                    variant={hero ? 'fill' : 'outline'}
                     onPress={() => {
                       if (row.missed) void markAgentMissedSeen(agent.id);
                       startCall({ agentId: agent.id, name: agent.name });
@@ -277,20 +276,29 @@ export default function AgentsScreen() {
               }
             />
           );
+          if (!hero || (sorted.length < 2 && guideRow === null)) return listRow;
+          return (
+            <View key={agent.id}>
+              {listRow}
+              <Text style={[type.sectionLabel, styles.others, { color: palette.textSecondary }]}>
+                Other agents
+              </Text>
+            </View>
+          );
         })}
         {sorted.length > 0 && guideRow}
         {sorted.length > 0 && (
-          <ListRow
-            avatar={
-              <View style={[styles.add, { borderColor: palette.borderAccent }]}>
-                <Icon name="add" size={22} color={palette.accent} />
-              </View>
-            }
-            title={CONNECT_ANOTHER}
-            titleLines={2}
+          <Pressable
+            accessibilityRole="button"
             accessibilityLabel={CONNECT_ANOTHER}
             onPress={() => router.push('/connect')}
-          />
+            style={({ pressed }) => [styles.add, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Icon name="add" size={22} color={palette.accent} />
+            <Text style={[type.rowTitle, styles.addText, { color: palette.accent }]}>
+              {CONNECT_ANOTHER}
+            </Text>
+          </Pressable>
         )}
       </View>
     </Screen>
@@ -299,13 +307,14 @@ export default function AgentsScreen() {
 
 const styles = StyleSheet.create({
   loading: { gap: space.sm },
-  header: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  others: { paddingTop: space.xxl, paddingBottom: space.xs },
   add: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.pill,
-    borderWidth: 1,
+    minHeight: 64,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: space.md,
+    paddingVertical: space.lg,
   },
+  addText: { flexShrink: 1, textAlign: 'center' },
 });

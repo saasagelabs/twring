@@ -334,7 +334,7 @@ function PlanCardView({
       <View
         accessible
         accessibilityLabel={label}
-        style={[styles.card, { borderColor: palette.border }]}
+        style={[styles.card, { borderColor: 'transparent', backgroundColor: palette.surface }]}
       >
         {content}
       </View>
@@ -350,8 +350,8 @@ function PlanCardView({
       style={({ pressed }) => [
         styles.card,
         {
-          borderColor: selected ? palette.borderAccent : palette.border,
-          backgroundColor: selected ? palette.accentTint : 'transparent',
+          borderColor: selected ? palette.borderAccent : 'transparent',
+          backgroundColor: selected ? palette.accentTint : palette.surface,
           opacity: pressed ? 0.8 : 1,
         },
       ]}

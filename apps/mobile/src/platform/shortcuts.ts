@@ -113,6 +113,12 @@ let initialRouted = false;
  * own hook navigates from a timer and must not run in the root layout). The cold-start action is
  * handled once; a warm tap arrives as a listener event and routes once.
  */
+/** This run of the app was opened from a home screen shortcut that leads somewhere. */
+export function openedFromShortcut(): boolean {
+  const initial = QuickActions.initial;
+  return initial !== null && initial !== undefined && shortcutHref(initial) !== undefined;
+}
+
 export function startShortcutRouting(navigate: (href: string) => void): () => void {
   let active = true;
   const route = (action: QuickActions.Action) => {

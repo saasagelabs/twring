@@ -42,7 +42,7 @@ vi.mock('react', async (importOriginal) => ({
 vi.mock('@/theme/tokens', () => ({
   radius: { pill: 0 },
   callPalette: { textPrimary: 'p' },
-  usePalette: () => ({ accent: 'a', borderStrong: 'b' }),
+  usePalette: () => ({ accent: 'a', toggleOff: 'b', toggleKnobOff: 'w', toggleKnobOn: 'k' }),
 }));
 
 import { KNOB_TRAVEL, Toggle } from './Toggle';

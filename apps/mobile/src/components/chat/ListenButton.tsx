@@ -381,7 +381,8 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 8,
   },
-  label: { fontFamily: font.caption, fontSize: type.caption.fontSize },
+  // Look v2: the cyan words a touch larger and semibold.
+  label: { ...type.rowLabel },
   progressRow: {
     flexDirection: 'row',
     alignItems: 'center',
