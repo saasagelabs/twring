@@ -34,7 +34,29 @@ die() {
 }
 cleanup() { if [ -n "$WORK" ]; then rm -rf "$WORK"; fi; }
 trap cleanup EXIT
-trap 'exit 1' INT TERM
+# What an interrupted command (Ctrl-C, TERM, a closed terminal) must put back: nothing, the
+# stopped server, or a half-done update.
+# The trap can run inside a command whose output is thrown away (the ready check), so it says
+# what it does on the script's own output, kept on fd 3.
+RECOVER=none
+exec 3>&1
+on_signal() {
+  trap '' INT TERM HUP
+  # Every step runs even if one fails: a closed terminal makes each message fail to write.
+  set +e
+  case $RECOVER in
+    start)
+      say "Interrupted: starting the server again..." >&3
+      dc start twring >/dev/null 2>&1 || true
+      ;;
+    rollback)
+      say "Interrupted: going back to the previous version and data..." >&3
+      roll_back
+      ;;
+  esac
+  exit 1
+}
+trap on_signal INT TERM HUP
 
 new_work() {
   WORK=$(mktemp -d)
@@ -266,16 +288,28 @@ cmd_link() {
     return 0
   fi
   connector="$ROOT/twring-connect.mjs"
-  if [ ! -f "$connector" ]; then
-    new_work
-    VERSIONS=$(fetch "$VERSIONS_URL") || die "Could not reach twring.com."
+  # Checked every time: a saved connector that is not the published one is replaced.
+  if VERSIONS=$(fetch "$VERSIONS_URL"); then
     expected=$(json_digest connect)
     [ -n "$expected" ] || die "The published version list has no connector checksum."
-    fetch "$CONNECT_URL" -o "$WORK/twring-connect.mjs" || die "Could not download the connector."
-    [ "sha256:$(file_sha256 "$WORK/twring-connect.mjs")" = "$expected" ] ||
-      die "The connector does not match its published checksum. Nothing was linked."
-    mv "$WORK/twring-connect.mjs" "$connector"
-    chmod 644 "$connector"
+    if [ ! -f "$connector" ] || [ "sha256:$(file_sha256 "$connector")" != "$expected" ]; then
+      # Downloaded beside the saved one, so the swap is a rename on the same disk.
+      rm -f "$connector.new"
+      fetch "$CONNECT_URL" -o "$connector.new" || {
+        rm -f "$connector.new"
+        die "Could not download the connector."
+      }
+      [ "sha256:$(file_sha256 "$connector.new")" = "$expected" ] || {
+        rm -f "$connector.new"
+        die "The connector does not match its published checksum. Nothing was linked."
+      }
+      chmod 644 "$connector.new"
+      mv -f "$connector.new" "$connector"
+    fi
+  elif [ -f "$connector" ]; then
+    say "Could not reach twring.com to check for a newer connector, so the one saved here is used."
+  else
+    die "Could not reach twring.com."
   fi
   out=$(admin connector-code "$admin_id") || die "The server did not give a linking code. Try: twring link"
   code=$(json_field code "$out")
@@ -418,11 +452,13 @@ cmd_backup() {
   out=${1:-$PWD/twring-backup-$(date +%Y%m%d-%H%M%S).tar.enc}
   new_work
   say "Pausing the server for a moment to take a consistent copy..."
+  RECOVER=start
   dc stop twring >/dev/null 2>&1
   status=0
   docker run --rm --user 0:0 -v "$VOLUME:/data:ro" -v "$WORK:/backup" --entrypoint tar \
     "$TWRING_IMAGE" -cf /backup/data.tar -C /data . || status=$?
   dc start twring >/dev/null 2>&1
+  RECOVER=none
   [ "$status" = 0 ] || die "Could not copy the data volume."
   tar -cf "$WORK/settings.tar" -C "$ROOT" --exclude=./rollback --exclude=./twring-connect.mjs .
   tar -cf "$WORK/backup.tar" -C "$WORK" data.tar settings.tar
@@ -462,6 +498,14 @@ cmd_restore() {
   [ -n "${1:-}" ] || die "Usage: twring restore <backup file>"
   open_backup "$1"
   confirm "This replaces this server's data and settings with the backup. Continue?"
+  # The backup's image first: if it cannot be downloaded, the server keeps running as it is.
+  mkdir "$WORK/settings"
+  tar -xf "$WORK/settings.tar" -C "$WORK/settings" ./install.conf ||
+    die "The backup has no install.conf. Nothing was restored."
+  # shellcheck disable=SC1091
+  image=$(. "$WORK/settings/install.conf" && printf '%s' "${TWRING_IMAGE:-}")
+  [ -n "$image" ] || die "The backup does not name its Twring image. Nothing was restored."
+  docker pull "$image" >/dev/null || die "Could not download the Twring image. Nothing was restored."
   if [ -f "$ROOT/compose.yml" ] && [ -f "$ROOT/twring.env" ]; then dc down >/dev/null 2>&1 || true; fi
   mkdir -p "$ROOT"
   umask 077
@@ -469,7 +513,6 @@ cmd_restore() {
   umask 022
   # shellcheck disable=SC1091
   . "$ROOT/install.conf"
-  docker pull "$TWRING_IMAGE" >/dev/null || die "Could not download the Twring image."
   docker volume create --label com.docker.compose.project=twring \
     --label com.docker.compose.volume=twring-data "$VOLUME" >/dev/null
   restore_volume "$WORK"
@@ -479,6 +522,27 @@ cmd_restore() {
 }
 
 # --- update --------------------------------------------------------------------------------------
+
+# Back to the copy in $ROOT/rollback: the previous image and settings, and its data while the copy
+# is still there.
+roll_back() {
+  dc stop twring >/dev/null 2>&1 || true
+  cp "$ROOT/rollback/compose.yml" "$ROOT/compose.yml"
+  cp "$ROOT/rollback/install.conf" "$ROOT/install.conf"
+  if [ -f "$ROOT/rollback/data.tar" ]; then
+    restore_volume "$ROOT/rollback"
+    # Back in the volume: the unencrypted copy goes now, as after a good update.
+    rm -f "$ROOT/rollback/data.tar"
+  fi
+  dc up -d >/dev/null 2>&1 || true
+}
+
+# The connector this machine linked with is updated by linking again.
+link_hint() {
+  if [ -f "$ROOT/twring-connect.mjs" ]; then
+    say "To update the connector for this machine's agents too, run: twring link"
+  fi
+}
 
 cmd_update() {
   version=${TWRING_VERSION_OVERRIDE:-$TWRING_VERSION}
@@ -491,6 +555,7 @@ cmd_update() {
   new_image="$REPO@$digest"
   if [ "$new_image" = "$TWRING_IMAGE" ]; then
     say "Twring is up to date ($version)."
+    link_hint
     return 0
   fi
   say "Downloading Twring $version ($digest)..."
@@ -503,12 +568,15 @@ cmd_update() {
   chmod 700 "$ROOT/rollback"
   cp "$ROOT/compose.yml" "$ROOT/rollback/compose.yml"
   cp "$ROOT/install.conf" "$ROOT/rollback/install.conf"
+  RECOVER=start
   dc stop twring >/dev/null 2>&1
   docker run --rm --user 0:0 -v "$VOLUME:/data:ro" -v "$ROOT/rollback:/backup" --entrypoint tar \
     "$TWRING_IMAGE" -cf /backup/data.tar -C /data . || {
     dc start twring >/dev/null 2>&1
+    RECOVER=none
     die "Could not copy the data volume. Nothing was changed."
   }
+  RECOVER=rollback
 
   sed "s|image: '$TWRING_IMAGE'|image: '$new_image'|" "$ROOT/rollback/compose.yml" >"$ROOT/compose.yml.new"
   mv "$ROOT/compose.yml.new" "$ROOT/compose.yml"
@@ -517,20 +585,17 @@ cmd_update() {
   mv "$ROOT/install.conf.new" "$ROOT/install.conf"
   dc up -d >/dev/null 2>&1 || true
   if wait_ready 60; then
+    RECOVER=none
     # The copy is only for going back; it holds the data unencrypted, so it goes now.
     rm -f "$ROOT/rollback/data.tar"
     say "Updated to $version. Twring is running at $TWRING_ADDRESS"
+    link_hint
     return 0
   fi
 
   say "The new version did not report ready within 60 seconds. Going back to the previous version and data..."
-  dc stop twring >/dev/null 2>&1 || true
-  cp "$ROOT/rollback/compose.yml" "$ROOT/compose.yml"
-  cp "$ROOT/rollback/install.conf" "$ROOT/install.conf"
-  restore_volume "$ROOT/rollback"
-  # Back in the volume: the unencrypted copy goes now, as after a good update.
-  rm -f "$ROOT/rollback/data.tar"
-  dc up -d >/dev/null 2>&1 || true
+  roll_back
+  RECOVER=none
   if wait_ready 60; then
     die "Rolled back: the previous version is running again with its data. See twring logs for what went wrong."
   fi

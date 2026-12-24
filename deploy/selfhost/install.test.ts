@@ -1255,6 +1255,122 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(out).toMatch(/needs a passphrase/);
   });
 
+  it.each(['TERM', 'HUP', 'INT'])(
+    'an interrupted backup (%s) starts the server again',
+    (signal) => {
+      const b = installed();
+      const { status, out } = b.run(TWRING, ['backup', `${b.dir}/x.tar.enc`], {
+        TWRING_BACKUP_PASSPHRASE: 'pw',
+        STUB_SIGNAL_AT: '/backup/data.tar',
+        STUB_SIGNAL: signal,
+      });
+      expect(status).not.toBe(0);
+      expect(out).toContain('Interrupted');
+      const calls = b.docker().map((c) => c.args.join(' '));
+      const copy = calls.findIndex((c) => c.includes('/backup/data.tar'));
+      expect(calls.slice(copy).some((c) => / start twring$/.test(c))).toBe(true);
+    },
+  );
+
+  it('an interrupted backup starts the server again even when its terminal is gone', () => {
+    const b = installed();
+    // A closed terminal: after the first line, every write fails (SIGPIPE ignored, so EPIPE).
+    const { status } = b.run(
+      '-c',
+      [
+        'trap "" PIPE; sh "$0" "$@" | { IFS= read -r line; exec 0<&-; sleep 1; }',
+        TWRING,
+        'backup',
+        `${b.dir}/x.tar.enc`,
+      ],
+      { TWRING_BACKUP_PASSPHRASE: 'pw', STUB_SIGNAL_AT: '/backup/data.tar', STUB_SIGNAL: 'HUP' },
+    );
+    void status;
+    const calls = b.docker().map((c) => c.args.join(' '));
+    const copy = calls.findIndex((c) => c.includes('/backup/data.tar'));
+    expect(copy).toBeGreaterThanOrEqual(0);
+    expect(calls.slice(copy).some((c) => / start twring$/.test(c))).toBe(true);
+  });
+
+  it('an update interrupted while copying the data starts the old version again', () => {
+    const b = installed();
+    const { status } = b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(NEW),
+      STUB_SIGNAL_AT: '/backup/data.tar',
+    });
+    expect(status).not.toBe(0);
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(`${REPO}@${OLD}`);
+    const calls = b.docker().map((c) => c.args.join(' '));
+    const copy = calls.findIndex((c) => c.includes('/backup/data.tar'));
+    expect(calls.slice(copy).some((c) => / (start twring|up -d)$/.test(c))).toBe(true);
+  });
+
+  it('an update interrupted after the swap puts back the old version and data', () => {
+    const b = installed();
+    const { status, out } = b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(NEW),
+      STUB_SIGNAL_AT: '-e',
+      STUB_SIGNAL: 'HUP',
+      STUB_DATA: 'before-update',
+    });
+    expect(status).not.toBe(0);
+    expect(out).toContain('Interrupted');
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(`${REPO}@${OLD}`);
+    expect(readFileSync(`${b.root}/install.conf`, 'utf8')).toContain(`${REPO}@${OLD}`);
+    expect(readFileSync(`${b.dir}/restored-data.tar`, 'utf8')).toBe('DATA:before-update\n');
+    expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+    const calls = b.docker().map((c) => c.args.join(' '));
+    expect(calls.at(-1)).toMatch(/ up -d$/);
+  });
+
+  it('link replaces a saved connector whose checksum changed, and keeps it when twring.com is unreachable', () => {
+    const b = installed();
+    const saved = `${b.root}/twring-connect.mjs`;
+    writeFileSync(saved, 'old connector');
+    const env = { STUB_FIRST_ADMIN: 'per_admin', SUDO_USER: 'alice' };
+    expect(b.run(TWRING, ['link'], env).status).toBe(0);
+    expect(readFileSync(saved, 'utf8')).toBe(CONNECT);
+    expect(readdirSync(b.root).filter((n) => n.startsWith('twring-connect'))).toEqual([
+      'twring-connect.mjs',
+    ]);
+
+    const fetched = () => b.calls().filter((c) => c.cmd === 'curl').length;
+    let before = fetched();
+    expect(b.run(TWRING, ['link'], env).status).toBe(0);
+    // Checked every time; the same connector is not downloaded again.
+    expect(fetched()).toBe(before + 1);
+
+    writeFileSync(saved, 'old connector');
+    before = b.calls().filter((c) => c.cmd === 'runuser').length;
+    const offline = b.run(TWRING, ['link'], { ...env, STUB_VERSIONS: '' });
+    expect(offline.status).toBe(0);
+    expect(offline.out).toContain('Could not reach twring.com');
+    expect(readFileSync(saved, 'utf8')).toBe('old connector');
+    expect(b.calls().filter((c) => c.cmd === 'runuser').length).toBe(before + 1);
+  });
+
+  it('link keeps the saved connector when a download does not match its checksum', () => {
+    const b = installed();
+    const saved = `${b.root}/twring-connect.mjs`;
+    writeFileSync(saved, 'old connector');
+    const { status, out } = b.run(TWRING, ['link'], {
+      STUB_FIRST_ADMIN: 'per_admin',
+      SUDO_USER: 'alice',
+      STUB_CONNECT: 'tampered',
+    });
+    expect(status).toBe(1);
+    expect(out).toMatch(/connector does not match/);
+    expect(readFileSync(saved, 'utf8')).toBe('old connector');
+  });
+
+  it('update tells the admin to link again when this machine has a connector', () => {
+    const b = installed();
+    writeFileSync(`${b.root}/twring-connect.mjs`, CONNECT);
+    const { status, out } = b.run(TWRING, ['update'], { STUB_VERSIONS: versions(NEW) });
+    expect(status).toBe(0);
+    expect(out).toContain('twring link');
+  });
+
   describe('backup and restore', () => {
     const b = installed();
     const file = `${b.dir}/server.tar.enc`;
@@ -1283,6 +1399,32 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
       });
       expect(status).toBe(0);
       expect(readFileSync(`${b.dir}/restored-data.tar`, 'utf8')).toBe('DATA:people-and-keys\n');
+    });
+
+    it("pulls the backup's image before stopping the server or changing its settings", () => {
+      const start = b.calls().length;
+      const conf = readFileSync(`${b.root}/install.conf`, 'utf8');
+      const failed = b.run(TWRING, ['restore', file, '--yes'], {
+        TWRING_BACKUP_PASSPHRASE: PASS,
+        STUB_PULL_FAIL: '1',
+      });
+      expect(failed.status).toBe(1);
+      const calls = b.calls().slice(start);
+      expect(calls.some((c) => c.cmd === 'docker' && c.args[0] === 'pull')).toBe(true);
+      expect(calls.some((c) => c.args.includes('down'))).toBe(false);
+      expect(readFileSync(`${b.root}/install.conf`, 'utf8')).toBe(conf);
+
+      const next = b.calls().length;
+      expect(
+        b.run(TWRING, ['restore', file, '--yes'], { TWRING_BACKUP_PASSPHRASE: PASS }).status,
+      ).toBe(0);
+      const order = b
+        .calls()
+        .slice(next)
+        .map((c) => c.args.join(' '));
+      const pull = order.findIndex((c) => c === `pull ${REPO}@${OLD}`);
+      expect(pull).toBeGreaterThanOrEqual(0);
+      expect(pull).toBeLessThan(order.findIndex((c) => / down$/.test(c)));
     });
 
     it('refuses a tampered backup before decrypting anything', () => {

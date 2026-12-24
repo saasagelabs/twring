@@ -471,7 +471,12 @@ export function registerCallRoutes(app: FastifyInstance, options: CallRoutesOpti
     const planCounted = agentId !== DEMO_AGENT_ID && !isTestRingCall(extras);
     const billing = planCounted ? options.billing : undefined;
     let minutes: CallAdmission | undefined;
-    if (billing?.enforcing(userId) === true) minutes = await billing.admitCall(userId);
+    if (billing?.enforcing(userId) === true) {
+      // A redial after a dropped call: end that call and let its minutes land first, so the
+      // admission does not read minutes without it.
+      await registry.releaseDroppedCalls(userId);
+      minutes = await billing.admitCall(userId);
+    }
     const planErrors = supportsPlanErrors(request, options.planErrorMins ?? {});
     // The user's data was deleted while the agent was looked up or the allowance checked: that
     // agent is gone, and a call to it would outlive the deletion (and leave history after it).

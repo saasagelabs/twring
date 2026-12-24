@@ -408,6 +408,8 @@ function refusalResetsAt(standing: Standing, now: Date): Date | undefined {
     case 'tester':
       return nextUtcMidnight(now);
     case 'free':
+      // A blocked Free (second account on a phone) has no minutes to come back: offer a plan.
+      return plan.freeBlocked === true ? undefined : plan.period?.endsAt;
     case 'plus':
     case 'pro':
       return plan.period?.endsAt;

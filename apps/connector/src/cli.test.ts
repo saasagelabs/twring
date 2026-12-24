@@ -169,6 +169,11 @@ describe('cord-connect', () => {
       text: 'A caption',
       file_ids: [`fil_${'a'.repeat(20)}`],
     });
+    requests.length = 0;
+    const scope = 'ab'.repeat(16);
+    const scoped = await runCli(dir, ['message', '--file', first], { TWRING_SESSION_SCOPE: scope });
+    expect(scoped.code).toBe(0);
+    expect(JSON.parse(requests[1]!.body)).toMatchObject({ session_scope: scope });
   }, 30_000);
 
   it('does not send a message after a file upload fails', async () => {
@@ -251,7 +256,10 @@ describe('cord-connect', () => {
     const second = join(dir, 'second.txt');
     await writeFile(first, 'plain-one');
     await writeFile(second, 'plain-two');
-    const result = await runCli(dir, ['message', '--file', first, '--file', second, 'Caption']);
+    const scope = 'cd'.repeat(16);
+    const result = await runCli(dir, ['message', '--file', first, '--file', second, 'Caption'], {
+      TWRING_SESSION_SCOPE: scope,
+    });
     expect(result.code).toBe(0);
     const plain = gateway.requests.filter(
       (request) =>
@@ -276,7 +284,9 @@ describe('cord-connect', () => {
       sealed: Parameters<typeof openIncoming>[1][];
       file_ids: string[];
       text?: string;
+      session_scope?: string;
     };
+    expect(body.session_scope).toBe(scope);
     expect(body.text).toBeUndefined();
     expect(body.file_ids).toEqual([`fil_${'a'.repeat(20)}`, `fil_${'b'.repeat(20)}`]);
     const opened = openIncoming(

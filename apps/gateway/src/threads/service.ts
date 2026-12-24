@@ -536,7 +536,11 @@ export class ThreadService {
       invite.agent_id,
       invite.message_id,
     );
-    if (result?.kind !== 'agent_text') return;
+    // A sealed agent result has no text the server can read: it gets the fixed private text.
+    // Sealed approval cards keep their own push.
+    const sealedResult =
+      result?.kind === 'sealed' && result.author === 'agent' && result.approval === undefined;
+    if (result?.kind !== 'agent_text' && !sealedResult) return;
     const settings = await this.options.ring.settings(invite.user_id);
     await this.options.ring.pushMessage(invite.user_id, {
       type: 'cord.message',
@@ -544,9 +548,11 @@ export class ThreadService {
       agent_id: invite.agent_id,
       agent_name: invite.agent_name,
       message_id: invite.message_id,
-      preview: (await this.options.store.isPrivate(invite.user_id, invite.agent_id))
-        ? PRIVATE_PUSH_TEXT
-        : truncateRingText(sanitizeRingText(result.text.split('\n')[0] ?? ''), 120),
+      preview:
+        result.kind !== 'agent_text' ||
+        (await this.options.store.isPrivate(invite.user_id, invite.agent_id))
+          ? PRIVATE_PUSH_TEXT
+          : truncateRingText(sanitizeRingText(result.text.split('\n')[0] ?? ''), 120),
       silent: ownerUnavailable(settings, this.options.ring.nowDate()) ? '1' : '0',
     });
   }

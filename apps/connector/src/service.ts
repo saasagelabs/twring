@@ -80,6 +80,23 @@ export function serviceSpecFor({
   };
 }
 
+/**
+ * The service gets only the variables above, never an agent's key variable (`--openai-key-env`),
+ * and no key is ever written into a unit or task. One plain line per agent that needs one.
+ */
+export function serviceKeyNotes(
+  agents: readonly { label: string; keyEnv?: string | undefined }[],
+  scriptName: string,
+): string[] {
+  return agents.flatMap((agent) =>
+    agent.keyEnv === undefined
+      ? []
+      : [
+          `${agent.label} needs the key in ${agent.keyEnv}, which the background service cannot see, so its calls will fail. To use it, run node ${scriptName} uninstall, then node ${scriptName} in a terminal where ${agent.keyEnv} is set.`,
+        ],
+  );
+}
+
 function noNewlines(value: string): string {
   if (/[\r\n\0]/.test(value)) throw new Error('A path or setting contains a line break.');
   return value;

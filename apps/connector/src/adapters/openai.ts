@@ -55,6 +55,12 @@ export class OpenAIAdapter implements LocalAgentAdapter {
     signal.addEventListener('abort', abort, { once: true });
     try {
       const key = this.options.keyEnv === undefined ? undefined : process.env[this.options.keyEnv];
+      // A configured key that is missing (a background service does not get the shell's variables).
+      if (this.options.keyEnv !== undefined && !key)
+        throw new LocalAgentError(
+          'agent_key_missing',
+          `${this.options.keyEnv} is not set on this computer`,
+        );
       const response = await fetch(`${checkOpenAIUrl(this.options.url)}/chat/completions`, {
         method: 'POST',
         headers: {

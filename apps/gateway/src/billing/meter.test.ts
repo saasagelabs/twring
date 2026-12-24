@@ -96,6 +96,43 @@ describe('MinuteMeter', () => {
     expect((await t.meter.standing('u')).secondsLeft).toBe(6900);
   });
 
+  it('a trial call that ends after a first purchase counts in the trial, not the new paid bucket', async () => {
+    const t = setup('2027-03-05T08:10:00Z', {
+      trial_started_at: '2027-03-03T09:00:00.000Z',
+      entitlement: {
+        ...plusEntitlement,
+        period_started_at: '2027-03-05T08:00:00.000Z',
+        expires_at: '2027-04-05T08:00:00.000Z',
+      },
+    });
+    await t.seed();
+    await t.meter.debit('u', 300, 'call', new Date('2027-03-05T07:50:00Z'));
+    expect((await t.meter.standing('u')).secondsLeft).toBe(7200);
+    expect((await t.rows.read()).map((r) => [r.period, r.period_seconds])).toEqual([
+      ['d:trial', 300],
+    ]);
+  });
+
+  it('a Free call that ends after a first purchase counts in that Free month', async () => {
+    const t = setup('2027-03-05T08:10:00Z');
+    await t.seed();
+    t.at('2027-03-05T07:00:00Z');
+    await t.meter.debit('u', 60, 'call');
+    t.at('2027-03-05T08:10:00Z');
+    await t.accounts.update('u', (a) => ({
+      ...a,
+      entitlement: {
+        ...plusEntitlement,
+        period_started_at: '2027-03-05T08:00:00.000Z',
+        expires_at: '2027-04-05T08:00:00.000Z',
+      },
+    }));
+    await t.meter.debit('u', 300, 'call', new Date('2027-03-05T07:50:00Z'));
+    expect((await t.meter.standing('u')).secondsLeft).toBe(7200);
+    const free = (await t.rows.read()).find((r) => r.period.startsWith('m:'));
+    expect(free?.period_seconds).toBe(360);
+  });
+
   it('trial: 30 minutes a UTC day for 7 days, then Free', async () => {
     const t = setup('2027-02-02T10:00:00Z', { trial_started_at: '2027-02-02T09:00:00.000Z' });
     await t.seed();
