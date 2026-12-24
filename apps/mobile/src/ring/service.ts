@@ -1,4 +1,4 @@
-import { generateSealKeyPair, isActive, userRef } from '@twring/contracts';
+import { generateSealKeyPair, INITIAL_CALL_STATE, isActive, userRef } from '@twring/contracts';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect } from 'react';
@@ -39,7 +39,7 @@ import { loadDeviceId } from './device-id';
 import { HandledRings } from './handled-rings';
 import { showsInAppRing } from './in-app-ring';
 import { answerSystemRing, type AnsweredRoute, type SystemAnswerDeps } from './system-answer';
-import { answeredRing, openedNotificationRoute } from './system-call';
+import { answeredRing, createSystemCallSync, openedNotificationRoute } from './system-call';
 
 const NOTIFICATIONS_ASKED_KEY = 'cord.ring_notifications_asked';
 const PENDING_DEVICE_KEY = 'cord.ring_pending_device';
@@ -310,7 +310,10 @@ function systemAnswerDeps(): SystemAnswerDeps {
       else ringPlatform.endSystemCall?.();
     },
     endSystemCall: () => ringPlatform.endSystemCall?.(),
-    joinCall: (target, session) => startCall(target, session, { open: false }),
+    joinCall: (target, session) => {
+      systemCallSync.answering();
+      startCall(target, session, { open: false });
+    },
     showWhenActive,
     notify: (title, body) => ringPlatform.notify?.(title, body),
   };
@@ -354,25 +357,18 @@ function takeOpenedNotification(): void {
 }
 
 /** iOS: hang-up and mute on the system call screen drive the app's call, and back. */
+const systemCallSync = createSystemCallSync({
+  view: () => callController()?.getView() ?? { call: INITIAL_CALL_STATE, muted: false },
+  endSystemCall: () => ringPlatform.endSystemCall?.(),
+  setSystemCallMuted: (muted) => ringPlatform.setSystemCallMuted?.(muted),
+  hangUp: () => void callController()?.hangUp(),
+  setMuted: (muted) => void callController()?.setMuted(muted),
+});
+
 function syncSystemCall(): () => void {
-  let wasActive = false;
-  let wasMuted = false;
-  const controller = callController();
-  const unsubscribe = controller?.subscribe(() => {
-    const view = controller.getView();
-    const active = isActive(view.call);
-    if (wasActive && !active) ringPlatform.endSystemCall?.();
-    if (active && view.muted !== wasMuted) ringPlatform.setSystemCallMuted?.(view.muted);
-    wasActive = active;
-    wasMuted = view.muted;
-  });
-  const ended = ringPlatform.onSystemCallEnded?.(() => {
-    const call = callController();
-    if (call !== undefined && isActive(call.getView().call)) void call.hangUp();
-  });
-  const muted = ringPlatform.onSystemCallMuted?.((value) => {
-    void callController()?.setMuted(value);
-  });
+  const unsubscribe = callController()?.subscribe(() => systemCallSync.changed());
+  const ended = ringPlatform.onSystemCallEnded?.(() => systemCallSync.systemCallEnded());
+  const muted = ringPlatform.onSystemCallMuted?.((value) => systemCallSync.systemCallMuted(value));
   return () => {
     unsubscribe?.();
     ended?.();
