@@ -2113,7 +2113,7 @@ ten languages: any other code in a response breaks the whole parse.
 
 ## ADR-060: Talking to a slow agent never loses its answer (2026-12-24)
 
-**Status:** Accepted for staging; production waits for the owner
+**Status:** Accepted; in production since 2026-12-24 (the amendment below: staging first)
 **Date:** 2026-12-24
 
 ### Context
@@ -2139,6 +2139,16 @@ silence and then hung up.
   (the agent reported an activity, or it never reports tools). They go out as ADR-026's queue does.
 - Unchanged: a stop request, talking over an answer that is playing, "keep talking" before the agent
   has reported anything, and "hello" as the first words of a call or after an answer.
+
+**Amended 2026-12-24 (review of the release).** An answer nobody has heard is never cut:
+
+- While a short turn is held (`SHORT_TURN_HOLD_MS`), the agent's answer waits for it, as it does
+  while the caller talks. Before, it began and was cut when the hold ran out. Queued words wait too.
+- Speech over an answer that has not made a sound yet takes it back instead of muting it
+  (`speech_taken_back`). The caller's words then decide: it plays after a check-in or noise, plays
+  first when they ask for more, and a stop request drops it.
+- Words still waiting when an approval is asked give way to the question, as playing speech does.
+- "Stop" right after a held short turn stops the agent, as "stop" alone does.
 
 ### Alternatives
 

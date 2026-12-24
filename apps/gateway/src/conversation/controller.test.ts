@@ -1460,6 +1460,7 @@ describe('ConversationController held speech edge cases (verifier)', () => {
   it('caller talks again after a release: that is a barge-in on the released answer', async () => {
     const { speech, conversation, agent, logger } = await held();
     conversation.userSpeechDiscarded();
+    conversation.speechState('gen_1', 'playing');
     conversation.userSpeechStarted();
     conversation.userPartial('hold on'); // not echo: confirms the barge-in
     expect(speech.calls.at(-1)).toBe('cancel barge_in');

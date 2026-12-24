@@ -134,6 +134,14 @@ export class GuideAgent implements TwringAgentAdapter {
     const next = () => ({ turn_id: turn.turnId, event_id: `guide_${++seq}`, seq });
     let started = false;
     let text = '';
+    // Once per turn, and before `done`: a question that waited for this answer is sent inside that
+    // event, and must find the answer in the history.
+    let remembered = false;
+    const remember = () => {
+      if (remembered || text === '') return;
+      remembered = true;
+      this.history.push({ role: 'assistant', content: text });
+    };
     const emit = function* (chunk: string): Generator<AgentEvent> {
       if (!started) {
         started = true;
@@ -186,6 +194,7 @@ export class GuideAgent implements TwringAgentAdapter {
       if (signal.aborted) return;
       if (refused) yield* emit(`${text === '' ? '' : ' '}${GUIDE_REFUSAL_LINE}`);
       if (started) yield { ...next(), type: 'text.end', message_id: messageId };
+      remember();
       yield { ...next(), type: 'done', status: 'completed' };
     } catch (error) {
       if (signal.aborted) return;
@@ -193,7 +202,7 @@ export class GuideAgent implements TwringAgentAdapter {
       throw guideError(error);
     } finally {
       // Whatever was said stays in history, even when the caller cut in.
-      if (text !== '') this.history.push({ role: 'assistant', content: text });
+      remember();
     }
   }
 

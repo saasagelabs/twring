@@ -342,3 +342,15 @@ describe('guide pricing phases', () => {
  * - "Where is the Shortcuts tab?" (not in the map) -> "I'm not sure about that one", support.
  * - Caller speaks Hindi -> answers in Hindi.
  */
+
+it('a question sent inside the `done` of the last answer finds that answer in the history', async () => {
+  const { agent, requests } = await connected([say('It is a voice line.'), say('It is free.')]);
+  let second: Promise<AgentEvent[]> | undefined;
+  for await (const event of agent.sendTurn(turn(1), new AbortController().signal)) {
+    if (event.type === 'done')
+      second = collect(agent.sendTurn(turn(2), new AbortController().signal));
+  }
+  await second;
+  expect(requests[1]!.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+  expect(agent.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+});

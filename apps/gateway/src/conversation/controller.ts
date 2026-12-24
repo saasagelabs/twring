@@ -1115,6 +1115,14 @@ export class ConversationController {
     return this.userSpeaking && this.pendingBargeIn === undefined;
   }
 
+  /**
+   * The agent's next words wait: the caller holds the floor, or a short turn of theirs is still held
+   * (`userTurn`). Begun now, an answer would be cut by that turn's commit moments later (ADR-060).
+   */
+  private get speechWaits(): boolean {
+    return this.callerHasFloor || this.heldShort?.reason === 'turn';
+  }
+
   /** Returns whether the agent's speech was cut. */
   private confirmBargeIn(): boolean {
     const pending = this.pendingBargeIn;
@@ -1126,9 +1134,12 @@ export class ConversationController {
     const turn = this.turn;
     let cut = false;
     if (turn !== undefined && turn.generationId !== undefined && !turn.muted) {
-      this.bargeIn(turn, pending);
-      cut = true;
-      if (this.utterance !== undefined) this.utterance.cut = true;
+      if (!turn.heard && !turn.inherited) this.takeBackSpeech(turn);
+      else {
+        this.bargeIn(turn, pending);
+        cut = true;
+        if (this.utterance !== undefined) this.utterance.cut = true;
+      }
     }
     // Nothing left to cut (the ducked speech already ended): it must not stay quiet.
     this.endDuck('speech_ended');
@@ -1272,6 +1283,12 @@ export class ConversationController {
       this.userSpeaking = false;
       this.cutReply = undefined;
       this.handleApprovalSpeech(text, spokenFrom);
+      // A short turn whose hold ran out during this answer has no timer left: it goes on now, unless
+      // the caller stopped everything.
+      if (this.heldShort?.expired === true) {
+        if (isStopRequest(text, this.options.agentName)) this.clearHeldShort();
+        else this.releaseShortTurn();
+      }
       this.updateFloor();
       return;
     }
@@ -1325,9 +1342,16 @@ export class ConversationController {
       // ADR-017: a held clipped word followed only by floor-control words ("Rate," then "Wait.")
       // was a request for the floor, not a request for the agent: both are dropped.
       this.clearHeldShort();
+      if (held.reason === 'turn' && isStopRequest(text, this.options.agentName)) {
+        // Nothing was playing when they spoke ("hello?", then "stop"): it stops the work.
+        this.stopRequested();
+        return;
+      }
       this.log('floor_control', { words: echoWords(text).length });
       this.yieldTurn();
       this.afterFloorControl(text);
+      // An answer that waited for the held word is still owed.
+      if (this.turn !== undefined) this.releaseHeldSpeech(this.turn);
       return;
     }
     let userText = text;
@@ -1504,6 +1528,7 @@ export class ConversationController {
     if (source === 'owner' && current !== undefined && this.keepsWorking(current, text)) return;
     if (current !== undefined && this.mustWaitBehind(current)) {
       this.queueTurn(current, text, startedAt);
+      this.releaseHeldSpeech(current); // what the agent said meanwhile waited for these words
       return;
     }
     const queued = this.queued;
@@ -1549,7 +1574,8 @@ export class ConversationController {
   }
 
   /**
-   * Sends the queue as the next turn once nothing runs. While the owner is talking it waits: their
+   * Sends the queue as the next turn once nothing runs. While the owner is talking (or a short turn
+   * of theirs is held) it waits: their
    * commit takes it along (commitTurn), and speech that turns out to be noise sends it then. Sent
    * now, the owner's commit would cancel it a moment later (ADR-026).
    */
@@ -1559,7 +1585,7 @@ export class ConversationController {
     if (queued === undefined || this.closed) return;
     // Owner decision 2026-11-12: once the agent is done, the queue goes while its answer plays.
     if (current !== undefined && !this.canSendEarly(current)) return;
-    if (this.userSpeaking) {
+    if (this.userSpeaking || this.heldShort !== undefined) {
       this.log('queued_turn_waiting', { queued_turns: queued.turns });
       return;
     }
@@ -2070,13 +2096,12 @@ export class ConversationController {
     }
     turn.timers.get('progress')?.();
     turn.timers.delete('progress');
-    // Words waiting for Twring's line to end give way to the question, as playing speech does.
-    if (turn.timers.has('cue')) {
-      turn.timers.get('cue')?.();
-      turn.timers.delete('cue');
-      turn.heldSpeech = '';
-      turn.heldBoundary = false;
-    }
+    // Words still waiting (for the caller, or for Twring's line to end) give way to the question, as
+    // playing speech does: released later they would cut it. They stay on screen.
+    turn.timers.get('cue')?.();
+    turn.timers.delete('cue');
+    turn.heldSpeech = '';
+    turn.heldBoundary = false;
     this.cancelTimer(turn, 'idle');
     this.cancelTimer(turn, 'total');
     turn.totalBudgetRemaining = Math.max(
@@ -2258,7 +2283,7 @@ export class ConversationController {
   private speak(turn: Turn, text: string): void {
     if (turn.muted) return;
     turn.spoken += text;
-    if (turn.generationEnded || (this.callerHasFloor && turn.generationId === undefined)) {
+    if (turn.generationEnded || (this.speechWaits && turn.generationId === undefined)) {
       turn.heldSpeech += text;
       return;
     }
@@ -2329,7 +2354,7 @@ export class ConversationController {
   private settleSpeech(turn: Turn): void {
     if (!turn.agentDone || turn.generationId !== undefined) return;
     if (!turn.muted && turn.heldSpeech.trim() !== '') {
-      if (this.callerHasFloor) return;
+      if (this.speechWaits) return;
       turn.heldBoundary = false;
       this.speak(turn, '');
       // The released text's generation finishing settles the turn again.
@@ -2466,11 +2491,29 @@ export class ConversationController {
   }
 
   /**
+   * The caller spoke before any of this turn's answer was heard: its audio is dropped, and its text
+   * is held as if it had arrived while they talked (ADR-060). Their commit then decides: it plays
+   * after a check-in, goes first when they ask for more, and a stop request drops it.
+   */
+  private takeBackSpeech(turn: Turn): void {
+    const id = turn.generationId;
+    if (id === undefined) return;
+    this.log('speech_taken_back', { turn_id: turn.id, generation_id: id });
+    const text = this.generations.find((g) => g.id === id)?.text ?? '';
+    // The words were complete (the agent went on to act): they end their own generation again.
+    turn.heldBoundary ||= turn.generationEnded && !turn.agentDone;
+    turn.heldSpeech = text + turn.heldSpeech;
+    this.generationEnded(id, false);
+    this.clearGeneration(turn);
+    this.options.speech.cancel('barge_in');
+  }
+
+  /**
    * Nothing is holding speech back any more (the caller's speech was noise, or the previous
    * generation finished playing): what was held plays now.
    */
   private releaseHeldSpeech(turn: Turn): void {
-    if (turn.muted || this.callerHasFloor || turn.generationId !== undefined) return;
+    if (turn.muted || this.speechWaits || turn.generationId !== undefined) return;
     if (turn.agentDone) {
       this.settleSpeech(turn);
       return;
