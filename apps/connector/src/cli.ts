@@ -102,6 +102,7 @@ import {
   REPLACED_EXIT,
   rotateLog,
   SERVICE_ENV,
+  serviceKeyNotes,
   serviceSpecFor,
   stopRunning,
   stopService,
@@ -1167,6 +1168,7 @@ async function setupCommand(values: Record<string, string | boolean | undefined>
       }
       skillLines(results, home).forEach(say);
     }
+    serviceKeyNotes(config.agents, SCRIPT_NAME).forEach(say);
     const agents = status.agents.length > 0 ? status.agents : config.agents.map((a) => a.label);
     say(
       `Twring is ready. Your phone can call: ${agents.join(', ')}. It keeps running in the background.`,

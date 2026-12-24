@@ -14,6 +14,7 @@ import {
   linuxServiceKind,
   pidPath,
   readStatus,
+  serviceKeyNotes,
   shQuote,
   stopRunning,
   systemdQuote,
@@ -358,4 +359,16 @@ describe('pid and status files', () => {
     await exited;
     await expect(readFile(pidPath(dir), 'utf8')).rejects.toThrow();
   }, 30_000);
+});
+
+describe('agent keys and the service', () => {
+  it('says plainly when an agent needs a key variable the service will not have', () => {
+    const agent = { label: 'Goose', keyEnv: 'GOOSE_KEY' };
+    const notes = serviceKeyNotes([agent, { label: 'Claude Code' }], 'cord-connect.mjs');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('Goose');
+    expect(notes[0]).toContain('GOOSE_KEY');
+    expect(notes[0]).toContain('node cord-connect.mjs');
+    expect(serviceKeyNotes([{ label: 'Claude Code' }], 'cord-connect.mjs')).toEqual([]);
+  });
 });
