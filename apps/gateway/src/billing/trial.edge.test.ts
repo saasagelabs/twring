@@ -120,6 +120,20 @@ describe('trial: one person, many identities', () => {
     expect((await b.standing('a')).secondsLeft).toBe(900);
   });
 
+  it('a blocked Free account is offered a plan, never a date its minutes come back', async () => {
+    const { b } = setup();
+    await b.registerDevice('a', DEV1);
+    await b.registerDevice('b', DEV1);
+    const refusal = await b.admitCall('b');
+    expect(refusal).toEqual({ admitted: false, plan: 'free' });
+    const block = planBlock('on', await b.standing('b'), {
+      founding: false,
+      trialAvailable: false,
+    });
+    expect(block.period_resets_at).toBeNull();
+    expect(block.paywall).toBe(true);
+  });
+
   it('a refused trial on a phone that had a trial also gives no free minutes there', async () => {
     const { b } = setup();
     expect((await b.startTrial('a', 'a@example.com', DEV1)).started).toBe(true);
