@@ -1117,6 +1117,67 @@ describe('adapters: crashes, hangs, and races', () => {
     adapter.close();
   });
 
+  it('acp: an agent that ignores a cancel is replaced, reloads its session, and its late output is dropped', async () => {
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new AcpAdapter({
+      command: 'gemini',
+      args: ['--acp'],
+      cwd: '/w',
+      spawn,
+      cancelTimeoutMs: 30,
+    });
+    const open = async (index: number, load: boolean) => {
+      const child = await spawned[index]!;
+      const init = await child.next((m) => m.method === 'initialize');
+      child.out({
+        jsonrpc: '2.0',
+        id: init.id,
+        result: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+      });
+      if (load) {
+        const request = await child.next((m) => m.method === 'session/load');
+        expect(request.params).toMatchObject({ sessionId: 's1' });
+        child.out({ jsonrpc: '2.0', id: request.id, result: {} });
+      } else {
+        const session = await child.next((m) => m.method === 'session/new');
+        child.out({ jsonrpc: '2.0', id: session.id, result: { sessionId: 's1' } });
+      }
+      return { child, prompt: await child.next((m) => m.method === 'session/prompt') };
+    };
+    const controller = new AbortController();
+    const first = collect(adapter.sendTurn('long task', controller.signal));
+    const old = await open(0, false);
+    controller.abort();
+    await expect(first).resolves.toEqual([]);
+    expect(old.child.killed).toBe(true);
+
+    const second = collect(adapter.sendTurn('next', new AbortController().signal));
+    const fresh = await open(1, true);
+    expect(adapter.sessionRef()).toBe('s1');
+    expect(adapter.takeNewSession()).toBe(false);
+    // The old process's late output and answer never reach the new turn.
+    old.child.out({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 's1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } },
+      },
+    });
+    old.child.out({ jsonrpc: '2.0', id: old.prompt.id, result: { stopReason: 'cancelled' } });
+    fresh.child.out({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 's1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'new' } },
+      },
+    });
+    fresh.child.out({ jsonrpc: '2.0', id: fresh.prompt.id, result: { stopReason: 'end_turn' } });
+    expect(text(await second)).toBe('new');
+    adapter.close();
+  });
+
   it('codex: a thread id that is not a plain id is never put back on a command line', async () => {
     const { spawn, spawned } = fakeSpawner();
     const adapter = new CodexAdapter({ command: 'codex', cwd: '/w', spawn });
