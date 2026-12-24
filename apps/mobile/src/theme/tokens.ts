@@ -32,12 +32,12 @@ export const type = {
 
 /** Glows (box-shadow). Glow means live: only the call ring, speaking, online and ringing use these. */
 export const glow = {
-  accent: '0 0 24px rgba(40,224,237,0.6)',
-  accentSoft: '0 0 32px rgba(40,224,237,0.2)',
-  online: '0 0 12px rgba(40,224,237,0.27)',
+  accent: '0 0 24px rgba(25,214,242,0.6)',
+  accentSoft: '0 0 32px rgba(25,214,242,0.2)',
+  online: '0 0 12px rgba(25,214,242,0.27)',
   danger: '0 0 18px rgba(255,77,94,0.33)',
-  scan: '0 0 10px #28E0ED',
-  accentFaint: '0 0 12px #28E0ED22',
+  scan: '0 0 10px #19D6F2',
+  accentFaint: '0 0 12px #19D6F222',
 } as const;
 
 export interface Palette {
@@ -122,23 +122,24 @@ const dark: Palette = {
   textMuted: '#5B6572',
   border: '#252F37',
   borderStrong: '#34414B',
-  borderAccent: 'rgba(40,224,237,0.35)',
-  accent: '#28E0ED',
-  accentBright: '#6FF3FB',
-  accentDim: '#138A98',
+  borderAccent: 'rgba(25,214,242,0.35)',
+  // Twring's own colour: never changes with a redesign (owner rule, 25 December 2026).
+  accent: '#19D6F2',
+  accentBright: '#5FF2FF',
+  accentDim: '#0A8AAA',
   accentTint: '#0C1D26',
   accentTintStrong: '#112F3A',
   inactive: '#3A4650',
-  onAccent: '#04161B',
-  success: '#28E0ED',
+  onAccent: '#001620',
+  success: '#19D6F2',
   warning: '#FFB547',
   danger: '#F5808F',
   dangerFill: '#FF4D5E',
   toggleOff: '#A3ABBB',
   onDanger: '#FFFFFF',
-  listening: '#28E0ED',
+  listening: '#19D6F2',
   reconnecting: '#FFB547',
-  userSpeaking: '#28E0ED',
+  userSpeaking: '#19D6F2',
   speaking: '#E8EAEE',
   working: '#A7AFBC',
   dangerBorder: '#F5808F55',
@@ -150,8 +151,8 @@ const dark: Palette = {
   fadeEnd: 'rgba(6,9,16,0.9)',
   glass: 'rgba(17,25,32,0.72)',
   glassStrong: 'rgba(17,25,32,0.92)',
-  accentFade: 'rgba(40,224,237,0.01)',
-  accentRing: 'rgba(40,224,237,0.2)',
+  accentFade: 'rgba(25,214,242,0.01)',
+  accentRing: 'rgba(25,214,242,0.2)',
   warningRing: 'rgba(255,181,71,0.2)',
   dangerTint: 'rgba(245,128,143,0.1)',
   surfaceSunken: '#111920',
@@ -160,7 +161,7 @@ const dark: Palette = {
   textDisabled: '#6B7582',
   dotOffline: '#4A5662',
   ringOutline: '#E8EAEE',
-  bubbleOwn: '#28E0ED',
+  bubbleOwn: '#19D6F2',
 };
 
 /** The call screen shares the app's dark palette. */
