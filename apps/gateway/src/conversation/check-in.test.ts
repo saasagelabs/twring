@@ -4,7 +4,13 @@ import { describe, expect, it } from 'vitest';
 
 import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/testing';
 
-import { ConversationController, isCheckIn, isFloorControl, type SpeechOutput } from './controller';
+import {
+  AGENT_TIMEOUTS,
+  ConversationController,
+  isCheckIn,
+  isFloorControl,
+  type SpeechOutput,
+} from './controller';
 import { echoWords } from './echo';
 import { CHECK_IN_WORDS, LINES, type LineLanguage } from './lines';
 
@@ -294,6 +300,138 @@ describe('real words while the agent works are never lost', () => {
     await flushMicrotasks();
     expect(runs[0]!.signal.aborted).toBe(true);
     expect(sent()).toEqual(['tell me a story', 'tell me the weather']);
+  });
+});
+
+describe('a check-in or a wait in the awkward moments', () => {
+  const calendar = 'what is on my calendar';
+  const weather = 'and what is the weather';
+
+  it.each(['error', 'timeout', 'empty'] as const)(
+    'words waiting behind an unheard turn go out once when it ends by %s',
+    async (end) => {
+      const { say, runs, sent, scheduler } = setup();
+      await say(calendar);
+      await runs[0]!.activity();
+      await say(weather);
+      await say('hello?');
+      expect(sent()).toEqual([calendar]);
+      if (end === 'error') await runs[0]!.push({ type: 'error', code: 'boom', retryable: false });
+      else if (end === 'empty') await runs[0]!.done();
+      else scheduler.advance(AGENT_TIMEOUTS.idleMs);
+      await flushMicrotasks();
+      expect(sent()).toEqual([calendar, weather]);
+    },
+  );
+
+  it('waiting words still go out when the agent finished during the "hello?"', async () => {
+    const { conversation, scheduler, say, runs, sent, said } = setup();
+    await say(calendar);
+    await runs[0]!.activity();
+    await say(weather);
+    conversation.userSpeechStarted();
+    await runs[0]!.text('Two meetings.');
+    await runs[0]!.done();
+    conversation.userTurn('hello?');
+    scheduler.advance(800);
+    await flushMicrotasks();
+    // Sent while the answer plays, as ADR-026 does.
+    expect(said()).toBe('Two meetings.');
+    expect(sent()).toEqual([calendar, weather]);
+  });
+
+  it('"hello?" over the previous answer keeps the request sent behind it, and its answer plays', async () => {
+    const { conversation, scheduler, say, runs, sent, said } = setup();
+    await say(calendar);
+    await runs[0]!.tool();
+    await say(weather);
+    await runs[0]!.text('You have two meetings today, at ten and at four.');
+    await runs[0]!.done();
+    conversation.speechState('gen_1', 'playing');
+    expect(sent()).toHaveLength(2);
+    conversation.userSpeechStarted();
+    conversation.userPartial('hello');
+    conversation.userTurn('hello?');
+    scheduler.advance(2_000);
+    await flushMicrotasks();
+    expect(runs[1]!.signal.aborted).toBe(false);
+    await runs[1]!.text('Sunny.');
+    await runs[1]!.done();
+    expect(said()).toContain('Sunny.');
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('"okay" over the previous answer may answer it, so it is not swallowed', async () => {
+    const { conversation, scheduler, say, runs, sent } = setup();
+    await say(calendar);
+    await runs[0]!.tool();
+    await say(weather);
+    await runs[0]!.text('Two meetings. Shall I move the first one to tomorrow?');
+    await runs[0]!.done();
+    conversation.speechState('gen_1', 'playing');
+    conversation.userSpeechStarted();
+    conversation.userPartial('yeah');
+    conversation.userTurn('yeah');
+    scheduler.advance(2_000);
+    await flushMicrotasks();
+    expect(sent().at(-1)).toContain('yeah');
+  });
+
+  it('"hello?" over "One moment." cuts that line only; the answer still plays', async () => {
+    const { conversation, scheduler, say, runs, sent, said } = setup({ cues: true });
+    await say(calendar);
+    scheduler.advance(2_500);
+    expect(said()).toBe(LINES.en.ack[0]);
+    conversation.speechState('gen_1', 'playing');
+    conversation.userSpeechStarted();
+    conversation.userPartial('hello');
+    conversation.userTurn('hello?');
+    scheduler.advance(2_000);
+    await flushMicrotasks();
+    expect(sent()).toEqual([calendar]);
+    await runs[0]!.text('Two meetings.');
+    await runs[0]!.done();
+    expect(said()).toContain('Two meetings.');
+  });
+
+  it('a "hello" whose hold ran out while the caller spoke on joins their words', async () => {
+    const { conversation, scheduler, say, runs, sent } = setup();
+    await say(calendar);
+    await runs[0]!.activity();
+    conversation.userTurn('hello');
+    scheduler.advance(300);
+    conversation.userSpeechStarted();
+    scheduler.advance(1_000);
+    conversation.userTurn('is the weather good');
+    await runs[0]!.done();
+    expect(sent()).toEqual([calendar, 'hello is the weather good']);
+  });
+
+  it('a "hello" whose hold ran out over noise leaves the agent working', async () => {
+    const { conversation, scheduler, say, runs, sent, said } = setup();
+    await say(calendar);
+    conversation.userTurn('hello');
+    scheduler.advance(300);
+    conversation.userSpeechStarted();
+    scheduler.advance(1_000);
+    await runs[0]!.text('Two meetings.');
+    await runs[0]!.done();
+    conversation.userSpeechDiscarded();
+    await flushMicrotasks();
+    expect(said()).toBe('Two meetings.');
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('the voice failing on the kept answer still ends the turn, and the call goes on', async () => {
+    const { conversation, say, runs, sent } = setup();
+    await say(calendar);
+    await say('hello?');
+    await runs[0]!.text('Two meetings.');
+    await runs[0]!.done();
+    conversation.speechState('gen_1', 'failed');
+    await flushMicrotasks();
+    await say('hello?');
+    expect(sent()).toEqual([calendar, 'hello?']);
   });
 });
 

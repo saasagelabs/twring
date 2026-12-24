@@ -1448,6 +1448,7 @@ export class ConversationController {
     });
     turn.yielded = false;
     this.releaseHeldSpeech(turn);
+    this.sendQueued(); // the agent may have finished while the caller spoke
     if (checkIn) this.answerCheckIn(turn);
     this.updateFloor();
     return true;
