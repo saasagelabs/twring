@@ -76,6 +76,35 @@ describe('private chats in the saved config', () => {
   });
 });
 
+describe('agents in the saved config', () => {
+  const custom = (label: string, script: string) => ({
+    id: 'custom',
+    label,
+    kind: 'command' as const,
+    command: 'node',
+    args: [script],
+    cwd: '/work',
+  });
+
+  it('repairs two agents saved with one id, keeping the newest in the first place', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cord-agents-config-'));
+    try {
+      const path = join(dir, 'config.json');
+      const other = { ...custom('Other', 'c.mjs'), id: 'other' };
+      await writeFile(
+        path,
+        JSON.stringify({
+          ...baseConfig,
+          agents: [custom('First', 'a.mjs'), other, custom('Second', 'b.mjs')],
+        }),
+      );
+      expect((await loadConfig(path))?.agents).toEqual([custom('Second', 'b.mjs'), other]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('configDir', () => {
   it('keeps the existing directory under XDG_CONFIG_HOME', () => {
     const base = join('test-home', '.config');
