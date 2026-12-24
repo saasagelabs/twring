@@ -45,7 +45,7 @@ export function CallTranscriptView({
   const rows = transcriptRows(transcript, name, expanded);
   const more = transcript.lines.length > COLLAPSED_LINES || transcript.truncated === true;
   return (
-    <View style={[styles.box, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+    <View style={[styles.box, { backgroundColor: palette.surface }]}>
       {rows.map((row) => (
         <View key={row.key} accessible accessibilityLabel={`${row.who}: ${row.text}`}>
           <Text style={[styles.who, { color: palette.textTertiary }]}>{row.who}</Text>
@@ -89,12 +89,10 @@ const styles = StyleSheet.create({
   box: {
     alignSelf: 'stretch',
     gap: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
+    borderRadius: radius.card,
+    paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 4,
-    marginHorizontal: 8,
     marginBottom: 4,
   },
   who: { fontFamily: font.interMedium, fontSize: type.microLabel.fontSize, marginBottom: 2 },

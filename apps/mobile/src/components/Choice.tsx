@@ -9,11 +9,13 @@ interface Props {
   description?: string;
   example?: string;
   selected: boolean;
+  /** On a sheet, which is the colour of a card: a raised fill keeps the option's edge visible. */
+  raised?: boolean;
   onPress: () => void;
 }
 
 /** One option in a single-choice list (connection method, voice). Selection is not color-only. */
-export function Choice({ label, description, example, selected, onPress }: Props) {
+export function Choice({ label, description, example, selected, raised = false, onPress }: Props) {
   const palette = usePalette();
   return (
     <Pressable
@@ -26,7 +28,11 @@ export function Choice({ label, description, example, selected, onPress }: Props
       style={({ pressed }) => [
         styles.choice,
         {
-          backgroundColor: selected ? palette.accentTint : palette.surface,
+          backgroundColor: selected
+            ? palette.accentTint
+            : raised
+              ? palette.surfaceRaised
+              : palette.surface,
           borderColor: selected ? palette.borderAccent : 'transparent',
           opacity: pressed ? 0.8 : 1,
         },

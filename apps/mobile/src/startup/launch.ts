@@ -8,13 +8,20 @@
 export const LAUNCH_DRAW_MS = 700;
 /** The ring opens out over this window. */
 export const LAUNCH_RING_START_MS = 400;
-export const LAUNCH_RING_END_MS = 1_000;
+export const LAUNCH_RING_END_MS = 850;
 /** The mark settles and the wordmark fades in over this window. */
 export const LAUNCH_SETTLE_START_MS = 700;
 /** The finished logo is on screen. */
 export const LAUNCH_DONE_MS = 1_100;
 /** The cover fades out over the app once the logo is done and the app is ready. */
 export const LAUNCH_FADE_MS = 250;
+/**
+ * The most the animation moves on in one frame. The app mounts under the cover, so frames get
+ * dropped: the clock waits for them, so the logo is always seen being drawn from its first point.
+ */
+export const LAUNCH_MAX_STEP_MS = 32;
+/** If no frame ever comes, the logo counts as done this long after the start. */
+export const LAUNCH_GIVE_UP_MS = 3_000;
 /** With reduced motion the finished logo shows still for this long. */
 export const LAUNCH_STILL_MS = 400;
 
@@ -42,7 +49,7 @@ export const LAUNCH_VIEWBOX = { x: 14, y: 15, width: 72, height: 36 } as const;
 export const LAUNCH_PATH_LENGTH = 8 * Math.hypot(18, 18);
 /** Stroke width in path units, and the white tip's length. */
 export const LAUNCH_STROKE = 4.6;
-export const LAUNCH_TIP = 7;
+export const LAUNCH_TIP = 4.6;
 /** The first point of light: the length of stroke the native splash already shows. */
 export const LAUNCH_FIRST_LIGHT = 2;
 
@@ -70,6 +77,13 @@ function smooth(value: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** The animation's clock after one more frame: never a jump, never past the end. */
+export function launchClock(ms: number, sinceLastFrameMs: number): number {
+  'worklet';
+  const step = Math.min(Math.max(sinceLastFrameMs, 0), LAUNCH_MAX_STEP_MS);
+  return Math.min(ms + step, LAUNCH_DONE_MS);
+}
+
 /** Where every part of the animation is at `ms` after it starts. */
 export function launchFrame(ms: number): LaunchFrame {
   'worklet';
@@ -87,8 +101,10 @@ export function launchFrame(ms: number): LaunchFrame {
     drawn,
     // The head turns white once it moves, and fades as the stroke closes.
     tip: smooth(ms / 100) * (1 - smooth((ms - (LAUNCH_DRAW_MS - 100)) / 150)),
+    // Opens fast, then slows, as in the pictures.
     ringRadius:
-      LAUNCH_GEOMETRY.ringFrom + (LAUNCH_GEOMETRY.ringTo - LAUNCH_GEOMETRY.ringFrom) * ring,
+      LAUNCH_GEOMETRY.ringFrom +
+      (LAUNCH_GEOMETRY.ringTo - LAUNCH_GEOMETRY.ringFrom) * (1 - (1 - ring) * (1 - ring)),
     ringOpacity: ring <= 0 || ring >= 1 ? 0 : 0.5 * (1 - ring),
     settle,
     wordmark: settle,

@@ -118,17 +118,28 @@ export function TwringMark({
 }
 
 /**
- * The wordmark: "twring" set in Manrope ExtraLight, Voca's wordmark face (weight 200, -0.02em),
- * so every letter comes from one typeface. `glow` adds Voca's cyan neon as a text shadow.
+ * The wordmark: "twring" set in the app's display face (Inter Bold, look v2); the launch sets it in
+ * the regular weight, as in its pictures. `glow` adds Voca's cyan neon as a text shadow.
  */
 export function TwringWordmark({
   size = 28,
   color = callPalette.textPrimary,
   glow = false,
+  face = font.display,
+  tracking = -0.02,
+  centred = false,
 }: {
   size?: number;
   color?: string;
   glow?: boolean;
+  face?: string;
+  /** Letter spacing as a share of the size. */
+  tracking?: number;
+  /**
+   * Fills its parent and centres the word. Android measures a word before its typeface has loaded
+   * and then cuts the last letter ("twrin"); a full-width line has nothing to cut.
+   */
+  centred?: boolean;
 }) {
   const palette = usePalette();
   const glowRadius = Math.max(6, size * 0.45);
@@ -141,10 +152,11 @@ export function TwringWordmark({
         // Android clips a text shadow to the text's box: give the glow room to bleed, then
         // take that room back so the layout size is unchanged.
         ...(glow && { padding: glowRadius, margin: -glowRadius }),
-        fontFamily: font.display,
+        fontFamily: face,
         fontSize: size,
         lineHeight: Math.round(size * 1.25),
-        letterSpacing: -0.02 * size,
+        letterSpacing: tracking * size,
+        ...(centred && { textAlign: 'center' }),
         color,
         includeFontPadding: false,
         ...(glow && {
@@ -160,9 +172,13 @@ export function TwringWordmark({
 }
 
 export function TwringLockup({ size = 28, glow = true }: { size?: number; glow?: boolean }) {
+  // The mark's own drawing leaves 14% empty on each side, so it is pulled in to sit on the edge.
+  const mark = size * 1.8;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 0.4 * size }}>
-      <TwringMark size={size * 1.25} stroke={3.2} glow={glow} />
+      <View style={{ marginHorizontal: -0.1 * mark }}>
+        <TwringMark size={mark} stroke={5.5} glow={glow} />
+      </View>
       <TwringWordmark size={size} />
     </View>
   );

@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
     paddingTop: 4,
     paddingBottom: 12,
   },
-  brandHeader: { paddingHorizontal: 22, paddingTop: 8, gap: 14 },
+  brandHeader: { paddingHorizontal: 22, paddingTop: 8, gap: 6 },
   // The right slot grows for wider controls (search, the on-call chip).
   lockupRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12 },
   lockupRight: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' },

@@ -92,17 +92,17 @@ export function dateLabel(date: string, now: Date = new Date()): string {
   const day = new Date(date);
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const value = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-  if (value === start) return 'TODAY';
+  if (value === start) return 'Today';
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
-  if (value === yesterday) return 'YESTERDAY';
-  return `${day.getDate()} ${day.toLocaleDateString('en', { month: 'short' }).toUpperCase()}`;
+  if (value === yesterday) return 'Yesterday';
+  return `${day.getDate()} ${day.toLocaleDateString('en', { month: 'short' })}`;
 }
 
 export function rowTime(date: string, now: Date = new Date()): string {
   const day = new Date(date);
-  if (dateLabel(date, now) === 'TODAY')
+  if (dateLabel(date, now) === 'Today')
     return day.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false });
-  if (dateLabel(date, now) === 'YESTERDAY') return 'Yesterday';
+  if (dateLabel(date, now) === 'Yesterday') return 'Yesterday';
   if (now.getTime() - day.getTime() < 7 * 86400000)
     return day.toLocaleDateString('en', { weekday: 'short' });
   // Older dates read as they do in Recents and on agent pages: "Nov 4", "Oct 29, 2025".

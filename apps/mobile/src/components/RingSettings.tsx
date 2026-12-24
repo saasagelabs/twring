@@ -352,6 +352,7 @@ export function RingSettings({
               >
                 <View style={styles.choices}>
                   <Choice
+                    raised
                     label="Ring me"
                     selected={form.afterCallResult === 'ring'}
                     onPress={() => {
@@ -361,6 +362,7 @@ export function RingSettings({
                     }}
                   />
                   <Choice
+                    raised
                     label="Send a message"
                     selected={form.afterCallResult === 'message'}
                     onPress={() => {

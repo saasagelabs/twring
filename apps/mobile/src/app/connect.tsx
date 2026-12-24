@@ -444,7 +444,7 @@ function HeroChoice({
       style={({ pressed }) => [
         styles.hero,
         {
-          borderColor: selected ? palette.borderAccent : palette.border,
+          borderColor: selected ? palette.borderAccent : 'transparent',
           backgroundColor: selected ? 'transparent' : palette.surface,
           opacity: pressed ? 0.8 : 1,
         },

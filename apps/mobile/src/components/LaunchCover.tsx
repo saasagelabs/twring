@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Animated, {
-  Easing,
+  runOnJS,
   useAnimatedProps,
   useAnimatedStyle,
+  useFrameCallback,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
@@ -14,34 +15,35 @@ import {
   LAUNCH_DONE_MS,
   LAUNCH_FADE_MS,
   LAUNCH_GEOMETRY,
+  LAUNCH_GIVE_UP_MS,
   LAUNCH_PATH,
   LAUNCH_PATH_LENGTH,
   LAUNCH_STILL_MS,
   LAUNCH_STROKE,
   LAUNCH_TIP,
   LAUNCH_VIEWBOX,
+  launchClock,
   launchCoverLifts,
   launchFrame,
   launchShowsStillConnecting,
   type LaunchMode,
 } from '@/startup/launch';
+import { font } from '@/theme/fonts';
 import { space, type, usePalette } from '@/theme/tokens';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 /** Path units around the mark for the wide glow strokes. */
-const PAD = 6;
+const PAD = 9;
 const UNIT = LAUNCH_GEOMETRY.markWidth / LAUNCH_VIEWBOX.width;
 const MARK_BOX = {
   width: (LAUNCH_VIEWBOX.width + PAD * 2) * UNIT,
   height: (LAUNCH_VIEWBOX.height + PAD * 2) * UNIT,
 };
 /** Soft glow copies under the stroke, without a blur filter, so every frame stays cheap. */
-const GLOW_STROKES = [
-  { widen: 3.2, opacity: 0.12 },
-  { widen: 2, opacity: 0.25 },
-] as const;
+const GLOW_STROKES = [3.6, 3, 2.5, 2.1, 1.7, 1.35] as const;
+const GLOW_STROKE_OPACITY = 0.07;
 const WORDMARK_LINE = Math.round(LAUNCH_GEOMETRY.wordmarkSize * 1.25);
 
 /**
@@ -74,17 +76,25 @@ export function LaunchCover({
   const clock = useSharedValue(mode === 'still' ? LAUNCH_DONE_MS : 0);
   const cover = useSharedValue(1);
 
+  const frames = useFrameCallback((frame) => {
+    if (clock.value >= LAUNCH_DONE_MS) return;
+    clock.value = launchClock(clock.value, frame.timeSincePreviousFrame ?? 0);
+    if (clock.value >= LAUNCH_DONE_MS) runOnJS(setLogoDone)(true);
+  }, false);
+
   // Starts once drawn, so the first frame is the native splash's point of light.
   const started = size !== undefined;
   useEffect(() => {
     if (!started) return;
     const still = mode === 'still';
-    if (!still) {
-      clock.value = withTiming(LAUNCH_DONE_MS, { duration: LAUNCH_DONE_MS, easing: Easing.linear });
-    }
-    const timer = setTimeout(() => setLogoDone(true), still ? LAUNCH_STILL_MS : LAUNCH_DONE_MS);
-    return () => clearTimeout(timer);
-  }, [started, mode, clock]);
+    if (!still) frames.setActive(true);
+    // The clock says when the logo is done; the timer is the way out if frames never come.
+    const timer = setTimeout(() => setLogoDone(true), still ? LAUNCH_STILL_MS : LAUNCH_GIVE_UP_MS);
+    return () => {
+      clearTimeout(timer);
+      frames.setActive(false);
+    };
+  }, [started, mode, frames]);
 
   // A ring screen queued while the cover is up must open at once.
   useEffect(() => {
@@ -155,8 +165,15 @@ export function LaunchCover({
         <View style={StyleSheet.absoluteFill} onLayout={onLaidOut}>
           <Svg width={size.width} height={size.height} style={StyleSheet.absoluteFill}>
             <Defs>
-              <RadialGradient id="launchGlow" cx={cx} cy={cy} r={LAUNCH_GEOMETRY.glowRadius}>
-                <Stop offset="0" stopColor={palette.accent} stopOpacity={0.2} />
+              <RadialGradient
+                id="launchGlow"
+                gradientUnits="userSpaceOnUse"
+                cx={cx}
+                cy={cy}
+                r={LAUNCH_GEOMETRY.glowRadius}
+              >
+                <Stop offset="0" stopColor={palette.accent} stopOpacity={0.18} />
+                <Stop offset="0.5" stopColor={palette.accent} stopOpacity={0.08} />
                 <Stop offset="1" stopColor={palette.accent} stopOpacity={0} />
               </RadialGradient>
             </Defs>
@@ -187,14 +204,14 @@ export function LaunchCover({
             ]}
           >
             <Svg width={MARK_BOX.width} height={MARK_BOX.height} viewBox={viewBox}>
-              {GLOW_STROKES.map((layer) => (
+              {GLOW_STROKES.map((widen) => (
                 <AnimatedPath
-                  key={layer.widen}
+                  key={widen}
                   d={LAUNCH_PATH}
                   fill="none"
                   stroke={palette.accent}
-                  strokeOpacity={layer.opacity}
-                  strokeWidth={LAUNCH_STROKE * layer.widen}
+                  strokeOpacity={GLOW_STROKE_OPACITY}
+                  strokeWidth={LAUNCH_STROKE * widen}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeDasharray={dash}
@@ -216,7 +233,7 @@ export function LaunchCover({
                 fill="none"
                 stroke={palette.textPrimary}
                 strokeWidth={LAUNCH_STROKE}
-                strokeLinecap="butt"
+                strokeLinecap="square"
                 strokeLinejoin="miter"
                 strokeDasharray={[LAUNCH_TIP, LAUNCH_PATH_LENGTH * 2]}
                 animatedProps={tipProps}
@@ -228,7 +245,13 @@ export function LaunchCover({
             importantForAccessibility="no-hide-descendants"
             style={[styles.wordmark, { top: wordmarkTop }, wordmarkStyle]}
           >
-            <TwringWordmark size={LAUNCH_GEOMETRY.wordmarkSize} color={palette.accent} />
+            <TwringWordmark
+              size={LAUNCH_GEOMETRY.wordmarkSize}
+              color={palette.accent}
+              face={font.body}
+              tracking={-0.05}
+              centred
+            />
           </Animated.View>
           {still && (
             <Text
@@ -251,6 +274,6 @@ export function LaunchCover({
 
 const styles = StyleSheet.create({
   mark: { position: 'absolute', width: MARK_BOX.width, height: MARK_BOX.height },
-  wordmark: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  wordmark: { position: 'absolute', left: 0, right: 0 },
   line: { position: 'absolute', left: space.xl, right: space.xl, textAlign: 'center' },
 });

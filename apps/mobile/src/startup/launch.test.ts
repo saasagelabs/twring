@@ -5,7 +5,9 @@ import {
   LAUNCH_DRAW_MS,
   LAUNCH_FINISHED,
   LAUNCH_FIRST_LIGHT,
+  LAUNCH_MAX_STEP_MS,
   LAUNCH_PATH_LENGTH,
+  launchClock,
   launchCoverLifts,
   launchFrame,
   launchMode,
@@ -100,4 +102,18 @@ it('says it is still connecting only under the finished logo of a slow open', ()
   expect(launchShowsStillConnecting({ logoDone: false, slow: true })).toBe(false);
   expect(launchShowsStillConnecting({ logoDone: true, slow: false })).toBe(false);
   expect(launchShowsStillConnecting({ logoDone: true, slow: true })).toBe(true);
+});
+
+describe('launchClock', () => {
+  it('waits for dropped frames, so the drawing is never skipped', () => {
+    // The app mounting under the cover blocked the screen for 400 ms on a real phone.
+    expect(launchClock(0, 400)).toBe(LAUNCH_MAX_STEP_MS);
+    expect(launchFrame(launchClock(0, 400)).drawn).toBeLessThan(0.05);
+  });
+
+  it('follows normal frames and stops at the end', () => {
+    expect(launchClock(100, 16)).toBe(116);
+    expect(launchClock(LAUNCH_DONE_MS - 5, 16)).toBe(LAUNCH_DONE_MS);
+    expect(launchClock(100, -3)).toBe(100);
+  });
 });
