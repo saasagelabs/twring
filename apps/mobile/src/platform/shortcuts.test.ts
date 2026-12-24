@@ -40,6 +40,7 @@ vi.mock('@/shortcuts/recent-targets', () => ({
 import {
   claimShortcutsOwner,
   clearShortcutsOnAccountChange,
+  openedFromShortcut,
   publishRecentShortcuts,
   resetShortcutsForTests,
   shortcuts,
@@ -116,6 +117,14 @@ describe('shortcut owner and generation', () => {
 
 describe('shortcut routing', () => {
   const action = { id: 'agt_a', title: 'A', params: { href: '/shortcut?agentId=agt_a' } };
+
+  it('tells the launch whether this run was opened from a shortcut', () => {
+    expect(openedFromShortcut()).toBe(false);
+    h.initial = { id: 'x', title: 'X', params: { href: '/elsewhere' } };
+    expect(openedFromShortcut()).toBe(false);
+    h.initial = action;
+    expect(openedFromShortcut()).toBe(true);
+  });
 
   it('navigates nothing until routing starts, then once for the cold-start action', async () => {
     h.initial = action;

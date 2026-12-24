@@ -9,8 +9,9 @@ import { space, type, usePalette } from '@/theme/tokens';
 import splashIcon from '../../assets/images/splash-icon.png';
 
 /**
- * Takes over from the native splash when a cold open waits over 3 s. It draws the same logo at the
- * same size and place on the same background, so the switch cannot be seen; the native splash is
+ * Takes over from the native splash when a cold open waits over 3 s. It draws the same picture (the
+ * launch's first point of light, see LaunchCover) at the same size and place on the same
+ * background, so the switch cannot be seen; the native splash is
  * handed off once the logo has loaded. After 3 s more it says it is still connecting, below the
  * logo, without moving it.
  */
