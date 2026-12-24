@@ -94,6 +94,8 @@ export class GuideAgent implements TwringAgentAdapter {
   private readonly client: GuideClient;
   private readonly model: string;
   private readonly history: MessageParam[] = [];
+  /** Puts the running turn's answer so far in the history (sendTurn). */
+  private rememberAnswer?: () => void;
   private connected = false;
   private closed = false;
   private readonly now: () => number;
@@ -126,6 +128,8 @@ export class GuideAgent implements TwringAgentAdapter {
   async *sendTurn(turn: UserTurn, signal: AbortSignal): AsyncIterable<AgentEvent> {
     if (this.closed || !this.connected) throw new AdapterError('not_connected');
     if (signal.aborted) return;
+    // An answer the caller cut has not unwound yet: what it said goes before their next words.
+    this.rememberAnswer?.();
     this.history.push({ role: 'user', content: turn.text });
     this.trim();
     const guard = new AgentStreamGuard(turn.turnId);
@@ -134,6 +138,15 @@ export class GuideAgent implements TwringAgentAdapter {
     const next = () => ({ turn_id: turn.turnId, event_id: `guide_${++seq}`, seq });
     let started = false;
     let text = '';
+    // Once per turn, and before `done`: a question that waited for this answer is sent inside that
+    // event, and must find the answer in the history.
+    let remembered = false;
+    const remember = () => {
+      if (remembered || text === '') return;
+      remembered = true;
+      this.history.push({ role: 'assistant', content: text });
+    };
+    this.rememberAnswer = remember;
     const emit = function* (chunk: string): Generator<AgentEvent> {
       if (!started) {
         started = true;
@@ -186,6 +199,7 @@ export class GuideAgent implements TwringAgentAdapter {
       if (signal.aborted) return;
       if (refused) yield* emit(`${text === '' ? '' : ' '}${GUIDE_REFUSAL_LINE}`);
       if (started) yield { ...next(), type: 'text.end', message_id: messageId };
+      remember();
       yield { ...next(), type: 'done', status: 'completed' };
     } catch (error) {
       if (signal.aborted) return;
@@ -193,7 +207,7 @@ export class GuideAgent implements TwringAgentAdapter {
       throw guideError(error);
     } finally {
       // Whatever was said stays in history, even when the caller cut in.
-      if (text !== '') this.history.push({ role: 'assistant', content: text });
+      remember();
     }
   }
 

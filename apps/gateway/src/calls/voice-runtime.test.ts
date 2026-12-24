@@ -755,7 +755,7 @@ describe('CallRuntime barge-in (ADR-015)', () => {
     expect(transport.published).toHaveLength(2);
   });
 
-  it('empties an answer queued behind a stalled publish; no onset logged for a quiet caller', async () => {
+  it('empties an answer queued behind a stalled publish: unheard, so it is taken back', async () => {
     const { transport, stt, tts, logger } = await started();
     stt.send({ type: 'turn_ended', turnIndex: 0, text: 'one' });
     await flushMicrotasks();
@@ -770,9 +770,10 @@ describe('CallRuntime barge-in (ADR-015)', () => {
     stt.send({ type: 'partial', turnIndex: 1, text: 'hold on' }); // not echo: confirms
     expect(transport.clearCount).toBe(clearsBefore + 1);
     expect(floorsOf(transport).at(-1)).toBe('user_speaking');
-    const bargeIn = logger.events.find((e) => e.fields.event === 'barge_in')?.fields;
-    expect(bargeIn).toMatchObject({ turn_id: 'turn_1', generation_id: 'gen_1' });
-    expect(bargeIn).not.toHaveProperty('detect_ms');
+    // Nothing of it was heard: taken back, not cut (ADR-060).
+    const takenBack = logger.events.find((e) => e.fields.event === 'speech_taken_back')?.fields;
+    expect(takenBack).toMatchObject({ turn_id: 'turn_1', generation_id: 'gen_1' });
+    expect(logger.names()).not.toContain('barge_in');
     expect(logger.names()).toContain('tts_stopped');
   });
 });

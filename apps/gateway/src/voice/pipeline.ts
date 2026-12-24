@@ -142,6 +142,8 @@ export interface VoicePipelineOptions {
     generationId: string;
     state: 'playing' | 'finished' | 'failed';
     cutOff?: boolean;
+    /** Failed because the caller spoke while the answer waited for its voice to come back. */
+    callerSpoke?: boolean;
   }) => void;
   /**
    * Queue 20 ms, 48 kHz frames for publication. `onFirstPublished` runs when the first frame is
@@ -594,7 +596,7 @@ export class VoicePipeline {
         // The caller spoke into the silence of an answer waiting for its voice: they took the
         // floor, so it is not picked up over them once the voice is back.
         const paused = this.active;
-        if (paused?.suspended) this.failSpeech(paused);
+        if (paused?.suspended) this.failSpeech(paused, false, true);
         this.turnStartedAt = this.options.scheduler.now();
         this.wordsChangedAt = undefined;
         this.callerSpeaking = true;
@@ -940,12 +942,17 @@ export class VoicePipeline {
     this.log('tts_retry', { generation_id: active.id, attempt: 1, ok });
   }
 
-  private failSpeech(active: NonNullable<VoicePipeline['active']>, cutOff = false): void {
+  private failSpeech(
+    active: NonNullable<VoicePipeline['active']>,
+    cutOff = false,
+    callerSpoke = false,
+  ): void {
     this.cancelSpeech('failed');
     this.options.onSpeech({
       generationId: active.id,
       state: 'failed',
       ...(cutOff && { cutOff }),
+      ...(callerSpoke && { callerSpoke }),
     });
   }
 

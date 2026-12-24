@@ -1115,6 +1115,36 @@ export class ConversationController {
     return this.userSpeaking && this.pendingBargeIn === undefined;
   }
 
+  /**
+   * The agent's next words wait: the caller holds the floor, a short turn of theirs is still held
+   * (`userTurn`), or an approval is being asked. Begun now, an answer would be cut by that turn's
+   * commit moments later, or would cut the question (ADR-060).
+   */
+  private get speechWaits(): boolean {
+    return (
+      this.callerHasFloor || this.heldShort?.reason === 'turn' || this.turn?.approval !== undefined
+    );
+  }
+
+  /**
+   * Twring's line is over: words that waited for it play, unless the caller is already talking over
+   * where it was. Nothing is left for them to cut, so they have the floor and the words wait on.
+   */
+  private releaseAfterCue(turn: Turn): void {
+    if (this.userSpeaking && turn.generationId === undefined && turn.heldSpeech.trim() !== '') {
+      this.pendingBargeIn = undefined;
+      this.updateFloor();
+      return;
+    }
+    this.releaseHeldSpeech(turn);
+  }
+
+  /** The turn's own words are with the voice, and nothing of them has been heard yet. */
+  private speechUnheard(turn: Turn): boolean {
+    if (turn.inherited || turn.generationId === undefined) return false;
+    return this.generations.find((g) => g.id === turn.generationId)?.played === false;
+  }
+
   /** Returns whether the agent's speech was cut. */
   private confirmBargeIn(): boolean {
     const pending = this.pendingBargeIn;
@@ -1126,9 +1156,12 @@ export class ConversationController {
     const turn = this.turn;
     let cut = false;
     if (turn !== undefined && turn.generationId !== undefined && !turn.muted) {
-      this.bargeIn(turn, pending);
-      cut = true;
-      if (this.utterance !== undefined) this.utterance.cut = true;
+      if (this.speechUnheard(turn)) this.takeBackSpeech(turn, 'barge_in');
+      else {
+        this.bargeIn(turn, pending);
+        cut = true;
+        if (this.utterance !== undefined) this.utterance.cut = true;
+      }
     }
     // Nothing left to cut (the ducked speech already ended): it must not stay quiet.
     this.endDuck('speech_ended');
@@ -1272,6 +1305,8 @@ export class ConversationController {
       this.userSpeaking = false;
       this.cutReply = undefined;
       this.handleApprovalSpeech(text, spokenFrom);
+      // A short turn whose hold ran out during this answer has no timer left: it goes on now.
+      if (this.heldShort?.expired === true) this.releaseShortTurn();
       this.updateFloor();
       return;
     }
@@ -1325,9 +1360,21 @@ export class ConversationController {
       // ADR-017: a held clipped word followed only by floor-control words ("Rate," then "Wait.")
       // was a request for the floor, not a request for the agent: both are dropped.
       this.clearHeldShort();
+      if (held.reason === 'turn' && isStopRequest(text, this.options.agentName)) {
+        // Nothing was playing when they spoke ("hello?", then "stop"): it stops the work.
+        this.stopRequested();
+        return;
+      }
       this.log('floor_control', { words: echoWords(text).length });
       this.yieldTurn();
       this.afterFloorControl(text);
+      if (held.reason === 'turn' && this.turn !== undefined && !this.turn.muted) {
+        // Nothing was cut ("hello?", then "sorry"): the turn goes on, and an answer that waited for
+        // the held word is still owed.
+        this.turn.yielded = false;
+        this.releaseHeldSpeech(this.turn);
+        this.updateFloor();
+      }
       return;
     }
     let userText = text;
@@ -1504,6 +1551,7 @@ export class ConversationController {
     if (source === 'owner' && current !== undefined && this.keepsWorking(current, text)) return;
     if (current !== undefined && this.mustWaitBehind(current)) {
       this.queueTurn(current, text, startedAt);
+      this.releaseHeldSpeech(current); // what the agent said meanwhile waited for these words
       return;
     }
     const queued = this.queued;
@@ -1531,6 +1579,7 @@ export class ConversationController {
    */
   private stopRequested(): void {
     this.dropQueued('stop_request');
+    this.clearHeldShort(); // a word said just before the stop must not go to the agent after it
     const current = this.turn;
     if (current === undefined) {
       this.log('stop_request_dropped');
@@ -1549,7 +1598,8 @@ export class ConversationController {
   }
 
   /**
-   * Sends the queue as the next turn once nothing runs. While the owner is talking it waits: their
+   * Sends the queue as the next turn once nothing runs. While the owner is talking (or a short turn
+   * of theirs is held) it waits: their
    * commit takes it along (commitTurn), and speech that turns out to be noise sends it then. Sent
    * now, the owner's commit would cancel it a moment later (ADR-026).
    */
@@ -1558,8 +1608,11 @@ export class ConversationController {
     const current = this.turn;
     if (queued === undefined || this.closed) return;
     // Owner decision 2026-11-12: once the agent is done, the queue goes while its answer plays.
-    if (current !== undefined && !this.canSendEarly(current)) return;
-    if (this.userSpeaking) {
+    // Not before its first sound (speechState sends it then): until then the caller's next words
+    // take the answer back, which the next turn could no longer do.
+    if (current !== undefined && (!this.canSendEarly(current) || this.speechUnheard(current)))
+      return;
+    if (this.userSpeaking || this.heldShort !== undefined) {
       this.log('queued_turn_waiting', { queued_turns: queued.turns });
       return;
     }
@@ -1632,20 +1685,33 @@ export class ConversationController {
     // the agent is not asked again, so nothing it did is repeated.
     // A turn still waiting for its own answer passes on only what it carried: its partial answer is
     // not one the agent finished.
+    // Of an answer that was heard in part (a spoken "let me check"), the part still held.
+    const heardPart = superseded?.heard === true;
     const carried =
-      superseded !== undefined && !superseded.heard && !superseded.muted
-        ? (superseded.answered ? superseded.spoken : superseded.carried).trim()
-        : undefined;
+      superseded === undefined || superseded.muted
+        ? undefined
+        : heardPart
+          ? superseded.answered && superseded.generationId === undefined
+            ? superseded.heldSpeech.trim()
+            : undefined
+          : (superseded.answered ? superseded.spoken : superseded.carried).trim();
     const carry =
       carried !== undefined && carried !== '' && carried.length <= MAX_CARRIED_SPEECH_CHARS
         ? carried
         : undefined;
+    // Too long to speak before the next answer: it stays on screen only.
+    if (carried !== undefined && carried !== '' && carry === undefined)
+      this.log('unheard_answer_not_carried', { text_chars: carried.length });
     const carriedVisible =
       carry === undefined || superseded === undefined
         ? ''
-        : superseded.answered
-          ? joinText(superseded.carriedVisible, superseded.visible)
-          : superseded.carriedVisible;
+        : heardPart
+          ? superseded.visible
+              .slice(visibleAt(superseded, superseded.spoken.length - superseded.heldSpeech.length))
+              .trim() || carry
+          : superseded.answered
+            ? joinText(superseded.carriedVisible, superseded.visible)
+            : superseded.carriedVisible;
     const youText =
       source === 'opening'
         ? ''
@@ -1764,7 +1830,19 @@ export class ConversationController {
     generationId: string,
     state: 'playing' | 'finished' | 'failed',
     cutOff = false,
+    /** Failed because the caller spoke while it waited for its voice to come back. */
+    callerSpoke = false,
   ): void {
+    const waiting = this.turn;
+    if (
+      state === 'failed' &&
+      callerSpoke &&
+      waiting?.generationId === generationId &&
+      this.speechUnheard(waiting)
+    ) {
+      this.takeBackSpeech(waiting);
+      return;
+    }
     if (state === 'playing') {
       const generation = this.generations.find((g) => g.id === generationId);
       if (generation !== undefined) generation.played = true;
@@ -1788,12 +1866,12 @@ export class ConversationController {
           turnOfLine.lastTextAt = this.options.scheduler.now();
           this.scheduleProgress(turnOfLine);
         }
-        // Words that waited for this line to end play now.
+        // Words that waited for this line (or for the approval it was about) to end play now.
         const waiting = this.turn;
-        if (waiting?.timers.has('cue')) {
+        if (waiting !== undefined && (waiting.timers.has('cue') || ended.kind === 'approval')) {
           waiting.timers.get('cue')?.();
           waiting.timers.delete('cue');
-          this.releaseHeldSpeech(waiting);
+          this.releaseAfterCue(waiting);
         }
       }
       return;
@@ -1809,6 +1887,7 @@ export class ConversationController {
           this.startCaptionTicker(turn);
         }
         this.updateFloor();
+        this.sendQueued(); // waited for this first sound
         return;
       case 'finished':
         if (!turn.inherited) {
@@ -2063,20 +2142,19 @@ export class ConversationController {
     // The prompt must be heard, so it cuts the agent's speech still playing. The pipeline would cut
     // it anyway when the prompt begins, without reporting it finished: cut it here so the turn does
     // not wait forever for that generation and later replies are still spoken.
-    if (turn.generationId !== undefined) {
+    if (this.speechUnheard(turn)) {
+      this.takeBackSpeech(turn, 'superseded');
+    } else if (turn.generationId !== undefined) {
       this.generationEnded(turn.generationId, false);
       this.clearGeneration(turn);
       this.options.speech.cancel('superseded');
     }
     turn.timers.get('progress')?.();
     turn.timers.delete('progress');
-    // Words waiting for Twring's line to end give way to the question, as playing speech does.
-    if (turn.timers.has('cue')) {
-      turn.timers.get('cue')?.();
-      turn.timers.delete('cue');
-      turn.heldSpeech = '';
-      turn.heldBoundary = false;
-    }
+    // Words still waiting (for the caller, or for Twring's line to end) wait on until the question
+    // is settled (speechWaits): released now they would cut it.
+    turn.timers.get('cue')?.();
+    turn.timers.delete('cue');
     this.cancelTimer(turn, 'idle');
     this.cancelTimer(turn, 'total');
     turn.totalBudgetRemaining = Math.max(
@@ -2143,6 +2221,9 @@ export class ConversationController {
     this.scheduleProgress(turn);
     if (decision === 'deny' && (by === 'voice' || by === 'tap'))
       this.speakCue(LINES[this.language].approvalDenied, 'approval');
+    // Words that waited for the question play now; after a no, once Twring's line has ended
+    // (speechState), and never on a stop.
+    else if (decision === 'approve' || !notifyAgent) this.releaseAfterCue(turn);
     return true;
   }
 
@@ -2258,7 +2339,15 @@ export class ConversationController {
   private speak(turn: Turn, text: string): void {
     if (turn.muted) return;
     turn.spoken += text;
-    if (turn.generationEnded || (this.callerHasFloor && turn.generationId === undefined)) {
+    // New words after an approval question was asked in full: the agent went on without its answer
+    // (some never say so). They are spoken; words from before the question still wait for it.
+    const wentOn =
+      turn.approval !== undefined &&
+      text.trim() !== '' &&
+      this.cue === undefined &&
+      !this.userSpeaking &&
+      this.heldShort === undefined;
+    if (turn.generationEnded || (this.speechWaits && !wentOn && turn.generationId === undefined)) {
       turn.heldSpeech += text;
       return;
     }
@@ -2329,7 +2418,7 @@ export class ConversationController {
   private settleSpeech(turn: Turn): void {
     if (!turn.agentDone || turn.generationId !== undefined) return;
     if (!turn.muted && turn.heldSpeech.trim() !== '') {
-      if (this.callerHasFloor) return;
+      if (this.speechWaits) return;
       turn.heldBoundary = false;
       this.speak(turn, '');
       // The released text's generation finishing settles the turn again.
@@ -2466,11 +2555,31 @@ export class ConversationController {
   }
 
   /**
+   * The caller spoke, or an approval is asked, before any of these words was heard: their audio is
+   * dropped, and their text is held as if it had arrived meanwhile (ADR-060). They play after a
+   * check-in or the approval, go first when the caller asks for more (up to
+   * MAX_CARRIED_SPEECH_CHARS), and a stop request drops them.
+   */
+  private takeBackSpeech(turn: Turn, reason?: 'barge_in' | 'superseded'): void {
+    const id = turn.generationId;
+    if (id === undefined) return;
+    this.log('speech_taken_back', { turn_id: turn.id, generation_id: id });
+    const text = this.generations.find((g) => g.id === id)?.text ?? '';
+    // The words were complete (the agent went on to act): they end their own generation again.
+    turn.heldBoundary ||= turn.generationEnded && !turn.agentDone;
+    turn.heldSpeech = text + turn.heldSpeech;
+    this.generationEnded(id, false);
+    this.clearGeneration(turn);
+    // No reason: the voice pipeline already dropped the audio.
+    if (reason !== undefined) this.options.speech.cancel(reason);
+  }
+
+  /**
    * Nothing is holding speech back any more (the caller's speech was noise, or the previous
    * generation finished playing): what was held plays now.
    */
   private releaseHeldSpeech(turn: Turn): void {
-    if (turn.muted || this.callerHasFloor || turn.generationId !== undefined) return;
+    if (turn.muted || this.speechWaits || turn.generationId !== undefined) return;
     if (turn.agentDone) {
       this.settleSpeech(turn);
       return;
@@ -2604,9 +2713,15 @@ export class ConversationController {
     this.log('agent_turn_superseded', { turn_id: turn.id });
     // Heard: what was heard goes in the transcript. Unheard: it is carried on, or was never said.
     if (turn.heard) this.recordAgent(turn, !turn.speechDone);
+    // A finished answer whose rest is still held: the next turn says it, or it is only read.
+    const restUnheard =
+      turn.answered &&
+      !turn.muted &&
+      turn.generationId === undefined &&
+      turn.heldSpeech.trim() !== '';
     this.stopTurn(turn, 'superseded');
     // Heard: the captions stay on what was heard. Never heard: its whole text, as before.
-    this.sendText(turn, true, turn.heard ? 'heard' : 'whole');
+    this.sendText(turn, true, turn.heard && !restUnheard ? 'heard' : 'whole');
     return turn;
   }
 

@@ -771,8 +771,8 @@ export class CallRuntime {
           final,
         });
       },
-      onSpeech: ({ generationId, state, cutOff }) =>
-        conversation.speechState(generationId, state, cutOff),
+      onSpeech: ({ generationId, state, cutOff, callerSpoke }) =>
+        conversation.speechState(generationId, state, cutOff, callerSpoke),
       playFrames: (frames, callbacks) => {
         this.enqueue(frames, { live: false, ...callbacks });
       },
