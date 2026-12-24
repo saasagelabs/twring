@@ -42,6 +42,8 @@ RECOVER=none
 exec 3>&1
 on_signal() {
   trap '' INT TERM HUP
+  # Every step runs even if one fails: a closed terminal makes each message fail to write.
+  set +e
   case $RECOVER in
     start)
       say "Interrupted: starting the server again..." >&3

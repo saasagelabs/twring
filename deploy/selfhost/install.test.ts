@@ -1272,6 +1272,26 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     },
   );
 
+  it('an interrupted backup starts the server again even when its terminal is gone', () => {
+    const b = installed();
+    // A closed terminal: after the first line, every write fails (SIGPIPE ignored, so EPIPE).
+    const { status } = b.run(
+      '-c',
+      [
+        'trap "" PIPE; sh "$0" "$@" | { IFS= read -r line; exec 0<&-; sleep 1; }',
+        TWRING,
+        'backup',
+        `${b.dir}/x.tar.enc`,
+      ],
+      { TWRING_BACKUP_PASSPHRASE: 'pw', STUB_SIGNAL_AT: '/backup/data.tar', STUB_SIGNAL: 'HUP' },
+    );
+    void status;
+    const calls = b.docker().map((c) => c.args.join(' '));
+    const copy = calls.findIndex((c) => c.includes('/backup/data.tar'));
+    expect(copy).toBeGreaterThanOrEqual(0);
+    expect(calls.slice(copy).some((c) => / start twring$/.test(c))).toBe(true);
+  });
+
   it('an update interrupted while copying the data starts the old version again', () => {
     const b = installed();
     const { status } = b.run(TWRING, ['update'], {
