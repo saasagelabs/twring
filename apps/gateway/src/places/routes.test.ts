@@ -13,7 +13,12 @@ const profileFor: ProfileResolver = (request) => {
   return typeof email === 'string' ? { email } : {};
 };
 
-function build(options: { limit: number | null; statusLimiter?: FixedWindowLimiter }) {
+function build(options: {
+  limit: number | null;
+  statusLimiter?: FixedWindowLimiter;
+  deleted?: readonly string[];
+  seen?: string[];
+}) {
   const places = new MemoryCollection<PlaceRecord>();
   const service = createPlaceService({
     places,
@@ -29,6 +34,13 @@ function build(options: { limit: number | null; statusLimiter?: FixedWindowLimit
     userFor,
     ...(options.statusLimiter && { statusLimiter: options.statusLimiter }),
     userLimiter: new FixedWindowLimiter(30, 60 * 60_000),
+    ...(options.deleted && { recentlyDeleted: (id: string) => options.deleted!.includes(id) }),
+    ...(options.seen && {
+      onMemberSeen: (id: string) => {
+        options.seen!.push(id);
+        return Promise.resolve();
+      },
+    }),
   });
   app.get('/v1/agents', () => ({ ok: true }));
   app.delete('/v1/me/data', () => ({ ok: true }));
@@ -63,6 +75,25 @@ describe('place routes', () => {
       full: true,
       opens_at: '2026-11-30T00:00:00.000Z',
     });
+  });
+
+  it('an account deleted by the operator gets the full answer and no place or reminder', async () => {
+    const seen: string[] = [];
+    const { app, places } = build({ limit: 200, deleted: ['u1'], seen });
+    const res = await app.inject({ method: 'GET', url: '/v1/me/access', headers: as('u1') });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ member: false, email: 'u1@x.co', full: true });
+    expect(res.json<{ opens_at?: string }>().opens_at).toEqual(expect.any(String));
+    expect(await places.read()).toEqual([]);
+    expect(seen).toEqual([]);
+    // A new sign-up with the same email has a new account id and gets in.
+    const fresh = await app.inject({
+      method: 'GET',
+      url: '/v1/me/access',
+      headers: as('u9', 'u1@x.co'),
+    });
+    expect(fresh.json()).toEqual({ member: true, email: 'u1@x.co' });
+    expect(seen).toEqual(['u9']);
   });
 
   it('records via=site and defaults to app when absent or unknown', async () => {

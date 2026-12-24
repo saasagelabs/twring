@@ -26,7 +26,7 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-function setup() {
+function setup(options: { deleted?: readonly string[] } = {}) {
   const app = Fastify({ logger: false });
   apps.push(app);
   const agents: AgentRepository = new CollectionAgentRepository(new MemoryCollection());
@@ -68,6 +68,7 @@ function setup() {
         throw new AuthError(401, 'auth_invalid', 'Invalid token.');
       return { id: USER, clientId: token?.slice('Bearer '.length) ?? 'app-a' };
     },
+    ...(options.deleted && { recentlyDeleted: (id: string) => options.deleted!.includes(id) }),
     contacts,
     agents,
     ring: ring as unknown as RingService,
@@ -177,6 +178,14 @@ describe('MCP transport and contacts', () => {
       payload: {},
     });
     expect(bad.headers['www-authenticate']).toContain('error="invalid_token"');
+  });
+
+  it('refuses an account deleted by the operator before creating its agent', async () => {
+    const { post, agents } = setup({ deleted: [USER] });
+    const res = await post('initialize', { protocolVersion: '2025-06-18' });
+    expect(res.statusCode).toBe(401);
+    expect(res.headers['www-authenticate']).toContain('error="invalid_token"');
+    expect(await agents.list(USER)).toEqual([]);
   });
 
   it('negotiates versions, maps names and keeps owner renames', async () => {

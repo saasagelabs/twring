@@ -8,7 +8,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { PUBLIC_ROUTES, type ProfileResolver, type UserResolver } from '../auth';
 import { FixedWindowLimiter, ipKey } from '../rate-limit';
-import type { PlaceService } from './places';
+import { nextUtcMidnight, type PlaceService } from './places';
 
 function error(
   reply: FastifyReply,
@@ -53,6 +53,8 @@ export function registerPlaceRoutes(
     profileFor: ProfileResolver;
     userFor: UserResolver;
     onMemberSeen?: (userId: string, email: string | undefined) => Promise<void>;
+    /** Deleted by the operator within the tombstone (ADR-058): never given a place again. */
+    recentlyDeleted?: (userId: string) => boolean;
     userLimiter?: FixedWindowLimiter;
     ipLimiter?: FixedWindowLimiter;
     statusLimiter?: FixedWindowLimiter;
@@ -79,7 +81,10 @@ export function registerPlaceRoutes(
     const email = options.profileFor(request).email?.trim().toLowerCase();
     const viaParsed = accessViaSchema.safeParse((request.query as { via?: unknown }).via);
     const via = viaParsed.success ? viaParsed.data : 'app';
-    const result = await options.service.ask(userId, email, via);
+    // A token from before an operator deletion: the answer the apps already show as places full.
+    const result = options.recentlyDeleted?.(userId)
+      ? { status: 'full' as const, opensAt: nextUtcMidnight(new Date()) }
+      : await options.service.ask(userId, email, via);
     if (result.status === 'full') {
       request.log.info({ event: 'places_full' });
       return reply.send(

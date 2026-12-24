@@ -618,6 +618,9 @@ const CONNECTOR_BEARER = /^Bearer +(cct_[A-Za-z0-9_-]{43})$/i;
 /** A link request's poll token: `clp_` + 43 base64url characters. */
 const LINK_BEARER = /^Bearer +(clp_[A-Za-z0-9_-]{43})$/i;
 
+/** How long a refused upgrade's socket may stay open after its response is sent. */
+export const REJECT_LINGER_MS = 1_000;
+
 export function rejectUpgrade(
   socket: Duplex,
   status: 401 | 404 | 429 | 503,
@@ -627,6 +630,16 @@ export function rejectUpgrade(
   const extra = Object.entries(headers)
     .map(([name, value]) => `${name}: ${value}\r\n`)
     .join('');
+  // Nobody reads an upgrade socket, so unread bytes or a client that never closes would keep its
+  // file descriptor open: drain it, and destroy it once the response is out (the linger lets the
+  // client read it before a reset), or after the linger at the latest.
+  socket.on('error', () => undefined);
+  socket.resume();
+  const destroy = () => socket.destroy();
+  const timer = setTimeout(destroy, REJECT_LINGER_MS);
+  timer.unref();
+  socket.once('close', () => clearTimeout(timer));
+  socket.once('end', destroy);
   socket.end(
     `HTTP/1.1 ${status} ${text}\r\nConnection: close\r\n${extra}Content-Length: 0\r\n\r\n`,
   );

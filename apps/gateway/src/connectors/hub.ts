@@ -41,6 +41,8 @@ export interface ConnectorHubOptions {
   heartbeatMs?: number;
   /** How long a new socket may take to send `connector.hello`. */
   helloTimeoutMs?: number;
+  /** How long a socket the server closed may take to really close before it is terminated. */
+  closeTimeoutMs?: number;
   /**
    * Runs after a valid hello: records the agents offered and the time. Resolves false when the
    * connector was revoked meanwhile, which closes the socket.
@@ -134,6 +136,23 @@ function helloRefusal(
         : RELAY_REFUSAL.invalidHello;
   return new HelloRefused(reason, version);
 }
+
+/**
+ * Frames a computer may send after its hello and before it is ready (the hello is being recorded):
+ * kept in order and acted on once it is ready. More, or more bytes, closes it as a protocol error.
+ */
+export const MAX_PENDING_FRAMES = 64;
+export const MAX_PENDING_BYTES = 4 * MAX_RELAY_MESSAGE_BYTES;
+
+/**
+ * Hellos one socket may send in a minute. A real connector says hello once, then again only when
+ * its agents change; far more is a broken or hostile client, closed as a protocol error. Other
+ * frames are never rate limited (voice text deltas are legitimately fast).
+ */
+export const MAX_HELLOS_PER_MINUTE = 60;
+
+/** How long a socket the server closed may take to really close before it is terminated. */
+export const CONNECTOR_CLOSE_TIMEOUT_MS = 5_000;
 
 /** Like LiveKit's worker reconnect grace: how long a dropped computer counts as reconnecting. */
 export const RECONNECT_GRACE_WINDOW_MS = 30_000;
@@ -251,6 +270,18 @@ export class OfflineSocket extends EventEmitter {
 interface LiveConnector extends ConnectorIdentity {
   ws: WebSocket;
   ready: boolean;
+  /** A valid hello arrived and is being recorded; later frames wait in `pending`. */
+  greeting: boolean;
+  pending: RelayConnectorMessage[];
+  pendingBytes: number;
+  /** When each hello in the last minute arrived (scheduler clock). */
+  hellos: number[];
+  /** The agent list last given to the store (JSON), to skip writing an unchanged one. */
+  persistedAgents?: string;
+  /** A store write of the agent list is running; `nextAgents` is the latest list waiting. */
+  persisting: boolean;
+  nextAgents?: LocalAgent[];
+  closeTimer?: ReturnType<typeof setTimeout>;
   agents: LocalAgent[];
   /** What the computer said it supports in its latest hello. */
   features: ReadonlySet<string>;
@@ -287,6 +318,7 @@ export class ConnectorHub {
   private readonly dropped = new Map<string, number>();
   private readonly heartbeatMs: number;
   private readonly helloTimeoutMs: number;
+  private readonly closeTimeoutMs: number;
   private onReplaced?: (identity: ConnectorIdentity) => void;
   /** When each computer last dropped, on the grace clock. */
   private readonly droppedOnClock = new Map<string, number>();
@@ -301,6 +333,7 @@ export class ConnectorHub {
   constructor(private readonly options: ConnectorHubOptions = {}) {
     this.heartbeatMs = options.heartbeatMs ?? CONNECTOR_HEARTBEAT_MS;
     this.helloTimeoutMs = options.helloTimeoutMs ?? 10_000;
+    this.closeTimeoutMs = options.closeTimeoutMs ?? CONNECTOR_CLOSE_TIMEOUT_MS;
     this.scheduler = options.scheduler ?? systemScheduler;
     this.startedAt = this.scheduler.now();
     this.grace = options.reconnectGrace ?? {
@@ -450,6 +483,11 @@ export class ConnectorHub {
       ...identity,
       ws,
       ready: false,
+      greeting: false,
+      pending: [],
+      pendingBytes: 0,
+      hellos: [],
+      persisting: false,
       agents: [],
       features: new Set(),
       channels: new Map(),
@@ -462,6 +500,8 @@ export class ConnectorHub {
       this.helloTimeoutMs,
     );
     ws.on('message', (data: WebSocket.RawData, isBinary: boolean) => {
+      // A removed or replaced socket that has not closed yet: nothing it sends counts.
+      if (this.live.get(entry.connectorId) !== entry) return;
       // Any frame from the computer proves the link as well as a pong does.
       entry.awaitingPong = false;
       entry.missedPongs = 0;
@@ -478,7 +518,10 @@ export class ConnectorHub {
       entry.missedPongs = 0;
     });
     ws.on('error', () => undefined);
-    ws.on('close', (code: number) => this.release(entry, code));
+    ws.on('close', (code: number) => {
+      clearTimeout(entry.closeTimer);
+      this.release(entry, code);
+    });
     entry.heartbeat = setInterval(() => {
       if (entry.awaitingPong) {
         entry.missedPongs += 1;
@@ -609,6 +652,29 @@ export class ConnectorHub {
     const parsed = relayConnectorMessageSchema.safeParse(frame);
     if (!parsed.success) throw helloRefusal(frame, parsed.error.issues);
     const message = parsed.data;
+    if (message.type === 'connector.hello' && this.tooManyHellos(entry)) {
+      this.drop(entry, RELAY_CLOSE.protocolError, 'too many hellos');
+      return;
+    }
+    if (!entry.ready && entry.greeting) {
+      // Recording the hello: keep the frame for when it is ready (a second hello included, so
+      // the latest agent list wins).
+      if (
+        message.type === 'connector.hello' &&
+        (!isSupportedRelayProtocol(message.protocol) ||
+          !isSupportedNativeProtocol(message.agent_protocol))
+      ) {
+        throw new HelloRefused(RELAY_REFUSAL.unsupportedProtocol, logSafeVersion(message.version));
+      }
+      entry.pendingBytes += buffer.byteLength;
+      if (entry.pending.length >= MAX_PENDING_FRAMES || entry.pendingBytes > MAX_PENDING_BYTES) {
+        entry.pending = [];
+        this.drop(entry, RELAY_CLOSE.protocolError, 'too many frames before ready');
+        return;
+      }
+      entry.pending.push(message);
+      return;
+    }
     if (!entry.ready) {
       if (message.type !== 'connector.hello') throw new HelloRefused(RELAY_REFUSAL.invalidHello);
       const version = logSafeVersion(message.version);
@@ -622,16 +688,23 @@ export class ConnectorHub {
       entry.agents = message.agents;
       entry.features = new Set(message.features ?? []);
       if (version !== undefined) entry.version = version;
+      entry.greeting = true;
+      entry.persistedAgents = JSON.stringify(message.agents);
       void this.greet(entry, message.agents);
       return;
     }
+    this.handle(entry, message);
+  }
+
+  /** A frame from a ready computer. */
+  private handle(entry: LiveConnector, message: RelayConnectorMessage): void {
     switch (message.type) {
       case 'connector.hello':
         // A repeated hello updates the agent list (in memory now, and in the store so the app
         // sees it) and changes nothing else.
         entry.agents = message.agents;
         entry.features = new Set(message.features ?? []);
-        void this.persistAgents(entry, message.agents);
+        this.queuePersist(entry, message.agents);
         return;
       case 'channel.message':
         entry.channels.get(message.channel)?.deliver(message.message);
@@ -655,13 +728,19 @@ export class ConnectorHub {
       allowed = (await this.options.onHello?.(entry.connectorId, agents)) ?? true;
     } catch {
       allowed = true; // A store hiccup must not block the connector; auth already passed.
+      entry.persistedAgents = undefined; // not written: the next hello writes it
     }
-    if (this.live.get(entry.connectorId) !== entry) return;
+    if (this.live.get(entry.connectorId) !== entry) {
+      entry.pending = [];
+      return;
+    }
     if (!allowed) {
+      entry.pending = [];
       this.drop(entry, RELAY_CLOSE.revoked, 'revoked');
       return;
     }
     entry.ready = true;
+    entry.greeting = false;
     this.refusals.delete(entry.connectorId);
     entry.readyAt = this.scheduler.now();
     const ready: RelayGatewayMessage = {
@@ -685,6 +764,42 @@ export class ConnectorHub {
       'connector connected',
     );
     this.emitChange({ type: 'connected', connectorId: entry.connectorId, userId: entry.userId });
+    // Frames sent while the hello was recorded, in order, now that connector.ready is out.
+    const pending = entry.pending;
+    entry.pending = [];
+    entry.pendingBytes = 0;
+    for (const message of pending) {
+      if (this.live.get(entry.connectorId) !== entry) return;
+      try {
+        this.handle(entry, message);
+      } catch {
+        this.drop(entry, RELAY_CLOSE.protocolError, 'bad frame');
+        return;
+      }
+    }
+  }
+
+  /** Counts a hello; true when this socket sent more than MAX_HELLOS_PER_MINUTE in a minute. */
+  private tooManyHellos(entry: LiveConnector): boolean {
+    const now = this.scheduler.now();
+    entry.hellos = entry.hellos.filter((at) => now - at < 60_000);
+    entry.hellos.push(now);
+    return entry.hellos.length > MAX_HELLOS_PER_MINUTE;
+  }
+
+  /**
+   * Records a repeated hello's agent list: skipped when unchanged from the last one written, and
+   * at most one write per computer at a time, keeping only the latest list that waits.
+   */
+  private queuePersist(entry: LiveConnector, agents: LocalAgent[]): void {
+    const key = JSON.stringify(agents);
+    if (entry.persisting) {
+      entry.nextAgents = agents; // the same list again is skipped below, unless this write fails
+      return;
+    }
+    if (key === entry.persistedAgents) return;
+    entry.persistedAgents = key;
+    void this.persistAgents(entry, agents);
   }
 
   /** How many computers are connected and have said hello. */
@@ -704,15 +819,24 @@ export class ConnectorHub {
 
   /** Records a repeated hello's agent list; a connector revoked meanwhile is closed. */
   private async persistAgents(entry: LiveConnector, agents: LocalAgent[]): Promise<void> {
-    let allowed: boolean;
+    entry.persisting = true;
+    let allowed = true;
     try {
       allowed = (await this.options.onHello?.(entry.connectorId, agents)) ?? true;
     } catch {
-      return; // A store hiccup must not drop a working connector.
+      // A store hiccup must not drop a working connector; the next hello writes again.
+      entry.persistedAgents = undefined;
+    } finally {
+      entry.persisting = false;
     }
-    if (!allowed && this.live.get(entry.connectorId) === entry) {
+    if (this.live.get(entry.connectorId) !== entry) return;
+    if (!allowed) {
       this.drop(entry, RELAY_CLOSE.revoked, 'revoked');
+      return;
     }
+    const next = entry.nextAgents;
+    entry.nextAgents = undefined;
+    if (next !== undefined) this.queuePersist(entry, next);
   }
 
   /** Ends a socket that never became ready, telling the computer why and logging it. */
@@ -744,6 +868,12 @@ export class ConnectorHub {
       entry.ws.close(code, reason);
     } catch {
       entry.ws.terminate();
+      return;
+    }
+    // A peer that never answers the close would hold the socket open: end it after a while.
+    if (entry.closeTimer === undefined) {
+      entry.closeTimer = setTimeout(() => entry.ws.terminate(), this.closeTimeoutMs);
+      entry.closeTimer.unref?.();
     }
   }
 
