@@ -998,6 +998,62 @@ describe('adapters: crashes, hangs, and races', () => {
     adapter.close();
   });
 
+  it('claude-code: a replaced process resumes the session and follows the id it reports', async () => {
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new ClaudeCodeAdapter({
+      command: 'claude',
+      cwd: '/w',
+      tools: READ_ONLY_TOOLS,
+      spawn,
+      interruptTimeoutMs: 30,
+    });
+    const ready = async (index: number) => {
+      const child = await spawned[index]!;
+      const init = await child.next((m) => m.type === 'control_request');
+      child.out({
+        type: 'control_response',
+        response: { subtype: 'success', request_id: init.request_id },
+      });
+      await child.next((m) => m.type === 'user');
+      return child;
+    };
+    const controller = new AbortController();
+    const first = collect(adapter.sendTurn('long task', controller.signal));
+    const child = await ready(0);
+    expect(child.request.args).not.toContain('--resume');
+    child.out({ type: 'system', subtype: 'init', session_id: 'sess_one' });
+    controller.abort();
+    await first;
+    expect(adapter.sessionRef()).toBe('sess_one');
+
+    const second = collect(adapter.sendTurn('next', new AbortController().signal));
+    const fresh = await ready(1);
+    const args = fresh.request.args;
+    expect(args[args.indexOf('--resume') + 1]).toBe('sess_one');
+    fresh.out({ type: 'system', subtype: 'init', session_id: 'sess_two' });
+    fresh.out({ type: 'result', subtype: 'success' });
+    await second;
+    expect(adapter.sessionRef()).toBe('sess_two');
+    expect(adapter.takeNewSession()).toBe(false);
+
+    // The replacement cannot resume: a new session, marked once.
+    const gone = new Promise((resolve) => fresh.once('exit', resolve));
+    fresh.exit(1);
+    await gone;
+    const third = collect(adapter.sendTurn('again', new AbortController().signal));
+    const failed = await spawned[2]!;
+    expect(failed.request.args[failed.request.args.indexOf('--resume') + 1]).toBe('sess_two');
+    failed.exit(1);
+    const newer = await ready(3);
+    expect(newer.request.args).not.toContain('--resume');
+    newer.out({ type: 'system', subtype: 'init', session_id: 'sess_three' });
+    newer.out({ type: 'result', subtype: 'success' });
+    await third;
+    expect(adapter.sessionRef()).toBe('sess_three');
+    expect(adapter.takeNewSession()).toBe(true);
+    adapter.close();
+  });
+
   it('claude-code: close() mid-turn ends the turn and kills the process', async () => {
     const { spawn, spawned } = fakeSpawner();
     const adapter = new ClaudeCodeAdapter({
