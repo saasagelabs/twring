@@ -43,10 +43,13 @@ export function Attachments({
   agentId,
   files,
   pending = false,
+  noteColor,
 }: {
   agentId: string;
   files: Attachment[] | PreparedFile[];
   pending?: boolean;
+  /** The colour of a "couldn't share" note: dark ink inside the own cyan bubble. */
+  noteColor?: string;
 }) {
   const palette = usePalette();
   const [sources, setSources] = useState<
@@ -185,7 +188,7 @@ export function Attachments({
           );
         })}
       </View>
-      {!!note && <Text style={[styles.error, { color: palette.danger }]}>{note}</Text>}
+      {!!note && <Text style={[styles.error, { color: noteColor ?? palette.danger }]}>{note}</Text>}
       <ImageViewer
         key={viewer?.id ?? 'closed'}
         file={viewer}

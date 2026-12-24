@@ -66,6 +66,9 @@ const callPalette: Palette = {
   dotOffline: 'dotOffline',
   ringOutline: 'ringOutline',
   bubbleOwn: 'bubbleOwn',
+  bubbleOwnText: 'bubbleOwnText',
+  bubbleOwnTextSecondary: 'bubbleOwnTextSecondary',
+  bubbleOwnInset: 'bubbleOwnInset',
 };
 
 describe('orb roles and colors', () => {

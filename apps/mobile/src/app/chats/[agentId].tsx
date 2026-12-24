@@ -869,7 +869,7 @@ export default function ChatScreen() {
       edges={['bottom', 'left', 'right']}
       style={[styles.screen, { backgroundColor: palette.background, paddingTop: topInset }]}
     >
-      <View style={styles.top}>
+      <View style={[styles.top, { borderBottomColor: palette.border }]}>
         <IconButton icon="back" accessibilityLabel="Back" onPress={leaveChat} />
         <Pressable
           accessibilityRole="button"
@@ -881,7 +881,7 @@ export default function ChatScreen() {
             id={id}
             name={name}
             avatarVersion={agent.data?.avatar_version}
-            size={36}
+            size={40}
             online={aiApp || !phoneOnline ? undefined : !offline}
           />
           <View style={styles.titleBlock}>
@@ -1122,17 +1122,20 @@ export default function ChatScreen() {
 }
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  // Look v2: back, photo, name and status, the round call button, a hairline below.
   top: {
-    minHeight: 64,
+    minHeight: 72,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  identity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48 },
+  identity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 },
   titleBlock: { flex: 1 },
-  name: { fontFamily: font.title, fontSize: type.headline.fontSize },
-  subtitle: { fontFamily: font.caption, fontSize: type.caption.fontSize },
+  name: { ...type.headline, fontFamily: font.display },
+  subtitle: { fontFamily: font.body, fontSize: type.support.fontSize },
   body: { flex: 1 },
   notice: { paddingHorizontal: 18, paddingVertical: 8 },
   list: { paddingHorizontal: 18, paddingVertical: 12 },

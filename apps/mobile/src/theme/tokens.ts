@@ -126,6 +126,12 @@ export interface Palette {
   dotOffline: string;
   ringOutline: string;
   bubbleOwn: string;
+  /** Words, links and the quote edge inside the caller's own cyan bubble (11:1 on it). */
+  bubbleOwnText: string;
+  /** Times, quoted text and voice-note length inside the own bubble (6:1 on it, 4.8:1 on its inset). */
+  bubbleOwnTextSecondary: string;
+  /** Code blocks inside the own bubble: a slightly darker cyan, never a dark box. */
+  bubbleOwnInset: string;
 }
 
 const dark: Palette = {
@@ -181,6 +187,9 @@ const dark: Palette = {
   dotOffline: '#4A5662',
   ringOutline: '#E8EAEE',
   bubbleOwn: '#19D6F2',
+  bubbleOwnText: '#001620',
+  bubbleOwnTextSecondary: '#0B4452',
+  bubbleOwnInset: 'rgba(0,22,32,0.12)',
 };
 
 /** The call screen shares the app's dark palette. */

@@ -4,9 +4,25 @@ import { usePalette, radius, type } from '@/theme/tokens';
 import { segmentText, type TextSegment } from '@/threads/presentation';
 
 import { CopyCodeButton } from './CopyCodeButton';
+import type { BubbleTone } from './bubble-tone';
 
-export function MessageText({ text, onLink }: { text: string; onLink: (url: string) => void }) {
+export function MessageText({
+  text,
+  onLink,
+  tone,
+  strong = false,
+}: {
+  text: string;
+  onLink: (url: string) => void;
+  /** The bubble's colours; without one, the dark bubble's. */
+  tone?: Pick<BubbleTone, 'text' | 'link' | 'inset' | 'action'>;
+  /** The caller's own words are semibold, as in the pictures. */
+  strong?: boolean;
+}) {
   const palette = usePalette();
+  const ink = tone?.text ?? palette.textPrimary;
+  const link = tone?.link ?? palette.accent;
+  const regular = strong ? font.bodyEmphasis : font.body;
   const blocks: TextSegment[][] = [];
   for (const part of segmentText(text)) {
     if (part.kind === 'code' || blocks.length === 0 || blocks.at(-1)?.[0]?.kind === 'code')
@@ -22,16 +38,16 @@ export function MessageText({ text, onLink }: { text: string; onLink: (url: stri
           <View
             key={index}
             style={{
-              backgroundColor: palette.scrimSoft,
+              backgroundColor: tone?.inset ?? palette.scrimSoft,
               borderRadius: radius.xs,
               marginVertical: 4,
             }}
           >
-            <CopyCodeButton code={parts[0].value} />
+            <CopyCodeButton code={parts[0].value} color={tone?.action} />
             <Text
               selectable
               style={{
-                color: palette.textPrimary,
+                color: ink,
                 fontFamily: font.mono,
                 fontSize: type.caption.fontSize,
                 lineHeight: 17,
@@ -45,8 +61,8 @@ export function MessageText({ text, onLink }: { text: string; onLink: (url: stri
           <Text
             key={index}
             style={{
-              color: palette.textPrimary,
-              fontFamily: font.body,
+              color: ink,
+              fontFamily: regular,
               fontSize: type.body.fontSize,
               lineHeight: 23,
             }}
@@ -57,9 +73,9 @@ export function MessageText({ text, onLink }: { text: string; onLink: (url: stri
                 accessibilityRole={part.kind === 'link' ? 'link' : undefined}
                 onPress={part.kind === 'link' ? () => onLink(part.value) : undefined}
                 style={{
-                  color: part.kind === 'link' ? palette.accent : palette.textPrimary,
+                  color: part.kind === 'link' ? link : ink,
                   textDecorationLine: part.kind === 'link' ? 'underline' : 'none',
-                  fontFamily: part.kind === 'bold' ? font.bodyEmphasis : font.body,
+                  fontFamily: part.kind === 'bold' ? font.bodyEmphasis : regular,
                 }}
               >
                 {part.kind === 'link' ? (part.label ?? part.value) : part.value}
