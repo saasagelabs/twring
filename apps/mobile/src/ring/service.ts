@@ -325,10 +325,14 @@ function takeAnsweredRing(): void {
   const push = answeredRing(ringPlatform.takeAnsweredRing?.());
   if (push === undefined || systemAnswering.has(push.invite_id)) return;
   systemAnswering.add(push.invite_id);
+  systemCallSync.answerStarted();
   // A ring answered at cold start: a self-hosted server's token is released only after its check.
   void answerWhenReady({ active: () => profileStore.active(), ready: serverChecked }, () =>
     answerSystemRing(push, systemAnswerDeps()),
-  ).finally(() => systemAnswering.delete(push.invite_id));
+  ).finally(() => {
+    systemAnswering.delete(push.invite_id);
+    systemCallSync.answerSettled();
+  });
 }
 
 /** iOS: a tapped message or missed-call notification. */
@@ -364,7 +368,6 @@ const systemCallSync = createSystemCallSync({
   setSystemCallMuted: (muted) => ringPlatform.setSystemCallMuted?.(muted),
   hangUp: () => void callController()?.hangUp(),
   setMuted: (muted) => void callController()?.setMuted(muted),
-  answerPending: () => systemAnswering.size > 0,
 });
 
 function syncSystemCall(): () => void {

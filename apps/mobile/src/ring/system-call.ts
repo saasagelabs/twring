@@ -46,27 +46,44 @@ export interface SystemCallSyncDeps {
   setSystemCallMuted(muted: boolean): void;
   hangUp(): void;
   setMuted(muted: boolean): void;
-  /** A ring answered on the system call screen is still being answered over the network. */
-  answerPending(): boolean;
 }
 
 /**
  * iOS: keeps the system call screen and the app's call in step. A ring answered there replaces
- * any call still on this phone (often one reconnecting after a gateway restart): ending that old
- * call must not end the system call just answered, from the moment it is answered, and a system end
- * that arrives meanwhile belongs to the old call, so it must not hang up the new one, unless it was
- * the last answered system call: then the person ended the new one before it began.
+ * any call still on this phone (often one reconnecting after a gateway restart). From the moment it
+ * is answered, ending that old call must not end the new system call, and only the end of the last
+ * answered system call is the new one's: then the person ended it before the app's call began.
  */
 export function createSystemCallSync(deps: SystemCallSyncDeps) {
   let wasActive = false;
   let wasMuted = false;
+  /** Rings answered on the system call screen, still being answered over the network. */
+  let pending = 0;
+  /** The latest of them became the app's call. */
+  let joined = false;
   // 'old': the replaced call is still winding down; 'new': the answered call has not started yet.
   let replacing: 'old' | 'new' | undefined;
+  /** The answered system call ended before the app's call began. */
   let endedEarly = false;
+  /** The answered system call is not for the app's call (refused, or read out): its end is its own. */
+  let ownEnd = false;
   return {
-    /** A ring answered on the system call screen is about to be joined. */
+    /** A ring was answered on the system call screen; every one is followed by `answerSettled`. */
+    answerStarted(): void {
+      pending += 1;
+      joined = false;
+      endedEarly = false;
+      ownEnd = false;
+    },
+    /** That ring is about to be joined as the app's call. */
     answering(): void {
       replacing = isActive(deps.view().call) ? 'old' : 'new';
+      joined = true;
+    },
+    answerSettled(): void {
+      pending -= 1;
+      if (joined || pending > 0) return;
+      ownEnd = !endedEarly;
       endedEarly = false;
     },
     changed(): void {
@@ -75,19 +92,24 @@ export function createSystemCallSync(deps: SystemCallSyncDeps) {
       if (replacing === 'old' && !active) replacing = 'new';
       else if (replacing === 'new' && active) replacing = undefined;
       // Native ends every answered system call at once, so not while a new one is being answered.
-      else if (wasActive && !active && !deps.answerPending()) deps.endSystemCall();
+      else if (wasActive && !active && pending === 0) deps.endSystemCall();
       if (active && view.muted !== wasMuted) deps.setSystemCallMuted(view.muted);
       wasActive = active;
       wasMuted = view.muted;
-      if (endedEarly && replacing === undefined) {
+      if (endedEarly && joined && replacing === undefined) {
         endedEarly = false;
         if (active) deps.hangUp();
       }
     },
     /** `last`: no other answered system call is left. */
     systemCallEnded(last = false): void {
-      if (replacing !== undefined) {
-        if (last) endedEarly = true;
+      if (last && (pending > 0 || replacing !== undefined)) {
+        endedEarly = true;
+        return;
+      }
+      if (replacing !== undefined) return;
+      if (ownEnd) {
+        ownEnd = false;
         return;
       }
       if (isActive(deps.view().call)) deps.hangUp();
