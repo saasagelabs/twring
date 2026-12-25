@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   permission: vi.fn(() => Promise.resolve({ granted: true })),
   focus: undefined as undefined | (() => undefined | (() => void)),
   live: false,
+  os: 'android',
   audioMode: vi.fn((_mode: unknown) => Promise.resolve()),
 }));
 vi.mock('@/call/call-live', () => ({
@@ -53,6 +54,12 @@ vi.mock('expo-router', () => ({
 vi.mock('react-native', () => ({
   Animated: { Value: class {}, View: 'AnimatedView' },
   StyleSheet: { create: (styles: unknown) => styles },
+  Platform: {
+    get OS() {
+      return mocks.os;
+    },
+  },
+  useWindowDimensions: () => ({ fontScale: 1 }),
   Pressable: 'Pressable',
   Text: 'Text',
   TextInput: 'TextInput',
@@ -104,14 +111,15 @@ beforeEach(() => {
   mocks.stop.mockReset().mockImplementation(() => Promise.resolve());
   onVoiceConsent.mockClear();
   mocks.live = false;
+  mocks.os = 'android';
   mocks.audioMode.mockClear();
 });
-function render(askBeforeVoice: boolean) {
+function render(askBeforeVoice: boolean, value = '') {
   mocks.cursor = 0;
   return elements(
     Composer({
       name: 'Hermes',
-      value: '',
+      value,
       onChange: () => undefined,
       onSend: () => undefined,
       onVoiceSend: () => undefined,
@@ -130,6 +138,42 @@ const mic = (all: ReactElement<Props>[]) => {
 };
 const card = (all: ReactElement<Props>[]) => of(all, 'VoiceConsentCard');
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('the message box', () => {
+  const box = (value: string) => {
+    const input = of(render(false, value), 'TextInput')[0];
+    return {
+      height: (input.props.style as { height?: number }[])[1].height,
+      report: (height: number) =>
+        (input.props.onContentSizeChange as (event: unknown) => void)({
+          nativeEvent: { contentSize: { height } },
+        }),
+    };
+  };
+
+  it('goes back to one line when Send empties it, whatever Android reports late', () => {
+    box('long').report(300);
+    expect(box('long').height).toBe(144);
+    expect(box('').height).toBe(28);
+    // The text is gone, but Android first reports the box's own old height.
+    box('').report(144);
+    expect(box('').height).toBe(28);
+    box('').report(24);
+    expect(box('').height).toBe(24);
+  });
+
+  it('grows again for the next text, typed or set from code', () => {
+    box('').report(24);
+    box('long').report(300);
+    expect(box('long').height).toBe(144);
+  });
+
+  it('is left as reported on iPhone', () => {
+    mocks.os = 'ios';
+    box('').report(48);
+    expect(box('').height).toBe(48);
+  });
+});
 
 describe('the mic in a private chat', () => {
   it('closes the card when the chat no longer asks', async () => {

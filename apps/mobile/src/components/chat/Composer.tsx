@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
-import { Animated, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { File } from 'expo-file-system';
 import { useReducedMotion } from 'react-native-reanimated';
@@ -8,7 +17,15 @@ import { Icon } from '@/components/Icon';
 import { font } from '@/theme/fonts';
 import { glow, usePalette, radius, type, callPalette } from '@/theme/tokens';
 import { callDuration } from '@/threads/presentation';
-import { canSend, composerAction, COMPOSER_LIMIT, micPress } from './composer-state';
+import {
+  canSend,
+  composerAction,
+  composerHeight,
+  composerShownHeight,
+  COMPOSER_LIMIT,
+  COMPOSER_LINE_HEIGHT,
+  micPress,
+} from './composer-state';
 import { VoiceConsentCard } from './PrivateChat';
 import { AttachSheet } from './AttachSheet';
 import { AttachmentTray } from './AttachmentTray';
@@ -70,7 +87,13 @@ export function Composer({
   onVoiceConsent?: () => void;
 }) {
   const palette = usePalette();
+  const { fontScale } = useWindowDimensions();
   const [height, setHeight] = useState(24);
+  const shownHeight = composerShownHeight(height, {
+    empty: value === '',
+    fontScale,
+    android: Platform.OS === 'android',
+  });
   const recorder = useAudioRecorder(VOICE_NOTE_PRESET);
   const reducedMotion = useReducedMotion();
   const [recording, setRecording] = useState(false);
@@ -313,11 +336,11 @@ export function Composer({
                 }
               }}
               onContentSizeChange={(event) =>
-                setHeight(Math.min(144, Math.max(24, event.nativeEvent.contentSize.height)))
+                setHeight(composerHeight(event.nativeEvent.contentSize.height))
               }
               placeholder={disabled ? `You're on a call with ${name}` : `Message ${name}`}
               placeholderTextColor={palette.textTertiary}
-              style={[styles.input, { color: palette.textPrimary, height }]}
+              style={[styles.input, { color: palette.textPrimary, height: shownHeight }]}
             />
           </View>
           {composerAction(value, !!disabled, fileCount) !== 'none' && (
@@ -385,7 +408,7 @@ const styles = StyleSheet.create({
   input: {
     fontFamily: font.body,
     fontSize: type.body.fontSize,
-    lineHeight: 22,
+    lineHeight: COMPOSER_LINE_HEIGHT,
     padding: 0,
     textAlignVertical: 'top',
   },
