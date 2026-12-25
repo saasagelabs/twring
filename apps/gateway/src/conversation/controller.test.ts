@@ -5465,10 +5465,11 @@ describe('ConversationController an answer that breaks off', () => {
 
   it('has a line in every language, none of them a stop-talking phrase', () => {
     for (const language of Object.keys(LINES) as (keyof typeof LINES)[]) {
-      const line = LINES[language].replyBroken;
-      expect(line.length, language).toBeGreaterThan(0);
-      for (const words of FLOOR_CONTROL_WORDS) {
-        expect(line.toLowerCase(), language).not.toContain(words);
+      for (const line of [LINES[language].replyBroken, LINES[language].noAnswer]) {
+        expect(line.length, language).toBeGreaterThan(0);
+        for (const words of FLOOR_CONTROL_WORDS) {
+          expect(line.toLowerCase(), language).not.toContain(words);
+        }
       }
     }
   });
@@ -5528,6 +5529,84 @@ describe('ConversationController an answer that breaks off', () => {
     p.conversation.speechState('gen_1', 'failed', true);
     p.scheduler.advance(10_000);
     expect(broken(p.speech)).toEqual([]);
+  });
+});
+
+// Production, 2026-12-25: the agent sent nothing for 20 s, Twring gave up with only a notice on the
+// screen, and the caller sat in silence for 100 s before hanging up.
+describe('ConversationController an agent that never answers', () => {
+  const unanswered = (speech: RecordingSpeech) =>
+    speech.calls.filter((c) => c.startsWith('append ') && c.endsWith(` ${LINES.en.noAnswer}`));
+
+  async function asked() {
+    const p = setup();
+    p.conversation.userSpeechStarted();
+    p.conversation.userTurn('tell me about the build');
+    await flushMicrotasks();
+    return { ...p, agent: p.adapter.channels[0]! };
+  }
+  const giveUp = async (
+    p: { scheduler: ManualScheduler },
+    ms: number = AGENT_TIMEOUTS.firstEventMs,
+  ) => {
+    p.scheduler.advance(ms);
+    await flushMicrotasks();
+  };
+
+  it('says so aloud, once, and never to the agent', async () => {
+    const p = await asked();
+    await giveUp(p);
+    expect(p.of('notice').map((n) => n.code)).toEqual(['agent_timeout']);
+    expect(unanswered(p.speech)).toHaveLength(1);
+    await giveUp(p, 120_000);
+    expect(unanswered(p.speech)).toHaveLength(1);
+    expect(p.adapter.channels).toHaveLength(1);
+  });
+
+  it('says so when the agent worked on something and then went quiet', async () => {
+    const p = await asked();
+    p.agent.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'Bash' });
+    await flushMicrotasks();
+    await giveUp(p, AGENT_TIMEOUTS.idleMs);
+    expect(unanswered(p.speech)).toHaveLength(1);
+  });
+
+  it('the caller can ask again, and the answer plays', async () => {
+    const p = await asked();
+    await giveUp(p);
+    p.conversation.userSpeechStarted();
+    p.conversation.userTurn('what about the tests');
+    await flushMicrotasks();
+    expect(p.adapter.channels).toHaveLength(2);
+    p.adapter.channels[1]!.text('They pass. ');
+    await flushMicrotasks();
+    expect(p.speech.calls.some((c) => c.endsWith(' They pass. '))).toBe(true);
+  });
+
+  it('not over the caller, who is already talking', async () => {
+    const p = await asked();
+    p.scheduler.advance(AGENT_TIMEOUTS.firstEventMs - 100);
+    p.conversation.userSpeechStarted();
+    await giveUp(p, 100);
+    expect(p.of('notice').map((n) => n.code)).toEqual(['agent_timeout']);
+    expect(unanswered(p.speech)).toEqual([]);
+  });
+
+  it('not after part of an answer: that has its own line', async () => {
+    const p = await asked();
+    p.agent.text('The first is ');
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'playing');
+    await giveUp(p, AGENT_TIMEOUTS.idleMs);
+    p.conversation.speechState('gen_1', 'finished');
+    expect(unanswered(p.speech)).toEqual([]);
+  });
+
+  it('not when the call has ended', async () => {
+    const p = await asked();
+    p.conversation.close();
+    await giveUp(p);
+    expect(unanswered(p.speech)).toEqual([]);
   });
 });
 
