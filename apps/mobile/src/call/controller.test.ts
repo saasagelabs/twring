@@ -1207,6 +1207,38 @@ describe('CallController reconnect', () => {
     expect(ctx.controller.getView().call.status).toBe('LISTENING');
   });
 
+  it('shows media still missing after the call connected during a short drop', async () => {
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.resolve(SESSION);
+    await settle();
+    ctx.transport.connected.resolve();
+    await settle();
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.transport.emit({ type: 'gateway_ready' });
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+    ctx.transport.emit({ type: 'reconnected' });
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+  });
+
+  it('a call lost during a short drop leaves nothing behind for the next one', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'reconnecting' });
+    await ctx.controller.hangUp();
+    void ctx.controller.start({}, 'Claude', { ...SESSION, call_id: 'call_next' });
+    await settle();
+    await settle();
+    ctx.transport.emit({ type: 'gateway_ready' });
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+  });
+
   it('hanging up during a short drop never brings the call back', async () => {
     const ctx = setup();
     await connect(ctx);
