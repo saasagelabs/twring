@@ -10,6 +10,7 @@ from twring_link import (
     cancel_approval,
     check_server,
     create_approval,
+    post_chat_message,
     post_message,
     post_message_delivery,
     post_ring,
@@ -190,6 +191,16 @@ async def test_post_message_asks_why_and_keeps_only_a_known_reason_for_no_notifi
         ("none", None),
         ("none", None),
     ]
+
+
+async def test_a_post_returns_twrings_message_id():
+    real = "msg_" + "a2b3c4d5e6" * 2
+    answers = iter([{"message_id": real, "delivery": "push"}, {"message_id": "twring"}, {"message_id": 7}, {}, ["x"]])
+
+    async with async_client(lambda request: httpx.Response(201, json=next(answers))) as c:
+        got = [await post_chat_message(c, SERVER, TOKEN, "hi") for _ in range(5)]
+    assert [posted.message_id for posted in got] == [real, None, None, None, None]
+    assert (got[0].delivery, got[0].why) == ("push", None)
 
 
 @pytest.mark.asyncio

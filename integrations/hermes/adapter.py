@@ -55,7 +55,7 @@ try:  # loaded by Hermes as a package
         tool_name,
         tool_status,
     )
-    from .twring_link import LinkError, check_server, post_message, post_ring
+    from .twring_link import LinkError, Posted, check_server, post_chat_message, post_ring
     from .twring_calls import register_asker, unregister_asker
 except ImportError:  # loaded directly (tests)
     from twring_core import (  # type: ignore[no-redef]
@@ -80,7 +80,7 @@ except ImportError:  # loaded directly (tests)
         tool_name,
         tool_status,
     )
-    from twring_link import LinkError, check_server, post_message, post_ring  # type: ignore[no-redef]
+    from twring_link import LinkError, Posted, check_server, post_chat_message, post_ring  # type: ignore[no-redef]
     from twring_calls import register_asker, unregister_asker  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
@@ -649,12 +649,13 @@ class TwringAdapter(BasePlatformAdapter):
             return
         await self._emit(turn, turn.text(delta))
 
-    async def _post_result(self, turn: TurnState, text: str) -> None:
-        """A reply finished after its call hung up: Twring saves it in the chat and may ring with it."""
+    async def _post_result(self, turn: TurnState, text: str) -> Optional[Posted]:
+        """A reply finished after its call hung up: Twring saves it in the chat and may ring with it.
+        None when it could not be saved."""
         if self._http is None or self._server is None:
-            return
+            return None
         try:
-            await post_message(
+            return await post_chat_message(
                 self._http,
                 self._server,
                 self._token,
@@ -664,6 +665,7 @@ class TwringAdapter(BasePlatformAdapter):
             )
         except LinkError as error:
             logger.warning("Twring: could not save a reply in the chat: %s", error)
+            return None
 
     def supports_draft_streaming(self, chat_type=None, metadata=None, chat_id=None) -> bool:
         return True
@@ -689,6 +691,8 @@ class TwringAdapter(BasePlatformAdapter):
         if turn is not None and not turn.finished:
             await self._deliver_text(turn, turn.reply.final(content))
             key = _turn_key(turn.channel, turn.turn_id)
+            # Twring saves a turn's reply itself and never tells this computer its id.
+            message_id: Optional[str] = f"{turn.turn_id}-m"
             if key in self._awaiting:
                 # The answer Hermes owed a turn it had returned from: that turn is now complete.
                 self._awaiting.pop(key, None)
@@ -696,12 +700,12 @@ class TwringAdapter(BasePlatformAdapter):
                 self._started.discard(key)
                 if key in self._orphan_text:  # the call hung up meanwhile: the answer goes to the chat
                     text = self._orphan_text.pop(key).strip()
-                    if text:
-                        await self._post_result(turn, text)
+                    posted = await self._post_result(turn, text) if text else None
+                    message_id = posted.message_id if posted is not None else None
                 else:
                     await self._emit(turn, turn.finish("completed"))
                 await self._close_joined(key)
-            return SendResult(success=True, message_id=f"{turn.turn_id}-m")
+            return SendResult(success=True, message_id=message_id)
         return await self._deliver_proactive(content, metadata)
 
     async def _deliver_proactive(self, content: str, metadata: Optional[dict] = None) -> SendResult:
@@ -715,7 +719,7 @@ class TwringAdapter(BasePlatformAdapter):
         result = await deliver(self._http, self._server, self._token, content, ring=ring)
         if not result.get("success"):
             return SendResult(success=False, error=str(result.get("error", "Twring refused the message")))
-        return SendResult(success=True, message_id=str(result.get("message_id", "")))
+        return SendResult(success=True, message_id=result.get("message_id"))
 
     async def edit_message(self, chat_id: str, message_id: str, content: str, *args, **kwargs) -> SendResult:
         return SendResult(success=False, error="Twring does not edit sent messages")
@@ -872,7 +876,7 @@ async def deliver(http: Any, server: str, token: str, content: str, *, ring: boo
     if not text:
         return {"success": False, "error": "empty message"}
     try:
-        await post_message(http, server, token, text, origin="agent")
+        posted = await post_chat_message(http, server, token, text, origin="agent")
     except LinkError as error:
         return {"success": False, "error": str(error)}
     if ring:
@@ -882,7 +886,7 @@ async def deliver(http: Any, server: str, token: str, content: str, *, ring: boo
                 await post_ring(http, server, token, reason)
             except LinkError as error:
                 logger.info("Twring: saved in the chat, but could not ring: %s", error)
-    return {"success": True, "message_id": "twring"}
+    return {"success": True, "message_id": posted.message_id}
 
 
 # ── Registration ──────────────────────────────────────────────────────────────────────────────
