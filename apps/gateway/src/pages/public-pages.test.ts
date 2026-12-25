@@ -132,6 +132,9 @@ describe('public pages', () => {
       expect(res.headers['content-type']).toBe('text/html; charset=utf-8');
       expect(res.headers['set-cookie']).toBeUndefined();
       expect(res.headers['content-security-policy']).toContain("default-src 'none'");
+      // The logo is inside the page; pictures from anywhere else stay blocked.
+      expect(res.headers['content-security-policy']).toContain('img-src data:;');
+      expect(res.body).toContain('src="data:image/webp;base64,');
       expect(res.body).toMatch(/^<!doctype html>/);
       expect(res.body).not.toMatch(/<script|javascript:|\son[a-z]+=/i);
       expect(res.body).not.toContain('{{');

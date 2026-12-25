@@ -16,7 +16,7 @@ Static pages, no build step.
 | Search engines | `robots.txt`, `sitemap.xml`, `google115cd0c2612c5fd5.html` (Google Search Console proof) |
 | AI answer engines | `llms.txt`: a plain summary of Twring and its pages |
 | IndexNow key | `2da14f6b220d7c6ff8ab30cfa8e43f01.txt` (Bing, Yandex and others; public by design) |
-| Icons | `favicon.ico`, `favicon.svg`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `site.webmanifest` (from the app icon) |
+| Icons | `favicon.ico`, `favicon-32.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `site.webmanifest`, and the logo itself in `assets/twring-logo.webp` (all cut from the final logo of 2026-12-26; never redraw it) |
 
 The "Star" link in every page header (`.gh-star`, before Get Twring) points to the public repo, github.com/saasagelabs/twring. Its two icons are inlined unchanged from GitHub's Octicons (`mark-github-16` and `star-16`, github.com/primer/octicons, MIT license); never redraw them. It shows no live star count, so the page makes no request to GitHub.
 
