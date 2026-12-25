@@ -312,8 +312,13 @@ function systemAnswerDeps(): SystemAnswerDeps {
     },
     endSystemCall: () => ringPlatform.endSystemCall?.(),
     joinCall: (target, session) => {
-      systemCallSync.answering();
+      if (!systemCallSync.answering()) {
+        // Ended on the system call screen meanwhile: a call already in the app goes on.
+        void callController()?.endOnServer(session.call_id);
+        return false;
+      }
       startCall(target, session, { open: false });
+      return true;
     },
     showWhenActive,
     notify: (title, body) => ringPlatform.notify?.(title, body),

@@ -140,20 +140,25 @@ describe('iOS system call sync', () => {
     expect(hangUp).toHaveBeenCalledTimes(1);
   });
 
-  it('hangs up a call the person ended on the system screen while it was still being answered', () => {
+  it('does not join a ring the person ended while it was being answered; the app call goes on', () => {
     const { sync, show, hangUp } = setup();
     show(live);
     sync.answerStarted();
     sync.systemCallEnded(true);
-    // The call already in the app goes on until the answer replaces it.
-    show({ ...live, readiness: { media: true, gateway: false } });
-    expect(hangUp).not.toHaveBeenCalled();
-    sync.answering();
+    expect(sync.answering()).toBe(false);
     sync.answerSettled();
-    show({ status: 'ENDING', callId: 'call_old' });
-    show({ status: 'ENDED', callId: 'call_old' });
+    show({ status: 'LISTENING', callId: 'call_old' });
+    expect(hangUp).not.toHaveBeenCalled();
+  });
+
+  it('ends the system call when the joined call fails at once', () => {
+    const { sync, show, endSystemCall } = setup();
+    sync.answerStarted();
+    expect(sync.answering()).toBe(true);
     show({ status: 'PREPARING' });
-    expect(hangUp).toHaveBeenCalledTimes(1);
+    show({ status: 'FAILED', error: { code: 'MIC_PERMISSION_DENIED' } as never });
+    expect(endSystemCall).toHaveBeenCalledTimes(1);
+    sync.answerSettled();
   });
 
   it.each([true, false])(

@@ -29,8 +29,8 @@ export interface SystemAnswerDeps {
   /** Reads the audio out on the system call, then ends it. */
   speakThenEnd(source: { uri: string; headers: Record<string, string> }): void;
   endSystemCall(): void;
-  /** Joins the answered call without opening its screen. */
-  joinCall(target: { agentId?: string; name?: string }, session: CreateCallResponse): void;
+  /** Joins the answered call without opening its screen; false when it was ended meanwhile. */
+  joinCall(target: { agentId?: string; name?: string }, session: CreateCallResponse): boolean;
   /** Opens the screen now if the app is in front, or as soon as it is. */
   showWhenActive(route: AnsweredRoute): void;
   /** Posts a notification: the system call ended before the app could say why. */
@@ -58,8 +58,9 @@ export async function answerSystemRing(push: RingPush, deps: SystemAnswerDeps): 
       ...(push.agent_id !== undefined && { agentId: push.agent_id }),
       ...(push.agent_name !== undefined && { name: push.agent_name }),
     };
-    deps.joinCall(target, answer.session);
-    deps.showWhenActive({ pathname: '/call', params: target });
+    if (deps.joinCall(target, answer.session)) {
+      deps.showWhenActive({ pathname: '/call', params: target });
+    }
     return;
   }
   const { agentId } = answer;

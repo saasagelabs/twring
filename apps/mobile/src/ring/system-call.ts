@@ -75,10 +75,12 @@ export function createSystemCallSync(deps: SystemCallSyncDeps) {
       endedEarly = false;
       ownEnd = false;
     },
-    /** That ring is about to be joined as the app's call. */
-    answering(): void {
+    /** That ring can be joined as the app's call; false when the person has ended it already. */
+    answering(): boolean {
+      if (endedEarly) return false;
       replacing = isActive(deps.view().call) ? 'old' : 'new';
       joined = true;
+      return true;
     },
     answerSettled(): void {
       pending -= 1;
@@ -92,7 +94,7 @@ export function createSystemCallSync(deps: SystemCallSyncDeps) {
       if (replacing === 'old' && !active) replacing = 'new';
       else if (replacing === 'new' && active) replacing = undefined;
       // Native ends every answered system call at once, so not while a new one is being answered.
-      else if (wasActive && !active && pending === 0) deps.endSystemCall();
+      else if (wasActive && !active && (pending === 0 || joined)) deps.endSystemCall();
       if (active && view.muted !== wasMuted) deps.setSystemCallMuted(view.muted);
       wasActive = active;
       wasMuted = view.muted;
