@@ -143,7 +143,7 @@ describe('the message box', () => {
   const box = (value: string) => {
     const input = of(render(false, value), 'TextInput')[0];
     return {
-      height: (input.props.style as { height?: number }[])[1].height,
+      ...(input.props.style as { height?: number; maxHeight?: number }[])[2],
       report: (height: number) =>
         (input.props.onContentSizeChange as (event: unknown) => void)({
           nativeEvent: { contentSize: { height } },
@@ -168,10 +168,11 @@ describe('the message box', () => {
     expect(box('long').height).toBe(144);
   });
 
-  it('is left as reported on iPhone', () => {
+  it('sizes itself on iPhone, whatever height was reported', () => {
     mocks.os = 'ios';
-    box('').report(48);
-    expect(box('').height).toBe(48);
+    box('long').report(300);
+    expect(box('').height).toBeUndefined();
+    expect(box('').maxHeight).toBe(144);
   });
 });
 

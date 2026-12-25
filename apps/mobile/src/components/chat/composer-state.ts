@@ -8,17 +8,21 @@ export function composerHeight(contentHeight: number): number {
   return Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, contentHeight));
 }
 /**
- * The height to draw. When Send empties the box, Android reports the box's own height (or
- * nothing), so it would stay tall. Held under two lines, the empty box is laid out again and then
- * reports its real one-line height, which is below this limit. iPhone reports the placeholder's
- * height, which may be two lines, so it is left alone.
+ * The size to draw. An iPhone sizes the box from its text by itself, growing and shrinking; it
+ * reports a text height only when the box changes size, so a height set here would never change.
+ *
+ * Android keeps measuring the old text just after Send empties the box, so it needs the height,
+ * but then it reports the box's own height (or nothing) and would stay tall. Held under two lines,
+ * the empty box is laid out again and reports its real one-line height, which is below this limit.
  */
-export function composerShownHeight(
+export function composerBox(
   height: number,
   { empty, fontScale, android }: { empty: boolean; fontScale: number; android: boolean },
-): number {
-  if (!android || !empty) return height;
-  return Math.min(height, Math.ceil(COMPOSER_LINE_HEIGHT * 1.25 * Math.max(1, fontScale)));
+): { height: number } | { minHeight: number; maxHeight: number } {
+  if (!android) return { minHeight: MIN_HEIGHT, maxHeight: MAX_HEIGHT };
+  if (!empty) return { height };
+  const limit = Math.ceil(COMPOSER_LINE_HEIGHT * 1.25 * Math.max(1, fontScale));
+  return { height: Math.min(height, limit) };
 }
 export function canSend(text: string, files = 0): boolean {
   return text.trim().length > 0 || files > 0;

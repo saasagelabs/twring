@@ -20,8 +20,8 @@ import { callDuration } from '@/threads/presentation';
 import {
   canSend,
   composerAction,
+  composerBox,
   composerHeight,
-  composerShownHeight,
   COMPOSER_LIMIT,
   COMPOSER_LINE_HEIGHT,
   micPress,
@@ -89,7 +89,7 @@ export function Composer({
   const palette = usePalette();
   const { fontScale } = useWindowDimensions();
   const [height, setHeight] = useState(24);
-  const shownHeight = composerShownHeight(height, {
+  const box = composerBox(height, {
     empty: value === '',
     fontScale,
     android: Platform.OS === 'android',
@@ -340,7 +340,7 @@ export function Composer({
               }
               placeholder={disabled ? `You're on a call with ${name}` : `Message ${name}`}
               placeholderTextColor={palette.textTertiary}
-              style={[styles.input, { color: palette.textPrimary, height: shownHeight }]}
+              style={[styles.input, { color: palette.textPrimary }, box]}
             />
           </View>
           {composerAction(value, !!disabled, fileCount) !== 'none' && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canSend, composerAction, composerHeight, composerShownHeight } from './composer-state';
+import { canSend, composerAction, composerBox, composerHeight } from './composer-state';
 
 describe('composer action', () => {
   it('sends text, files, or both, and only shows mic when empty', () => {
@@ -18,15 +18,23 @@ describe('the message box height', () => {
   });
   it('holds an empty box on Android under two lines at every text size', () => {
     for (const fontScale of [0.85, 1, 1.15, 1.3, 1.5, 2]) {
-      const shown = composerShownHeight(144, { empty: true, fontScale, android: true });
-      expect(shown).toBeGreaterThan(22 * fontScale);
-      expect(shown).toBeLessThan(44 * fontScale);
+      const box = composerBox(144, { empty: true, fontScale, android: true }) as { height: number };
+      expect(box.height).toBeGreaterThan(22 * fontScale);
+      expect(box.height).toBeLessThan(44 * fontScale);
     }
     // The real one-line height passes through.
-    expect(composerShownHeight(24, { empty: true, fontScale: 1, android: true })).toBe(24);
+    expect(composerBox(24, { empty: true, fontScale: 1, android: true })).toEqual({ height: 24 });
   });
-  it('leaves a box with text, and the iPhone, as reported', () => {
-    expect(composerShownHeight(144, { empty: false, fontScale: 1, android: true })).toBe(144);
-    expect(composerShownHeight(144, { empty: true, fontScale: 1, android: false })).toBe(144);
+  it('gives a box with text the reported height on Android', () => {
+    expect(composerBox(144, { empty: false, fontScale: 1, android: true })).toEqual({
+      height: 144,
+    });
+  });
+  it('sets no height on iPhone, only the limits', () => {
+    for (const empty of [true, false])
+      expect(composerBox(144, { empty, fontScale: 1, android: false })).toEqual({
+        minHeight: 24,
+        maxHeight: 144,
+      });
   });
 });
