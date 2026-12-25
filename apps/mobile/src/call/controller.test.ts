@@ -552,6 +552,7 @@ describe('CallController happy path', () => {
         turn_id: 'turn_1',
       },
     });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
     expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
     ctx.transport.emit({ type: 'reconnected' });
     expect(ctx.controller.getView().call.status).toBe('AGENT_SPEAKING');
@@ -1088,8 +1089,9 @@ describe('CallController reconnect', () => {
     const ctx = setup();
     await connect(ctx);
     ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
     expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
-    ctx.timers.advance(CALL_TIMEOUTS.reconnectBudgetMs - 1);
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectBudgetMs - CALL_TIMEOUTS.reconnectShownAfterMs - 1);
     ctx.transport.emit({ type: 'reconnected' });
     expect(ctx.controller.getView().call).toEqual({ status: 'LISTENING', callId: CALL_ID });
     ctx.timers.advance(CALL_TIMEOUTS.reconnectBudgetMs);
@@ -1120,9 +1122,99 @@ describe('CallController reconnect', () => {
     const ctx = setup();
     await connect(ctx);
     ctx.transport.emit({ type: 'gateway_lost' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
     expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
     ctx.transport.emit({ type: 'gateway_ready' });
     expect(ctx.controller.getView().call.status).toBe('LISTENING');
+  });
+
+  it('says nothing about a drop shorter than 2 seconds, but still records it', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const seen: string[] = [];
+    ctx.controller.subscribe(() => seen.push(ctx.controller.getView().call.status));
+    ctx.transport.emit({ type: 'reconnecting' });
+    // LiveKit reports the same drop again when it moves on to a full reconnect.
+    ctx.timers.advance(1_000);
+    ctx.transport.emit({ type: 'gateway_lost' });
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs - 1_001);
+    ctx.transport.emit({ type: 'reconnected' });
+    ctx.transport.emit({ type: 'gateway_ready' });
+    ctx.timers.advance(60_000);
+    expect(seen).not.toContain('RECONNECTING');
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+    expect(ctx.telemetry.filter((e) => e.event === 'transport_lost')).toHaveLength(1);
+    expect(ctx.telemetry.filter((e) => e.event === 'transport_restored')).toHaveLength(1);
+    expect(ctx.invalid).toEqual([]);
+  });
+
+  it('shows the drop at 2 seconds, and waits for everything that dropped', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'gateway_lost' });
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs - 1);
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+    ctx.timers.advance(1);
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+    ctx.transport.emit({ type: 'reconnected' });
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+    ctx.transport.emit({ type: 'gateway_ready' });
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+  });
+
+  it('shows a gateway still missing after the media came back', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.transport.emit({ type: 'gateway_lost' });
+    ctx.timers.advance(500);
+    ctx.transport.emit({ type: 'reconnected' });
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs - 500);
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+  });
+
+  it('a second short drop gets its own 2 seconds', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(1_500);
+    ctx.transport.emit({ type: 'reconnected' });
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(1_500);
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+    ctx.timers.advance(500);
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+  });
+
+  it('a gateway that goes away while the call is still connecting is waited for', async () => {
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.resolve(SESSION);
+    await settle();
+    ctx.transport.connected.resolve();
+    await settle();
+    expect(ctx.controller.getView().call.status).toBe('CONNECTING');
+    ctx.transport.emit({ type: 'gateway_lost' });
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.transport.emit({ type: 'reconnected' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
+    expect(ctx.controller.getView().call.status).toBe('CONNECTING');
+    ctx.transport.emit({ type: 'gateway_ready' });
+    expect(ctx.controller.getView().call.status).toBe('LISTENING');
+  });
+
+  it('hanging up during a short drop never brings the call back', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'reconnecting' });
+    await ctx.controller.hangUp();
+    ctx.timers.advance(60_000);
+    expect(ctx.controller.getView().call.status).toBe('ENDED');
+    expect(ctx.invalid).toEqual([]);
   });
 });
 
@@ -2080,10 +2172,14 @@ describe('haptics over a whole call (milestone 8 verifier)', () => {
       t.emit(floor(++seq, 'listening'));
     }
     t.emit({ type: 'reconnecting' });
+    t.emit({ type: 'reconnected' }); // too short to mention: no haptic
+    t.emit({ type: 'reconnecting' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
     t.emit(floor(seq + 1, 'agent_speaking', 'turn_9'));
     t.emit({ type: 'reconnected' }); // lands in LISTENING, then catches up to AGENT_SPEAKING
     expect(ctx.status()).toBe('AGENT_SPEAKING');
     t.emit({ type: 'gateway_lost' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
     t.emit({ type: 'gateway_ready' });
     await ctx.controller.hangUp();
     expect(played).toEqual(['connected', 'reconnected', 'reconnected', 'ended']);
@@ -2131,6 +2227,7 @@ describe('CallController audio levels', () => {
     await connect(ctx);
     ctx.transport.emit({ type: 'levels', levels: { local: 0.4, remote: 0.7 } });
     ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
     expect(ctx.controller.levels.getLevels()).toEqual({ local: 0, remote: 0 });
     ctx.transport.emit({ type: 'levels', levels: { local: 0.4, remote: 0.7 } });
     expect(ctx.controller.levels.getLevels()).toEqual({ local: 0, remote: 0 });
@@ -2240,6 +2337,7 @@ describe('CallController answered invite', () => {
     const ctx = setup();
     await connect(ctx);
     ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(CALL_TIMEOUTS.reconnectShownAfterMs);
     expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
     void ctx.controller.start({}, 'Claude', { ...SESSION, call_id: 'call_answered' });
     await settle();

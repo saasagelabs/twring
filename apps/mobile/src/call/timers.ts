@@ -20,7 +20,9 @@ export const CALL_TIMEOUTS = {
   mediaConnectMs: 15_000,
   /** From session created until both media and gateway are ready. */
   gatewayReadyMs: 20_000,
-  /** How long RECONNECTING may last before the call fails. */
+  /** How long a lost connection may last before the call shows it; a shorter drop is not mentioned. */
+  reconnectShownAfterMs: 2_000,
+  /** How long a lost connection may last, counted from the drop, before the call fails. */
   reconnectBudgetMs: 20_000,
   /** Best-effort server hang-up during cleanup. */
   endRequestMs: 3_000,

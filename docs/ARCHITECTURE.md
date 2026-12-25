@@ -234,7 +234,7 @@ Use stable IDs:
 During short loss:
 
 1. media attempts recovery;
-2. UI enters reconnecting;
+2. UI enters reconnecting once the drop has lasted 2 seconds;
 3. gateway does not submit duplicate turn;
 4. TTS generation identity is reconciled;
 5. adapter stream resumes when supported;
