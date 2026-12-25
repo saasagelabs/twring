@@ -279,7 +279,9 @@ Reconnecting…
 Your call is still active.
 ```
 
-Do not keep normal speaking/listening animation while transport is unavailable.
+A drop that is over within 2 seconds is not shown: most are the control connection alone, and the
+audio keeps flowing. From 2 seconds on, do not keep normal speaking/listening animation while
+transport is unavailable.
 
 Recovered: subtle haptic, continue.
 

@@ -325,6 +325,11 @@ function sessionErrorCode(error: unknown): CallErrorCode {
   return 'CALL_SESSION_CREATE_FAILED';
 }
 
+const LOST_EVENT = {
+  media: { type: 'TRANSPORT_LOST' },
+  gateway: { type: 'GATEWAY_LOST' },
+} as const;
+
 /**
  * Drives one call at a time through the shared state machine: permission → session → media →
  * gateway readiness → reconnect → hang-up, with every timeout named and every resource released
@@ -349,6 +354,8 @@ export class CallController {
   private callId: string | undefined;
   private startedAt = 0;
   private reconnectStartedAt = 0;
+  /** What dropped too recently for the call to show it (`reconnectShownAfterMs`). */
+  private readonly freshDrops = new Set<'media' | 'gateway'>();
   private cleanup: Promise<void> | undefined;
   /** Who the ongoing-call notification names. */
   private agentName = '';
@@ -418,6 +425,7 @@ export class CallController {
     // A mute left hanging by the previous call must not block this one.
     this.muting = Promise.resolve();
     this.mediaConnected = false;
+    this.freshDrops.clear();
     const attempt = new AbortController();
     this.attempt = attempt;
     this.startedAt = this.deps.timers.now();
@@ -729,11 +737,13 @@ export class CallController {
   private onTransportEvent(event: TransportEvent): void {
     switch (event.type) {
       case 'gateway_ready':
-        this.dispatch({ type: 'GATEWAY_READY' });
+        if (!this.recoveredUnshown('gateway')) this.dispatch({ type: 'GATEWAY_READY' });
         return;
       case 'gateway_lost':
         this.track('gateway_lost');
-        this.dispatch({ type: 'GATEWAY_LOST' });
+        // Still connecting: nothing is shown for this, and the call must wait for the gateway.
+        if (isConnected(this.view.call)) this.dropped('gateway');
+        else this.dispatch({ type: 'GATEWAY_LOST' });
         return;
       case 'gateway_ending': {
         this.emitTelemetry({ event: 'gateway_ending', call_id: this.callId, detail: event.reason });
@@ -764,10 +774,10 @@ export class CallController {
         return;
       }
       case 'reconnecting':
-        this.dispatch({ type: 'TRANSPORT_LOST' });
+        this.dropped('media');
         return;
       case 'reconnected':
-        this.dispatch({ type: 'TRANSPORT_RECOVERED' });
+        if (!this.recoveredUnshown('media')) this.dispatch({ type: 'TRANSPORT_RECOVERED' });
         return;
       case 'disconnected':
         if (event.cause !== 'client') {
@@ -789,6 +799,39 @@ export class CallController {
         this.onStatus(event.message);
         return;
     }
+  }
+
+  /**
+   * The connection dropped. Most drops are the control connection alone, back within a second while
+   * the audio keeps flowing (owner's call, 2026-12-25), so the call shows only one that lasts.
+   */
+  private dropped(part: 'media' | 'gateway'): void {
+    if (this.view.call.status === 'RECONNECTING') {
+      this.dispatch(LOST_EVENT[part]);
+      return;
+    }
+    const first = this.freshDrops.size === 0;
+    this.freshDrops.add(part);
+    if (!first) return;
+    this.reconnectStartedAt = this.deps.timers.now();
+    this.silentReports = 0;
+    this.micHeard = false;
+    this.track('transport_lost');
+    this.timer('reconnect_shown', this.timeouts.reconnectShownAfterMs, () => {
+      const lost = [...this.freshDrops];
+      this.freshDrops.clear();
+      for (const each of lost) this.dispatch(LOST_EVENT[each]);
+    });
+  }
+
+  /** True when `part` came back before its drop was shown: the call never left its state. */
+  private recoveredUnshown(part: 'media' | 'gateway'): boolean {
+    if (!this.freshDrops.delete(part)) return false;
+    if (this.freshDrops.size === 0) {
+      this.cancel('reconnect_shown');
+      this.track('transport_restored', this.deps.timers.now() - this.reconnectStartedAt);
+    }
+    return true;
   }
 
   private onStatus(message: StatusMessage): void {
@@ -918,12 +961,10 @@ export class CallController {
         return;
       case 'RECONNECTING':
         if (previous.status !== 'RECONNECTING') {
-          this.reconnectStartedAt = now;
-          this.silentReports = 0;
-          this.micHeard = false;
-          this.track('transport_lost');
-          this.timer('reconnect_budget', this.timeouts.reconnectBudgetMs, () =>
-            this.fail('RECONNECT_EXHAUSTED'),
+          this.timer(
+            'reconnect_budget',
+            this.timeouts.reconnectBudgetMs - (now - this.reconnectStartedAt),
+            () => this.fail('RECONNECT_EXHAUSTED'),
           );
         }
         return;
