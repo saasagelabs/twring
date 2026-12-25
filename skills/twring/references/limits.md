@@ -36,7 +36,7 @@ What Twring has today:
 - **Each agent has a Twring chat** with your owner. They can type to you, or send voice notes, which arrive as text. They can also attach photos, PDFs and text files (up to five per message, 10 MB each). You can message them and send files back with `twring-connect message`.
 <!-- /not -->
 <!-- only:hermes -->
-- **Each agent has a Twring chat** with your owner. They can type to you, or send voice notes, which arrive as text. You can message them with the `twring_message_owner` tool.
+- **Each agent has a Twring chat** with your owner. They can type to you, or send voice notes, which arrive as text. They can also attach photos, PDFs and text files (up to five per message, 10 MB each). You can message them with the `twring_message_owner` tool.
 <!-- /only -->
 - **Use the chat for written follow-ups** that belong with the conversation. Use your own channels (pull requests, tickets, email) for things that live there anyway.
 
