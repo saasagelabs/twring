@@ -35,7 +35,7 @@ die() {
 cleanup() { if [ -n "$WORK" ]; then rm -rf "$WORK"; fi; }
 trap cleanup EXIT
 # What an interrupted command (Ctrl-C, TERM, a closed terminal) must put back: nothing, the
-# stopped server, or a half-done update.
+# stopped server (and, in an update, the data copy it was making), or a half-done update.
 # The trap can run inside a command whose output is thrown away (the ready check), so it says
 # what it does on the script's own output, kept on fd 3.
 RECOVER=none
@@ -48,6 +48,12 @@ on_signal() {
     start)
       say "Interrupted: starting the server again..." >&3
       dc start twring >/dev/null 2>&1 || true
+      ;;
+    copy)
+      say "Interrupted: starting the server again..." >&3
+      dc start twring >/dev/null 2>&1 || true
+      # The copy holds the data unencrypted, and the update it was for is not happening.
+      rm -f "$ROOT/rollback/data.tar"
       ;;
     rollback)
       say "Interrupted: going back to the previous version and data..." >&3
@@ -568,11 +574,12 @@ cmd_update() {
   chmod 700 "$ROOT/rollback"
   cp "$ROOT/compose.yml" "$ROOT/rollback/compose.yml"
   cp "$ROOT/install.conf" "$ROOT/rollback/install.conf"
-  RECOVER=start
+  RECOVER=copy
   dc stop twring >/dev/null 2>&1
   docker run --rm --user 0:0 -v "$VOLUME:/data:ro" -v "$ROOT/rollback:/backup" --entrypoint tar \
     "$TWRING_IMAGE" -cf /backup/data.tar -C /data . || {
-    dc start twring >/dev/null 2>&1
+    dc start twring >/dev/null 2>&1 || true
+    rm -f "$ROOT/rollback/data.tar"
     RECOVER=none
     die "Could not copy the data volume. Nothing was changed."
   }

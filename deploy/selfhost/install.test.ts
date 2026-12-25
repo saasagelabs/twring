@@ -1303,6 +1303,21 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     const calls = b.docker().map((c) => c.args.join(' '));
     const copy = calls.findIndex((c) => c.includes('/backup/data.tar'));
     expect(calls.slice(copy).some((c) => / (start twring|up -d)$/.test(c))).toBe(true);
+    // The copy holds the data unencrypted: none is left behind.
+    expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+  });
+
+  it('an update whose data copy fails starts the old version again and keeps no copy', () => {
+    const b = installed();
+    const { status, out } = b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(NEW),
+      STUB_COPY_FAIL: '1',
+    });
+    expect(status).toBe(1);
+    expect(out).toContain('Nothing was changed');
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(`${REPO}@${OLD}`);
+    expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+    expect(b.docker().at(-1)!.args.join(' ')).toMatch(/ start twring$/);
   });
 
   it('an update interrupted after the swap puts back the old version and data', () => {

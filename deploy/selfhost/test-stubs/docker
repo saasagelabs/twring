@@ -136,6 +136,8 @@ case $1 in
     dir=$(backup_dir "$@")
     if has -cf "$@" && [ -n "$dir" ]; then
       printf 'DATA:%s\n' "${STUB_DATA:-volume}" >"$dir/data.tar"
+      # STUB_COPY_FAIL: the copy stops part-way (a full disk).
+      [ -z "${STUB_COPY_FAIL:-}" ] || exit 1
       exit 0
     fi
     if has -c "$@"; then
