@@ -51,4 +51,4 @@ export function armSplashSafety(
 }
 
 /** The native splash logo width in points; app.config.ts `imageWidth` must stay the same. */
-export const SPLASH_IMAGE_WIDTH = 76;
+export const SPLASH_IMAGE_WIDTH = { ios: 264, android: 200 } as const;

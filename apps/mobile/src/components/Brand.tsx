@@ -118,28 +118,16 @@ export function TwringMark({
 }
 
 /**
- * The wordmark: "twring" set in the app's display face (Inter Bold, look v2); the launch sets it in
- * the regular weight, as in its pictures. `glow` adds Voca's cyan neon as a text shadow.
+ * The wordmark: "twring" set in the app's display face (Inter Bold, look v2). `glow` adds Voca's cyan neon as a text shadow.
  */
 export function TwringWordmark({
   size = 28,
   color = callPalette.textPrimary,
   glow = false,
-  face = font.display,
-  tracking = -0.02,
-  centred = false,
 }: {
   size?: number;
   color?: string;
   glow?: boolean;
-  face?: string;
-  /** Letter spacing as a share of the size. */
-  tracking?: number;
-  /**
-   * Fills its parent and centres the word. Android measures a word before its typeface has loaded
-   * and then cuts the last letter ("twrin"); a full-width line has nothing to cut.
-   */
-  centred?: boolean;
 }) {
   const palette = usePalette();
   const glowRadius = Math.max(6, size * 0.45);
@@ -152,11 +140,10 @@ export function TwringWordmark({
         // Android clips a text shadow to the text's box: give the glow room to bleed, then
         // take that room back so the layout size is unchanged.
         ...(glow && { padding: glowRadius, margin: -glowRadius }),
-        fontFamily: face,
+        fontFamily: font.display,
         fontSize: size,
         lineHeight: Math.round(size * 1.25),
-        letterSpacing: tracking * size,
-        ...(centred && { textAlign: 'center' }),
+        letterSpacing: -0.02 * size,
         color,
         includeFontPadding: false,
         ...(glow && {

@@ -318,8 +318,9 @@ function RootLayout() {
             style={{ flex: 1 }}
             onLayout={() => {
               markAppLaidOut();
-              // Opening on first run: the onboarding screen hands off once it has laid out.
-              if (firstRunOpening() === undefined) appSplash.ready();
+              // The launch hands off itself, once its pictures are drawn. Opening on first run: the
+              // onboarding screen hands off once it has laid out.
+              if (launch === 'skip' && firstRunOpening() === undefined) appSplash.ready();
             }}
           >
             <ShortcutRouting />

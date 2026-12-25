@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  LAUNCH_BLINK_END_MS,
+  LAUNCH_BLINK_SHUT_MS,
+  LAUNCH_BLINK_START_MS,
   LAUNCH_DONE_MS,
-  LAUNCH_DRAW_MS,
   LAUNCH_FADE_MS,
-  LAUNCH_FINISHED,
-  LAUNCH_FIRST_LIGHT,
   LAUNCH_MAX_STEP_MS,
-  LAUNCH_PATH_LENGTH,
   LAUNCH_SPLASH_LEAVES_MS,
   launchAppReady,
   launchClock,
@@ -27,48 +26,40 @@ const normal = {
 };
 
 describe('launchFrame', () => {
-  it('starts on the first point of light the native splash shows', () => {
-    const start = launchFrame(0);
-    expect(start.drawn).toBeCloseTo(LAUNCH_FIRST_LIGHT / LAUNCH_PATH_LENGTH);
-    expect(start.tip).toBe(0);
-    expect(start.glow).toBe(0);
-    expect(start.settle).toBe(0);
-    expect(start.wordmark).toBe(0);
-    expect(start.ringOpacity).toBe(0);
+  const start = { eyes: 1, sweep: 0, grow: 0 };
+
+  it('starts on the picture the native splash shows, and holds it while that leaves', () => {
+    expect(launchFrame(0)).toEqual(start);
+    expect(launchFrame(-LAUNCH_SPLASH_LEAVES_MS)).toEqual(start);
+    expect(launchClock(-LAUNCH_SPLASH_LEAVES_MS, 400)).toBeLessThan(0);
   });
 
-  it('draws the mark in about 70 ms, slow to start and quick to finish', () => {
-    expect(launchFrame(20).drawn).toBeLessThan(0.3);
-    expect(launchFrame(40).drawn).toBeGreaterThan(0.5);
-    expect(launchFrame(LAUNCH_DRAW_MS).drawn).toBe(1);
-    expect(launchFrame(LAUNCH_DRAW_MS).settle).toBe(0);
+  it('blinks once: shut to a thin line, open again before the end', () => {
+    expect(launchFrame(LAUNCH_BLINK_SHUT_MS).eyes).toBeCloseTo(0.06);
+    expect(launchFrame(LAUNCH_BLINK_END_MS).eyes).toBe(1);
+    let turns = 0;
+    let falling = true;
+    for (let ms = LAUNCH_BLINK_START_MS + 1; ms <= LAUNCH_BLINK_END_MS; ms += 1) {
+      const down = launchFrame(ms).eyes < launchFrame(ms - 1).eyes;
+      if (down !== falling) turns += 1;
+      falling = down;
+    }
+    expect(turns).toBe(1);
   });
 
-  it('only grows as time passes', () => {
+  it('sweeps the light one way and only grows', () => {
     let last = launchFrame(0);
     for (let ms = 5; ms <= 120; ms += 5) {
       const now = launchFrame(ms);
-      expect(now.drawn).toBeGreaterThanOrEqual(last.drawn);
-      expect(now.settle).toBeGreaterThanOrEqual(last.settle);
-      expect(now.ringRadius).toBeGreaterThanOrEqual(last.ringRadius);
+      expect(now.sweep).toBeGreaterThanOrEqual(last.sweep);
+      expect(now.grow).toBeGreaterThanOrEqual(last.grow);
       last = now;
     }
   });
 
-  it('leads the stroke with the white tip', () => {
-    expect(launchFrame(35).tip).toBeGreaterThan(0.9);
-  });
-
-  it('opens one ring that fades out before the logo is done', () => {
-    expect(launchFrame(60).ringOpacity).toBeGreaterThan(0);
-    expect(launchFrame(100).ringOpacity).toBe(0);
-  });
-
-  it('ends on the finished logo at about 110 ms', () => {
-    const end = launchFrame(LAUNCH_DONE_MS);
-    expect(end).toMatchObject({ drawn: 1, tip: 0, settle: 1, wordmark: 1, ringOpacity: 0 });
-    expect(end.glow).toBeCloseTo(LAUNCH_FINISHED.glow);
-    expect(launchFrame(5000)).toEqual(end);
+  it('ends at full size with open eyes and the light gone by', () => {
+    expect(launchFrame(LAUNCH_DONE_MS)).toEqual({ eyes: 1, sweep: 1, grow: 1 });
+    expect(launchFrame(5000)).toEqual(launchFrame(LAUNCH_DONE_MS));
   });
 });
 
@@ -142,22 +133,16 @@ it('says it is still connecting only under the finished logo of a slow open', ()
 });
 
 describe('launchClock', () => {
-  it('waits for dropped frames, so the drawing is never skipped', () => {
+  it('waits for dropped frames, so the blink is never skipped', () => {
     // The app mounting under the cover blocked the screen for 400 ms on a real phone.
     expect(launchClock(0, 400)).toBe(LAUNCH_MAX_STEP_MS);
-    expect(launchFrame(launchClock(0, 400)).drawn).toBeLessThan(0.2);
-  });
-
-  it('holds the first point of light while the native splash leaves', () => {
-    expect(launchFrame(-LAUNCH_SPLASH_LEAVES_MS)).toEqual(launchFrame(0));
-    expect(launchClock(-LAUNCH_SPLASH_LEAVES_MS, 400)).toBeLessThan(0);
   });
 
   it.each([
     ['60 Hz', 1000 / 60, 7],
     ['120 Hz', 1000 / 120, 14],
     ['late frames', 200, 7],
-  ])('draws the whole logo in a blink at %s', (_name, frame, frames) => {
+  ])('plays the whole launch in a blink at %s', (_name, frame, frames) => {
     let ms = 0;
     let count = 0;
     while (ms < LAUNCH_DONE_MS) {

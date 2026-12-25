@@ -259,7 +259,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         {
           backgroundColor: '#000000',
           image: './assets/images/splash-icon.png',
-          imageWidth: 76,
+          // The same sizes as SPLASH_IMAGE_WIDTH in src/startup/splash.ts.
+          imageWidth: 264,
+          android: { imageWidth: 200 },
         },
       ],
       [
