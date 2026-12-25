@@ -112,7 +112,9 @@ export function Bubble({
         )}
         {!!text && !muted && (
           // Clipped until Show all, so a tall message never flashes full height before it is
-          // measured; the inner view keeps its full height, which decides the fold.
+          // measured; the inner view keeps its full height, which decides the fold. `scroll`
+          // clips like `hidden`, but `hidden` also passes the max height down: one long text
+          // was then measured as exactly the fold, never folded, and its end was unreadable.
           <View style={all ? undefined : styles.fold}>
             <View onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
               <MessageText text={text} onLink={onLink} tone={tone} strong={own} />
@@ -158,7 +160,7 @@ const styles = StyleSheet.create({
   // One tight corner points at who spoke.
   own: { maxWidth: '82%', borderBottomRightRadius: 5 },
   agent: { maxWidth: '90%', borderBottomLeftRadius: 5 },
-  fold: { maxHeight: FOLD_HEIGHT, overflow: 'hidden' },
+  fold: { maxHeight: FOLD_HEIGHT, overflow: 'scroll' },
   fade: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 56 },
   showAll: { minHeight: 48, justifyContent: 'center' },
   time: {

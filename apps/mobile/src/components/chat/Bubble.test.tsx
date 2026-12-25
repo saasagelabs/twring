@@ -89,6 +89,14 @@ it('measures the rendered message and clips it to the fold until measured', () =
   expect(showAll(all)).toBe(false);
 });
 
+it('lets the text inside the fold be measured at its full height', () => {
+  const fold = render().find(
+    (item) => item.type === 'View' && (item.props.style as { maxHeight?: number })?.maxHeight,
+  );
+  // With `hidden`, Yoga caps one long text at the fold, so Show all never appears (build 57).
+  expect(fold?.props.style).toEqual({ maxHeight: 40 * 23, overflow: 'scroll' });
+});
+
 it('folds a message whose rendered height passes forty lines, whatever its length', () => {
   states.push(false, 40 * 23 + 1);
   const all = render();
