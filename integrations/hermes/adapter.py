@@ -836,8 +836,7 @@ class TwringAdapter(BasePlatformAdapter):
                 if key in self._orphan_text:  # the call hung up meanwhile: the answer goes to the chat
                     text = self._orphan_text.pop(key).strip()
                     posted = await self._post_result(turn, text) if text else None
-                    if posted is not None:
-                        message_id = posted.message_id
+                    message_id = posted.message_id if posted is not None else None
                 else:
                     await self._emit(turn, turn.finish("completed"))
                 await self._close_joined(key)
