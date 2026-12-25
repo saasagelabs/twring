@@ -126,6 +126,7 @@ export function Avatar({
         ) : guide ? (
           <Image
             source={twringGuide}
+            fadeDuration={0}
             style={{ width: inside, height: inside, borderRadius: inside / 2 }}
           />
         ) : (

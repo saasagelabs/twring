@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   LAUNCH_DONE_MS,
   LAUNCH_FADE_MS,
+  LAUNCH_GROW_FROM_MS,
   LAUNCH_LIGHT,
   LAUNCH_MAX_STEP_MS,
   LAUNCH_SPLASH_LEAVES_MS,
@@ -45,6 +46,11 @@ describe('launchFrame', () => {
     const reach = (LAUNCH_LIGHT.width / 2) * Math.SQRT2;
     expect(LAUNCH_LIGHT.from + reach).toBeLessThan(0.05);
     expect(LAUNCH_LIGHT.to - reach).toBeGreaterThan(0.95);
+  });
+
+  it('keeps the splash size at first, in case the splash leaves late', () => {
+    expect(launchFrame(LAUNCH_GROW_FROM_MS).grow).toBe(0);
+    expect(launchFrame(LAUNCH_GROW_FROM_MS + 20).grow).toBeGreaterThan(0);
   });
 
   it('sweeps the light one way and only grows', () => {

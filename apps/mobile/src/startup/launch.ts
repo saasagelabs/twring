@@ -8,6 +8,8 @@ import type { FirstScreen } from './first-screen';
 
 /** The light has passed and the picture has its full size. */
 export const LAUNCH_DONE_MS = 110;
+/** The picture keeps the native splash's size until here. */
+export const LAUNCH_GROW_FROM_MS = 30;
 /** The cover fades out over the app once the logo is done and the app is ready. */
 export const LAUNCH_FADE_MS = 40;
 /**
@@ -74,7 +76,8 @@ export function launchFrame(ms: number): LaunchFrame {
   'worklet';
   return {
     sweep: clamp01(ms / LAUNCH_DONE_MS),
-    grow: smooth(ms / LAUNCH_DONE_MS),
+    // Only after a moment: a native splash that leaves late still sits on a picture of its size.
+    grow: smooth((ms - LAUNCH_GROW_FROM_MS) / (LAUNCH_DONE_MS - LAUNCH_GROW_FROM_MS)),
   };
 }
 

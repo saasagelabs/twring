@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { useCallback, useEffect, useRef, type ComponentProps } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -36,6 +36,8 @@ export function LaunchPicture({
   const pictures = light === undefined ? 1 : 2;
   const ready = useRef(new Set<string>());
   const shown = useRef(false);
+  // Without its stencil the light would be a bare bar over the logo.
+  const [masked, setMasked] = useState(false);
   const show = useCallback(() => {
     if (shown.current) return;
     shown.current = true;
@@ -68,7 +70,7 @@ export function LaunchPicture({
       />
       {light !== undefined && (
         <View style={styles.band}>
-          <View style={styles.window}>
+          <View style={[styles.window, { opacity: masked ? 1 : 0 }]}>
             <Animated.View
               style={[
                 styles.light,
@@ -94,6 +96,7 @@ export function LaunchPicture({
             source={launchStencil}
             fadeDuration={0}
             style={styles.stencil}
+            onLoad={() => setMasked(true)}
             onLoadEnd={() => loaded('stencil')}
           />
         </View>

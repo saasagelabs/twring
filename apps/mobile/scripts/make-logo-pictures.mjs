@@ -10,6 +10,7 @@
 // (src/components/LaunchPicture.tsx draws them). Plain PNGs without colour profiles, so the system
 // and the app show the same colours.
 // Run: node scripts/make-logo-pictures.mjs <logo-on-black-2048.png> <logo-cutout.png>
+// The two masters are kept with Twring's brand files (final logo, 2026-12-26), not in this repo.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
 

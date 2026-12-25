@@ -2,7 +2,11 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import type * as ReactModule from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ cap: undefined as (() => void) | undefined, capMs: 0 }));
+const mocks = vi.hoisted(() => ({
+  cap: undefined as (() => void) | undefined,
+  capMs: 0,
+  masked: false,
+}));
 
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactModule>();
@@ -11,6 +15,7 @@ vi.mock('react', async (importOriginal) => {
     useCallback: (run: unknown) => run,
     useRef: (current: unknown) => ({ current }),
     useEffect: (run: () => void) => run(),
+    useState: () => [mocks.masked, (next: boolean) => (mocks.masked = next)],
   };
 });
 vi.mock('react-native', () => ({
@@ -38,6 +43,7 @@ const load = (picture: El | undefined) => (picture?.props.onLoadEnd as () => voi
 
 beforeEach(() => {
   mocks.cap = undefined;
+  mocks.masked = false;
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms: number) => {
     mocks.cap = run;
     mocks.capMs = ms;
@@ -51,6 +57,21 @@ it('lays the light between the logo and its stencil', () => {
     n.type === 'Image' ? [n.props.source] : n.type === 'LinearGradient' ? ['light'] : [],
   );
   expect(order).toEqual(['splash', 'light', 'stencil']);
+});
+
+it('keeps the light dark until its stencil is really there', () => {
+  const draw = () => all(LaunchPicture({ size: 264, onShown: vi.fn(), light: {} }));
+  const opacity = (tree: El[]) =>
+    tree
+      .flatMap((n) => (n.type === 'View' ? [n.props.style].flat() : []))
+      .find((s) => (s as { opacity?: number } | undefined)?.opacity !== undefined);
+  const first = draw();
+  expect(opacity(first)).toEqual({ opacity: 0 });
+  // The end of loading also comes after a failure.
+  load(pictures(first)[1]);
+  expect(opacity(draw())).toEqual({ opacity: 0 });
+  (pictures(first)[1]?.props.onLoad as () => void)();
+  expect(opacity(draw())).toEqual({ opacity: 1 });
 });
 
 it('is shown once every picture has loaded, and says so once', () => {
