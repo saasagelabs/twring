@@ -539,7 +539,7 @@ cmd_restore() {
 
 # Said on fd 3 (see on_signal). The server stays as it is, and the copy stays.
 rollback_stuck() {
-  say "$1 A copy of the data from before the update is kept in $ROOT/rollback/data.tar: do not delete it. Run twring update to try again, or write to support@twring.com." >&3
+  say "$1 A copy of the data from before the update is kept in $ROOT/rollback/data.tar: do not delete it. Run twring update, or write to support@twring.com." >&3
   exit 1
 }
 
@@ -555,8 +555,11 @@ roll_back() {
     # builtin ends the whole script.)
     (: >"$ROOT/rollback/restoring") 2>/dev/null || rollback_stuck "Twring is stopped: the disk may be full."
     sync
-    cp "$ROOT/rollback/compose.yml" "$ROOT/compose.yml" &&
-      cp "$ROOT/rollback/install.conf" "$ROOT/install.conf" &&
+    # Whole files or none: a full disk must not leave half of one.
+    cp "$ROOT/rollback/compose.yml" "$ROOT/compose.yml.new" &&
+      cp "$ROOT/rollback/install.conf" "$ROOT/install.conf.new" &&
+      mv "$ROOT/compose.yml.new" "$ROOT/compose.yml" &&
+      mv "$ROOT/install.conf.new" "$ROOT/install.conf" &&
       restore_volume "$ROOT/rollback" ||
       rollback_stuck "The data could not be put back, so Twring is stopped."
     # Back in the volume: the unencrypted copy goes now, as after a good update.
@@ -602,8 +605,11 @@ finish_cut_update() {
   [ -f "$ROOT/rollback/data.tar" ] || return 0
   # The newer version was in place and may have been in use since, so its data is not replaced. The
   # older copy is kept aside and the update goes on: a fixed version may start.
-  mv "$ROOT/rollback/data.tar" "$ROOT/rollback/data-before-update.tar"
-  say "The version it installed does not start. A copy of the data from before it is kept, unencrypted, in $ROOT/rollback/data-before-update.tar: delete it once all is well."
+  aside="$ROOT/rollback/data-before-update.tar"
+  # Never over an earlier one, which may be the last good copy.
+  [ ! -e "$aside" ] || aside="$ROOT/rollback/data-before-update-$(date +%Y%m%d-%H%M%S).tar"
+  mv "$ROOT/rollback/data.tar" "$aside"
+  say "The version it installed does not start. A copy of the data from before it is kept, unencrypted, in $aside: delete it once all is well."
 }
 
 cmd_update() {
