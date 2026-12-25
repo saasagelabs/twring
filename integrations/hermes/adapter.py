@@ -734,8 +734,9 @@ class TwringAdapter(BasePlatformAdapter):
             and not turn.finished
             and not turn.answered
             and key not in self._awaiting
-            # A typed turn whose link dropped (long downloads make that likelier) has its answer here.
-            and not (turn.surface == "text" and self._orphan_text.get(key))
+            # An answer that came after the owner hung up, or after the link dropped, is kept here:
+            # it is posted below, not waited for.
+            and not self._orphan_text.get(key)
         ):
             # Busy with other work, Hermes took the turn and returned at once; its answer follows
             # as its own message. The turn stays open so that answer is spoken, not posted.

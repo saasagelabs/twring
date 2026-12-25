@@ -1110,3 +1110,44 @@ async def test_a_turn_stopped_just_as_its_last_file_lands_never_reaches_hermes(l
     await send_files(fake, "f1", "Look", [chat_files.offer("a.txt", b"one")])
     await until(lambda: chat_files.asked and not adapter._intakes)
     assert events == [] and list(chat_files.folder.iterdir()) == []
+
+
+async def hang_up_before_a_word(adapter, fake, events, turn_id):
+    event = await turn(fake, events, "How much disk is free?", turn_id=turn_id)
+    await adapter.on_processing_start(event)
+    await fake.agent({"type": "turn.cancel", "turn_id": turn_id, "reason": "call_ended"})
+    await fake.send({"type": "channel.close", "channel": "ch_1"})
+    await until(lambda: "ch_1" not in adapter._channels)
+    return event
+
+
+@pytest.fixture
+def call_results(monkeypatch):
+    posted = []
+
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None):
+        posted.append((text, origin, turn_id))
+        return twring.Posted("msg_" + "a2b3c4d5e6" * 2, "ring")
+
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
+    return posted
+
+
+async def test_a_whole_answer_after_hanging_up_before_a_word_goes_to_the_chat(linked, call_results):
+    adapter, fake, events = linked
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    await adapter.send_draft("owner", 1, "11 GB")
+    await adapter.send("owner", "11 GB are free.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert call_results == [("11 GB are free.", "call_turn", "c1")]
+    assert not adapter._awaiting and not adapter._orphan_text and not adapter._turns
+
+
+async def test_a_background_answer_still_owed_after_hanging_up_is_posted_once(linked, call_results):
+    adapter, fake, events = linked
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert call_results == []
+    await adapter.send("owner", "11 GB are free.")
+    assert call_results == [("11 GB are free.", "call_turn", "c1")]
+    assert not adapter._awaiting and not adapter._orphan_text and not adapter._turns
