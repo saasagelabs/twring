@@ -1389,9 +1389,20 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(readFileSync(`${b.root}/rollback/data-before-update.tar`, 'utf8')).toBe(
       'DATA:left-behind\n',
     );
+    // Cut off once more: the first copy is not written over.
+    writeFileSync(`${b.root}/rollback/data.tar`, 'DATA:second\n');
+    const next = `sha256:${'d'.repeat(64)}`;
+    b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(next),
+      STUB_READY_BAD: fixed.replace('sha256:', ''),
+    });
+    expect(readFileSync(`${b.root}/rollback/data-before-update.tar`, 'utf8')).toBe(
+      'DATA:left-behind\n',
+    );
+    expect(readdirSync(`${b.root}/rollback`).filter((f) => f.startsWith('data-'))).toHaveLength(2);
     // Newer data is never replaced by the older copy.
     expect(existsSync(`${b.dir}/restored-data.tar`)).toBe(false);
-    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(fixed);
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(next);
   });
 
   it('an unfinished rollback is finished even when twring.com cannot be reached', () => {

@@ -226,7 +226,7 @@ async def test_an_answer_after_hang_up_survives_one_lost_connection(linked, monk
     async def flaky_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
         keys.append(idempotency_key)
         if len(keys) == 1:
-            raise LinkError("Could not reach the Twring server.")
+            raise twring.LinkError("Could not reach the Twring server.")
         return Posted(MESSAGE_ID, "ring")
 
     monkeypatch.setattr(twring, "post_chat_message", flaky_post)
