@@ -10,6 +10,8 @@ export function composerHeight(contentHeight: number): number {
 /**
  * The size to draw. An iPhone sizes the box from its text by itself, growing and shrinking; it
  * reports a text height only when the box changes size, so a height set here would never change.
+ * Text set from code is first measured as the old text: `remeasure` changes then, and turns into
+ * a width limit that shows nothing but makes the iPhone measure again.
  *
  * Android keeps measuring the old text just after Send empties the box, so it needs the height,
  * but then it reports the box's own height (or nothing) and would stay tall. Held under two lines,
@@ -17,9 +19,14 @@ export function composerHeight(contentHeight: number): number {
  */
 export function composerBox(
   height: number,
-  { empty, fontScale, android }: { empty: boolean; fontScale: number; android: boolean },
-): { height: number } | { minHeight: number; maxHeight: number } {
-  if (!android) return { minHeight: MIN_HEIGHT, maxHeight: MAX_HEIGHT };
+  {
+    empty,
+    fontScale,
+    android,
+    remeasure = 0,
+  }: { empty: boolean; fontScale: number; android: boolean; remeasure?: number },
+): { height: number } | { minHeight: number; maxHeight: number; minWidth: number } {
+  if (!android) return { minHeight: MIN_HEIGHT, maxHeight: MAX_HEIGHT, minWidth: remeasure % 2 };
   if (!empty) return { height };
   const limit = Math.ceil(COMPOSER_LINE_HEIGHT * 1.25 * Math.max(1, fontScale));
   return { height: Math.min(height, limit) };

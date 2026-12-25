@@ -25,6 +25,9 @@ vi.mock('react', async (importOriginal) => {
     ...actual,
     useCallback: (fn: unknown) => fn,
     useEffect: () => undefined,
+    useLayoutEffect: (effect: () => void) => {
+      effect();
+    },
     useRef: (current: unknown) => {
       const slot = mocks.cursor++;
       if (!(slot in mocks.state)) mocks.state[slot] = { current };
@@ -143,7 +146,8 @@ describe('the message box', () => {
   const box = (value: string) => {
     const input = of(render(false, value), 'TextInput')[0];
     return {
-      ...(input.props.style as { height?: number; maxHeight?: number }[])[2],
+      ...(input.props.style as { height?: number; maxHeight?: number; minWidth?: number }[])[2],
+      type: (text: string) => (input.props.onChangeText as (text: string) => void)(text),
       report: (height: number) =>
         (input.props.onContentSizeChange as (event: unknown) => void)({
           nativeEvent: { contentSize: { height } },
@@ -173,6 +177,19 @@ describe('the message box', () => {
     box('long').report(300);
     expect(box('').height).toBeUndefined();
     expect(box('').maxHeight).toBe(144);
+  });
+
+  it('is measured again on iPhone when code changes the text, not while typing', () => {
+    mocks.os = 'ios';
+    box('').type('hello');
+    expect(box('hello').minWidth).toBe(0);
+    expect(box('hello').minWidth).toBe(0);
+    // Send empties it.
+    box('');
+    expect(box('').minWidth).toBe(1);
+    // A draft set from code.
+    box('a saved draft');
+    expect(box('a saved draft').minWidth).toBe(0);
   });
 });
 

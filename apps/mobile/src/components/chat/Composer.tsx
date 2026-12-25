@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   Animated,
@@ -89,10 +89,19 @@ export function Composer({
   const palette = usePalette();
   const { fontScale } = useWindowDimensions();
   const [height, setHeight] = useState(24);
+  // Counts the times code, not typing, changed the text (Send, a saved draft): see composerBox.
+  const typed = useRef(value);
+  const [remeasure, setRemeasure] = useState(0);
+  useLayoutEffect(() => {
+    if (value === typed.current) return;
+    typed.current = value;
+    setRemeasure((count) => count + 1);
+  }, [value]);
   const box = composerBox(height, {
     empty: value === '',
     fontScale,
     android: Platform.OS === 'android',
+    remeasure,
   });
   const recorder = useAudioRecorder(VOICE_NOTE_PRESET);
   const reducedMotion = useReducedMotion();
@@ -327,7 +336,10 @@ export function Composer({
               editable={!disabled}
               maxLength={COMPOSER_LIMIT}
               value={value}
-              onChangeText={onChange}
+              onChangeText={(text) => {
+                typed.current = text;
+                onChange(text);
+              }}
               onKeyPress={(event) => {
                 const key = event.nativeEvent as { key: string; shiftKey?: boolean };
                 if (key.key === 'Enter' && !key.shiftKey && canSend(value, fileCount)) {

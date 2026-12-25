@@ -30,11 +30,19 @@ describe('the message box height', () => {
       height: 144,
     });
   });
+  it('changes its style on iPhone, and only there, when code changed the text', () => {
+    const at = (remeasure: number, android: boolean) =>
+      composerBox(24, { empty: true, fontScale: 1, android, remeasure });
+    expect(at(1, false)).not.toEqual(at(0, false));
+    expect(at(2, false)).not.toEqual(at(1, false));
+    expect(at(1, true)).toEqual(at(0, true));
+  });
   it('sets no height on iPhone, only the limits', () => {
     for (const empty of [true, false])
       expect(composerBox(144, { empty, fontScale: 1, android: false })).toEqual({
         minHeight: 24,
         maxHeight: 144,
+        minWidth: 0,
       });
   });
 });
