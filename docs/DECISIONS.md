@@ -2233,3 +2233,29 @@ bottom, "plastic"), and asked to keep the old black:
 
 - Every screen changes look at once; tests that locked the old look now lock the new one.
 - No gateway, contract or behaviour change.
+
+## ADR-062: The phone keeps trying to reconnect for as long as the server waits (2026-12-25)
+
+### Context
+
+With the internet off for 12 s in a call, the app failed at 20 s with `RECONNECT_EXHAUSTED`, 2 s
+after LiveKit had resumed. LiveKit's own policy waits 7 to 8 s between later tries, and one signal
+attempt could hang 15 s. "Call again" then got 409 `call_in_progress`: the app's one try to end the
+lost call was made while offline.
+
+### Decision
+
+- The reconnect budget is 45 s, not 20 s: the server holds a dropped caller about 40 to 50 s
+  (LiveKit notices in 20 to 30 s, then the gateway's 20 s rejoin grace). A drop still shows after
+  2 s.
+- LiveKit retries at once, after 300 ms, then every 1.5 s, and stops at 60 s. A signal attempt is
+  given up after 8 s.
+- The app remembers its own calls whose end failed and ends them before creating the next call,
+  within the prepare timeout. An answered ring does not wait for this.
+
+### Consequences
+
+- A caller whose network never returns sees "Reconnecting" up to 25 s longer; hang-up works
+  throughout.
+- The 8 s limit also applies to the first connection of a call.
+- No gateway or contract change. The remembered calls are lost if the app is killed.

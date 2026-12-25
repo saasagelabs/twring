@@ -37,7 +37,7 @@ import {
 import { CallApiError, type CallApi } from './api';
 import type { DownlinkWindow } from './downlink';
 import { CallLevels } from './levels';
-import { CALL_TIMEOUTS, deadline, type Timers } from './timers';
+import { CALL_TIMEOUTS, deadline, orAborted, type Timers } from './timers';
 import {
   MicrophoneError,
   type CallBackgroundService,
@@ -352,6 +352,11 @@ export class CallController {
   private floor: FloorMessage | undefined;
   private attempt: AbortController | undefined;
   private callId: string | undefined;
+  /**
+   * This phone's calls not yet known to have ended on the server, each with its latest try (which
+   * never rejects). The server refuses a new call while it still holds one.
+   */
+  private readonly unended = new Map<string, Promise<void>>();
   private startedAt = 0;
   private reconnectStartedAt = 0;
   /** What dropped too recently for the call to show it (`reconnectShownAfterMs`). */
@@ -445,10 +450,16 @@ export class CallController {
     // call is created meanwhile (the slow part); media waits for the answer further down.
     const backgroundReady = this.askNotificationPermission();
 
+    if (answered !== undefined) {
+      // The call being joined is live again, and the caller does not wait for older ones to end.
+      this.unended.delete(answered.call_id);
+      void this.endEarlierCalls(attempt.signal);
+    }
+
     let session;
     const prepare = deadline(attempt.signal, this.timeouts.prepareMs, this.deps.timers);
     try {
-      session = answered ?? (await this.deps.api.create(prepare.signal, request));
+      session = answered ?? (await this.createSession(prepare.signal, request));
     } catch (error) {
       if (this.current(attempt)) {
         const code = sessionErrorCode(error);
@@ -1073,17 +1084,42 @@ export class CallController {
     }
   }
 
-  private async endOnServer(callId: string): Promise<void> {
-    const request = deadline(
-      new AbortController().signal,
-      this.timeouts.endRequestMs,
-      this.deps.timers,
+  /** Creates the call, after ending any earlier one the server may still hold. */
+  private async createSession(
+    signal: AbortSignal,
+    request: CreateCallRequest,
+  ): Promise<CreateCallResponse> {
+    if (this.unended.size > 0) await orAborted(this.endEarlierCalls(signal), signal);
+    return this.deps.api.create(signal, request);
+  }
+
+  /** Waits for ends still in flight and retries the failed ones once. Never rejects. */
+  private async endEarlierCalls(signal: AbortSignal): Promise<void> {
+    await Promise.all(
+      [...this.unended].map(async ([callId, lastTry]) => {
+        await lastTry;
+        if (this.unended.has(callId) && !signal.aborted) await this.endOnServer(callId, signal);
+      }),
     );
+  }
+
+  /** Ends a call on the server; it stays in `unended` until that works. Never rejects. */
+  private endOnServer(callId: string, parent = new AbortController().signal): Promise<void> {
+    const ending = this.requestEnd(callId, parent);
+    this.unended.set(callId, ending);
+    return ending;
+  }
+
+  private async requestEnd(callId: string, parent: AbortSignal): Promise<void> {
+    const request = deadline(parent, this.timeouts.endRequestMs, this.deps.timers);
     try {
-      await this.deps.api.end(callId, request.signal);
-    } catch {
+      await orAborted(this.deps.api.end(callId, request.signal), request.signal);
+      this.unended.delete(callId);
+    } catch (error) {
       // Best effort: the gateway also ends calls whose caller leaves.
       this.track('server_end_failed');
+      // The server no longer knows it: nothing is left to end.
+      if (error instanceof CallApiError && error.code === 'not_found') this.unended.delete(callId);
     } finally {
       request.dispose();
     }

@@ -1,4 +1,5 @@
 import { GATEWAY_IDENTITY } from '@twring/contracts';
+import type { ReconnectPolicy } from 'livekit-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LEVEL_INTERVAL_MS } from './levels';
@@ -13,6 +14,8 @@ interface FakeMicTrack {
 }
 
 interface FakeRoomShape {
+  options: { reconnectPolicy?: ReconnectPolicy } | undefined;
+  connectOptions: unknown;
   localParticipant: {
     audioLevel: number;
     setMicrophoneEnabled: (on: boolean) => Promise<void>;
@@ -72,13 +75,15 @@ vi.mock('livekit-client', () => {
     remoteParticipants = new Map<string, { audioLevel: number }>();
     connectGate = Promise.resolve();
     disconnects = 0;
-    constructor() {
+    connectOptions: unknown;
+    constructor(readonly options: { reconnectPolicy?: ReconnectPolicy } | undefined) {
       rooms.push(this);
     }
     on() {
       return this;
     }
-    connect() {
+    connect(_url: string, _token: string, options: unknown) {
+      this.connectOptions = options;
       return this.connectGate;
     }
     disconnect() {
@@ -100,7 +105,7 @@ vi.mock('livekit-client', () => {
   };
 });
 
-const { LiveKitCallTransport } = await import('./livekit-transport');
+const { LiveKitCallTransport, reconnectDelayMs } = await import('./livekit-transport');
 const { STOP_RETRY_DELAYS_MS, cancelPendingStop } = await import('./audio-session');
 const RETRY_TOTAL_MS = STOP_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0);
 
@@ -125,6 +130,26 @@ const PARAMS = { url: 'wss://lk.test', token: 't' };
 function levelsOf(events: TransportEvent[]) {
   return events.flatMap((event) => (event.type === 'levels' ? [event.levels] : []));
 }
+
+describe('LiveKitCallTransport reconnect pace', () => {
+  it('tries at once, then after 300 ms, then every 1.5 s, and stops after a minute', () => {
+    expect(reconnectDelayMs({ retryCount: 0, elapsedMs: 0 })).toBe(0);
+    expect(reconnectDelayMs({ retryCount: 1, elapsedMs: 10 })).toBe(300);
+    expect(reconnectDelayMs({ retryCount: 2, elapsedMs: 400 })).toBe(1_500);
+    expect(reconnectDelayMs({ retryCount: 30, elapsedMs: 59_999 })).toBe(1_500);
+    expect(reconnectDelayMs({ retryCount: 0, elapsedMs: 60_000 })).toBeNull();
+    expect(reconnectDelayMs({ retryCount: 30, elapsedMs: 60_000 })).toBeNull();
+  });
+
+  it('gives the room that pace and gives up a stuck signal attempt after 8 s', async () => {
+    const transport = new LiveKitCallTransport();
+    await transport.connect(PARAMS, () => undefined, new AbortController().signal);
+    const context = { retryCount: 5, elapsedMs: 9_000 };
+    expect(rooms[0].options?.reconnectPolicy?.nextRetryDelayInMs(context)).toBe(1_500);
+    expect(rooms[0].connectOptions).toEqual({ autoSubscribe: false, websocketTimeout: 8_000 });
+    await transport.disconnect();
+  });
+});
 
 describe('LiveKitCallTransport levels', () => {
   it('polls every interval, reports only changes, and stops for good on disconnect', async () => {

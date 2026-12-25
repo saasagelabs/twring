@@ -212,6 +212,16 @@ Use named, observable configuration:
 
 No magic timeout numbers scattered in feature code.
 
+Phone reconnect values (`CALL_TIMEOUTS` and `livekit-transport.ts`, ADR-062):
+
+- a drop is shown after 2 s and fails the call as `RECONNECT_EXHAUSTED` 45 s after it began; the
+  server holds a dropped caller about 40 to 50 s;
+- LiveKit tries again at once, then after 300 ms, then 1.5 s after each failed try, and stops at
+  60 s; one signal attempt is given up after 8 s;
+- a call whose end did not reach the server is ended again before the next call is created, inside
+  the prepare timeout; the new call is created whether or not that end worked. Joining an answered
+  ring does not wait for it.
+
 ## 11. Stable error codes
 
 Examples:
