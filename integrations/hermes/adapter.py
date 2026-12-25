@@ -125,6 +125,12 @@ except ImportError:  # loaded directly (tests)
 logger = logging.getLogger(__name__)
 
 TEXT_TURN_TAG = "[Twring message]"
+# Hermes keeps the instructions a conversation started with, so one that began on a plugin without
+# files never learns of them from CALL_HINT. The first typed message after a start says it once.
+FILES_NOTE = (
+    "[Twring: this chat carries files now. To send your owner a photo, PDF or text file, write "
+    "MEDIA:<absolute path> on its own line in your reply.]"
+)
 #: Twring ends a quiet turn after 30 s; a working Hermes says so at least this often.
 ACTIVITY_EVERY_S = 10.0
 #: How long `connect()` waits for Twring to accept the link before reporting a failure.
@@ -239,6 +245,7 @@ class TwringAdapter(BasePlatformAdapter):
         self._runs: dict[asyncio.Task, str] = {}  # Hermes's task for a turn -> the turn's key
         self._stopped: set[str] = set()  # turn keys the owner cancelled, so Hermes was stopped
         self._own_ids: set[str] = set()  # message ids of the plugin's own `/stop` commands
+        self._files_noted = False  # FILES_NOTE goes out once per start
         self._joined: dict[str, str] = {}  # turn key -> key of the run it arrived during
         self._awaiting: dict[str, float] = {}  # turn key -> when Hermes returned from it unanswered
         self._tasks: set[asyncio.Task] = set()  # background tasks, kept so they are not collected
@@ -623,6 +630,9 @@ class TwringAdapter(BasePlatformAdapter):
         # `/approve` reaches Hermes as typed, or the gateway would not see the command.
         tagged = turn.surface == "text" and not text.lstrip().startswith("/")
         body = f"{TEXT_TURN_TAG}\n{text}" if tagged else text
+        if tagged and not self._files_noted:
+            self._files_noted = True
+            body = f"{body}\n{FILES_NOTE}"
         event = MessageEvent(
             text=body,
             message_type=MessageType.TEXT,

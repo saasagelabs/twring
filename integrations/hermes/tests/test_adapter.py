@@ -141,7 +141,18 @@ async def test_a_spoken_turn_streams_hermes_reply_and_ends_the_turn(linked):
 async def test_a_typed_turn_is_tagged_so_hermes_answers_in_writing(linked):
     _, fake, events = linked
     event = await turn(fake, events, "List my repos", surface="text", turn_id="t2")
-    assert event.text == "[Twring message]\nList my repos"
+    assert event.text == f"[Twring message]\nList my repos\n{twring.FILES_NOTE}"
+
+
+async def test_an_older_conversation_is_told_once_that_the_chat_carries_files(linked):
+    _, fake, events = linked
+    spoken = await turn(fake, events, "Hello", turn_id="t1")
+    command = await turn(fake, events, "/status", surface="text", turn_id="t2")
+    first = await turn(fake, events, "One", surface="text", turn_id="t3")
+    second = await turn(fake, events, "Two", surface="text", turn_id="t4")
+    assert (spoken.text, command.text) == ("Hello", "/status")
+    assert first.text.startswith("[Twring message]\nOne\n") and "MEDIA:<absolute path>" in first.text
+    assert second.text == "[Twring message]\nTwo"
 
 
 async def test_a_ping_gets_a_pong(linked):
@@ -891,7 +902,7 @@ async def test_a_photo_a_pdf_and_two_files_reach_hermes_with_their_names(linked,
     await send_files(fake, "f1", "What are these?", [chat_files.offer(n, b) for n, b in bodies.items()])
     await until(lambda: events)
     [event] = events
-    assert event.text == "[Twring message]\nWhat are these?"
+    assert event.text == f"[Twring message]\nWhat are these?\n{twring.FILES_NOTE}"
     assert event.message_id == "ch_1/f1" and event.message_type.value == "photo"
     assert event.media_types == ["image/png", "application/pdf", "text/csv", "text/plain"]
     assert event.media_filenames == ["beach.png", "bill.pdf", "sums.csv", ".._note.txt"]
@@ -909,7 +920,7 @@ async def test_one_file_that_fails_still_delivers_the_text_and_names_it(linked, 
     await until(lambda: events)
     assert events[0].text == (
         "[Twring message]\nLook\n[Twring: b.pdf could not be opened.]\n[Twring: c.png could not be opened.]"
-        "\n[Twring: 1 attached file could not be opened.]"
+        f"\n[Twring: 1 attached file could not be opened.]\n{twring.FILES_NOTE}"
     )
     assert events[0].media_filenames == ["a.txt"] and events[0].message_type.value == "document"
 
