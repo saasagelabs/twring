@@ -21,6 +21,8 @@ interface Props {
   /** Lines the title may use; a name stays on one, an action label may take two. */
   titleLines?: 1 | 2;
   titleTone?: 'primary' | 'secondary';
+  /** A small pin before the time: the agent is pinned to the top. */
+  pinned?: boolean;
   meta?: string;
   metaTone?: 'tertiary' | 'accent';
   line?: string;
@@ -52,6 +54,7 @@ export function ListRow({
   title,
   titleLines = 1,
   titleTone = 'primary',
+  pinned = false,
   meta,
   metaTone = 'tertiary',
   line,
@@ -94,6 +97,7 @@ export function ListRow({
           >
             {title}
           </Text>
+          {pinned && <Icon name="pin" size={16} color={palette.textSecondary} />}
           {meta !== undefined && (
             <Text
               numberOfLines={1}

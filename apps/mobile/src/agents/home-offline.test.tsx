@@ -14,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   startCall: vi.fn(),
   action: 'call',
   demo: ((): DemoState => 'unknown')(),
+  pins: { ready: true, ids: [] as string[] },
+  show: vi.fn(),
+  toggle: vi.fn(),
   notice: null as { id: string; text: string } | null,
 }));
 
@@ -39,6 +42,21 @@ vi.mock('expo-router', () => ({
 vi.mock('@/agents/agent-cache', () => ({
   savedAgents: {},
   OFFLINE_SAVED_AGENTS: 'No connection. Showing your agents from last time.',
+}));
+vi.mock('@/auth', () => ({
+  addBeforeSignOut: () => undefined,
+  useAuth: () => ({ status: 'signed_in', userId: 'u1' }),
+}));
+vi.mock('@/agents/pins', () => import('./pins'));
+vi.mock('@/agents/use-pin-menu', () => ({
+  usePinMenu: () => ({
+    ready: mocks.pins.ready,
+    pinned: mocks.pins.ids,
+    menu: undefined,
+    open: false,
+    show: mocks.show,
+    toggle: mocks.toggle,
+  }),
 }));
 vi.mock('@/saved/screens', () => ({ savedScreens: { saver: () => () => undefined } }));
 vi.mock('@/agents/home-rows', () => ({
@@ -73,7 +91,6 @@ vi.mock('@/hooks/useResource', () => ({
   STATUS_POLL_MS: 1,
   useResource: () => ({ ...mocks.resource, reload: () => undefined }),
 }));
-vi.mock('@/auth', () => ({ useAuth: () => ({ status: 'signed_in', userId: 'u1' }) }));
 vi.mock('@/onboarding/state', () => ({
   firstRunUser: () => 'u1',
   rememberOnboardingSeen: mocks.remember,
@@ -105,6 +122,8 @@ vi.mock('@/threads/chats', () => ({
     refresh: () => undefined,
   }),
 }));
+// The pins' own import of it.
+vi.mock('../threads/chats', () => ({ currentScope: () => undefined }));
 vi.mock('@/threads/presentation', () => ({ sortChatAgents: (agents: unknown[]) => agents }));
 vi.mock('@/components/Brand', () => ({ TwringLockup: 'TwringLockup' }));
 vi.mock('@/notices/ServiceBanner', () => ({ ServiceBanner: 'ServiceBanner' }));
@@ -119,6 +138,7 @@ for (const name of [
   'Icon',
   'IconButton',
   'ListRow',
+  'PinMenu',
   'PrimaryButton',
   'Screen',
   'Skeleton',
@@ -140,7 +160,11 @@ type Props = {
   accessibilityLabel?: string;
   accessibilityHint?: string;
   name?: string;
+  pinned?: boolean;
   onPress?: () => void;
+  onLongPress?: () => void;
+  accessibilityActions?: { name: string; label: string }[];
+  onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
 };
 function elements(node: ReactNode): ReactElement<Props>[] {
   if (!isValidElement(node)) return [];
@@ -165,6 +189,9 @@ beforeEach(() => {
   mocks.action = 'call';
   mocks.demo = 'unknown';
   mocks.notice = null;
+  mocks.pins = { ready: true, ids: [] };
+  mocks.show.mockClear();
+  mocks.toggle.mockClear();
   mocks.push.mockClear();
   mocks.startCall.mockClear();
 });
@@ -334,5 +361,52 @@ describe('agents home look v2', () => {
     );
     add?.props.onPress?.();
     expect(mocks.push).toHaveBeenCalledWith('/connect');
+  });
+});
+
+describe('agents home pins', () => {
+  const second = { id: 'a2', name: 'Second agent' };
+  const agentRows = (tree: ReactElement<Props>[]) => tree.filter((e) => e.type === 'ListRow');
+
+  beforeEach(() => {
+    mocks.resource = { data: [agent, second], stale: false, error: undefined, loading: false };
+  });
+
+  it('puts a pinned agent on top as the large card, marked and read out as pinned', async () => {
+    mocks.pins = { ready: true, ids: ['a2'] };
+    const rows = agentRows(await render());
+    expect(rows.map((e) => [e.props.title, e.props.look, e.props.pinned])).toEqual([
+      ['Second agent', 'hero', true],
+      ['Home agent', 'row', false],
+      ['Twring guide', undefined, undefined],
+    ]);
+    expect(rows[0]?.props.accessibilityLabel).toBe('row, pinned');
+    expect(rows[1]?.props.accessibilityLabel).toBe('row');
+  });
+
+  it('opens the menu on a long press without opening the chat; the guide has none', async () => {
+    const rows = agentRows(await render());
+    rows[1]?.props.onLongPress?.();
+    expect(mocks.show).toHaveBeenCalledExactlyOnceWith(second);
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(rows[2]?.props.onLongPress).toBeUndefined();
+  });
+
+  it('gives screen readers a pin or unpin action on the row', async () => {
+    mocks.pins = { ready: true, ids: ['a2'] };
+    const rows = agentRows(await render());
+    expect(rows.slice(0, 2).map((e) => e.props.accessibilityActions?.[0]?.label)).toEqual([
+      'Unpin',
+      'Pin to top',
+    ]);
+    rows[1]?.props.onAccessibilityAction?.({ nativeEvent: { actionName: 'pin' } });
+    expect(mocks.toggle).toHaveBeenCalledExactlyOnceWith('a1');
+  });
+
+  it('waits for the saved pins, so the list never jumps', async () => {
+    mocks.pins = { ready: false, ids: [] };
+    const tree = await render();
+    expect(agentRows(tree)).toHaveLength(0);
+    expect(tree.filter((e) => e.type === 'Skeleton')).toHaveLength(3);
   });
 });

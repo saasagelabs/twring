@@ -1,30 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import {
-  AccessibilityInfo,
-  BackHandler,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import type { ReactNode, RefObject } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import type { AudioMenuLayout } from './audio-menu-layout';
 import { routeLabel, type AudioOutput } from '@/call/audio-routes';
 import { CallControl } from '@/components/CallControl';
 import { Icon, type IconName } from '@/components/Icon';
-import { callPalette as palette, cutEdge, menuShadow, radius, space, type } from '@/theme/tokens';
-
-const OPEN_MS = 180;
-const CLOSE_MS = 120;
-const MENU_PAD = 6;
-const ROW_HEIGHT = 54;
+import { menuSurface, useMenuPresence } from '../menu-surface';
+import { callPalette as palette, type } from '@/theme/tokens';
 
 export function routeIcon(output: AudioOutput | undefined): IconName {
   switch (output) {
@@ -70,7 +53,7 @@ export function AudioMenuRows({
             accessibilityState={{ checked: selected }}
             onPress={() => onChoose(output)}
             style={({ pressed }) => [
-              styles.row,
+              menuSurface.row,
               {
                 backgroundColor: selected ? palette.accent : 'transparent',
                 opacity: pressed ? 0.7 : 1,
@@ -78,7 +61,10 @@ export function AudioMenuRows({
             ]}
           >
             <Text
-              style={[styles.name, { color: selected ? palette.onAccent : palette.textPrimary }]}
+              style={[
+                menuSurface.name,
+                { color: selected ? palette.onAccent : palette.textPrimary },
+              ]}
             >
               {routeLabel(output)}
             </Text>
@@ -91,7 +77,7 @@ export function AudioMenuRows({
         );
       })}
       {outputs.length === 0 && (
-        <View ref={focusRef} accessible style={styles.row}>
+        <View ref={focusRef} accessible style={menuSurface.row}>
           <Text style={[type.caption, { color: palette.textTertiary }]}>
             Looking for audio outputs…
           </Text>
@@ -102,9 +88,11 @@ export function AudioMenuRows({
           accessibilityRole="button"
           accessibilityLabel="Bluetooth and more"
           onPress={onMore}
-          style={({ pressed }) => [styles.row, { opacity: pressed ? 0.7 : 1 }]}
+          style={({ pressed }) => [menuSurface.row, { opacity: pressed ? 0.7 : 1 }]}
         >
-          <Text style={[styles.name, { color: palette.textPrimary }]}>Bluetooth &amp; more</Text>
+          <Text style={[menuSurface.name, { color: palette.textPrimary }]}>
+            Bluetooth &amp; more
+          </Text>
           <Icon name="bluetooth" size={22} color={palette.iconQuiet} />
         </Pressable>
       )}
@@ -134,43 +122,12 @@ export function AudioMenu({
   onDismiss: () => void;
   children: ReactNode;
 }) {
-  const reducedMotion = useReducedMotion();
-  const progress = useSharedValue(0);
-  // Stays on screen for the closing fade.
-  const [mounted, setMounted] = useState(visible);
-  if (visible && !mounted) setMounted(true);
-
-  const dismissed = useRef(onDismiss);
-  useEffect(() => {
-    dismissed.current = onDismiss;
-  }, [onDismiss]);
-
-  useEffect(() => {
-    if (!mounted) return;
-    progress.value = withTiming(visible ? 1 : 0, { duration: visible ? OPEN_MS : CLOSE_MS });
-    if (visible) {
-      // Once it can be seen: a screen reader may skip what is still transparent.
-      const focus = setTimeout(() => {
-        if (focusRef.current) AccessibilityInfo.sendAccessibilityEvent(focusRef.current, 'focus');
-      }, OPEN_MS);
-      return () => clearTimeout(focus);
-    }
-    const gone = setTimeout(() => {
-      setMounted(false);
-      dismissed.current();
-    }, CLOSE_MS);
-    return () => clearTimeout(gone);
-  }, [focusRef, mounted, progress, visible]);
-
-  useEffect(() => {
-    if (!visible) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [onClose, visible]);
-
+  const { mounted, progress, reducedMotion } = useMenuPresence({
+    visible,
+    focusRef,
+    onClose,
+    onDismiss,
+  });
   const fade = useAnimatedStyle(() => ({ opacity: progress.value }));
   const rise = useAnimatedStyle(() => ({
     transform: reducedMotion
@@ -197,7 +154,7 @@ export function AudioMenu({
         style={[StyleSheet.absoluteFill, { backgroundColor: palette.scrimSoft }]}
       />
       <View pointerEvents="box-none" style={[styles.region, layout.region]}>
-        <Animated.View style={[styles.menu, { width: layout.width }, rise]}>
+        <Animated.View style={[menuSurface.menu, styles.grow, { width: layout.width }, rise]}>
           <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
             {children}
           </ScrollView>
@@ -218,25 +175,6 @@ export function AudioMenu({
 
 const styles = StyleSheet.create({
   region: { position: 'absolute', alignItems: 'flex-end', justifyContent: 'flex-end' },
-  menu: {
-    maxHeight: '100%',
-    padding: MENU_PAD,
-    // The rows' corners plus the padding, so both curves share a centre.
-    borderRadius: radius.lg + MENU_PAD,
-    backgroundColor: palette.surfaceRaised,
-    boxShadow: `${cutEdge}, ${menuShadow}`,
-    transformOrigin: 'bottom right',
-  },
-  row: {
-    minHeight: ROW_HEIGHT,
-    paddingHorizontal: space.lg,
-    paddingVertical: space.sm,
-    borderRadius: radius.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.md,
-  },
-  name: { ...type.rowLabel, flexShrink: 1 },
+  grow: { transformOrigin: 'bottom right' },
   button: { position: 'absolute', alignItems: 'center' },
 });

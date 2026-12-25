@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   deleteAccount: vi.fn(),
   leaveServer: vi.fn(),
   forget: vi.fn(),
+  forgetPins: vi.fn(() => Promise.resolve()),
   withdrawConsent: vi.fn(),
 }));
 
@@ -57,6 +58,7 @@ vi.mock('@/ring/service', () => ({
   pushRegistration: { forget: mocks.forget, signedOut: vi.fn() },
 }));
 vi.mock('@/servers/switching', () => ({ leaveServer: mocks.leaveServer }));
+vi.mock('@/agents/pins', () => ({ pinnedAgents: { forget: mocks.forgetPins } }));
 vi.mock('@/saved/screens', () => ({ savedScreens: { forget: () => Promise.resolve() } }));
 vi.mock('@/threads/chats', () => ({ chatController: () => undefined }));
 vi.mock('@/theme/tokens', () => ({
@@ -156,6 +158,7 @@ describe('Privacy and data', () => {
     await flush();
     expect(mocks.deleteMyData).toHaveBeenCalledTimes(1);
     expect(mocks.forget).toHaveBeenCalledTimes(1);
+    expect(mocks.forgetPins).toHaveBeenCalled();
     expect(mocks.leaveServer).not.toHaveBeenCalled();
   });
 

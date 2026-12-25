@@ -45,6 +45,7 @@ If any of these three fails, the fix is to hold `startAudioSession` until CallKi
 - [ ] Tap Listen on an agent message. It reads out.
 - [ ] Send a file to the agent, and have the agent send one back. Both open.
 - [ ] Have the agent send a message while the app is closed. A notification arrives; tapping it opens the chat.
+- [ ] Long press an agent and pin it: it goes to the top and is still there after closing and opening the app. Unpin it: it goes back.
 
 ## Accounts
 

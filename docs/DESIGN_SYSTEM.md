@@ -173,7 +173,9 @@ Critical approvals must remain prominent.
 
 The call's audio route is not a sheet: it is a small menu just above the Audio button
 (`components/call/RouteMenu.tsx`), with the output in use as a solid accent row. The call stays
-visible behind it, and an approval closes it (owner's choice, 2026-12-25).
+visible behind it, and an approval closes it (owner's choice, 2026-12-25). A long-pressed agent on
+Agents opens the same kind of menu by its row (`components/PinMenu.tsx`); both share
+`components/menu-surface.ts`.
 
 ## 11. Loading
 
