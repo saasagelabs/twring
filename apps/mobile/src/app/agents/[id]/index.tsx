@@ -258,7 +258,7 @@ export default function AgentDetailScreen() {
                   {
                     borderColor: palette.border,
                     borderBottomWidth: index < shown.length - 1 ? StyleSheet.hairlineWidth : 0,
-                    opacity: callDisabled ? 0.5 : pressed ? 0.6 : 1,
+                    opacity: callDisabled ? 0.8 : pressed ? 0.6 : 1,
                   },
                 ]}
               >

@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { font } from '@/theme/fonts';
-import { space, usePalette, radius, type } from '@/theme/tokens';
+import { glow, space, usePalette, radius, type } from '@/theme/tokens';
 
 interface Props {
   label: string;
@@ -37,8 +37,10 @@ export function PrimaryButton({
         disabled
           ? { backgroundColor: palette.surfaceRaised }
           : tone === 'accent'
-            ? // Flat cyan: glow is kept for live things (the call orb, a ringing Answer).
-              { backgroundColor: pressed ? palette.accentDim : palette.accent }
+            ? {
+                backgroundColor: pressed ? palette.accentDim : palette.accent,
+                boxShadow: glow.button,
+              }
             : { backgroundColor: palette.accentTintStrong },
         { transform: [{ scale: pressed && !disabled ? 0.97 : 1 }] },
       ]}
@@ -51,7 +53,7 @@ export function PrimaryButton({
 const styles = StyleSheet.create({
   button: {
     minHeight: 56,
-    borderRadius: radius.pill,
+    borderRadius: radius.button,
     paddingHorizontal: space.xl,
     alignItems: 'center',
     justifyContent: 'center',

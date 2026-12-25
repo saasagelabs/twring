@@ -17,8 +17,8 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardAvoidingView, KeyboardGestureArea } from 'react-native-keyboard-controller';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { agentStatusFor, callRefusal } from '@/agents/labels';
 import { HelpButton } from '@/components/HelpButton';
 import { useTopInset } from '@/hooks/useTopInset';
@@ -57,7 +57,7 @@ import { ReportSheet } from '@/components/ReportSheet';
 import type { ReportTarget } from '@/report/note';
 import { ListenButton, stopMessageSpeech } from '@/components/chat/ListenButton';
 import { Notice } from '@/components/chat/Notice';
-import { StatusLine } from '@/components/chat/StatusLine';
+import { STATUS_LINE_ROOM, StatusLine } from '@/components/chat/StatusLine';
 import { latestOwn, statusLineContent } from '@/components/chat/status-line';
 import { StreamingReply } from '@/components/chat/WorkingRow';
 import { CallButton } from '@/components/CallButton';
@@ -81,6 +81,7 @@ import { useNow } from '@/hooks/useNow';
 import { useVoiceConsent } from '@/hooks/useVoiceConsent';
 import { ringPlatform } from '@/platform/ring';
 import { STATUS_POLL_MS, useResource } from '@/hooks/useResource';
+import { bottomEdge } from '@/theme/edges';
 import { font } from '@/theme/fonts';
 import { type, usePalette } from '@/theme/tokens';
 import { chatController, useChat, useDraft } from '@/threads/chats';
@@ -147,6 +148,7 @@ export default function ChatScreen() {
     seq?: string;
   }>();
   const topInset = useTopInset();
+  const bottomInset = useSafeAreaInsets().bottom;
   // With nothing behind this chat, hardware Back lands on Agents.
   useFocusEffect(
     useCallback(() => {
@@ -701,7 +703,7 @@ export default function ChatScreen() {
     }
     const message = item.message;
     if (message.kind === 'call' || message.kind === 'ring') {
-      const card = (
+      return (
         <CallCard
           message={message}
           name={name}
@@ -709,14 +711,11 @@ export default function ChatScreen() {
           onCallBack={aiApp ? undefined : start}
           callBackDisabled={offline}
           highlighted={message.id === highlightId}
-        />
-      );
-      if (message.kind !== 'call' || message.transcript === undefined) return card;
-      return (
-        <View>
-          {card}
-          <CallTranscript transcript={message.transcript} name={name} />
-        </View>
+        >
+          {message.kind === 'call' && message.transcript !== undefined && (
+            <CallTranscript transcript={message.transcript} name={name} />
+          )}
+        </CallCard>
       );
     }
     if (message.kind === 'approval')
@@ -865,9 +864,15 @@ export default function ChatScreen() {
     );
   };
   return (
-    <SafeAreaView
-      edges={['bottom', 'left', 'right']}
-      style={[styles.screen, { backgroundColor: palette.background, paddingTop: topInset }]}
+    <View
+      style={[
+        styles.screen,
+        {
+          backgroundColor: palette.background,
+          paddingTop: topInset,
+          paddingBottom: bottomEdge(bottomInset),
+        },
+      ]}
     >
       <View style={[styles.top, { borderBottomColor: palette.border }]}>
         <IconButton icon="back" accessibilityLabel="Back" onPress={leaveChat} />
@@ -987,6 +992,15 @@ export default function ChatScreen() {
               />
             </KeyboardGestureArea>
           )}
+          {!removed && (
+            <StatusLine
+              name={name}
+              content={statusContent}
+              onStop={stop}
+              onRetry={(clientId) => chat.retry(clientId)}
+              onDelete={confirmDiscard}
+            />
+          )}
           {pill.show && rows.length > 0 && <NewReplyPill count={pill.count} onPress={toBottom} />}
         </View>
         {notice !== undefined && (
@@ -1056,13 +1070,6 @@ export default function ChatScreen() {
                 onCancel={() => setReplyTo(undefined)}
               />
             )}
-            <StatusLine
-              name={name}
-              content={statusContent}
-              onStop={stop}
-              onRetry={(clientId) => chat.retry(clientId)}
-              onDelete={confirmDiscard}
-            />
             <Composer
               name={name}
               value={draft}
@@ -1117,7 +1124,7 @@ export default function ChatScreen() {
         }}
       />
       <ReportSheet target={reportTarget} onClose={() => setReportTarget(undefined)} />
-    </SafeAreaView>
+    </View>
   );
 }
 const styles = StyleSheet.create({
@@ -1138,7 +1145,8 @@ const styles = StyleSheet.create({
   subtitle: { fontFamily: font.body, fontSize: type.support.fontSize },
   body: { flex: 1 },
   notice: { paddingHorizontal: 18, paddingVertical: 8 },
-  list: { paddingHorizontal: 18, paddingVertical: 12 },
+  // The list is inverted: its top padding is the room under the newest message.
+  list: { paddingHorizontal: 18, paddingTop: STATUS_LINE_ROOM, paddingBottom: 12 },
   status: {
     alignSelf: 'flex-end',
     maxWidth: '100%',

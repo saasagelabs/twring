@@ -78,7 +78,10 @@ vi.mock('react-native-keyboard-controller', () => ({
   KeyboardAvoidingView: 'KeyboardAvoidingView',
   KeyboardGestureArea: 'KeyboardGestureArea',
 }));
-vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
+vi.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
+}));
+vi.mock('@/theme/edges', () => ({ bottomEdge: (inset: number) => inset - 14 }));
 vi.mock('expo-router', () => ({
   router: {
     push: vi.fn(),
@@ -145,7 +148,6 @@ for (const [path, name] of [
   ['chat/LinkSheet', 'LinkSheet'],
   ['chat/Notice', 'Notice'],
   ['chat/SealedAttachments', 'SealedAttachments'],
-  ['chat/StatusLine', 'StatusLine'],
   ['chat/WorkingRow', 'StreamingReply'],
   ['CallButton', 'CallButton'],
   ['OnCallChip', 'OnCallChip'],
@@ -159,6 +161,10 @@ for (const [path, name] of [
 vi.mock('@/components/chat/NewReplyPill', () => ({
   NewReplyPill: 'NewReplyPill',
   UnreadDivider: 'UnreadDivider',
+}));
+vi.mock('@/components/chat/StatusLine', () => ({
+  StatusLine: 'StatusLine',
+  STATUS_LINE_ROOM: 48,
 }));
 vi.mock('@/components/ReportSheet', () => ({ ReportSheet: () => null }));
 vi.mock('@/components/chat/MessageActions', () => ({
@@ -321,9 +327,9 @@ describe("the header follows the phone's own network", () => {
     expect(of(all, 'HelpButton')[0].props).toMatchObject({ name: 'Hermes' });
   });
 
-  it('keeps the top inset in the screen, and the status may take two lines', () => {
+  it('keeps clear of the bottom bar, and the status may take two lines', () => {
     const { all } = render();
-    expect(of(all, 'SafeAreaView')[0].props.edges).toEqual(['bottom', 'left', 'right']);
+    expect(all[0]?.props.style).toContainEqual(expect.objectContaining({ paddingBottom: 20 }));
     expect(of(all, 'Text').find((t) => t.props.ellipsizeMode === 'tail')?.props.numberOfLines).toBe(
       2,
     );

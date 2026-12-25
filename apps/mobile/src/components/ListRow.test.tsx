@@ -9,6 +9,7 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('@/theme/fonts', () => ({ font: { body: 'body', bodyEmphasis: 'emphasis' } }));
 vi.mock('@/theme/tokens', () => ({
+  glow: {},
   radius: new Proxy({}, { get: () => 0 }),
   space: new Proxy({}, { get: () => 0 }),
   type: new Proxy({}, { get: () => ({ fontSize: 0 }) }),
@@ -27,6 +28,8 @@ vi.mock('@/theme/tokens', () => ({
   }),
 }));
 
+vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
+vi.mock('./Icon', () => ({ Icon: 'Icon' }));
 vi.mock('./MiniWave', () => ({ MiniWave: 'MiniWave' }));
 
 import { ListRow } from './ListRow';

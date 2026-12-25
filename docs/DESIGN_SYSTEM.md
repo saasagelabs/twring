@@ -26,11 +26,11 @@ Avoid:
 - excessive blur/glass that reduces readability;
 - a glow, a gradient fill and a hairline stacked on the same element. Pick one way to lift an element off black. (Audit 2026-11-12: `/connector/` and `/oauth/consent/` carried a glowing logo, haloed gradient buttons and glowing bullets while the home page beside them was flat; they now share the site's stylesheet.)
 
-Glow means "live". Buttons, switches, focused fields, progress bars and the header wordmark are flat; only things happening right now glow: the call orb, a speaking waveform, the online dot and status pill, and a ringing Answer button. (Owner decision 2026-11-12, audit P1: the app's primary button carried a gradient, a cyan halo and an inner highlight while the site's was flat.)
+In the app, Twring's cyan looks lit (owner decision 2026-12-25, ADR-061): the header mark, the main button, the round call and send buttons, a switch that is on, the active tab and the hero card carry a glow made of a tight bright rim and a wide faint one (`glow.button`, `glow.soft`, `glow.card`). The stronger glows stay for live things: the call orb, a speaking waveform, the online dot and a ringing Answer button. Nothing grey or red glows except a ringing Decline. The website stays flat (owner decision 2026-11-12, audit P1).
 
 The website and the app are one product. A screen in either should be recognisable as the other's: black stage, white type, cyan for the user and for the one action on the screen.
 
-Since 2026-12-25 (ADR-061) the app's stage is a deep blue-black (#060910) with solid slate surfaces (#111920) and a teal tint (#112F3A) for the hero card, round call buttons and the active tab. Solid surfaces replace see-through white and hairlines around cards; dividers inside cards stay. Twring's own cyan stays exactly #19D6F2.
+Since 2026-12-25 (ADR-061) the app keeps its pure black stage (#000000), with solid slate surfaces (#141B22), one fine edge around each card (#2B3842) and a teal gradient for the hero card. It must look cut, not moulded: tight corners, fine edges, flat fills and white words, never shine or soft blobs. An agent without a photo has a flat deep colour with a bright letter. Twring's own cyan stays exactly #19D6F2.
 
 ## 3. Tokens
 
@@ -52,10 +52,11 @@ Radii (the values in `apps/mobile/src/theme/tokens.ts`; this section used to sug
 xs = 10
 sm = 12
 md = 14   rows, fields
-lg = 18   chat bubbles
+lg = 18
+button = 16 wide buttons
 xl = 22
-card = 24 settings cards, the hero card (ADR-061)
-xxl = 28  sheets, primary buttons
+card = 18 settings cards, the hero card, chat bubbles (ADR-061)
+xxl = 28  sheets, the message box
 pill = 999
 ```
 
@@ -100,11 +101,11 @@ Brand palette remaps semantic tokens.
 Text colors and their contrast (WCAG AA needs 4.5:1 for text), from `tokens.ts` since ADR-061:
 
 ```text
-textPrimary    #F6F9FF   on background #060910 and surface #111920, well above 7:1
-textSecondary  #A7AFBC   section labels, row values, supporting copy
-textTertiary   #939CAA   the quietest text people must read (4.5:1 or better on surface)
-textMuted      #5B6572   disabled controls and decoration only
-danger         #F5808F   words only: missed, failed, delete
+textPrimary    #FFFFFF   on background #000000 and surface #141B22, well above 7:1
+textSecondary  #C3CEDB   section labels, row values, supporting copy
+textTertiary   #A3AFBD   the quietest text people must read (4.5:1 or better on surface)
+textMuted      #657382   disabled controls and decoration only
+danger         #FF5C6C   words only: missed, failed, delete
 dangerFill     #FF4D5E   the fill behind white on hang up, decline and missed badges
 ```
 

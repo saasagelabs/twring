@@ -230,7 +230,6 @@ export default function AgentsScreen() {
                 />
               }
               title={agent.name}
-              titleTone={row.offline ? 'secondary' : 'primary'}
               meta={row.time}
               metaTone={row.unread ? 'accent' : 'tertiary'}
               line={row.line}

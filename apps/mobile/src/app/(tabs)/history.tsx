@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import type { Agent } from '@twring/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -59,6 +59,8 @@ function clearErrorCopy(error: unknown): ErrorCopy {
 export default function HistoryScreen() {
   const palette = usePalette();
   const reducedMotion = useReducedMotion();
+  // The time sits at the end of the row; with large text it goes back under the name.
+  const timeAtEnd = useWindowDimensions().fontScale <= 1.3;
   const chats = useChatList();
   const now = useNow();
   const load = useCallback((signal: AbortSignal) => {
@@ -216,11 +218,16 @@ export default function HistoryScreen() {
                       id={item.agent_id}
                       name={row.agentName}
                       avatarVersion={avatarVersion(item.agent_id)}
-                      size={40}
+                      size={44}
                     />
                   );
                   const tap = recentsTap(item, agents.data);
                   const missed = row.kind === 'missed';
+                  // Under "Yesterday" a row says 16:24, not "Yesterday 16:24".
+                  const heading = `${DAY_GROUP_LABELS[group]} `;
+                  const when = row.when.startsWith(heading)
+                    ? row.when.slice(heading.length)
+                    : row.when;
                   const reason = item.reason?.trim();
                   const listRow = (
                     <ListRow
@@ -229,9 +236,15 @@ export default function HistoryScreen() {
                       title={row.agentName}
                       line={
                         row.kind === 'missed'
-                          ? `Missed · ${row.when}`
-                          : `${row.outcome} · ${row.when} · ${row.duration}`
+                          ? timeAtEnd
+                            ? 'Missed'
+                            : `Missed · ${when}`
+                          : timeAtEnd
+                            ? `${row.outcome} · ${row.duration}`
+                            : `${row.outcome} · ${when} · ${row.duration}`
                       }
+                      lineIcon={missed ? 'phoneMissed' : 'phone'}
+                      {...(timeAtEnd && { meta: when })}
                       lineLines={2}
                       lineTone={row.kind === 'missed' || row.failed ? 'danger' : 'secondary'}
                       {...(missed && reason ? { line2: reason } : {})}
@@ -339,6 +352,6 @@ const styles = StyleSheet.create({
   loading: { gap: space.xs },
   empty: { alignItems: 'center', gap: space.lg, paddingTop: 72 },
   emptyText: { textAlign: 'center' },
-  group: { gap: space.xs, paddingTop: space.sm },
-  groupLabel: { paddingTop: space.sm },
+  group: { gap: space.xs },
+  groupLabel: { paddingTop: space.xs },
 });

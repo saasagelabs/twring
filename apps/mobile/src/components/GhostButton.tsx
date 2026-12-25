@@ -29,8 +29,9 @@ export function GhostButton({
       style={({ pressed }) => [
         styles.button,
         {
-          // Look v2: solid fills, no outlines; the accent second button sits on the teal tint.
+          // A solid fill with one fine edge; the accent second button sits on the teal tint.
           backgroundColor: tone === 'accent' ? palette.accentTintStrong : palette.surface,
+          borderColor: tone === 'accent' ? palette.borderAccent : palette.border,
           opacity: disabled ? 0.5 : pressed ? 0.8 : 1,
         },
       ]}
@@ -57,7 +58,8 @@ export function GhostButton({
 const styles = StyleSheet.create({
   button: {
     minHeight: 50,
-    borderRadius: radius.pill,
+    borderRadius: radius.button,
+    borderWidth: 1,
     paddingHorizontal: 22,
     alignItems: 'center',
     justifyContent: 'center',

@@ -1,3 +1,4 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
 import {
   Pressable,
@@ -10,8 +11,9 @@ import {
 
 import { font } from '@/theme/fonts';
 
+import { Icon, type IconName } from './Icon';
 import { MiniWave } from './MiniWave';
-import { radius, space, type, usePalette } from '@/theme/tokens';
+import { glow, radius, space, type, usePalette } from '@/theme/tokens';
 
 interface Props {
   avatar: ReactNode;
@@ -25,9 +27,11 @@ interface Props {
   /** Lines the status line may use; a chat preview stays on one, a status or next step takes two. */
   lineLines?: 1 | 2;
   lineTone?: 'secondary' | 'accent' | 'danger' | 'working';
+  /** A small icon before the status line, in the line's colour (cyan on a quiet line). */
+  lineIcon?: IconName;
   line2?: string;
   badge?: number;
-  /** A 48 px control column; always reserved so every row's columns line up. */
+  /** A 48 px control column; reserved on Agents so every row's columns line up. */
   right?: ReactNode;
   onPress?: () => void;
   onLongPress?: () => void;
@@ -53,6 +57,7 @@ export function ListRow({
   line,
   lineLines = 1,
   lineTone = 'secondary',
+  lineIcon,
   line2,
   badge,
   right,
@@ -105,6 +110,13 @@ export function ListRow({
           <View style={styles.line}>
             {/* The wave moves only while the line says the agent is really working. */}
             {hero && lineTone === 'working' && <MiniWave size={20} color={palette.accent} active />}
+            {lineIcon !== undefined && (
+              <Icon
+                name={lineIcon}
+                size={14}
+                color={lineTone === 'danger' ? palette.danger : palette.accent}
+              />
+            )}
             <Text
               numberOfLines={lineLines}
               style={[styles.sub, { color: lineColor }, lineTone === 'working' && styles.italic]}
@@ -132,10 +144,19 @@ export function ListRow({
     <View
       style={[
         styles.row,
-        hero && [styles.hero, { backgroundColor: palette.accentTintStrong }],
+        hero && [styles.hero, { borderColor: palette.borderAccent, boxShadow: glow.card }],
         compact && styles.compactRow,
       ]}
     >
+      {hero && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={[palette.heroFrom, palette.heroTo]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFill, styles.heroFill]}
+        />
+      )}
       {onPress !== undefined || onLongPress !== undefined ? (
         <Pressable
           {...(onPress !== undefined && { accessibilityRole: 'button' as const })}
@@ -165,9 +186,11 @@ export function ListRow({
           {main}
         </View>
       )}
-      <View testID="list-row-right" style={styles.right}>
-        {right}
-      </View>
+      {(right !== undefined || !compact) && (
+        <View testID="list-row-right" style={styles.right}>
+          {right}
+        </View>
+      )}
       {/* Look v2: the divider starts under the text, not under the photo; cards and Recents have none. */}
       {look === 'row' && (
         <View
@@ -186,7 +209,13 @@ const DIVIDER_INSET = 44 + space.lg;
 const styles = StyleSheet.create({
   row: { minHeight: 84, flexDirection: 'row', alignItems: 'center', gap: space.md },
   /** The large card: about 17 points in from its rounded edge, as in the picture. */
-  hero: { borderRadius: radius.card, paddingHorizontal: space.lg, paddingVertical: space.sm },
+  hero: {
+    borderRadius: radius.card,
+    borderWidth: 1,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.sm,
+  },
+  heroFill: { borderRadius: radius.card - 1 },
   /** Recents rows sit closer together: about 62 points each in the picture. */
   compactRow: { minHeight: 62 },
   divider: {

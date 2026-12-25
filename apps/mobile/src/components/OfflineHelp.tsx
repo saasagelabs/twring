@@ -36,7 +36,8 @@ export function OfflineHelp({ protocol, color, align = 'left' }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { alignSelf: 'stretch' },
-  center: { alignItems: 'center' },
+  // The button's own padding is taken back, so its words start where the page's do.
+  container: { alignSelf: 'stretch', marginLeft: -space.sm },
+  center: { alignItems: 'center', marginLeft: 0 },
   steps: { gap: space.xs, paddingHorizontal: space.sm },
 });

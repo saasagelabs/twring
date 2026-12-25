@@ -16,6 +16,8 @@ import type { Palette } from './tokens';
 
 const callPalette: Palette = {
   background: 'bg',
+  heroFrom: 'heroFrom',
+  heroTo: 'heroTo',
   surface: 'surface',
   surfaceRaised: 'raised',
   sheet: 'sheet',

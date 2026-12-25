@@ -118,7 +118,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     // Production also opens twring://pair links from a self-hosted server.
     scheme: variant === 'production' ? [scheme, 'twring'] : scheme,
     userInterfaceStyle: 'dark',
-    backgroundColor: '#060910',
+    backgroundColor: '#000000',
     ios: {
       bundleIdentifier: id,
       buildNumber: readIosBuildNumber(process.env.CORD_IOS_BUILD_NUMBER),
@@ -191,7 +191,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ...(googleServicesFile() !== undefined && { googleServicesFile: googleServicesFile() }),
       versionCode: readVersionCode(process.env.CORD_VERSION_CODE),
       adaptiveIcon: {
-        backgroundColor: '#060910',
+        backgroundColor: '#000000',
         foregroundImage: './assets/images/android-icon-foreground.png',
         backgroundImage: './assets/images/android-icon-background.png',
         monochromeImage: './assets/images/android-icon-monochrome.png',
@@ -258,7 +258,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       [
         'expo-splash-screen',
         {
-          backgroundColor: '#060910',
+          backgroundColor: '#000000',
           image: './assets/images/splash-icon.png',
           imageWidth: 76,
         },

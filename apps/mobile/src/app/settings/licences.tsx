@@ -1,8 +1,9 @@
 import { FlatList, Platform, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { goBack } from '@/components/Screen';
 import { IconButton } from '@/components/IconButton';
+import { bottomEdge } from '@/theme/edges';
 import licences from '@/settings/licences.json';
 import { space, type, usePalette } from '@/theme/tokens';
 
@@ -19,8 +20,7 @@ export default function LicencesScreen() {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   return (
-    <SafeAreaView
-      edges={['bottom', 'left', 'right']}
+    <View
       style={[
         styles.container,
         {
@@ -29,6 +29,7 @@ export default function LicencesScreen() {
             insets.top,
             Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0,
           ),
+          paddingBottom: bottomEdge(insets.bottom),
         },
       ]}
     >
@@ -66,7 +67,7 @@ export default function LicencesScreen() {
           </View>
         )}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 

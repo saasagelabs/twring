@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { font } from '@/theme/fonts';
-import { radius, space, type, usePalette, callPalette } from '@/theme/tokens';
+import { cutEdge, radius, space, type, usePalette, callPalette } from '@/theme/tokens';
 
 import { Icon, type IconName } from './Icon';
 
@@ -12,11 +12,18 @@ export function SettingsGroup({ title, children }: { title: string; children: Re
     <View style={styles.group}>
       <Text
         accessibilityRole="header"
-        style={[type.sectionLabel, styles.heading, { color: palette.textSecondary }]}
+        style={[type.sectionLabel, { color: palette.textSecondary }]}
       >
         {title}
       </Text>
-      <View style={[styles.card, { backgroundColor: palette.surface }]}>{children}</View>
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: palette.surface, borderColor: palette.border, boxShadow: cutEdge },
+        ]}
+      >
+        {children}
+      </View>
     </View>
   );
 }
@@ -119,8 +126,7 @@ export function SettingsRow({
 
 const styles = StyleSheet.create({
   group: { gap: space.sm },
-  heading: { paddingLeft: space.xs },
-  card: { borderRadius: radius.card, overflow: 'hidden' },
+  card: { borderRadius: radius.card, borderWidth: 1, overflow: 'hidden' },
   row: {
     minHeight: 56,
     flexDirection: 'row',

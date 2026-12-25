@@ -35,6 +35,7 @@ export function CallPill({
               : pressed
                 ? palette.accentDim
                 : palette.accent,
+            boxShadow: disabled ? undefined : glow.button,
           },
         ]}
       >
@@ -81,14 +82,14 @@ const styles = StyleSheet.create({
   },
   label: { fontFamily: font.bodyEmphasis, fontSize: type.caption.fontSize },
   wide: {
-    minHeight: 48,
+    minHeight: 54,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: space.md,
     paddingHorizontal: space.xl,
     paddingVertical: space.sm,
-    borderRadius: radius.pill,
+    borderRadius: radius.button,
   },
   wideLabel: { fontFamily: font.bodyEmphasis, fontSize: type.headline.fontSize },
 });
