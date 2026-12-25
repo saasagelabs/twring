@@ -36,7 +36,7 @@ export const LAUNCH_PICTURES_CAP_MS = 400;
 export const LAUNCH_PICTURE_WIDTH = 264;
 /** The light: a leaning band, its top ahead of its foot, in shares of the picture's width. */
 export const LAUNCH_LIGHT = {
-  width: 0.42,
+  width: 0.34,
   height: 1.6,
   lean: '45deg',
   /** Where its middle starts and ends, both off the logo whatever the lean. */

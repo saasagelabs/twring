@@ -31,6 +31,8 @@ const SPLASH_CROP = 1728;
  * only inside a 192 dp circle: 368 px here, as SPLASH_IMAGE_WIDTH is 200 there.
  */
 const SPLASH_FADE = [344, 366];
+/** How far the faint glow reaches from the logo there, in the master's pixels. */
+const SPLASH_AIR = 320;
 /** The stencil's rows. LaunchPicture places it: whole points at the launch's 264 pt size. */
 const STENCIL = { top: 160, height: 448 };
 /** The other pictures fade the glow out over the master's outer edge, so no box shows. */
@@ -166,18 +168,23 @@ function shrink(image, box, width, height) {
 
 const byte = (value) => Math.min(255, Math.max(0, Math.round(value)));
 
-/** A square of the master around the logo, faded to black at `fade` (in the master's pixels). */
-function onBlack(size, crop, fade) {
+/**
+ * A square of the master around the logo, faded to black at `fade` (in the master's pixels). With
+ * `airTo` the glow around the logo is gone that far from its outline, so it has no edge on black.
+ */
+function onBlack(size, crop, fade, airTo = Infinity) {
   const box = { x: MIDDLE.x - crop / 2, y: MIDDLE.y - crop / 2, width: crop, height: crop };
   const small = shrink(master, box, size, size);
   const pixels = [];
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
       const [mx, my] = [(x + 0.5) * (crop / size) - crop / 2, (y + 0.5) * (crop / size) - crop / 2];
-      const keep = 1 - smooth(fade[0], fade[1], Math.hypot(mx, my));
+      const place = shape(mx + MIDDLE.x, my + MIDDLE.y);
+      const keep =
+        (1 - smooth(fade[0], fade[1], Math.hypot(mx, my))) * (1 - smooth(0, airTo, place.outside));
       const at = (y * size + x) * 4;
       const rgb = [0, 1, 2].map((i) => byte(small[at + i] * keep));
-      pixels.push({ rgb, ...shape(mx + MIDDLE.x, my + MIDDLE.y) });
+      pixels.push({ rgb, ...place });
     }
   }
   return pixels;
@@ -212,6 +219,7 @@ const splash = onBlack(
   SPLASH,
   SPLASH_CROP,
   SPLASH_FADE.map((px) => px * (SPLASH_CROP / SPLASH)),
+  SPLASH_AIR,
 );
 encode('splash-icon.png', SPLASH, SPLASH, 3, rgbOf(splash));
 

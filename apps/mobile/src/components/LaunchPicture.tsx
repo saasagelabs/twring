@@ -12,6 +12,8 @@ import splashIcon from '../../assets/images/splash-icon.png';
 /** STENCIL in the script, as shares of its 768 px picture. */
 const STENCIL_TOP = 160 / 768;
 const STENCIL_HEIGHT = 448 / 768;
+/** The light stops this far inside the stencil, so none shows along the stencil's soft edge. */
+const LIGHT_INSET = 2;
 
 type AnimatedStyle = ComponentProps<typeof Animated.View>['style'];
 
@@ -66,26 +68,28 @@ export function LaunchPicture({
       />
       {light !== undefined && (
         <View style={styles.band}>
-          <Animated.View
-            style={[
-              styles.light,
-              {
-                width: size * LAUNCH_LIGHT.width,
-                height: size * LAUNCH_LIGHT.height,
-                left: (-size * LAUNCH_LIGHT.width) / 2,
-                top: size * ((1 - LAUNCH_LIGHT.height) / 2 - STENCIL_TOP),
-              },
-              light,
-            ]}
-          >
-            <LinearGradient
-              colors={launchLight}
-              locations={[0, 0.35, 0.65, 1]}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              style={StyleSheet.absoluteFill}
-            />
-          </Animated.View>
+          <View style={styles.window}>
+            <Animated.View
+              style={[
+                styles.light,
+                {
+                  width: size * LAUNCH_LIGHT.width,
+                  height: size * LAUNCH_LIGHT.height,
+                  left: (-size * LAUNCH_LIGHT.width) / 2 - LIGHT_INSET,
+                  top: size * ((1 - LAUNCH_LIGHT.height) / 2 - STENCIL_TOP) - LIGHT_INSET,
+                },
+                light,
+              ]}
+            >
+              <LinearGradient
+                colors={launchLight}
+                locations={[0, 0.35, 0.65, 1]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+          </View>
           <Image
             source={launchStencil}
             fadeDuration={0}
@@ -102,13 +106,19 @@ const styles = StyleSheet.create({
   box: { overflow: 'hidden' },
   layer: { position: 'absolute', left: 0, top: 0 },
   light: { position: 'absolute' },
-  // The light never leaves the stencil's rows.
   band: {
     position: 'absolute',
     left: 0,
     right: 0,
     top: `${STENCIL_TOP * 100}%`,
     height: `${STENCIL_HEIGHT * 100}%`,
+  },
+  window: {
+    position: 'absolute',
+    top: LIGHT_INSET,
+    right: LIGHT_INSET,
+    bottom: LIGHT_INSET,
+    left: LIGHT_INSET,
     overflow: 'hidden',
   },
   stencil: { width: '100%', height: '100%' },
