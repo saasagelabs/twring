@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  LAUNCH_BLINK_END_MS,
-  LAUNCH_BLINK_SHUT_MS,
-  LAUNCH_BLINK_START_MS,
   LAUNCH_DONE_MS,
   LAUNCH_FADE_MS,
+  LAUNCH_LIGHT,
   LAUNCH_MAX_STEP_MS,
   LAUNCH_SPLASH_LEAVES_MS,
   launchAppReady,
@@ -26,7 +24,7 @@ const normal = {
 };
 
 describe('launchFrame', () => {
-  const start = { eyes: 1, sweep: 0, grow: 0 };
+  const start = { sweep: 0, grow: 0 };
 
   it('starts on the picture the native splash shows, and holds it while that leaves', () => {
     expect(launchFrame(0)).toEqual(start);
@@ -36,22 +34,17 @@ describe('launchFrame', () => {
     }
   });
 
-  it('keeps the splash size until the eyes have shut, in case the splash leaves late', () => {
-    expect(launchFrame(LAUNCH_BLINK_SHUT_MS).grow).toBe(0);
-    expect(launchFrame(LAUNCH_BLINK_SHUT_MS + 20).grow).toBeGreaterThan(0);
+  it('runs the light over the logo at one even pace', () => {
+    expect(launchFrame(LAUNCH_DONE_MS / 4).sweep).toBeCloseTo(0.25);
+    expect(launchFrame(LAUNCH_DONE_MS / 2).sweep).toBeCloseTo(0.5);
   });
 
-  it('blinks once: shut to a thin line, open again before the end', () => {
-    expect(launchFrame(LAUNCH_BLINK_SHUT_MS).eyes).toBeCloseTo(0.06);
-    expect(launchFrame(LAUNCH_BLINK_END_MS).eyes).toBe(1);
-    let turns = 0;
-    let falling = true;
-    for (let ms = LAUNCH_BLINK_START_MS + 1; ms <= LAUNCH_BLINK_END_MS; ms += 1) {
-      const down = launchFrame(ms).eyes < launchFrame(ms - 1).eyes;
-      if (down !== falling) turns += 1;
-      falling = down;
-    }
-    expect(turns).toBe(1);
+  it('keeps the light off the glass at both ends, for all its lean', () => {
+    // The logo's outline runs at 45 degrees too, from 7% to 93% of the picture along the lean.
+    expect(LAUNCH_LIGHT.lean).toBe('45deg');
+    const reach = (LAUNCH_LIGHT.width / 2) * Math.SQRT2;
+    expect(LAUNCH_LIGHT.from + reach).toBeLessThan(0.05);
+    expect(LAUNCH_LIGHT.to - reach).toBeGreaterThan(0.95);
   });
 
   it('sweeps the light one way and only grows', () => {
@@ -64,8 +57,8 @@ describe('launchFrame', () => {
     }
   });
 
-  it('ends at full size with open eyes and the light gone by', () => {
-    expect(launchFrame(LAUNCH_DONE_MS)).toEqual({ eyes: 1, sweep: 1, grow: 1 });
+  it('ends at full size with the light gone by', () => {
+    expect(launchFrame(LAUNCH_DONE_MS)).toEqual({ sweep: 1, grow: 1 });
     expect(launchFrame(5000)).toEqual(launchFrame(LAUNCH_DONE_MS));
   });
 });
@@ -140,7 +133,7 @@ it('says it is still connecting only under the finished logo of a slow open', ()
 });
 
 describe('launchClock', () => {
-  it('waits for dropped frames, so the blink is never skipped', () => {
+  it('waits for dropped frames, so the light is never skipped', () => {
     // The app mounting under the cover blocked the screen for 400 ms on a real phone.
     expect(launchClock(0, 400)).toBe(LAUNCH_MAX_STEP_MS);
   });
@@ -149,7 +142,7 @@ describe('launchClock', () => {
     ['60 Hz', 1000 / 60, 7],
     ['120 Hz', 1000 / 120, 14],
     ['late frames', 200, 7],
-  ])('plays the whole launch in a blink at %s', (_name, frame, frames) => {
+  ])('plays the whole launch in under 160 ms at %s', (_name, frame, frames) => {
     let ms = 0;
     let count = 0;
     while (ms < LAUNCH_DONE_MS) {

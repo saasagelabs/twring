@@ -6,31 +6,32 @@ import Animated from 'react-native-reanimated';
 import { LAUNCH_LIGHT, LAUNCH_PICTURES_CAP_MS } from '@/startup/launch';
 import { launchLight } from '@/theme/tokens';
 
-import launchBase from '../../assets/images/launch-base.png';
-import launchPupils from '../../assets/images/launch-pupils.png';
 import launchStencil from '../../assets/images/launch-stencil.png';
+import splashIcon from '../../assets/images/splash-icon.png';
+
+/** STENCIL in the script, as shares of its 768 px picture. */
+const STENCIL_TOP = 160 / 768;
+const STENCIL_HEIGHT = 448 / 768;
 
 type AnimatedStyle = ComponentProps<typeof Animated.View>['style'];
 
 /**
- * Twring's face, exactly as the native splash shows it, in layers that only move and fade: the
- * drawing with its eyes shut, a band of light, the same drawing see-through on the glass (so the
- * light shows only there), and the pupils. Made by scripts/make-launch-pictures.mjs.
+ * Twring's logo, exactly as the native splash shows it. For the light, a band moves over it under
+ * the same picture see-through on the glass, so it shows only there. Made by
+ * scripts/make-logo-pictures.mjs.
  */
 export function LaunchPicture({
   size,
   onShown,
   light,
-  pupils,
 }: {
   size: number;
   /** All of it has loaded, or will not in time: the native splash can leave. Called once. */
   onShown: () => void;
   /** Moves the band of light; without it there is none. */
   light?: AnimatedStyle;
-  pupils?: AnimatedStyle;
 }) {
-  const pictures = light === undefined ? 2 : 3;
+  const pictures = light === undefined ? 1 : 2;
   const ready = useRef(new Set<string>());
   const shown = useRef(false);
   const show = useCallback(() => {
@@ -58,13 +59,13 @@ export function LaunchPicture({
       style={[styles.box, whole]}
     >
       <Image
-        source={launchBase}
+        source={splashIcon}
         fadeDuration={0}
         style={[styles.layer, whole]}
-        onLoadEnd={() => loaded('base')}
+        onLoadEnd={() => loaded('splash')}
       />
       {light !== undefined && (
-        <>
+        <View style={styles.band}>
           <Animated.View
             style={[
               styles.light,
@@ -72,7 +73,7 @@ export function LaunchPicture({
                 width: size * LAUNCH_LIGHT.width,
                 height: size * LAUNCH_LIGHT.height,
                 left: (-size * LAUNCH_LIGHT.width) / 2,
-                top: (size * (1 - LAUNCH_LIGHT.height)) / 2,
+                top: size * ((1 - LAUNCH_LIGHT.height) / 2 - STENCIL_TOP),
               },
               light,
             ]}
@@ -88,19 +89,11 @@ export function LaunchPicture({
           <Image
             source={launchStencil}
             fadeDuration={0}
-            style={[styles.layer, whole]}
+            style={styles.stencil}
             onLoadEnd={() => loaded('stencil')}
           />
-        </>
+        </View>
       )}
-      <Animated.View style={[styles.pupils, pupils]}>
-        <Image
-          source={launchPupils}
-          fadeDuration={0}
-          style={styles.pupilsPicture}
-          onLoadEnd={() => loaded('pupils')}
-        />
-      </Animated.View>
     </View>
   );
 }
@@ -109,14 +102,14 @@ const styles = StyleSheet.create({
   box: { overflow: 'hidden' },
   layer: { position: 'absolute', left: 0, top: 0 },
   light: { position: 'absolute' },
-  // PUPILS_BOX in the script, as shares of its 768 px picture. The pupils are at its middle, so
-  // they shut in place.
-  pupils: {
+  // The light never leaves the stencil's rows.
+  band: {
     position: 'absolute',
-    left: `${(276 / 768) * 100}%`,
-    top: `${(334 / 768) * 100}%`,
-    width: `${(216 / 768) * 100}%`,
-    height: `${(72 / 768) * 100}%`,
+    left: 0,
+    right: 0,
+    top: `${STENCIL_TOP * 100}%`,
+    height: `${STENCIL_HEIGHT * 100}%`,
+    overflow: 'hidden',
   },
-  pupilsPicture: { width: '100%', height: '100%' },
+  stencil: { width: '100%', height: '100%' },
 });

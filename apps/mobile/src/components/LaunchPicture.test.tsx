@@ -22,9 +22,8 @@ vi.mock('react-native-reanimated', () => ({ default: { View: 'AnimatedView' } })
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 vi.mock('@/startup/launch', () => import('../startup/launch'));
 vi.mock('@/theme/tokens', () => ({ launchLight: ['a', 'b', 'c', 'd'] }));
-vi.mock('../../assets/images/launch-base.png', () => ({ default: 'base' }));
-vi.mock('../../assets/images/launch-pupils.png', () => ({ default: 'pupils' }));
 vi.mock('../../assets/images/launch-stencil.png', () => ({ default: 'stencil' }));
+vi.mock('../../assets/images/splash-icon.png', () => ({ default: 'splash' }));
 
 import { LAUNCH_PICTURES_CAP_MS } from '../startup/launch';
 import { LaunchPicture } from './LaunchPicture';
@@ -46,22 +45,19 @@ beforeEach(() => {
   }) as never);
 });
 
-it('lays the light between the drawing and its stencil, and the pupils on top', () => {
-  const tree = all(LaunchPicture({ size: 264, onShown: vi.fn(), light: {}, pupils: {} }));
+it('lays the light between the logo and its stencil', () => {
+  const tree = all(LaunchPicture({ size: 264, onShown: vi.fn(), light: {} }));
   const order = tree.flatMap((n) =>
     n.type === 'Image' ? [n.props.source] : n.type === 'LinearGradient' ? ['light'] : [],
   );
-  expect(order).toEqual(['base', 'light', 'stencil', 'pupils']);
+  expect(order).toEqual(['splash', 'light', 'stencil']);
 });
 
 it('is shown once every picture has loaded, and says so once', () => {
   const onShown = vi.fn();
-  const [base, stencil, pupils] = pictures(
-    all(LaunchPicture({ size: 264, onShown, light: {}, pupils: {} })),
-  );
-  load(pupils);
-  load(pupils);
-  load(base);
+  const [splash, stencil] = pictures(all(LaunchPicture({ size: 264, onShown, light: {} })));
+  load(splash);
+  load(splash);
   expect(onShown).not.toHaveBeenCalled();
   load(stencil);
   expect(onShown).toHaveBeenCalledTimes(1);
@@ -71,17 +67,17 @@ it('is shown once every picture has loaded, and says so once', () => {
 
 it('never keeps the native splash past the cap', () => {
   const onShown = vi.fn();
-  const [base] = pictures(all(LaunchPicture({ size: 264, onShown, light: {}, pupils: {} })));
+  const [splash] = pictures(all(LaunchPicture({ size: 264, onShown, light: {} })));
   expect(mocks.capMs).toBe(LAUNCH_PICTURES_CAP_MS);
-  load(base);
+  load(splash);
   mocks.cap?.();
   expect(onShown).toHaveBeenCalledTimes(1);
 });
 
-it('waits for two pictures and has no light when it only stands still', () => {
+it('waits for one picture and has no light when it only stands still', () => {
   const onShown = vi.fn();
   const tree = all(LaunchPicture({ size: 200, onShown }));
-  expect(pictures(tree)).toHaveLength(2);
+  expect(pictures(tree)).toHaveLength(1);
   expect(tree.some((n) => n.type === 'LinearGradient')).toBe(false);
   pictures(tree).forEach(load);
   expect(onShown).toHaveBeenCalledTimes(1);

@@ -2248,6 +2248,15 @@ starts at 200 dp and grows to 264 during the blink; with reduced motion it stand
 splash's size. The native splash leaves once the app has drawn the same picture, at most 400 ms
 later. `apps/mobile/scripts/make-launch-pictures.mjs` cuts the pictures from the full-size icon.
 
+**Final logo, 2026-12-26 (later the same day)**: the owner's final logo is two joined glass diamonds
+with white pill eyes. It replaces the wave picture as the app icon and the launch, the plain mark
+beside the wordmark, and the mark on the Twring guide, which now has a black photo with a fine edge.
+The Android status-bar icon stays the plain mark, as it must be one colour. The launch no longer
+blinks: the logo stands with open eyes while one soft white light runs left to right through the
+glass and it grows to 264, in the same 110 ms plus 40 ms. Nothing glows around the header logo.
+`apps/mobile/scripts/make-logo-pictures.mjs` replaces `make-launch-pictures.mjs` and makes every
+logo picture in the app. #19D6F2 is unchanged, and no option or layout is.
+
 ### Consequences
 
 - Every screen changes look at once; tests that locked the old look now lock the new one.

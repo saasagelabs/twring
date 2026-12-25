@@ -49,7 +49,7 @@ export const type = {
 /** The fine light line along the top inside edge of a card: a crisp cut instead of a soft blob. */
 export const cutEdge = 'inset 0 1px 0 rgba(255,255,255,0.07)';
 
-/** The soft white light that sweeps over the glass as the app opens (LaunchPicture). */
+/** The soft white light that runs through the glass as the app opens (LaunchPicture). */
 export const launchLight = [
   'rgba(255,255,255,0)',
   'rgba(255,255,255,0.72)',

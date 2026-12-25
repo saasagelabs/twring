@@ -47,7 +47,7 @@ beforeEach(() => {
 it('draws the splash picture at the native splash size, on the splash background', () => {
   const picture = all(StartupWait()).find((n) => n.type === 'LaunchPicture');
   expect(picture?.props.size).toBe(SPLASH_IMAGE_WIDTH.android);
-  // No light and no blink while it waits.
+  // No light while it waits.
   expect(picture?.props.light).toBeUndefined();
   const config = readFileSync(new URL('../../app.config.ts', import.meta.url), 'utf8');
   expect(config).toContain(`\n          imageWidth: ${SPLASH_IMAGE_WIDTH.ios},`);
