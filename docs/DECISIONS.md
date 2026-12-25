@@ -951,6 +951,11 @@ spoken or queued, Twring says one short line in the call's language once that pa
 work, is played like the other Twring lines (echo-matched, barge-in-able, never sent to the agent),
 and is skipped if the owner talked over the answer. A failure before any answer is unchanged.
 
+Changed 2026-12-25: when the agent runs out of time before any answer, Twring says so in the call's
+language ("I didn't get an answer in time. You can ask me again."), logged `no_answer_line`.
+Before, only the screen said it, and a caller waited 100 s in silence. The same rules apply: played
+like the other Twring lines, never sent to the agent, skipped while the owner is talking.
+
 ## ADR-033: Open source for adoption, subscriptions for revenue (2026-10-27)
 
 **Status:** Accepted (owner-approved: "yes add it to the ADR")

@@ -554,6 +554,8 @@ interface Turn {
   acked: boolean;
   /** The agent's stream failed after some of the answer was spoken: say so once it has played. */
   replyBroken: boolean;
+  /** The agent ran out of time before any words: once the turn is over, Twring says so. */
+  noAnswer: boolean;
   totalBudgetRemaining: number;
   totalBudgetStartedAt: number;
   approval?: PendingApproval;
@@ -1764,6 +1766,7 @@ export class ConversationController {
       acked:
         (superseded !== undefined && !superseded.heard && superseded.acked) || carry !== undefined,
       replyBroken: false,
+      noAnswer: false,
       totalBudgetRemaining: this.timeouts.totalMs,
       totalBudgetStartedAt: this.options.scheduler.now(),
       genStart: 0,
@@ -2457,6 +2460,10 @@ export class ConversationController {
       turn.replyBroken = true;
       this.log('agent_reply_broken', { turn_id: turn.id });
     }
+    // Nothing was said and nothing will be: without a line the caller waits in silence for an answer
+    // Twring has given up on.
+    if (outcome === 'timeout' && !turn.muted && !turn.yielded && turn.visible.trim() === '')
+      turn.noAnswer = true;
     this.clearTimers(turn);
     // Text held back as a possible marker start was not one after all.
     const rest = stripHangupMarkers(turn.markerCarry, true).text;
@@ -2610,8 +2617,10 @@ export class ConversationController {
       return;
     }
     this.updateFloor();
-    if (turn.replyBroken && !turn.muted && !turn.yielded && !this.closed && !this.userSpeaking) {
-      this.speakCue(LINES[this.language].replyBroken, 'reply_broken');
+    const lost = turn.replyBroken ? 'replyBroken' : turn.noAnswer ? 'noAnswer' : undefined;
+    if (lost !== undefined && !turn.muted && !turn.yielded && !this.closed && !this.userSpeaking) {
+      this.speakCue(LINES[this.language][lost], 'reply_broken');
+      if (lost === 'noAnswer') this.log('no_answer_line', { turn_id: turn.id });
     }
     // Hang up only after a reply the owner heard to the end; a barge-in means they want to talk.
     if (turn.hangupRequested && !turn.muted && !turn.yielded) this.scheduleHangup();
