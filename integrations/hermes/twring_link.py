@@ -158,6 +158,19 @@ DELIVERY_WHY_HEADER = "twring-delivery-why"
 DELIVERY_WHYS = ("on_call", "chat_open")
 
 
+MESSAGE_ID_PATTERN = re.compile(r"^msg_[a-z2-7]{20}$")
+
+
+@dataclass(frozen=True)
+class Posted:
+    """A message Twring saved in the chat. `message_id` is None when the server gave no usable id:
+    it is never made up. `delivery` is `ring`, `push` or `none`; `why` says why for `none`."""
+
+    message_id: str | None
+    delivery: str = "none"
+    why: str | None = None
+
+
 async def post_message(
     client: httpx.AsyncClient,
     server: str,
@@ -168,9 +181,8 @@ async def post_message(
     turn_id: str | None = None,
 ) -> str:
     """Posts Hermes's text to the owner's Twring chat with Hermes; returns how Twring delivered it
-    (`ring`, `push` or `none`). See `post_message_delivery`."""
-    delivery, _ = await post_message_delivery(client, server, token, text, origin=origin, turn_id=turn_id)
-    return delivery
+    (`ring`, `push` or `none`). See `post_chat_message`."""
+    return (await post_chat_message(client, server, token, text, origin=origin, turn_id=turn_id)).delivery
 
 
 async def post_message_delivery(
@@ -182,8 +194,23 @@ async def post_message_delivery(
     origin: str = "agent",
     turn_id: str | None = None,
 ) -> tuple[str, str | None]:
-    """Posts Hermes's text to the owner's Twring chat with Hermes; returns how Twring delivered it
-    (`ring`, `push` or `none`) and, for `none`, why when Twring says (`on_call` or `chat_open`).
+    """`post_chat_message`, returning only how Twring delivered it and why."""
+    posted = await post_chat_message(client, server, token, text, origin=origin, turn_id=turn_id)
+    return posted.delivery, posted.why
+
+
+async def post_chat_message(
+    client: httpx.AsyncClient,
+    server: str,
+    token: str,
+    text: str,
+    *,
+    origin: str = "agent",
+    turn_id: str | None = None,
+) -> Posted:
+    """Posts Hermes's text to the owner's Twring chat with Hermes; returns the message's id, how
+    Twring delivered it (`ring`, `push` or `none`) and, for `none`, why when Twring says (`on_call`
+    or `chat_open`).
     `origin` `call_turn` with the call's `turn_id` is a reply that finished after the owner hung up:
     Twring rings with its first sentence when the owner's ring settings allow. One idempotency key,
     so a retried post is never shown twice."""
@@ -212,12 +239,14 @@ async def post_message_delivery(
     except ValueError:
         answer = None
     if not isinstance(answer, dict):
-        return "none", None
+        return Posted(None)
+    found = answer.get("message_id")
+    message_id = found if isinstance(found, str) and MESSAGE_ID_PATTERN.fullmatch(found) else None
     delivery = answer.get("delivery")
     if delivery not in ("ring", "push", "none"):
-        return "none", None
+        return Posted(message_id)
     why = answer.get("delivery_why")
-    return delivery, why if delivery == "none" and why in DELIVERY_WHYS else None
+    return Posted(message_id, delivery, why if delivery == "none" and why in DELIVERY_WHYS else None)
 
 
 async def post_ring(client: httpx.AsyncClient, server: str, token: str, reason: str) -> None:

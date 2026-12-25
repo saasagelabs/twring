@@ -7,6 +7,7 @@ import asyncio
 import concurrent.futures
 import json
 
+import httpx
 import pytest
 
 pytest.importorskip("gateway.platforms.base")
@@ -18,8 +19,10 @@ from websockets.asyncio.server import serve  # noqa: E402
 
 import adapter as twring  # noqa: E402
 import twring_calls  # noqa: E402
+from twring_link import Posted  # noqa: E402
 
 TOKEN = "cct_" + "e" * 43
+MESSAGE_ID = "msg_" + "a2b3c4d5e6" * 2
 
 
 @pytest.fixture(autouse=True)
@@ -191,9 +194,9 @@ async def test_a_reply_that_finishes_after_hang_up_goes_to_the_chat_as_the_calls
 
     async def fake_post(http, server, token, text, *, origin="agent", turn_id=None):
         posted.append((text, origin, turn_id))
-        return "ring"
+        return Posted(MESSAGE_ID, "ring")
 
-    monkeypatch.setattr(twring, "post_message", fake_post)
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
     event = await turn(fake, events, "Run the tests and tell me", turn_id="t5")
     await adapter.on_processing_start(event)
     await adapter.send_draft("owner", 1, "Running them now.")
@@ -287,8 +290,9 @@ async def test_hanging_up_mid_answer_keeps_hermes_working_and_saves_the_rest(lin
 
     async def fake_post(http, server, token, text, *, origin="agent", turn_id=None):
         posted.append((text, origin, turn_id))
+        return Posted(MESSAGE_ID, "push")
 
-    monkeypatch.setattr(twring, "post_message", fake_post)
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
     event = await turn(fake, events, "Back up the database and tell me", turn_id="t9")
     await adapter.on_processing_start(event)
     await adapter.send_draft("owner", 1, "Starting the backup.")
@@ -484,16 +488,18 @@ async def test_a_delayed_answer_after_hang_up_reaches_the_chat(linked, monkeypat
 
     async def fake_post(http, server, token, text, *, origin="agent", turn_id=None):
         posted.append((text, origin, turn_id))
+        return Posted(MESSAGE_ID, "push")
 
-    monkeypatch.setattr(twring, "post_message", fake_post)
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
     event = await turn(fake, events, "How much disk is free?", turn_id="t27")
     await adapter.on_processing_start(event)
     await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
     await fake.agent({"type": "turn.cancel", "turn_id": "t27", "reason": "call_ended"})
     await fake.send({"type": "channel.close", "channel": "ch_1"})
     await asyncio.sleep(0.1)
-    await adapter.send("owner", "11 GB are free.")
+    result = await adapter.send("owner", "11 GB are free.")
     assert posted == [("11 GB are free.", "call_turn", "t27")]
+    assert result.success and result.message_id == MESSAGE_ID
 
 
 async def test_hanging_up_before_hermes_returns_still_saves_the_late_answer_as_the_calls_result(linked, monkeypatch):
@@ -502,8 +508,9 @@ async def test_hanging_up_before_hermes_returns_still_saves_the_late_answer_as_t
 
     async def fake_post(http, server, token, text, *, origin="agent", turn_id=None):
         posted.append((text, origin, turn_id))
+        return Posted(MESSAGE_ID, "push")
 
-    monkeypatch.setattr(twring, "post_message", fake_post)
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
     event = await turn(fake, events, "How much disk is free?", turn_id="t28")
     await adapter.on_processing_start(event)
     await fake.agent({"type": "turn.cancel", "turn_id": "t28", "reason": "call_ended"})
@@ -796,3 +803,22 @@ async def test_a_card_that_opens_too_late_is_closed_not_left_waiting(linked, mon
     await asyncio.sleep(0.4)
     assert "req27" not in adapter._approvals
     assert not any(m["type"] == "approval.required" and m["approval_id"] == "req27" for m in fake.agent_frames())
+
+
+def answer_http(monkeypatch, adapter, handler):
+    """Answers the adapter's HTTPS calls to Twring with `handler`."""
+    monkeypatch.setattr(adapter, "_http", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+
+async def test_a_proactive_send_returns_the_real_message_id(linked, monkeypatch):
+    adapter, _, _ = linked
+    answer_http(monkeypatch, adapter, lambda request: httpx.Response(201, json={"message_id": MESSAGE_ID, "delivery": "push"}))
+    result = await adapter.send("owner", "Backup finished.")
+    assert result.success and result.message_id == MESSAGE_ID
+
+
+async def test_a_missing_message_id_is_never_invented(linked, monkeypatch):
+    adapter, _, _ = linked
+    answer_http(monkeypatch, adapter, lambda request: httpx.Response(201, json={"delivery": "push"}))
+    result = await adapter.send("owner", "Backup finished.")
+    assert result.success and result.message_id is None
