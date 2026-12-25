@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { pinnedAgents } from '@/agents/pins';
 import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
 import { authController, deleteSignInAccount, useAuth } from '@/auth';
 import { appleAuthorizationCode } from '@/auth/apple-sign-in';
@@ -82,6 +83,7 @@ export function PrivacyDataSection({
         // Chat text kept on this phone for search goes too.
         void chatController()?.forgetSearch();
         void savedScreens.forget();
+        void pinnedAgents.forget();
         // The server removed this phone's push registration too: register again on next start.
         // On your own server the phone then leaves it, the way Leave this server does.
         // Leaving removes the profile here whatever the server says; nothing is left to report.

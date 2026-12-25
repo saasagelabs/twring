@@ -21,6 +21,8 @@ export const iconNames = [
   'phoneMissed',
   'headset',
   'bluetooth',
+  'pin',
+  'pinOff',
   'computer',
   'globe',
   'copy',
@@ -133,6 +135,8 @@ export function Icon({
         <Path d="M3 13v-2a9 9 0 0 1 18 0v6a4 4 0 0 1-4 4h-4M3 13h4v7H5a2 2 0 0 1-2-2v-5Zm18 0h-4v7h2a2 2 0 0 0 2-2v-5Z" />
       )}
       {name === 'bluetooth' && <Path d="m7 7 10 10-5 4V3l5 4L7 17" />}
+      {name === 'pin' && <Path d="M8 3h8M9 3v7l-3 4h12l-3-4V3M12 14v7" />}
+      {name === 'pinOff' && <Path d="M8 3h8M9 3v7l-3 4h12l-3-4V3M12 14v7M4 4l16 16" />}
       {name === 'computer' && (
         <>
           <Rect x="3" y="4" width="18" height="14" rx="2" />

@@ -81,6 +81,7 @@ describe('sign-out', () => {
         'outbox-selfhost_s1_p1',
         'agents-selfhost_s1_p1',
         'summaries-selfhost_s1_p1',
+        'pins-selfhost_s1_p1',
       ]),
     );
   });

@@ -2229,6 +2229,21 @@ bottom, "plastic"), and asked to keep the old black:
 - Screens pad the bottom themselves (`theme/edges.ts`): the native safe area padded tab screens
   twice on iPhone.
 
+**Revised 2026-12-26**: the launch felt like lag, so the owner asked for the same design about ten
+times faster: the animation takes 110 ms and the fade 40 ms (1.1 s and 250 ms before). The cover
+waits for the first rows on Agents, at most 500 ms, so it never lifts on an empty screen.
+
+**App icon, 2026-12-26**: the owner's new picture (the mark as eyes in a glass sound wave, on black)
+is the app icon on both phones. Inside the app and in notifications the plain mark stays.
+
+**Launch screen, 2026-12-26**: the owner's new launch picture and video. The native splash shows the
+icon's drawing from the first moment, in place of the point of light; then its eyes blink once while
+a soft light sweeps over the glass, in the same 110 ms plus the 40 ms fade. The stroke, ring and
+wordmark of the first launch are gone. Android cuts a splash picture to a 192 dp circle, so there it
+starts at 200 dp and grows to 264 during the blink; with reduced motion it stands still at the
+splash's size. The native splash leaves once the app has drawn the same picture, at most 400 ms
+later. `apps/mobile/scripts/make-launch-pictures.mjs` cuts the pictures from the full-size icon.
+
 ### Consequences
 
 - Every screen changes look at once; tests that locked the old look now lock the new one.

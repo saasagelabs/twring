@@ -31,6 +31,10 @@ interface Props {
   brand?: boolean;
   refreshing?: boolean;
   onRefresh?: () => void;
+  /** A finger started to scroll the content. */
+  onScrollStart?: () => void;
+  /** Where the scrolling content starts, under the fixed header. */
+  onBodyTop?: (top: number) => void;
   /** Pinned below the scrolling content: the screen's primary action. */
   footer?: ReactNode;
   children: ReactNode;
@@ -50,6 +54,8 @@ export function Screen({
   brand = false,
   refreshing,
   onRefresh,
+  onScrollStart,
+  onBodyTop,
   footer,
   children,
 }: Props) {
@@ -113,10 +119,15 @@ export function Screen({
         Edge-to-edge Android (SDK 57) no longer resizes the window for the keyboard, so both
         platforms pad by the keyboard height; the footer's primary action stays above it.
       */}
-      <KeyboardAvoidingView behavior="padding" style={styles.body}>
+      <KeyboardAvoidingView
+        behavior="padding"
+        onLayout={(event) => onBodyTop?.(event.nativeEvent.layout.y)}
+        style={styles.body}
+      >
         <ScrollView
           contentContainerStyle={[styles.content, branded && styles.brandContent]}
           keyboardShouldPersistTaps="handled"
+          onScrollBeginDrag={onScrollStart}
           showsVerticalScrollIndicator={false}
           refreshControl={
             onRefresh ? (

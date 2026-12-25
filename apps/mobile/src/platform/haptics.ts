@@ -19,6 +19,11 @@ export function playCallFeedback(feedback: CallFeedback): void {
   played.catch(() => undefined);
 }
 
+/** A light cue when a long press opens a menu. */
+export function playMenuFeedback(): void {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+}
+
 /** A single light cue when an approval card arrives. */
 export function playApprovalFeedback(): void {
   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);

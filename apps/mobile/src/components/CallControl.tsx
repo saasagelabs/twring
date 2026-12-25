@@ -16,7 +16,8 @@ export function CallControl({
   label: string;
   onPress: () => void;
   accessibilityLabel: string;
-  variant?: 'default' | 'active' | 'danger';
+  /** `accent` is a control whose menu is open. */
+  variant?: 'default' | 'active' | 'danger' | 'accent';
   /** `large` is for End: the one control that must never be missed. */
   size?: 'default' | 'large';
 }) {
@@ -40,8 +41,11 @@ export function CallControl({
                 ? palette.dangerFill
                 : variant === 'active'
                   ? palette.textPrimary
-                  : palette.accentTintStrong,
-            boxShadow: variant === 'danger' ? glow.danger : undefined,
+                  : variant === 'accent'
+                    ? palette.accent
+                    : palette.accentTintStrong,
+            boxShadow:
+              variant === 'danger' ? glow.danger : variant === 'accent' ? glow.button : undefined,
           },
         ]}
       >
@@ -54,7 +58,9 @@ export function CallControl({
               ? palette.background
               : variant === 'danger'
                 ? palette.onDanger
-                : palette.iconQuiet
+                : variant === 'accent'
+                  ? palette.onAccent
+                  : palette.iconQuiet
           }
         />
       </View>
@@ -65,7 +71,7 @@ export function CallControl({
             color:
               variant === 'danger'
                 ? palette.danger
-                : variant === 'active'
+                : variant === 'active' || variant === 'accent'
                   ? palette.textPrimary
                   : palette.textTertiary,
           },

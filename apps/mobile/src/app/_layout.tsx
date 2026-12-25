@@ -53,6 +53,7 @@ import {
 } from '@/ring/service';
 import { watchServerIdentity } from '@/servers/switching';
 import { appSplash } from '@/startup/app-splash';
+import { markAppLaidOut, markFirstScreenDrawn } from '@/startup/first-screen';
 import { launchMode, type LaunchMode } from '@/startup/launch';
 import {
   isDeepLink,
@@ -226,7 +227,11 @@ function RootLayout() {
         if (controller.signal.aborted) return;
         if (deepLink) setLinkUsed(true);
         // A ring queued while first run was decided still opens, never replaced by first run.
-        if (opensFirstRun(route, ringRouteQueued())) openFirstRun(firstRunFor);
+        if (opensFirstRun(route, ringRouteQueued())) {
+          // First run holds the launch by itself; Agents is not the first screen.
+          markFirstScreenDrawn();
+          openFirstRun(firstRunFor);
+        }
         setDecidedFor(firstRunFor);
       });
     return () => controller.abort();
@@ -312,8 +317,10 @@ function RootLayout() {
           <View
             style={{ flex: 1 }}
             onLayout={() => {
-              // Opening on first run: the onboarding screen hands off once it has laid out.
-              if (firstRunOpening() === undefined) appSplash.ready();
+              markAppLaidOut();
+              // The launch hands off itself, once its pictures are drawn. Opening on first run: the
+              // onboarding screen hands off once it has laid out.
+              if (launch === 'skip' && firstRunOpening() === undefined) appSplash.ready();
             }}
           >
             <ShortcutRouting />
@@ -411,7 +418,9 @@ function RootLayout() {
     launch === 'skip' ? null : (
       <LaunchCover
         mode={launch}
-        appReady={gate === 'app' && opening === undefined}
+        mounted={gate === 'app'}
+        firstRunOpening={opening !== undefined}
+        agentsFirst={inApp}
         slow={slow}
         ringQueued={ringRouteQueued}
         onLaidOut={launchLaidOut}

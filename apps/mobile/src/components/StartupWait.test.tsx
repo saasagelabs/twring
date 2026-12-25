@@ -10,12 +10,13 @@ vi.mock('react', async (importOriginal) => {
   return {
     ...actual,
     useEffect: () => undefined,
+    useCallback: (run: unknown) => run,
     useState: () => [mocks.still, () => undefined],
   };
 });
 vi.mock('react-native', () => ({
   StyleSheet: { create: (s: unknown) => s },
-  Image: 'Image',
+  Platform: { OS: 'android' },
   View: 'View',
   Text: 'Text',
 }));
@@ -27,7 +28,7 @@ vi.mock('@/theme/tokens', () => ({
 vi.mock('@/hooks/slow-start', () => ({ STILL_CONNECTING_AFTER_MS: 3000 }));
 vi.mock('@/startup/app-splash', () => ({ appSplash: { ready: mocks.ready } }));
 vi.mock('@/startup/splash', () => import('../startup/splash'));
-vi.mock('../../assets/images/splash-icon.png', () => ({ default: 1 }));
+vi.mock('@/components/LaunchPicture', () => ({ LaunchPicture: 'LaunchPicture' }));
 
 import { SPLASH_IMAGE_WIDTH } from '../startup/splash';
 import { StartupWait } from './StartupWait';
@@ -43,22 +44,21 @@ beforeEach(() => {
   mocks.ready.mockClear();
 });
 
-it('draws the splash logo at the native splash size, on the splash background', () => {
-  const nodes = all(StartupWait());
-  const logo = nodes.find((n) => n.type === 'Image');
-  expect(logo?.props.style).toMatchObject({
-    width: SPLASH_IMAGE_WIDTH,
-    height: SPLASH_IMAGE_WIDTH,
-  });
+it('draws the splash picture at the native splash size, on the splash background', () => {
+  const picture = all(StartupWait()).find((n) => n.type === 'LaunchPicture');
+  expect(picture?.props.size).toBe(SPLASH_IMAGE_WIDTH.android);
+  // No light and no blink while it waits.
+  expect(picture?.props.light).toBeUndefined();
   const config = readFileSync(new URL('../../app.config.ts', import.meta.url), 'utf8');
-  expect(config).toMatch(new RegExp(`imageWidth: ${SPLASH_IMAGE_WIDTH},`));
+  expect(config).toContain(`\n          imageWidth: ${SPLASH_IMAGE_WIDTH.ios},`);
+  expect(config).toContain(`android: { imageWidth: ${SPLASH_IMAGE_WIDTH.android} },`);
   expect(config).toContain("backgroundColor: '#000000'");
 });
 
-it('hands the native splash off once its logo has loaded', () => {
-  const logo = all(StartupWait()).find((n) => n.type === 'Image');
+it('hands the native splash off once its picture is shown', () => {
+  const picture = all(StartupWait()).find((n) => n.type === 'LaunchPicture');
   expect(mocks.ready).not.toHaveBeenCalled();
-  (logo?.props.onLoad as () => void)();
+  (picture?.props.onShown as () => void)();
   expect(mocks.ready).toHaveBeenCalledTimes(1);
 });
 

@@ -193,7 +193,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       adaptiveIcon: {
         backgroundColor: '#000000',
         foregroundImage: './assets/images/android-icon-foreground.png',
-        backgroundImage: './assets/images/android-icon-background.png',
         monochromeImage: './assets/images/android-icon-monochrome.png',
       },
       // Android back during a call must not silently destroy the session (MOBILE_PLATFORM_SPEC §10);
@@ -260,7 +259,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         {
           backgroundColor: '#000000',
           image: './assets/images/splash-icon.png',
-          imageWidth: 76,
+          // The same sizes as SPLASH_IMAGE_WIDTH in src/startup/splash.ts.
+          imageWidth: 264,
+          android: { imageWidth: 200 },
         },
       ],
       [

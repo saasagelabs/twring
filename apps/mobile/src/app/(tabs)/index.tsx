@@ -5,6 +5,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { OFFLINE_SAVED_AGENTS, savedAgents } from '@/agents/agent-cache';
 import { BROKEN_BUILD, CONNECT_ANOTHER, CONNECT_FIRST, homeRow } from '@/agents/home-rows';
+import { pinnedAgents, pinnedFirst } from '@/agents/pins';
+import { usePinMenu } from '@/agents/use-pin-menu';
 import { twringApi } from '@/api';
 import { useAuth } from '@/auth';
 import { startCall } from '@/call/start';
@@ -15,6 +17,7 @@ import { HelpButton } from '@/components/HelpButton';
 import { Icon } from '@/components/Icon';
 import { IconButton } from '@/components/IconButton';
 import { ListRow } from '@/components/ListRow';
+import { PinMenu } from '@/components/PinMenu';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Screen } from '@/components/Screen';
 import { Skeleton } from '@/components/Skeleton';
@@ -30,6 +33,7 @@ import { publishRecentShortcuts, shortcutsGeneration } from '@/platform/shortcut
 import { markAgentMissedSeen, missedGeneration, setMissedEntries } from '@/ring/missed-seen';
 import { useUnseenMissed } from '@/ring/use-missed';
 import { savedScreens } from '@/saved/screens';
+import { markFirstScreenDrawn } from '@/startup/first-screen';
 import { space, type, usePalette } from '@/theme/tokens';
 import { useChatList } from '@/threads/chats';
 import { sortChatAgents } from '@/threads/presentation';
@@ -89,12 +93,18 @@ export default function AgentsScreen() {
   const demo = useDemoLine();
   useDemoRefresh();
   const service = useServiceNotice();
-  const load = useCallback(
-    (signal: AbortSignal) => twringApi()?.listAgents(signal) ?? Promise.resolve<Agent[]>([]),
-    [],
-  );
+  const load = useCallback(async (signal: AbortSignal): Promise<Agent[]> => {
+    const api = twringApi();
+    if (!api) return [];
+    // Only the server's own list may tidy the pins, never a saved copy or a failed load.
+    const keepPins = pinnedAgents.keeper();
+    const list = await api.listAgents(signal);
+    keepPins(list.map((agent) => agent.id));
+    return list;
+  }, []);
   const agents = useResource(load, { pollMs: STATUS_POLL_MS, cache: savedAgents });
   const chats = useChatList();
+  const { setFrame, ...pins } = usePinMenu((agents.data ?? []).map((agent) => agent.id));
   useMissedRefresh();
   const { agents: missed } = useUnseenMissed();
   const auth = useAuth();
@@ -109,6 +119,15 @@ export default function AgentsScreen() {
   useEffect(() => {
     if (!mobileEnv.ok) console.warn('[twring] missing configuration', mobileEnv.issues.join('; '));
   }, []);
+  // Rows wait for the pins and the chat list or its saved copy: agents alone sort and read wrong.
+  const waiting = (agents.data?.length ?? 0) > 0 && !(chats.ready && pins.ready);
+  // The launch lifts once the rows, the empty state or an error shows, not the skeleton. An empty
+  // saved list shows nothing until the server answers.
+  const blank = agents.stale && agents.data?.length === 0 && !agents.error;
+  const settled = !mobileEnv.ok || !(agents.loading || waiting || blank);
+  useEffect(() => {
+    if (settled) markFirstScreenDrawn();
+  }, [settled]);
   if (!mobileEnv.ok) {
     return (
       <Screen title="Twring">
@@ -116,9 +135,9 @@ export default function AgentsScreen() {
       </Screen>
     );
   }
-  // Rows wait for the chat list or its saved copy: agents alone sort and read wrong.
-  const waitingForChats = (agents.data?.length ?? 0) > 0 && !chats.ready;
-  const sorted = waitingForChats ? [] : sortChatAgents(agents.data ?? [], chats.threads);
+  const sorted = waiting
+    ? []
+    : pinnedFirst(sortChatAgents(agents.data ?? [], chats.threads), pins.pinned);
   const summaries = new Map(chats.threads.map((thread) => [thread.agent_id, thread]));
   const empty = agents.data?.length === 0 && !agents.stale;
   // The Twring guide answers questions about Twring: first for someone with no agents yet,
@@ -159,10 +178,12 @@ export default function AgentsScreen() {
       }
     />
   );
-  return (
+  const page = (
     <Screen
       brand
       title="Agents"
+      onScrollStart={pins.close}
+      onBodyTop={pins.setBodyTop}
       headerRight={
         chats.available ? (
           <IconButton
@@ -186,7 +207,7 @@ export default function AgentsScreen() {
       {service.notice !== null && (
         <ServiceBanner notice={service.notice} onDismiss={service.dismiss} />
       )}
-      {(agents.loading || waitingForChats) && (
+      {(agents.loading || waiting) && (
         <View
           accessibilityRole="progressbar"
           accessibilityLabel="Loading agents"
@@ -215,10 +236,11 @@ export default function AgentsScreen() {
         </Text>
       )}
       {empty && guideRow}
-      <View>
+      <View onLayout={pins.listMoved}>
         {sorted.map((agent, index) => {
-          // Look v2: the first agent of today's order is drawn as the large card; same row, same taps.
+          // Look v2: the first agent is drawn as the large card; same row, same taps.
           const hero = index === 0;
+          const pinned = pins.pinned.includes(agent.id);
           const row = homeRow(
             agent,
             summaries.get(agent.id),
@@ -228,63 +250,77 @@ export default function AgentsScreen() {
             chats.preview(agent.id),
           );
           const listRow = (
-            <ListRow
+            <View
               key={agent.id}
-              look={hero ? 'hero' : 'row'}
-              avatar={
-                <Avatar
-                  id={agent.id}
-                  name={agent.name}
-                  avatarVersion={agent.avatar_version}
-                  size={hero ? 50 : 44}
-                  online={row.aiApp || agents.stale ? undefined : !row.offline}
-                />
-              }
-              title={agent.name}
-              meta={row.time}
-              metaTone={row.unread ? 'accent' : 'tertiary'}
-              line={row.line}
-              lineLines={row.lineLines}
-              lineTone={row.lineTone}
-              badge={row.unread}
-              accessibilityLabel={row.accessibilityLabel}
-              onPress={() => {
-                if (row.missed) void markAgentMissedSeen(agent.id);
-                router.push(
-                  chats.available
-                    ? { pathname: '/chats/[agentId]', params: { agentId: agent.id } }
-                    : { pathname: '/agents/[id]', params: { id: agent.id } },
-                );
-              }}
-              right={
-                row.action === 'call' ? (
-                  <CallButton
+              ref={(view) => pins.setRow(agent.id, view)}
+              collapsable={false}
+              onLayout={pins.listMoved}
+            >
+              <ListRow
+                look={hero ? 'hero' : 'row'}
+                avatar={
+                  <Avatar
+                    id={agent.id}
                     name={agent.name}
-                    variant={hero ? 'fill' : 'outline'}
-                    onPress={() => {
-                      if (row.missed) void markAgentMissedSeen(agent.id);
-                      startCall({ agentId: agent.id, name: agent.name });
-                    }}
+                    avatarVersion={agent.avatar_version}
+                    size={hero ? 50 : 44}
+                    online={row.aiApp || agents.stale ? undefined : !row.offline}
                   />
-                ) : row.action === 'help' ? (
-                  <HelpButton
-                    name={agent.name}
-                    onPress={() =>
-                      router.push({ pathname: '/agents/[id]', params: { id: agent.id } })
-                    }
-                  />
-                ) : chats.available ? (
-                  <IconButton
-                    icon="chat"
-                    size={40}
-                    accessibilityLabel={`Open chat with ${agent.name}`}
-                    onPress={() =>
-                      router.push({ pathname: '/chats/[agentId]', params: { agentId: agent.id } })
-                    }
-                  />
-                ) : undefined
-              }
-            />
+                }
+                title={agent.name}
+                pinned={pinned}
+                meta={row.time}
+                metaTone={row.unread ? 'accent' : 'tertiary'}
+                line={row.line}
+                lineLines={row.lineLines}
+                lineTone={row.lineTone}
+                badge={row.unread}
+                accessibilityLabel={
+                  pinned ? `${row.accessibilityLabel}, pinned` : row.accessibilityLabel
+                }
+                onLongPress={() => pins.show(agent)}
+                accessibilityActions={[{ name: 'pin', label: pinned ? 'Unpin' : 'Pin to top' }]}
+                onAccessibilityAction={(event) => {
+                  if (event.nativeEvent.actionName === 'pin') pins.toggle(agent.id);
+                }}
+                onPress={() => {
+                  if (row.missed) void markAgentMissedSeen(agent.id);
+                  router.push(
+                    chats.available
+                      ? { pathname: '/chats/[agentId]', params: { agentId: agent.id } }
+                      : { pathname: '/agents/[id]', params: { id: agent.id } },
+                  );
+                }}
+                right={
+                  row.action === 'call' ? (
+                    <CallButton
+                      name={agent.name}
+                      variant={hero ? 'fill' : 'outline'}
+                      onPress={() => {
+                        if (row.missed) void markAgentMissedSeen(agent.id);
+                        startCall({ agentId: agent.id, name: agent.name });
+                      }}
+                    />
+                  ) : row.action === 'help' ? (
+                    <HelpButton
+                      name={agent.name}
+                      onPress={() =>
+                        router.push({ pathname: '/agents/[id]', params: { id: agent.id } })
+                      }
+                    />
+                  ) : chats.available ? (
+                    <IconButton
+                      icon="chat"
+                      size={40}
+                      accessibilityLabel={`Open chat with ${agent.name}`}
+                      onPress={() =>
+                        router.push({ pathname: '/chats/[agentId]', params: { agentId: agent.id } })
+                      }
+                    />
+                  ) : undefined
+                }
+              />
+            </View>
           );
           if (!hero || (sorted.length < 2 && guideRow === null)) return listRow;
           return (
@@ -313,9 +349,33 @@ export default function AgentsScreen() {
       </View>
     </Screen>
   );
+  return (
+    <View ref={setFrame} collapsable={false} style={styles.fill}>
+      {/* While the menu is open, a screen reader stays in it. */}
+      <View
+        importantForAccessibility={pins.open ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={pins.open}
+        style={styles.fill}
+      >
+        {page}
+      </View>
+      {pins.menu !== undefined && (
+        <PinMenu
+          visible={pins.open}
+          layout={pins.menu.layout}
+          name={pins.menu.agent.name}
+          pinned={pins.menu.pinned}
+          onChoose={pins.choose}
+          onClose={pins.close}
+          onDismiss={pins.dismissed}
+        />
+      )}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   loading: { gap: space.sm },
   others: { paddingTop: space.xxl, paddingBottom: space.xs },
   add: {

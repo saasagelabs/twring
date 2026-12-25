@@ -1122,6 +1122,7 @@ export function chatController(): ChatController | undefined {
             fileStore('agents', signingOut).remove(),
             fileStore('summaries', signingOut).remove(),
             fileStore('screens', signingOut).remove(),
+            fileStore('pins', signingOut).remove(),
             deleteSearchDatabase(signingOut),
             clearSealedFiles(),
             forgetPrivateDevice(privateKeychain(signingOut)),

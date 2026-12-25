@@ -98,6 +98,9 @@ One list, titled Agents, with one row per agent, newest activity first:
 - An unseen missed ring turns that agent's line into "Missed call" in red until the owner taps
   the row, calls it, or opens Recents. Nothing is inserted above the list.
 - Unread badge from the chat.
+- A long press opens a small menu by the row with one choice, "Pin to top" or "Unpin". Pinned
+  agents stay above the others, the latest pinned at the very top, with a small pin by the time.
+  Pins are kept on this phone for the account. The Twring guide can't be pinned.
 - Right column: a Call button for agents you can call, greyed when the agent is offline,
   empty for AI apps.
 - Tap the row: the chat when chats are on, otherwise the agent page.

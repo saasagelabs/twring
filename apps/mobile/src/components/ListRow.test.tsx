@@ -163,3 +163,18 @@ it('keeps the same label and taps on the card', () => {
   (main?.props.onPress as () => void)();
   expect(onPress).toHaveBeenCalledTimes(1);
 });
+
+it('marks a pinned row before its time, and no other', () => {
+  const icons = (pinned: boolean) => {
+    const row = ListRow({
+      avatar: null,
+      title: 'Hermes',
+      meta: '14:02',
+      pinned,
+      accessibilityLabel: 'Hermes',
+    });
+    return JSON.stringify(row).includes('"name":"pin"');
+  };
+  expect(icons(true)).toBe(true);
+  expect(icons(false)).toBe(false);
+});
