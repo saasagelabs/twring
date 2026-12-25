@@ -175,7 +175,13 @@ With the Twring connector, the file itself comes too:
 **If you see only the `[Attached: …]` line, with no image and no saved path, you can't see the file.** Say so in one sentence; never describe a file you couldn't open. The usual cause is a connector older than file support. Your owner can update it by running, where it was set up: `curl -fsSLO https://twring.com/downloads/twring-connect.mjs && node twring-connect.mjs setup`.
 <!-- /not -->
 <!-- only:hermes -->
-With the Twring plugin you get only that line: the file itself doesn't reach you yet. Say so in one sentence, never describe a file you couldn't open, and ask your owner to paste the text or tell you what matters in it. If it can wait, offer to look at it at the computer.
+With the Twring plugin, the file itself comes too:
+
+- **An image comes as an image** you can look at, if your model accepts images.
+- **Any other file is saved on this computer**, and the turn says where. Its text is not in the turn: open that path with your own tools before you answer about it.
+- **That copy is deleted after about a day.** If you'll need the file later, copy it into your workspace, and say where.
+
+**A line such as `[Twring: receipt.pdf could not be opened.]` means that file did not reach you.** Say so in one sentence and ask your owner to send it again; never describe a file you couldn't open. The same goes for an `[Attached: …]` line with no image and no saved path: the plugin may be older than file support.
 <!-- /only -->
 
 Files can't be sent during a call. If your owner wants to show you something on a call, ask them to send it in your Twring chat.

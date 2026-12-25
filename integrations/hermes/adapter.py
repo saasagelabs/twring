@@ -22,6 +22,7 @@ import datetime
 import hashlib
 import json
 import logging
+import os
 import uuid
 import weakref
 from typing import Any, Optional
@@ -31,6 +32,11 @@ from gateway.platforms._shared import get_scoped_secret, seed_extra_from_env
 from gateway.platforms.base import BasePlatformAdapter, ExecApprovalPrompt, SendResult
 from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 from gateway.platforms.helpers import MessageDeduplicator, platform_http_client
+
+try:
+    from gateway.platforms.base import cache_document_from_bytes_async, cache_image_from_bytes_async
+except ImportError:  # a Hermes that cannot save files: each one is reported as not opened
+    cache_document_from_bytes_async = cache_image_from_bytes_async = None  # type: ignore[assignment]
 
 try:  # loaded by Hermes as a package
     from .twring_core import (
@@ -54,6 +60,17 @@ try:  # loaded by Hermes as a package
         session_ready,
         tool_name,
         tool_status,
+    )
+    from .twring_files import (
+        EXTS_BY_MIME,
+        FILE_TIMEOUT_S,
+        FileRefused,
+        TurnFile,
+        clean_name,
+        fetch_turn_file,
+        not_opened_line,
+        parse_attachments,
+        saved_name,
     )
     from .twring_link import LinkError, Posted, check_server, post_chat_message, post_ring
     from .twring_calls import register_asker, unregister_asker
@@ -80,6 +97,17 @@ except ImportError:  # loaded directly (tests)
         tool_name,
         tool_status,
     )
+    from twring_files import (  # type: ignore[no-redef]
+        EXTS_BY_MIME,
+        FILE_TIMEOUT_S,
+        FileRefused,
+        TurnFile,
+        clean_name,
+        fetch_turn_file,
+        not_opened_line,
+        parse_attachments,
+        saved_name,
+    )
     from twring_link import LinkError, Posted, check_server, post_chat_message, post_ring  # type: ignore[no-redef]
     from twring_calls import register_asker, unregister_asker  # type: ignore[no-redef]
 
@@ -92,6 +120,8 @@ ACTIVITY_EVERY_S = 10.0
 READY_TIMEOUT_S = 20.0
 #: How long a turn Hermes returned from unanswered waits for the answer Hermes owes it.
 AWAIT_ANSWER_S = 600.0
+#: How long fetching all the files of one turn may take before Hermes gets the turn without the rest.
+OPEN_FILES_S = 150.0
 
 #: WebSocket close codes the Twring server uses on the relay socket (packages/contracts RELAY_CLOSE).
 CLOSE_HELLO_REFUSED = 4400
@@ -195,6 +225,9 @@ class TwringAdapter(BasePlatformAdapter):
         self._joined: dict[str, str] = {}  # turn key -> key of the run it arrived during
         self._awaiting: dict[str, float] = {}  # turn key -> when Hermes returned from it unanswered
         self._tasks: set[asyncio.Task] = set()  # background tasks, kept so they are not collected
+        self._intakes: set[asyncio.Task] = set()  # typed turns not with Hermes yet: files opening, or behind one
+        self._intake_lock = asyncio.Lock()  # first come, first served, so typed turns keep their order
+        self._opening: dict[str, asyncio.Task] = {}  # turn key -> its intake, until Hermes has the turn
         self._dedup = MessageDeduplicator(ttl_seconds=600)
         self._http: Any = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None  # for Hermes's tool hooks
@@ -422,6 +455,10 @@ class TwringAdapter(BasePlatformAdapter):
         if message.get("reason") == "call_ended":
             self._orphan_text.setdefault(key, "")
             return
+        opening = self._opening.pop(key, None)
+        if opening is not None:  # its files are still being fetched: Hermes never sees it
+            opening.cancel()
+            self._turns.pop(key, None)
         await self._emit(turn, turn.finish("cancelled"))
         if key in self._awaiting:  # Hermes already returned from it: nothing to stop
             self._awaiting.pop(key, None)
@@ -463,28 +500,124 @@ class TwringAdapter(BasePlatformAdapter):
         surface = "text" if message.get("surface") == "text" else "call"
         turn = TurnState(channel, turn_id, surface)
         self._turns[key] = turn
-        running = self._current
-        if running is not None and not running.finished:
-            # Hermes folds a message sent while it works into that run (its default busy mode).
-            self._joined[key] = _turn_key(running.channel, running.turn_id)
         logger.info("Twring: %s turn %s on %s", surface, turn_id, channel)
         if not self._message_handler:
             await self._emit(turn, turn.finish("failed"))
             return
+        if surface == "text":
+            files, unreadable = parse_attachments(message.get("attachments"))
+            if files or unreadable or self._intakes:
+                # On its own task: a download must not hold up pings, calls or a cancel on this link.
+                self._start_intake(key, turn, text, files, unreadable)
+                return
+        await self._hand_to_hermes(key, turn, text)
+
+    def _start_intake(self, key: str, turn: TurnState, text: str, files: list[TurnFile], unreadable: int) -> None:
+        task = self._spawn(self._intake(key, turn, text, files, unreadable))
+        self._intakes.add(task)
+        self._opening[key] = task
+
+        def ended(task: asyncio.Task) -> None:
+            self._intakes.discard(task)
+            if self._opening.pop(key, None) is not None:
+                # Cut off by a disconnect: Hermes will never answer a turn it never got.
+                self._turns.pop(key, None)
+                self._orphan_text.pop(key, None)
+
+        task.add_done_callback(ended)
+
+    async def _intake(self, key: str, turn: TurnState, text: str, files: list[TurnFile], unreadable: int) -> None:
+        """Fetches a typed turn's files, then gives Hermes the turn, after every turn typed before it."""
+        media: dict[str, list] = {"media_urls": [], "media_types": [], "media_filenames": []}
+        handed = False
+        beat = asyncio.create_task(self._keep_intake_alive(turn, "Opening your files…" if files else "Working…"))
+        try:
+            async with self._intake_lock:
+                missing = await self._open_files(files, media)
+                if unreadable:
+                    count = "1 attached file" if unreadable == 1 else f"{unreadable} attached files"
+                    missing.append(f"[Twring: {count} could not be opened.]")
+                if turn.finished:  # cancelled as the last file landed: Hermes must not start on it
+                    raise asyncio.CancelledError
+                self._opening.pop(key, None)  # from here a cancel stops Hermes, as for any turn
+                handed = True
+                beat.cancel()
+                await self._hand_to_hermes(key, turn, "\n".join([text, *missing]), media)
+        except asyncio.CancelledError:
+            if not handed:
+                for path in media["media_urls"]:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
+            raise
+        except Exception as error:
+            logger.warning("Twring: could not give Hermes turn %s (%s)", turn.turn_id, type(error).__name__)
+            self._turns.pop(key, None)
+            self._orphan_text.pop(key, None)
+            await self._emit(turn, turn.finish("failed"))
+        finally:
+            beat.cancel()
+
+    async def _open_files(self, files: list[TurnFile], media: dict[str, list]) -> list[str]:
+        """Saves each file where Hermes keeps what people send it (Hermes deletes those after a day)
+        and adds it to `media`; returns a line for each one that could not be opened."""
+        clock = asyncio.get_running_loop().time
+        give_up = clock() + OPEN_FILES_S
+        missing: list[str] = []
+        for file in files:
+            try:
+                path = await self._open_file(file, max(0.0, min(FILE_TIMEOUT_S, give_up - clock())))
+            except Exception as error:  # one bad file never costs the owner the message or the others
+                code = error.code if isinstance(error, FileRefused) else "failed"
+                logger.info("Twring: a file could not be opened (%s, %s)", type(error).__name__, code)
+                missing.append(not_opened_line(file.name, code))
+                continue
+            media["media_urls"].append(path)
+            media["media_types"].append(file.mime_type)
+            media["media_filenames"].append(clean_name(file.name))
+        return missing
+
+    async def _open_file(self, file: TurnFile, timeout_s: float) -> str:
+        if self._http is None or self._server is None or cache_document_from_bytes_async is None:
+            raise FileRefused("failed")
+        data = await fetch_turn_file(self._http, self._server, file, timeout_s=timeout_s)
+        if file.mime_type.startswith("image/"):
+            return await cache_image_from_bytes_async(data, EXTS_BY_MIME[file.mime_type][0])
+        return await cache_document_from_bytes_async(data, saved_name(file.name, file.mime_type))
+
+    async def _keep_intake_alive(self, turn: TurnState, label: str) -> None:
+        """Twring gives up on a typed turn that says nothing for a minute, so one still waiting for
+        its files says it is being worked on."""
+        while not turn.finished and turn.channel in self._channels:
+            await self._emit(turn, [turn.event("activity", label=label, kind="working")])
+            await asyncio.sleep(ACTIVITY_EVERY_S)
+
+    async def _hand_to_hermes(
+        self, key: str, turn: TurnState, text: str, media: Optional[dict[str, list]] = None
+    ) -> None:
+        running = self._current
+        if running is not None and not running.finished:
+            # Hermes folds a message sent while it works into that run (its default busy mode).
+            self._joined[key] = _turn_key(running.channel, running.turn_id)
         source = self._owner_source()
         # Typed turns carry the tag so Hermes writes rather than speaks; a slash command such as
         # `/approve` reaches Hermes as typed, or the gateway would not see the command.
-        tagged = surface == "text" and not text.lstrip().startswith("/")
+        tagged = turn.surface == "text" and not text.lstrip().startswith("/")
         body = f"{TEXT_TURN_TAG}\n{text}" if tagged else text
-        await self.handle_message(
-            MessageEvent(
-                text=body,
-                message_type=MessageType.TEXT,
-                source=source,
-                message_id=key,
-                timestamp=datetime.datetime.now(),
-            )
+        event = MessageEvent(
+            text=body,
+            message_type=MessageType.TEXT,
+            source=source,
+            message_id=key,
+            timestamp=datetime.datetime.now(),
         )
+        if media and media["media_urls"]:
+            event.media_urls, event.media_types = media["media_urls"], media["media_types"]
+            event.media_text_inlined = [False] * len(event.media_urls)
+            if "media_filenames" in MessageEvent.__dataclass_fields__:  # not in older Hermes
+                event.media_filenames = media["media_filenames"]
+            first_is_image = event.media_types[0].startswith("image/")
+            event.message_type = MessageType.PHOTO if first_is_image else MessageType.DOCUMENT
+        await self.handle_message(event)
 
     async def _on_approval_decision(self, message: dict[str, Any]) -> None:
         approval_id = str(message.get("approval_id") or "")
@@ -532,13 +665,15 @@ class TwringAdapter(BasePlatformAdapter):
             owed = self._turns.get(key)
             if owed is not None and not owed.finished:
                 return owed
-        open_turns = [t for t in self._turns.values() if not t.finished]
+        # A turn whose files are still opening is not with Hermes: nothing it says now answers it.
+        open_turns = [t for key, t in self._turns.items() if not t.finished and key not in self._opening]
         return open_turns[-1] if open_turns else None
 
-    def _spawn(self, coro) -> None:
+    def _spawn(self, coro) -> asyncio.Task:
         task = asyncio.get_running_loop().create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     async def _keep_awaiting_alive(self, key: str, turn: TurnState) -> None:
         """Twring ends a turn that stays quiet for 30 s; while one waits for Hermes's late answer,
@@ -599,6 +734,8 @@ class TwringAdapter(BasePlatformAdapter):
             and not turn.finished
             and not turn.answered
             and key not in self._awaiting
+            # A typed turn whose link dropped (long downloads make that likelier) has its answer here.
+            and not (turn.surface == "text" and self._orphan_text.get(key))
         ):
             # Busy with other work, Hermes took the turn and returned at once; its answer follows
             # as its own message. The turn stays open so that answer is spoken, not posted.

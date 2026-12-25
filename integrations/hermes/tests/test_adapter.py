@@ -822,3 +822,291 @@ async def test_a_missing_message_id_is_never_invented(linked, monkeypatch):
     answer_http(monkeypatch, adapter, lambda request: httpx.Response(201, json={"delivery": "push"}))
     result = await adapter.send("owner", "Backup finished.")
     assert result.success and result.message_id is None
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"p" * 20
+FILE_TYPES = {"jpg": "image/jpeg", "png": "image/png", "pdf": "application/pdf", "csv": "text/csv", "txt": "text/plain"}
+
+
+@pytest.fixture
+def chat_files(linked, monkeypatch, tmp_path):
+    """Files waiting on the fake Twring: `offer(name, body)` gives the attachment for a turn. `gate`
+    holds every download while it is cleared. Hermes saves into a folder of the test's own."""
+    from gateway.platforms import base
+
+    adapter, _, _ = linked
+    monkeypatch.setattr(base, "get_image_cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(base, "get_document_cache_dir", lambda: tmp_path)
+
+    class Files:
+        folder = tmp_path
+        gate = asyncio.Event()
+        asked: list[str] = []
+        bodies: dict[str, bytes] = {}
+
+        def offer(self, name, body, *, gone=False, expires_at="2099-01-01T00:00:00.000Z"):
+            file_id = "fil_" + "abcdefghij"[len(self.bodies)] * 20
+            self.bodies[file_id] = b"" if gone else body
+            return {
+                "id": file_id, "name": name, "mime_type": FILE_TYPES[name.rsplit(".", 1)[1]],
+                "size_bytes": len(body), "url": f"{adapter._server}/v1/files/{file_id}?exp=1&sig=s",
+                "expires_at": expires_at,
+            }
+
+    files = Files()
+    files.gate.set()
+    files.asked, files.bodies = [], {}
+
+    async def answer(request):
+        file_id = request.url.path.rsplit("/", 1)[1]
+        files.asked.append(file_id)
+        await files.gate.wait()
+        body = files.bodies[file_id]
+        return httpx.Response(200, content=body) if body else httpx.Response(404)
+
+    answer_http(monkeypatch, adapter, answer)
+    return files
+
+
+async def send_files(fake, turn_id, text, attachments):
+    await fake.agent({
+        "type": "user.turn", "session_id": "s1", "turn_id": turn_id, "text": text, "surface": "text",
+        "attachments": attachments, "started_at": "x", "committed_at": "x"})
+
+
+async def until(predicate):
+    async def poll():
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(poll(), 3.0)
+
+
+async def test_a_photo_a_pdf_and_two_files_reach_hermes_with_their_names(linked, chat_files):
+    from pathlib import Path
+
+    adapter, fake, events = linked
+    bodies = {"beach.png": PNG, "bill.pdf": b"%PDF-1.7", "sums.csv": b"a,b", "../note.txt": b"hello"}
+    await send_files(fake, "f1", "What are these?", [chat_files.offer(n, b) for n, b in bodies.items()])
+    await until(lambda: events)
+    [event] = events
+    assert event.text == "[Twring message]\nWhat are these?"
+    assert event.message_id == "ch_1/f1" and event.message_type.value == "photo"
+    assert event.media_types == ["image/png", "application/pdf", "text/csv", "text/plain"]
+    assert event.media_filenames == ["beach.png", "bill.pdf", "sums.csv", ".._note.txt"]
+    assert event.media_text_inlined == [False] * 4
+    assert [Path(path).read_bytes() for path in event.media_urls] == list(bodies.values())
+    assert all(Path(path).parent == chat_files.folder for path in event.media_urls)
+    await until(lambda: not adapter._opening and not adapter._intakes)
+
+
+async def test_one_file_that_fails_still_delivers_the_text_and_names_it(linked, chat_files):
+    _, fake, events = linked
+    good, gone = chat_files.offer("a.txt", b"hello"), chat_files.offer("b.pdf", b"%PDF", gone=True)
+    not_an_image = chat_files.offer("c.png", b"<html>")
+    await send_files(fake, "f1", "Look", [gone, good, not_an_image, {"id": "x"}])
+    await until(lambda: events)
+    assert events[0].text == (
+        "[Twring message]\nLook\n[Twring: b.pdf could not be opened.]\n[Twring: c.png could not be opened.]"
+        "\n[Twring: 1 attached file could not be opened.]"
+    )
+    assert events[0].media_filenames == ["a.txt"] and events[0].message_type.value == "document"
+
+
+async def test_an_expired_link_is_named_as_expired(linked, chat_files):
+    _, fake, events = linked
+    late = chat_files.offer("a.pdf", b"%PDF", gone=True, expires_at="2020-01-01T00:00:00.000Z")
+    await send_files(fake, "f1", "Look", [late])
+    await until(lambda: events)
+    assert "a.pdf could not be opened: its link expired. Ask your owner to send it again." in events[0].text
+    # Every file failed: Hermes still gets the words, as a plain message.
+    assert events[0].media_urls == [] and events[0].message_type.value == "text"
+
+
+async def test_a_turn_cancelled_while_files_download_never_reaches_hermes(linked, chat_files):
+    adapter, fake, events = linked
+    first, second = chat_files.offer("a.txt", b"one"), chat_files.offer("b.txt", b"two")
+    await send_files(fake, "f1", "Look", [first])
+    await until(lambda: events)
+    kept = list(chat_files.folder.iterdir())
+    events.clear()
+    real_open = adapter._open_file
+
+    async def hold_the_second(file, timeout_s):
+        if file.name == "b.txt":
+            chat_files.gate.clear()
+        return await real_open(file, timeout_s)
+
+    adapter._open_file = hold_the_second
+    await send_files(fake, "f2", "Look", [first, second])
+    await until(lambda: chat_files.asked[-1] == second["id"])
+    assert len(list(chat_files.folder.iterdir())) == 2
+    await fake.agent({"type": "turn.cancel", "turn_id": "f2", "reason": "superseded"})
+    await fake.wait_for(lambda m: m["type"] == "done" and m["turn_id"] == "f2")
+    chat_files.gate.set()
+    await until(lambda: not adapter._intakes)
+    assert events == [] and "ch_1/f2" not in adapter._turns
+    assert next(m for m in fake.agent_frames() if m["type"] == "done")["status"] == "cancelled"
+    assert list(chat_files.folder.iterdir()) == kept
+    # The next message is not held up by the cancelled one.
+    assert (await turn(fake, events, "Never mind", surface="text", turn_id="f3")).text.endswith("Never mind")
+
+
+async def test_cancelling_a_waiting_turn_keeps_the_others_in_order(linked, chat_files):
+    adapter, fake, events = linked
+    chat_files.gate.clear()
+    await send_files(fake, "f1", "one", [chat_files.offer("a.txt", b"one")])
+    await send_files(fake, "f2", "two", [chat_files.offer("b.txt", b"two")])
+    await send_files(fake, "f3", "three", [])
+    await until(lambda: len(adapter._opening) == 3)
+    await fake.agent({"type": "turn.cancel", "turn_id": "f2", "reason": "superseded"})
+    await fake.wait_for(lambda m: m["type"] == "done" and m["turn_id"] == "f2")
+    await asyncio.sleep(0.05)
+    assert events == []
+    chat_files.gate.set()
+    await until(lambda: len(events) == 2)
+    assert [e.message_id for e in events] == ["ch_1/f1", "ch_1/f3"]
+    assert len(chat_files.asked) == 1
+
+
+async def test_a_later_turn_waits_behind_one_still_downloading(linked, chat_files):
+    _, fake, events = linked
+    chat_files.gate.clear()
+    await send_files(fake, "f1", "one", [chat_files.offer("a.txt", b"one")])
+    await send_files(fake, "f2", "two", [chat_files.offer("b.txt", b"two")])
+    await send_files(fake, "f3", "three", [])
+    # A call never waits for a chat download.
+    call = await turn(fake, events, "Hello?", turn_id="f4")
+    assert events == [call]
+    chat_files.gate.set()
+    await until(lambda: len(events) == 4)
+    assert [e.message_id for e in events[1:]] == ["ch_1/f1", "ch_1/f2", "ch_1/f3"]
+
+
+async def test_a_slow_download_keeps_the_turn_alive_and_pings_answered(linked, chat_files, monkeypatch):
+    adapter, fake, events = linked
+    monkeypatch.setattr(twring, "ACTIVITY_EVERY_S", 0.05)
+    chat_files.gate.clear()
+    await send_files(fake, "f1", "one", [chat_files.offer("a.txt", b"one")])
+    await fake.agent({"type": "ping", "id": "p9"})
+    await fake.wait_for(lambda m: m == {"type": "pong", "id": "p9"})
+
+    def beats():
+        return [m for m in fake.agent_frames() if m["type"] == "activity" and m["turn_id"] == "f1"]
+
+    await until(lambda: len(beats()) >= 3)
+    assert events == [] and beats()[0]["label"] == "Opening your files…"
+    chat_files.gate.set()
+    await until(lambda: events)
+    await asyncio.sleep(0.05)
+    count = len(beats())
+    await asyncio.sleep(0.2)
+    assert len(beats()) == count
+
+
+async def test_files_that_take_too_long_do_not_hold_the_message_back(linked, chat_files, monkeypatch):
+    _, fake, events = linked
+    monkeypatch.setattr(twring, "OPEN_FILES_S", 0.1)
+    chat_files.gate.clear()
+    await send_files(fake, "f1", "one", [chat_files.offer("a.txt", b"one"), chat_files.offer("b.txt", b"two")])
+    await until(lambda: events)
+    assert events[0].text.count("could not be opened") == 2
+
+
+async def test_a_repeated_turn_frame_downloads_nothing_twice(linked, chat_files):
+    _, fake, events = linked
+    chat_files.gate.clear()
+    file = chat_files.offer("a.txt", b"one")
+    await send_files(fake, "f1", "one", [file])
+    await send_files(fake, "f1", "one", [file])
+    chat_files.gate.set()
+    await until(lambda: events)
+    await send_files(fake, "f1", "one", [file])
+    await asyncio.sleep(0.1)
+    assert len(events) == 1 and len(chat_files.asked) == 1
+
+
+async def test_a_notice_during_a_download_is_its_own_message_not_the_answer(linked, chat_files, monkeypatch):
+    adapter, fake, _ = linked
+    delivered = []
+
+    async def fake_deliver(http, server, token, content, *, ring):
+        delivered.append(content)
+        return {"success": True, "message_id": MESSAGE_ID}
+
+    monkeypatch.setattr(twring, "deliver", fake_deliver)
+    chat_files.gate.clear()
+    await send_files(fake, "f1", "one", [chat_files.offer("a.txt", b"one")])
+    await until(lambda: chat_files.asked)
+    await adapter.send("owner", "Gateway restarting.")
+    assert delivered == ["Gateway restarting."]
+
+
+async def test_a_link_that_drops_during_a_download_still_gets_the_answer_into_the_chat(linked, chat_files, monkeypatch):
+    adapter, fake, events = linked
+    posted = []
+
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None):
+        posted.append((text, origin, turn_id))
+        return Posted(MESSAGE_ID, "push")
+
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
+    chat_files.gate.clear()
+    await send_files(fake, "f1", "one", [chat_files.offer("a.txt", b"one")])
+    await until(lambda: chat_files.asked)
+    adapter._drop_open_turns()
+    chat_files.gate.set()
+    await until(lambda: events)
+    await adapter.on_processing_start(events[0])
+    await adapter.send("owner", "It says one.", reply_to=events[0].message_id)
+    await adapter.on_processing_complete(events[0], ProcessingOutcome.SUCCESS)
+    assert posted == [("It says one.", "text_turn", "f1")]
+
+
+async def test_disconnecting_during_a_download_forgets_the_turn(linked, chat_files):
+    adapter, fake, events = linked
+    chat_files.gate.clear()
+    await send_files(fake, "f1", "one", [chat_files.offer("a.txt", b"one")])
+    await send_files(fake, "f2", "two", [])
+    await until(lambda: chat_files.asked and len(adapter._opening) == 2)
+    await adapter.disconnect()
+    await until(lambda: not adapter._intakes)
+    assert events == [] and not adapter._turns and not adapter._opening and not adapter._orphan_text
+
+
+async def test_files_on_a_call_turn_are_left_alone(linked, chat_files):
+    _, fake, events = linked
+    await fake.agent({
+        "type": "user.turn", "session_id": "s1", "turn_id": "f1", "text": "Hi", "surface": "call",
+        "attachments": [chat_files.offer("a.txt", b"one")], "started_at": "x", "committed_at": "x"})
+    await until(lambda: events)
+    assert events[0].text == "Hi" and events[0].media_urls == [] and chat_files.asked == []
+
+
+async def test_a_turn_hermes_refuses_after_a_download_ends_as_failed(linked, chat_files, monkeypatch):
+    adapter, fake, _ = linked
+
+    async def broken(event):
+        raise RuntimeError("no session")
+
+    monkeypatch.setattr(adapter, "handle_message", broken)
+    await send_files(fake, "f1", "one", [chat_files.offer("a.txt", b"one")])
+    await fake.wait_for(lambda m: m["type"] == "done" and m["turn_id"] == "f1")
+    assert next(m for m in fake.agent_frames() if m["type"] == "done")["status"] == "failed"
+    assert adapter._turns == {}
+
+
+async def test_a_turn_stopped_just_as_its_last_file_lands_never_reaches_hermes(linked, chat_files):
+    adapter, fake, events = linked
+    real_open = adapter._open_file
+
+    async def stopped_meanwhile(file, timeout_s):
+        path = await real_open(file, timeout_s)
+        # Python 3.11 can lose a cancel that arrives in the same moment as the download's end.
+        adapter._turns["ch_1/f1"].finish("cancelled")
+        return path
+
+    adapter._open_file = stopped_meanwhile
+    await send_files(fake, "f1", "Look", [chat_files.offer("a.txt", b"one")])
+    await until(lambda: chat_files.asked and not adapter._intakes)
+    assert events == [] and list(chat_files.folder.iterdir()) == []
