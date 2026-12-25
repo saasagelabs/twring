@@ -1365,10 +1365,48 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(existsSync(`${b.root}/rollback/restoring`)).toBe(false);
   });
 
+  /** What a power loss in the middle of an update leaves; `newer`: the new version was in place. */
+  const cutOff = (b: ReturnType<typeof installed>, newer: boolean) => {
+    mkdirSync(`${b.root}/rollback`, { recursive: true });
+    for (const file of ['compose.yml', 'install.conf']) {
+      const now = readFileSync(`${b.root}/${file}`, 'utf8');
+      writeFileSync(`${b.root}/rollback/${file}`, now);
+      if (newer) writeFileSync(`${b.root}/${file}`, now.replaceAll(OLD, NEW));
+    }
+    writeFileSync(`${b.root}/rollback/data.tar`, 'DATA:left-behind\n');
+  };
+
+  it('a version that never started after a power loss does not block a fixed one', () => {
+    const b = installed();
+    cutOff(b, true);
+    const fixed = `sha256:${'c'.repeat(64)}`;
+    const { status, out } = b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(fixed),
+      STUB_READY_BAD: NEW.replace('sha256:', ''),
+    });
+    expect(status).toBe(0);
+    expect(out).toContain('data-before-update.tar');
+    expect(readFileSync(`${b.root}/rollback/data-before-update.tar`, 'utf8')).toBe(
+      'DATA:left-behind\n',
+    );
+    // Newer data is never replaced by the older copy.
+    expect(existsSync(`${b.dir}/restored-data.tar`)).toBe(false);
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(fixed);
+  });
+
+  it('an unfinished rollback is finished even when twring.com cannot be reached', () => {
+    const b = installed();
+    cutOff(b, true);
+    writeFileSync(`${b.root}/rollback/restoring`, '');
+    b.run(TWRING, ['update'], { STUB_VERSIONS: 'not json' });
+    expect(readFileSync(`${b.dir}/restored-data.tar`, 'utf8')).toBe('DATA:left-behind\n');
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(OLD);
+    expect(b.run(TWRING, ['start']).status).toBe(0);
+  });
+
   it('the next update starts a server that a power loss left stopped, and removes the data copy', () => {
     const b = installed();
-    mkdirSync(`${b.root}/rollback`, { recursive: true });
-    writeFileSync(`${b.root}/rollback/data.tar`, 'DATA:left-behind\n');
+    cutOff(b, false);
     const { status, out } = b.run(TWRING, ['update']);
     expect(status).toBe(0);
     expect(out).toContain('An earlier update was cut off');
