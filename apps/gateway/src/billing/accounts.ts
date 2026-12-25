@@ -71,9 +71,6 @@ export type Claim = z.infer<typeof claimSchema>;
 export const spentTopupSchema = z.object({ hash: z.string().min(1), at: z.iso.datetime() });
 export type SpentTopup = z.infer<typeof spentTopupSchema>;
 
-/** Longer than a plan refresh looks back for purchases (30 days, revenuecat.ts). */
-const SPENT_TOPUP_KEEP_MS = 45 * 86_400_000;
-
 const spentHash = (transactionId: string) =>
   createHash('sha256').update(transactionId).digest('hex');
 
@@ -224,29 +221,13 @@ export class BillingAccounts {
    * do the hashes of its top-ups, written first so a failure in between never frees them.
    */
   async erase(userId: string): Promise<void> {
-    const account = await this.get(userId);
-    const used = new Set([
-      ...(account?.credited_transactions ?? []),
-      ...(account?.refunded_transactions ?? []),
-    ]);
-    if (used.size > 0) {
-      const at = this.now();
-      const hashes = new Set([...used].map(spentHash));
-      await this.spent.update((items) => ({
-        items: [
-          ...items.filter(
-            (row) =>
-              !hashes.has(row.hash) && Date.parse(row.at) > at.getTime() - SPENT_TOPUP_KEEP_MS,
-          ),
-          ...[...hashes].map((hash) => ({ hash, at: at.toISOString() })),
-        ],
-        result: undefined,
-      }));
-    }
-    await this.accounts.update((items) => ({
+    await this.keepSpent(await this.get(userId));
+    const removed = await this.accounts.update((items) => ({
       items: items.filter((account) => account.user_id !== userId),
-      result: undefined,
+      result: items.find((account) => account.user_id === userId),
     }));
+    // A top-up credited since the first read.
+    await this.keepSpent(removed);
     await this.claims.update((items) => ({
       items: items.map((claim) => {
         if (claim.user_id !== userId) return claim;
@@ -254,5 +235,20 @@ export class BillingAccounts {
       }),
       result: undefined,
     }));
+  }
+
+  /** Never trimmed: the store's message about a purchase can be sent again at any time. */
+  private async keepSpent(account: BillingAccount | undefined): Promise<void> {
+    const ids = [
+      ...(account?.credited_transactions ?? []),
+      ...(account?.refunded_transactions ?? []),
+    ];
+    if (ids.length === 0) return;
+    const at = this.now().toISOString();
+    await this.spent.update((items) => {
+      const kept = new Set(items.map((row) => row.hash));
+      const fresh = [...new Set(ids.map(spentHash))].filter((hash) => !kept.has(hash));
+      return { items: [...items, ...fresh.map((hash) => ({ hash, at }))], result: undefined };
+    });
   }
 }

@@ -346,6 +346,13 @@ describe('applying RevenueCat events', () => {
     expect((await accounts.get(holder))!.topup_seconds).toBe(0);
   });
 
+  it('keeps a top-up credited while the account was being deleted', async () => {
+    const { accounts } = await setup();
+    const credit = accounts.update(USER, (a) => ({ ...a, credited_transactions: ['GPA.7'] }));
+    await Promise.all([accounts.erase(USER), credit]);
+    expect([...(await accounts.spentTopups(['GPA.7', 'GPA.8']))]).toEqual(['GPA.7']);
+  });
+
   it('a refunded top-up stays refunded after Delete my data, and a new one still counts', async () => {
     const { rest, sync, accounts } = await setup();
     await sync.apply(refund({ transaction_id: 'GPA.7' }));
