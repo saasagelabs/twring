@@ -1,3 +1,4 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -23,7 +24,13 @@ function Dot({ delay, color, still }: { delay: number; color: string; still: boo
   return <Animated.View style={[styles.dot, { backgroundColor: color }, motion]} />;
 }
 
-/** Fixed line above the composer, so status changes never move the list or the keyboard. */
+/** The room the newest message keeps free for the status line. */
+export const STATUS_LINE_ROOM = 40;
+
+/**
+ * Lies over the bottom of the list, so status changes never move the list or the keyboard and an
+ * empty line leaves no gap: older messages fade out under it instead of being cut off.
+ */
 export function StatusLine({
   name,
   content,
@@ -49,8 +56,15 @@ export function StatusLine({
             : `${name} is working`
           : undefined
       }
+      pointerEvents={content.kind === 'empty' ? 'none' : 'auto'}
       style={styles.line}
     >
+      <LinearGradient
+        pointerEvents="none"
+        colors={[palette.fadeStart, palette.background, palette.background]}
+        locations={content.kind === 'empty' ? [0, 1, 1] : [0, 0.3, 1]}
+        style={StyleSheet.absoluteFill}
+      />
       {content.kind === 'working' && (
         <>
           <Text numberOfLines={1} style={[styles.working, { color: palette.accent }]}>
@@ -102,7 +116,11 @@ export function StatusLine({
 }
 const styles = StyleSheet.create({
   line: {
-    minHeight: 40,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    minHeight: STATUS_LINE_ROOM,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

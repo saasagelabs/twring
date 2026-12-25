@@ -1,3 +1,4 @@
+import { DEMO_AGENT_ID } from '@twring/contracts';
 import { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -13,8 +14,11 @@ import Animated, {
 import { avatarInitial } from '@/theme/call-visuals';
 import { cachedAgentAvatar } from '@/agents/avatar-cache';
 import { twringApi } from '@/api';
+import { avatarColours } from '@/theme/avatar-colour';
 import { font } from '@/theme/fonts';
 import { usePalette, glow, callPalette } from '@/theme/tokens';
+
+import { TwringMark } from './Brand';
 
 function PulseRing({
   size,
@@ -50,7 +54,7 @@ function PulseRing({
   );
 }
 
-/** A glass initial with optional presence indicator. Decorative: the name is always nearby. */
+/** The agent's photo, or its letter on its own colours (the guide wears the mark), with an optional presence indicator. Decorative: the name is always nearby. */
 export function Avatar({
   id,
   name,
@@ -85,6 +89,7 @@ export function Avatar({
     };
   }, [avatarVersion, id]);
   const reducedMotion = useReducedMotion();
+  const colours = avatarColours(id);
   const dotSize = Math.max(8, size * 0.2);
   return (
     <View
@@ -101,9 +106,9 @@ export function Avatar({
             width: size,
             height: size,
             borderRadius: size / 2,
-            backgroundColor: palette.surfaceRaised,
+            backgroundColor: id === DEMO_AGENT_ID ? palette.accent : colours.fill,
             borderColor: online ? palette.accent : palette.border,
-            borderWidth: online ? 1.5 : 1,
+            borderWidth: online ? 2 : 0,
             boxShadow: online ? glow.online : undefined,
           },
         ]}
@@ -114,10 +119,12 @@ export function Avatar({
             style={{ width: size, height: size, borderRadius: size / 2 }}
             onError={() => setPhoto(undefined)}
           />
+        ) : id === DEMO_AGENT_ID ? (
+          <TwringMark size={size * 0.72} stroke={6} color={palette.onAccent} glow={false} />
         ) : (
           <Text
             allowFontScaling={false}
-            style={{ fontFamily: font.title, color: palette.textPrimary, fontSize: size * 0.42 }}
+            style={{ fontFamily: font.title, color: colours.letter, fontSize: size * 0.42 }}
           >
             {avatarInitial(name)}
           </Text>

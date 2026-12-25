@@ -155,8 +155,9 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 9,
   },
-  own: { maxWidth: '82%' },
-  agent: { maxWidth: '90%' },
+  // One tight corner points at who spoke.
+  own: { maxWidth: '82%', borderBottomRightRadius: 5 },
+  agent: { maxWidth: '90%', borderBottomLeftRadius: 5 },
   fold: { maxHeight: FOLD_HEIGHT, overflow: 'hidden' },
   fade: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 56 },
   showAll: { minHeight: 48, justifyContent: 'center' },

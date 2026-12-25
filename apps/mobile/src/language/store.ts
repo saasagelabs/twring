@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { twringApi } from '@/api';
 import { authController } from '@/auth';
 import { onForeground } from '@/hooks/foreground';
+import { savedScreens } from '@/saved/screens';
 import { onActiveServerChanged } from '@/servers/active';
 
 /**
@@ -50,8 +51,10 @@ export const languageStore = {
     generation += 1;
     loading = undefined;
     const asked = generation;
+    const keep = savedScreens.saver('language');
     const saved = await api.setLanguage(language);
     if (asked === generation) set(loaded(saved));
+    keep(saved);
     return saved.language;
   },
   /** Asks the server once; `force` asks again (Settings opening). */
@@ -65,11 +68,16 @@ export const languageStore = {
       set({ status: 'unavailable' });
       return Promise.resolve();
     }
+    // The language from last time shows at once; the server's answer follows.
+    const known = state.status === 'unknown' ? savedScreens.peek('language') : undefined;
+    if (known !== undefined) set(loaded(known));
     const asked = generation;
+    const keep = savedScreens.saver('language');
     const request = api.getLanguage().then(
       (settings) => {
         if (asked !== generation) return;
         set(settings === undefined ? { status: 'unavailable' } : loaded(settings));
+        if (settings !== undefined) keep(settings);
       },
       () => {
         // A failure keeps a language already known; otherwise the row says it is unavailable.

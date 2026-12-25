@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { usePalette, radius } from '@/theme/tokens';
+import { glow, usePalette, radius } from '@/theme/tokens';
 
 /** The knob rests at left 3 and slides this far when on (a transform, never a layout prop). */
 export const KNOB_TRAVEL = 20;
@@ -49,6 +49,7 @@ export function Toggle({ value, onValueChange, disabled, accessibilityLabel }: P
         styles.track,
         {
           backgroundColor: value ? palette.accent : palette.toggleOff,
+          boxShadow: value && !disabled ? glow.soft : undefined,
           opacity: disabled ? 0.5 : 1,
         },
       ]}

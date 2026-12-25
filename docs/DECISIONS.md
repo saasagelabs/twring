@@ -2213,6 +2213,17 @@ they are: plain black looked dull. This replaces the 30 November decision to kee
 - Twring's own colour stays exactly #19D6F2 everywhere, guarded by a test. The logo is not redrawn.
 - Danger splits in two: a soft pink for words, a fuller red (`dangerFill`) behind white.
 
+**Revised the same day**, after the owner saw it on an iPhone (dull, no glow, an empty band at the
+bottom, "plastic"), and asked to keep the old black:
+
+- The background is pure black (#000000) again; cards, words and red are brighter, corners tighter,
+  and each card has one fine edge.
+- Twring's cyan glows on the header mark, main buttons, the active tab and the hero card.
+- An agent without a photo has a flat colour of its own with its letter; the Twring guide wears the
+  existing mark.
+- Screens pad the bottom themselves (`theme/edges.ts`): the native safe area padded tab screens
+  twice on iPhone.
+
 ### Consequences
 
 - Every screen changes look at once; tests that locked the old look now lock the new one.

@@ -1,26 +1,41 @@
 import { Redirect, Tabs } from 'expo-router';
-import { useSyncExternalStore } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View, type ColorValue } from 'react-native';
+import { useSyncExternalStore, type ComponentProps } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type ColorValue,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { totalUnread } from '@/agents/order';
 import { Icon, type IconName } from '@/components/Icon';
 import { firstRunOpening, subscribeFirstRunOpening } from '@/onboarding/state';
 import { useUnseenMissed } from '@/ring/use-missed';
+import { useWarmScreens } from '@/saved/use-warm-screens';
 import { useChatList } from '@/threads/chats';
-import { radius, type, usePalette } from '@/theme/tokens';
+import { bottomEdge } from '@/theme/edges';
+import { glow, radius, type, usePalette } from '@/theme/tokens';
 
 /** Tab names grow with the phone's text size up to here; the bar grows with them. */
 const LABEL_MAX_SCALE = 1.6;
-const LABEL_LINE = 16;
+const LABEL_LINE = 17;
 /** The icon's slot and the space around it and the name. */
-const BAR_ROOM = 42;
+const BAR_ROOM = 48;
+
+/** One plain tab on both phones: Android's own button draws a large grey circle at every tap. */
+function TabButton(props: ComponentProps<typeof Pressable>) {
+  return <Pressable accessibilityRole="tab" {...props} android_ripple={null} />;
+}
 
 export default function TabsLayout() {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const labelHeight = Math.ceil(LABEL_LINE * Math.min(Math.max(fontScale, 1), LABEL_MAX_SCALE));
+  useWarmScreens();
   const { threads } = useChatList();
   const unread = totalUnread(threads);
   const { count: missedCount } = useUnseenMissed();
@@ -31,7 +46,10 @@ export default function TabsLayout() {
       // The active tab sits on a soft pill behind its icon (look v2, spec 3).
       return (
         <View
-          style={[styles.pill, focused && { backgroundColor: palette.accentTintStrong }]}
+          style={[
+            styles.pill,
+            focused && { backgroundColor: palette.accentTintStrong, boxShadow: glow.soft },
+          ]}
           importantForAccessibility="no"
           accessibilityElementsHidden
         >
@@ -50,7 +68,9 @@ export default function TabsLayout() {
         tabBarInactiveTintColor: palette.textSecondary,
         tabBarStyle: {
           // The default height is fixed, so large text ran under the phone's own bar.
-          height: BAR_ROOM + labelHeight + insets.bottom,
+          height: BAR_ROOM + labelHeight + bottomEdge(insets.bottom),
+          paddingTop: 5,
+          paddingBottom: bottomEdge(insets.bottom),
           backgroundColor: palette.surface,
           borderTopColor: palette.border,
           borderTopWidth: StyleSheet.hairlineWidth,
@@ -59,12 +79,13 @@ export default function TabsLayout() {
           <Text
             numberOfLines={1}
             maxFontSizeMultiplier={LABEL_MAX_SCALE}
-            style={[type.tabLabel, { color }]}
+            style={[type.tabLabel, styles.label, { color }]}
           >
             {children}
           </Text>
         ),
         tabBarIconStyle: styles.iconSlot,
+        tabBarButton: ({ ref: _ref, ...props }) => <TabButton {...props} />,
       }}
     >
       <Tabs.Screen
@@ -95,6 +116,7 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
+  label: { marginTop: 3 },
   iconSlot: { width: 64, height: 32 },
   pill: {
     width: 60,

@@ -37,9 +37,10 @@ vi.mock('expo-router', () => ({
   useFocusEffect: () => undefined,
 }));
 vi.mock('@/agents/agent-cache', () => ({
-  agentCache: () => ({}),
+  savedAgents: {},
   OFFLINE_SAVED_AGENTS: 'No connection. Showing your agents from last time.',
 }));
+vi.mock('@/saved/screens', () => ({ savedScreens: { saver: () => () => undefined } }));
 vi.mock('@/agents/home-rows', () => ({
   BROKEN_BUILD: 'broken',
   CONNECT_ANOTHER: 'Connect another agent',

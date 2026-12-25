@@ -22,12 +22,16 @@ export function agentCache(
   scope: () => string | undefined = currentScope,
   store: (scope: string) => JsonStore = (key) => fileStore('agents', key),
 ): ResourceCache<Agent[]> {
+  let held: { key: string; agents: Agent[] } | undefined;
   return {
+    peek: () => (held !== undefined && held.key === scope() ? held.agents : undefined),
     async load() {
       const key = scope();
       if (key === undefined) return undefined;
       try {
-        return parseSavedAgents(await store(key).load());
+        const agents = parseSavedAgents(await store(key).load());
+        if (agents !== undefined && held?.key !== key) held = { key, agents };
+        return agents;
       } catch {
         return undefined;
       }
@@ -37,6 +41,7 @@ export function agentCache(
       return (agents) => {
         // The scope the load started under: a switch meanwhile drops the save.
         if (key === undefined || scope() !== key) return;
+        held = { key, agents };
         void store(key)
           .save({ agents })
           .catch(() => undefined);
@@ -44,3 +49,6 @@ export function agentCache(
     },
   };
 }
+
+/** The one the tabs share, so Recents has names and photos on its first frame. */
+export const savedAgents = agentCache();

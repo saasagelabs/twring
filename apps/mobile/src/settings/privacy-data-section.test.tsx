@@ -57,6 +57,7 @@ vi.mock('@/ring/service', () => ({
   pushRegistration: { forget: mocks.forget, signedOut: vi.fn() },
 }));
 vi.mock('@/servers/switching', () => ({ leaveServer: mocks.leaveServer }));
+vi.mock('@/saved/screens', () => ({ savedScreens: { forget: () => Promise.resolve() } }));
 vi.mock('@/threads/chats', () => ({ chatController: () => undefined }));
 vi.mock('@/theme/tokens', () => ({
   usePalette: () => ({ textPrimary: '#fff', textSecondary: '#aaa', border: '#333' }),

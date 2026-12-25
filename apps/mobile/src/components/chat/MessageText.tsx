@@ -24,7 +24,7 @@ export function MessageText({
   const link = tone?.link ?? palette.accent;
   const regular = strong ? font.bodyEmphasis : font.body;
   const blocks: TextSegment[][] = [];
-  for (const part of segmentText(text)) {
+  for (const part of segmentText(text.trimEnd())) {
     if (part.kind === 'code' || blocks.length === 0 || blocks.at(-1)?.[0]?.kind === 'code')
       blocks.push([part]);
     else blocks[blocks.length - 1].push(part);

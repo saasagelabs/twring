@@ -43,7 +43,7 @@ export function UnreadDivider() {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: 0, right: 0, bottom: 8, alignItems: 'center' },
+  wrap: { position: 'absolute', left: 0, right: 0, bottom: 52, alignItems: 'center' },
   pill: {
     minHeight: 44,
     minWidth: 44,

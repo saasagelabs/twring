@@ -10,9 +10,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useOnCall } from '@/call/on-call';
+import { bottomEdge } from '@/theme/edges';
 import { type, usePalette } from '@/theme/tokens';
 
 import { TwringLockup } from './Brand';
@@ -58,25 +59,29 @@ export function Screen({
   const chip = onCall.active ? <OnCallChip startedAt={onCall.connectedAt} /> : undefined;
   const branded = brand && title !== undefined;
   // The native SafeAreaView sometimes reported no top inset on Android, putting Back under the
-  // clock (#248), so the top comes from the provider plus the status bar height. The bottom and
-  // side edges stay native: the provider's full-screen bottom inset would double-pad tab screens.
+  // clock (#248), and on iPhone it padded tab screens twice, leaving an empty band above the tabs.
+  // So every edge comes from the provider; a branded screen is a tab, and its bar has the bottom.
   const insets = useSafeAreaInsets();
   const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
   return (
-    <SafeAreaView
-      edges={['bottom', 'left', 'right']}
+    <View
       testID="screen"
       style={[
         styles.container,
         { backgroundColor: palette.background },
-        { paddingTop: Math.max(insets.top, statusBarHeight) },
+        {
+          paddingTop: Math.max(insets.top, statusBarHeight),
+          paddingBottom: branded ? 0 : bottomEdge(insets.bottom),
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
       ]}
     >
       {branded ? (
         <View style={styles.brandHeader}>
           {/* Look v2: the lockup row on top, the big title under it (spec 2, 4). */}
           <View style={styles.lockupRow}>
-            <TwringLockup size={19} glow={false} />
+            <TwringLockup size={20} />
             <View style={styles.lockupRight}>{chip ?? headerRight}</View>
           </View>
           <Text
@@ -110,7 +115,7 @@ export function Screen({
       */}
       <KeyboardAvoidingView behavior="padding" style={styles.body}>
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, branded && styles.brandContent]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -131,7 +136,7 @@ export function Screen({
         </ScrollView>
         {footer !== undefined && <View style={styles.footer}>{footer}</View>}
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -152,9 +157,10 @@ const styles = StyleSheet.create({
   headerSlot: { minWidth: 36, alignItems: 'center' },
   headerCenter: { flex: 1, alignItems: 'center' },
   content: { paddingHorizontal: 22, paddingVertical: 16, gap: 18 },
+  brandContent: { paddingTop: 10, paddingBottom: 24 },
   footer: {
     paddingHorizontal: 22,
-    paddingBottom: 24,
+    paddingBottom: 14,
     paddingTop: 8,
     gap: 12,
   },

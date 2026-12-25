@@ -26,13 +26,13 @@ vi.mock('react-native', () => ({
   },
 }));
 vi.mock('react-native-safe-area-context', () => ({
-  SafeAreaView: 'SafeAreaView',
   useSafeAreaInsets: () => mocks.insets,
 }));
 vi.mock('expo-router', () => ({
   router: { canGoBack: () => false, back: vi.fn(), replace: vi.fn() },
 }));
 vi.mock('@/call/on-call', () => ({ useOnCall: () => ({ active: false }) }));
+vi.mock('@/theme/edges', () => import('../theme/edges'));
 vi.mock('@/theme/tokens', () => ({
   type: new Proxy({}, { get: () => ({ fontSize: 0 }) }),
   usePalette: () => ({ background: 'bg', textPrimary: 'primary' }),
@@ -43,17 +43,18 @@ vi.mock('./OnCallChip', () => ({ OnCallChip: () => null }));
 
 import { Screen } from './Screen';
 
-function rootStyle(): Record<string, unknown> {
-  const root = Screen({ children: null }) as ReactElement<{
-    edges: string[];
+function rootStyle(tab = false): Record<string, unknown> {
+  const root = Screen({
+    children: null,
+    ...(tab && { brand: true, title: 'Agents' }),
+  }) as ReactElement<{
     style: unknown[];
     testID: string;
   }>;
   expect(isValidElement(root)).toBe(true);
-  expect(root.type).toBe('SafeAreaView');
+  // A plain View: the native SafeAreaView padded tab screens twice on iPhone.
+  expect(root.type).toBe('View');
   expect(root.props.testID).toBe('screen');
-  // Top is not a native edge: it comes from the provider, the other edges from SafeAreaView.
-  expect(root.props.edges).toEqual(['bottom', 'left', 'right']);
   return Object.assign({}, ...(root.props.style as object[]).flat()) as Record<string, unknown>;
 }
 
@@ -63,7 +64,7 @@ it('pads below the Android status bar when the provider reports no top inset (#2
   mocks.statusBar = 24;
   const style = rootStyle();
   expect(style).toMatchObject({ paddingTop: 24 });
-  expect(style).not.toHaveProperty('paddingBottom');
+  expect(style).toMatchObject({ paddingBottom: 8 });
 });
 
 it('uses the larger of the inset and the status bar', () => {
@@ -72,7 +73,7 @@ it('uses the larger of the inset and the status bar', () => {
   mocks.statusBar = 24;
   const style = rootStyle();
   expect(style).toMatchObject({ paddingTop: 32 });
-  expect(style).not.toHaveProperty('paddingBottom');
+  expect(style).toMatchObject({ paddingBottom: 16 });
 });
 
 it('ignores the status bar height on iOS', () => {
@@ -81,5 +82,11 @@ it('ignores the status bar height on iOS', () => {
   mocks.statusBar = 99;
   const style = rootStyle();
   expect(style).toMatchObject({ paddingTop: 47 });
-  expect(style).not.toHaveProperty('paddingBottom');
+  expect(style).toMatchObject({ paddingBottom: 20 });
+});
+
+it('leaves the bottom of a tab screen to the tab bar', () => {
+  mocks.os = 'ios';
+  mocks.insets = { top: 47, bottom: 34, left: 0, right: 0 };
+  expect(rootStyle(true)).toMatchObject({ paddingBottom: 0 });
 });

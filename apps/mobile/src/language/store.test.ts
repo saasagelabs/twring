@@ -6,6 +6,10 @@ const gets: Pending[] = [];
 const puts: Pending[] = [];
 let serverChanged: (() => void) | undefined;
 
+const saved = vi.hoisted(() => ({ language: undefined, keep: vi.fn() }));
+vi.mock('@/saved/screens', () => ({
+  savedScreens: { peek: () => saved.language, saver: () => saved.keep },
+}));
 vi.mock('@/api', () => ({
   twringApi: () => ({
     getLanguage: () =>

@@ -1,9 +1,16 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi, type Mock } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn<() => Promise<{ language: string; trial_languages?: string[] } | undefined>>(),
 }));
 
+const saved = vi.hoisted((): { language: unknown; keep: Mock } => ({
+  language: undefined,
+  keep: vi.fn(),
+}));
+vi.mock('@/saved/screens', () => ({
+  savedScreens: { peek: () => saved.language, saver: () => saved.keep },
+}));
 vi.mock('@/api', () => ({ twringApi: () => ({ getLanguage: mocks.get }) }));
 vi.mock('@/auth', () => ({ authController: () => undefined }));
 vi.mock('@/hooks/foreground', () => ({ onForeground: () => () => undefined }));
@@ -47,4 +54,14 @@ it('keeps the trial languages a server offers, and none when it sends none', asy
   mocks.get.mockResolvedValueOnce({ language: 'en', trial_languages: [] });
   await languageStore.load(true);
   expect(languageStore.get()).toStrictEqual({ status: 'loaded', language: 'en' });
+});
+
+it('shows the language from last time while the server is asked, and keeps the new one', async () => {
+  saved.language = { language: 'hi' };
+  mocks.get.mockResolvedValue({ language: 'es' });
+  languageStore.reset();
+  expect(languageStore.get()).toEqual({ status: 'loaded', language: 'hi' });
+  await languageStore.load(true);
+  expect(languageStore.get()).toEqual({ status: 'loaded', language: 'es' });
+  expect(saved.keep).toHaveBeenLastCalledWith({ language: 'es' });
 });

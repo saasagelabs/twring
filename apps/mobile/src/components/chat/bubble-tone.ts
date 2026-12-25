@@ -37,7 +37,7 @@ export function bubbleTone(palette: Palette, own: boolean, highlighted = false):
     };
   return {
     background: highlighted ? palette.accentTint : palette.surface,
-    border: highlighted ? palette.accent : 'transparent',
+    border: highlighted ? palette.accent : palette.border,
     text: palette.textPrimary,
     secondary: palette.textTertiary,
     link: palette.accent,

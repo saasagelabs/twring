@@ -6,7 +6,7 @@ import { File } from 'expo-file-system';
 import { useReducedMotion } from 'react-native-reanimated';
 import { Icon } from '@/components/Icon';
 import { font } from '@/theme/fonts';
-import { usePalette, radius, type, callPalette } from '@/theme/tokens';
+import { glow, usePalette, radius, type, callPalette } from '@/theme/tokens';
 import { callDuration } from '@/threads/presentation';
 import { canSend, composerAction, COMPOSER_LIMIT, micPress } from './composer-state';
 import { VoiceConsentCard } from './PrivateChat';
@@ -272,7 +272,9 @@ export function Composer({
           </Pressable>
         </View>
       ) : (
-        <View style={[styles.row, { backgroundColor: palette.surface }]}>
+        <View
+          style={[styles.row, { backgroundColor: palette.surface, borderColor: palette.border }]}
+        >
           {filesAvailable && (
             <Pressable
               accessibilityRole="button"
@@ -331,7 +333,7 @@ export function Composer({
                       else void start();
                     }
               }
-              style={[styles.send, { backgroundColor: palette.accent }]}
+              style={[styles.send, { backgroundColor: palette.accent, boxShadow: glow.button }]}
             >
               <Icon
                 name={canSend(value, fileCount) ? 'send' : 'mic'}
@@ -366,8 +368,10 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     gap: 4,
     marginHorizontal: 16,
-    marginVertical: 10,
+    marginTop: 4,
+    marginBottom: 6,
     padding: 4,
+    borderWidth: 1,
     borderRadius: radius.xxl,
   },
   attach: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },

@@ -40,6 +40,7 @@ vi.mock('react', async (importOriginal) => ({
   },
 }));
 vi.mock('@/theme/tokens', () => ({
+  glow: {},
   radius: { pill: 0 },
   callPalette: { textPrimary: 'p' },
   usePalette: () => ({ accent: 'a', toggleOff: 'b', toggleKnobOff: 'w', toggleKnobOn: 'k' }),

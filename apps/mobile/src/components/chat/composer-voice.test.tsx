@@ -74,6 +74,7 @@ vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('@/theme/fonts', () => ({ font: {} }));
 vi.mock('@/theme/tokens', () => ({
+  glow: {},
   radius: {},
   type: new Proxy({}, { get: () => ({ fontSize: 0 }) }),
   usePalette: () => ({}),

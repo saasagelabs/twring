@@ -13,6 +13,14 @@ function manufacturer(): string | undefined {
   return typeof constants.Manufacturer === 'string' ? constants.Manufacturer : undefined;
 }
 
+/** The last microphone answer: a screen opened later starts from it instead of a blank value. */
+let lastMicrophone: MicrophonePermission | undefined;
+
+/** Reads the microphone permission ahead of the first screen that shows it. */
+export async function warmReadiness(): Promise<void> {
+  lastMicrophone = await microphonePermission.status().catch(() => lastMicrophone);
+}
+
 /** The readiness rows, re-read whenever the app comes back (from system settings, usually). */
 export function useReadiness(): {
   rows: ReadinessRow[];
@@ -23,8 +31,10 @@ export function useReadiness(): {
   fix(id: ReadinessId): Promise<void>;
 } {
   const [ring, setRing] = useState(() => ringPlatform.permissions());
-  const [microphone, setMicrophone] = useState<MicrophonePermission>('undetermined');
-  const [read, setRead] = useState(false);
+  const [microphone, setMicrophone] = useState<MicrophonePermission>(
+    () => lastMicrophone ?? 'undetermined',
+  );
+  const [read, setRead] = useState(() => lastMicrophone !== undefined);
   const active = useRef(true);
   const refresh = useCallback(() => {
     // A failed microphone read keeps the previous microphone state; ring permissions are re-read.
@@ -37,7 +47,10 @@ export function useReadiness(): {
       .then((status) => {
         if (!active.current) return;
         setRing(ringPlatform.permissions());
-        if (status !== undefined) setMicrophone(status);
+        if (status !== undefined) {
+          lastMicrophone = status;
+          setMicrophone(status);
+        }
         setRead(true);
       });
   }, []);

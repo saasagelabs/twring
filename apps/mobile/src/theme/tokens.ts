@@ -8,8 +8,10 @@ export const radius = {
   md: 14,
   lg: 18,
   xl: 22,
-  /** Cards: settings groups, the hero card, sheets (look v2). */
-  card: 24,
+  /** Cards: settings groups, the hero card, bubbles. Tight enough to look cut, not moulded. */
+  card: 18,
+  /** Wide buttons. The round call and send buttons stay `pill`. */
+  button: 16,
   xxl: 28,
   pill: 999,
 } as const;
@@ -44,8 +46,19 @@ export const type = {
   code: { fontFamily: font.display, fontSize: 40, letterSpacing: 4 },
 } as const;
 
-/** Glows (box-shadow). Glow means live: only the call ring, speaking, online and ringing use these. */
+/** The fine light line along the top inside edge of a card: a crisp cut instead of a soft blob. */
+export const cutEdge = 'inset 0 1px 0 rgba(255,255,255,0.07)';
+
+/**
+ * Glows (box-shadow), always in Twring's own colour. The main button, the round call button, the
+ * active tab and a switch that is on carry `button` or `soft`; the stronger ones are for live things
+ * (the call ring, speaking, online, ringing).
+ */
 export const glow = {
+  // A tight bright rim and a wide faint one: it reads as light, not as a blurred shadow.
+  button: '0 0 5px rgba(25,214,242,0.6), 0 0 22px rgba(25,214,242,0.3)',
+  soft: '0 0 4px rgba(25,214,242,0.4), 0 0 16px rgba(25,214,242,0.2)',
+  card: '0 0 3px rgba(25,214,242,0.3), 0 0 24px rgba(25,214,242,0.14)',
   accent: '0 0 24px rgba(25,214,242,0.6)',
   accentSoft: '0 0 32px rgba(25,214,242,0.2)',
   online: '0 0 12px rgba(25,214,242,0.27)',
@@ -77,6 +90,9 @@ export interface Palette {
   accentTint: string;
   /** Stronger cyan fill for active controls and the caller's own bubble. */
   accentTintStrong: string;
+  /** The top-left and bottom-right of the large teal card. */
+  heroFrom: string;
+  heroTo: string;
   /** Inactive dots, handles and tracks: decoration only, never text. */
   inactive: string;
   /** Low-emphasis supporting text. The quietest color that text people must read may use (4.5:1 or better on every surface). */
@@ -135,56 +151,59 @@ export interface Palette {
 }
 
 const dark: Palette = {
-  background: '#060910',
-  surface: '#111920',
-  surfaceRaised: '#18232C',
-  sheet: '#111920',
-  textPrimary: '#F6F9FF',
-  textSecondary: '#A7AFBC',
-  textTertiary: '#939CAA',
-  textMuted: '#5B6572',
-  border: '#252F37',
-  borderStrong: '#34414B',
-  borderAccent: 'rgba(25,214,242,0.35)',
+  // Pure black stays (owner, 25 December 2026): the light comes from what sits on it.
+  background: '#000000',
+  surface: '#141B22',
+  surfaceRaised: '#1C252D',
+  sheet: '#141B22',
+  textPrimary: '#FFFFFF',
+  textSecondary: '#C3CEDB',
+  textTertiary: '#A3AFBD',
+  textMuted: '#657382',
+  border: '#2B3842',
+  borderStrong: '#3A4852',
+  borderAccent: 'rgba(25,214,242,0.45)',
   // Twring's own colour: never changes with a redesign (owner rule, 25 December 2026).
   accent: '#19D6F2',
   accentBright: '#5FF2FF',
   accentDim: '#0A8AAA',
-  accentTint: '#0C1D26',
-  accentTintStrong: '#112F3A',
-  inactive: '#3A4650',
+  accentTint: '#07232C',
+  accentTintStrong: '#0B3743',
+  heroFrom: '#0F4A59',
+  heroTo: '#08242D',
+  inactive: '#43505A',
   onAccent: '#001620',
   success: '#19D6F2',
   warning: '#FFB547',
-  danger: '#F5808F',
+  danger: '#FF5C6C',
   dangerFill: '#FF4D5E',
   toggleOff: '#A3ABBB',
   toggleKnobOff: '#FFFFFF',
-  toggleKnobOn: '#060910',
+  toggleKnobOn: '#000000',
   onDanger: '#FFFFFF',
   listening: '#19D6F2',
   reconnecting: '#FFB547',
   userSpeaking: '#19D6F2',
   speaking: '#E8EAEE',
-  working: '#A7AFBC',
-  dangerBorder: '#F5808F55',
-  dangerBorderStrong: '#F5808F88',
+  working: '#B9C4D1',
+  dangerBorder: '#FF5C6C66',
+  dangerBorderStrong: '#FF5C6C99',
   warningBorder: '#FFB54755',
   scrim: 'rgba(3,5,9,0.76)',
   scrimSoft: 'rgba(3,5,9,0.48)',
-  fadeStart: 'rgba(6,9,16,0)',
-  fadeEnd: 'rgba(6,9,16,0.9)',
-  glass: 'rgba(17,25,32,0.72)',
-  glassStrong: 'rgba(17,25,32,0.92)',
+  fadeStart: 'rgba(0,0,0,0)',
+  fadeEnd: 'rgba(0,0,0,0.94)',
+  glass: 'rgba(18,24,30,0.72)',
+  glassStrong: 'rgba(18,24,30,0.92)',
   accentFade: 'rgba(25,214,242,0.01)',
   accentRing: 'rgba(25,214,242,0.2)',
   warningRing: 'rgba(255,181,71,0.2)',
-  dangerTint: 'rgba(245,128,143,0.1)',
-  surfaceSunken: '#111920',
-  iconQuiet: '#F6F9FF',
-  iconMuted: '#A7AFBC',
-  textDisabled: '#6B7582',
-  dotOffline: '#4A5662',
+  dangerTint: 'rgba(255,92,108,0.14)',
+  surfaceSunken: '#141B22',
+  iconQuiet: '#FFFFFF',
+  iconMuted: '#B9C4D1',
+  textDisabled: '#748291',
+  dotOffline: '#5A6B79',
   ringOutline: '#E8EAEE',
   bubbleOwn: '#19D6F2',
   bubbleOwnText: '#001620',

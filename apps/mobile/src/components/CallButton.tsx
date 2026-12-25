@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet } from 'react-native';
 
 import { warmCall } from '@/call/warmup';
-import { usePalette } from '@/theme/tokens';
+import { glow, usePalette } from '@/theme/tokens';
 
 import { Icon } from './Icon';
 
@@ -17,7 +17,7 @@ interface Props {
 export function CallButton({ name, onPress, disabled = false, variant = 'outline' }: Props) {
   const palette = usePalette();
   const fill = variant === 'fill' && !disabled;
-  // Look v2: solid rounds, no outline; the quiet one sits on the teal tint.
+  // The main one glows; the quiet one sits on the teal tint with a thin cyan edge.
   const background = fill
     ? palette.accent
     : disabled
@@ -34,7 +34,12 @@ export function CallButton({ name, onPress, disabled = false, variant = 'outline
       onPressIn={disabled ? undefined : warmCall}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: background, opacity: pressed ? 0.7 : 1 },
+        {
+          backgroundColor: background,
+          borderColor: fill || disabled ? 'transparent' : palette.borderAccent,
+          boxShadow: fill ? glow.button : undefined,
+          opacity: pressed ? 0.7 : 1,
+        },
       ]}
     >
       <Icon name="phone" size={22} color={iconColor} />
@@ -47,6 +52,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
