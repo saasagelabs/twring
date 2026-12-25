@@ -22,8 +22,12 @@ export const CALL_TIMEOUTS = {
   gatewayReadyMs: 20_000,
   /** How long a lost connection may last before the call shows it; a shorter drop is not mentioned. */
   reconnectShownAfterMs: 2_000,
-  /** How long a lost connection may last, counted from the drop, before the call fails. */
-  reconnectBudgetMs: 20_000,
+  /**
+   * How long a lost connection may last, counted from the drop, before the call fails. The server
+   * holds a dropped caller about 40 to 50 s (LiveKit notices in 20 to 30 s, then the gateway's 20 s
+   * rejoin grace), so giving up sooner loses calls that could still come back.
+   */
+  reconnectBudgetMs: 45_000,
   /** Best-effort server hang-up during cleanup. */
   endRequestMs: 3_000,
   /** One microphone mute/unmute on the transport; past it the view rolls back to the real state. */
@@ -31,6 +35,16 @@ export const CALL_TIMEOUTS = {
   /** Waiting for the background service start and then its stop, so hang-up always finishes. */
   backgroundStopMs: 5_000,
 } as const;
+
+/** `promise`, or a rejection as soon as `signal` aborts, for work that may ignore its signal. */
+export function orAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new Error('aborted'));
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort);
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
 
 /**
  * A signal that aborts when `parent` aborts or after `ms`. Hand-rolled because React Native's

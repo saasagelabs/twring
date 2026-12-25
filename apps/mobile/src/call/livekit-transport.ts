@@ -18,6 +18,7 @@ import {
   RoomEvent,
   Track,
   type Participant,
+  type ReconnectContext,
   type RemoteParticipant,
 } from 'livekit-client';
 
@@ -41,6 +42,21 @@ import {
  */
 export function prepareLiveKit(url: string): Promise<void> {
   return new Room().prepareConnection(url);
+}
+
+/** Past this LiveKit stops trying. Longer than `reconnectBudgetMs`, so the call gives up first. */
+const RECONNECT_GIVE_UP_MS = 60_000;
+/** One signal attempt; a try stuck on a dead route must not eat the reconnect budget. */
+const SIGNAL_ATTEMPT_TIMEOUT_MS = 8_000;
+
+/**
+ * The wait before LiveKit's next reconnect try, or null to stop. LiveKit's own policy waits 7 to
+ * 8 s between later tries, so a phone back online could sit idle that long.
+ */
+export function reconnectDelayMs({ retryCount, elapsedMs }: ReconnectContext): number | null {
+  if (elapsedMs >= RECONNECT_GIVE_UP_MS) return null;
+  if (retryCount === 0) return 0;
+  return retryCount === 1 ? 300 : 1_500;
 }
 
 /** Status packets are UTF-8 JSON (captions can hold any language); oversized ones are dropped. */
@@ -96,6 +112,7 @@ export class LiveKitCallTransport implements CallTransport {
   private readonly room = new Room({
     adaptiveStream: false,
     dynacast: false,
+    reconnectPolicy: { nextRetryDelayInMs: reconnectDelayMs },
     // Echo cancellation stays on (Twring's voice must not reach STT). Noise suppression and auto gain
     // are off: on a moto g86 they muffled speech (1-4 kHz 8-12 dB lower, 418 clipped samples) and
     // Deepgram mis-heard 3 of 5 test sentences; without them 4 of 5 were exact. Re-check noisy
@@ -196,7 +213,11 @@ export class LiveKitCallTransport implements CallTransport {
         await this.stopAudioSession();
         throw new Error('connect aborted');
       }
-      await this.room.connect(params.url, params.token, { autoSubscribe: false });
+      await this.room.connect(params.url, params.token, {
+        autoSubscribe: false,
+        // LiveKit keeps this for its reconnect tries too.
+        websocketTimeout: SIGNAL_ATTEMPT_TIMEOUT_MS,
+      });
       if (signal.aborted) throw new Error('connect aborted');
 
       // participantConnected does not fire for a gateway that joined first.

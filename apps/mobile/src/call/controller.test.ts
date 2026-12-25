@@ -149,6 +149,7 @@ function setup(
   options: {
     permission?: MicrophonePermission;
     create?: CallApi['create'];
+    end?: CallApi['end'];
     background?: FakeBackground;
     decideApproval?: TwringApi['decideApproval'];
   } = {},
@@ -161,9 +162,9 @@ function setup(
   const invalid: string[] = [];
   const api: CallApi = {
     create: options.create ?? (() => create.promise),
-    end: (callId) => {
+    end: (callId, signal) => {
       ended.push(callId);
-      return Promise.resolve();
+      return options.end?.(callId, signal) ?? Promise.resolve();
     },
   };
   const controller = new CallController({
@@ -1084,6 +1085,164 @@ describe('CallController failures', () => {
   });
 });
 
+describe('CallController calling again after a lost call', () => {
+  const OTHER: CreateCallResponse = { ...SESSION, call_id: 'call_other6789abcdefghij01' };
+
+  /** A call lost on the network, with `end` deciding each try to end it on the server. */
+  async function lost(end: CallApi['end']) {
+    const log: string[] = [];
+    let calls = 0;
+    const create = vi.fn((_signal: AbortSignal) => {
+      log.push('create');
+      calls += 1;
+      return Promise.resolve(calls === 1 ? SESSION : OTHER);
+    });
+    const ctx = setup({
+      create,
+      end: (callId, signal) => {
+        log.push(`end:${callId}`);
+        return end(callId, signal);
+      },
+    });
+    await connect(ctx);
+    ctx.transport.emit({ type: 'disconnected', cause: 'network' });
+    await settle();
+    expect(ctx.controller.getView().call.status).toBe('FAILED');
+    log.length = 0;
+    create.mockClear();
+    return { ...ctx, log, create };
+  }
+  const offline = () => Promise.reject(new CallApiError('network'));
+  /** Like fetch: nothing comes back until the request is given up. */
+  const hanging = (_callId: string, signal: AbortSignal) =>
+    new Promise<void>((_resolve, reject) => {
+      const abort = () => reject(new CallApiError('timeout'));
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort);
+    });
+
+  it('ends the lost call before creating the new one, and never again after that', async () => {
+    const end = vi.fn<CallApi['end']>().mockImplementationOnce(offline).mockResolvedValue();
+    const ctx = await lost(end);
+    void ctx.controller.start();
+    await settle();
+    expect(ctx.log).toEqual([`end:${CALL_ID}`, 'create']);
+    await ctx.controller.hangUp();
+    ctx.log.length = 0;
+    void ctx.controller.start();
+    await settle();
+    expect(ctx.log).toEqual(['create']);
+  });
+
+  it('does not repeat an end that worked', async () => {
+    const ctx = await lost(() => Promise.resolve());
+    void ctx.controller.start();
+    await settle();
+    expect(ctx.log).toEqual(['create']);
+  });
+
+  it('creates even when ending the lost call fails again', async () => {
+    const ctx = await lost(offline);
+    void ctx.controller.start();
+    await settle();
+    expect(ctx.log).toEqual([`end:${CALL_ID}`, 'create']);
+    expect(ctx.controller.getView().call.status).toBe('CONNECTING');
+  });
+
+  it('forgets a call the server no longer knows', async () => {
+    const ctx = await lost(() => Promise.reject(new CallApiError('http', 'not_found')));
+    void ctx.controller.start();
+    await settle();
+    expect(ctx.log).toEqual(['create']);
+  });
+
+  it('waits for an end still in flight instead of sending a second one', async () => {
+    const first = deferred<void>();
+    const ctx = await lost(() => first.promise);
+    void ctx.controller.start();
+    await settle();
+    expect(ctx.log).toEqual([]);
+    first.resolve();
+    await settle();
+    expect(ctx.log).toEqual(['create']);
+  });
+
+  it('retries an end that was in flight and failed, then creates', async () => {
+    const first = deferred<void>();
+    const end = vi.fn<CallApi['end']>().mockReturnValueOnce(first.promise).mockResolvedValue();
+    const ctx = await lost(end);
+    void ctx.controller.start();
+    await settle();
+    first.reject(new CallApiError('network'));
+    await settle();
+    expect(ctx.log).toEqual([`end:${CALL_ID}`, 'create']);
+  });
+
+  it('joins an answered ring without waiting for the old call to end', async () => {
+    const ctx = await lost(hanging);
+    void ctx.controller.start({}, 'Ada', OTHER);
+    await settle();
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'CONNECTING',
+      callId: OTHER.call_id,
+    });
+    expect(ctx.create).not.toHaveBeenCalled();
+  });
+
+  it('never ends the answered call itself, even if ending it failed before', async () => {
+    const ctx = await lost(offline);
+    void ctx.controller.start({}, 'Ada', SESSION);
+    await settle();
+    expect(ctx.controller.getView().call.status).toBe('CONNECTING');
+    expect(ctx.log).toEqual([]);
+  });
+
+  it('a hang-up while the old call is being ended creates nothing and leaves no timer', async () => {
+    const ctx = await lost(hanging);
+    ctx.timers.advance(CALL_TIMEOUTS.endRequestMs);
+    await settle();
+    void ctx.controller.start();
+    await settle();
+    expect(ctx.log).toEqual([`end:${CALL_ID}`]);
+    await ctx.controller.hangUp();
+    await settle();
+    expect(ctx.controller.getView().call.status).toBe('ENDED');
+    expect(ctx.create).not.toHaveBeenCalled();
+    expect(ctx.timers.pending).toBe(0);
+  });
+
+  it('an end that never settles delays the next call but cannot block it', async () => {
+    const ctx = await lost(() => new Promise<void>(() => undefined));
+    void ctx.controller.start();
+    await settle();
+    ctx.timers.advance(CALL_TIMEOUTS.endRequestMs);
+    await settle();
+    expect(ctx.log).toEqual([`end:${CALL_ID}`]);
+    ctx.timers.advance(CALL_TIMEOUTS.endRequestMs);
+    await settle();
+    expect(ctx.log).toEqual([`end:${CALL_ID}`, 'create']);
+  });
+
+  it('calling again on a dead network fails within the prepare time', async () => {
+    const ctx = await lost(hanging);
+    ctx.create.mockImplementation((signal) => hanging('', signal).then(() => OTHER));
+    void ctx.controller.start();
+    await settle();
+    for (const ms of [CALL_TIMEOUTS.endRequestMs, CALL_TIMEOUTS.endRequestMs]) {
+      ctx.timers.advance(ms);
+      await settle();
+    }
+    expect(ctx.controller.getView().call.status).toBe('PREPARING');
+    ctx.timers.advance(CALL_TIMEOUTS.prepareMs - 2 * CALL_TIMEOUTS.endRequestMs);
+    await settle();
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'FAILED',
+      error: { code: 'CALL_SESSION_CREATE_FAILED' },
+    });
+    expect(ctx.timers.pending).toBe(0);
+  });
+});
+
 describe('CallController reconnect', () => {
   it('recovers within the budget and keeps the same call', async () => {
     const ctx = setup();
@@ -1103,6 +1262,43 @@ describe('CallController reconnect', () => {
         duration_ms: CALL_TIMEOUTS.reconnectBudgetMs - 1,
       }),
     );
+  });
+
+  it('is still reconnecting at 20 s, and coming back at 40 s keeps the same call', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(20_000);
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+    ctx.timers.advance(20_000);
+    ctx.transport.emit({ type: 'reconnected' });
+    expect(ctx.controller.getView().call).toEqual({ status: 'LISTENING', callId: CALL_ID });
+  });
+
+  it('fails 45 s after the drop, not before', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(44_999);
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+    ctx.timers.advance(1);
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'FAILED',
+      error: { code: 'RECONNECT_EXHAUSTED' },
+    });
+  });
+
+  it('a hang-up 30 s into reconnecting ends cleanly, with no timer or late failure', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    ctx.transport.emit({ type: 'reconnecting' });
+    ctx.timers.advance(30_000);
+    expect(ctx.controller.getView().call.status).toBe('RECONNECTING');
+    await ctx.controller.hangUp();
+    expect(ctx.controller.getView().call.status).toBe('ENDED');
+    expect(ctx.timers.pending).toBe(0);
+    ctx.timers.advance(60_000);
+    expect(ctx.controller.getView().call.status).toBe('ENDED');
   });
 
   it('fails when reconnect exceeds its budget', async () => {
