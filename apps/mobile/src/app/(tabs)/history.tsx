@@ -7,6 +7,7 @@ import ReanimatedSwipeable, {
 } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { useReducedMotion } from 'react-native-reanimated';
 
+import { savedAgents } from '@/agents/agent-cache';
 import { twringApi } from '@/api';
 import { ApiError } from '@/api/client';
 import { apiErrorCopy, type ErrorCopy } from '@/api/errors';
@@ -21,7 +22,7 @@ import { Skeleton } from '@/components/Skeleton';
 import { TextButton } from '@/components/TextButton';
 import { Waveform } from '@/components/Waveform';
 import { useNow } from '@/hooks/useNow';
-import { useResource } from '@/hooks/useResource';
+import { useResource, type ResourceCache } from '@/hooks/useResource';
 import {
   DAY_GROUP_LABELS,
   DAY_GROUPS,
@@ -37,8 +38,18 @@ import { canPublishShortcuts } from '@/shortcuts/recent-targets';
 import { publishRecentShortcuts } from '@/platform/shortcuts';
 import { markMissedSeen, setMissedEntries } from '@/ring/missed-seen';
 import { useFocusRefresh } from '@/hooks/foreground';
+import { savedScreens } from '@/saved/screens';
 import { useChatList } from '@/threads/chats';
 import { space, type, usePalette } from '@/theme/tokens';
+
+const savedHistory: ResourceCache<HistoryEntry[]> = {
+  peek: () => savedScreens.peek('history'),
+  load: async () => {
+    await savedScreens.warm();
+    return savedScreens.peek('history');
+  },
+  saver: () => savedScreens.saver('history'),
+};
 
 const DELETE_ACTION = 'delete';
 const DELETE_ACTIONS = [{ name: DELETE_ACTION, label: 'Delete from Recents' }] as const;
@@ -67,19 +78,27 @@ export default function HistoryScreen() {
     const api = twringApi();
     return api === undefined ? Promise.resolve<HistoryEntry[]>([]) : api.history(signal);
   }, []);
-  const history = useResource(load);
+  const history = useResource(load, { cache: savedHistory });
   const agents = useResource(
     useCallback((signal: AbortSignal): Promise<Agent[]> => {
       const api = twringApi();
       return api ? api.listAgents(signal) : Promise.resolve([]);
     }, []),
+    { cache: savedAgents },
   );
   useEffect(() => {
-    if (history.data) setMissedEntries(history.data);
+    // A saved copy is only for show: it must not undo what a newer list already set.
+    if (history.data && !history.stale) setMissedEntries(history.data);
     // An empty list (no api yet) must not wipe the shortcuts that are already set.
-    if (history.data && agents.data && canPublishShortcuts(agents.data))
+    if (
+      history.data &&
+      agents.data &&
+      !history.stale &&
+      !agents.stale &&
+      canPublishShortcuts(agents.data)
+    )
       publishRecentShortcuts(history.data, agents.data);
-  }, [history.data, agents.data]);
+  }, [history.data, history.stale, agents.data, agents.stale]);
   const avatarVersion = (agentId: string) =>
     agents.data?.find((agent) => agent.id === agentId)?.avatar_version;
   const params = useLocalSearchParams<{ call_back?: string; name?: string }>();
@@ -97,7 +116,7 @@ export default function HistoryScreen() {
   const callBackName = callBack?.name;
   // The link waits until chats and the agents list are known, so it does not route too early.
   const chatsKnown = chats.ready;
-  const agentsKnown = agents.data !== undefined || agents.error !== undefined;
+  const agentsKnown = (agents.data !== undefined && !agents.stale) || agents.error !== undefined;
   useEffect(() => {
     if (callBackId === undefined || !chatsKnown || !agentsKnown) return;
     router.setParams({ call_back: undefined, name: undefined });
@@ -131,6 +150,7 @@ export default function HistoryScreen() {
       .then(
         () => {
           setRemoved((current) => new Set([...current, ...ids]));
+          savedScreens.saver('history')(withoutRemoved(entries, new Set(ids)));
           setConfirm(undefined);
           closeRow();
           history.reload({ silent: true });

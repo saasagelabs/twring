@@ -21,6 +21,7 @@ import { deletionSummary } from '@/privacy/deletion';
 import { PRIVACY_SUMMARY } from '@/privacy/policy-sections';
 import { pushRegistration } from '@/ring/service';
 import { leaveServer } from '@/servers/switching';
+import { savedScreens } from '@/saved/screens';
 import { chatController } from '@/threads/chats';
 import { space, type, usePalette } from '@/theme/tokens';
 
@@ -80,6 +81,7 @@ export function PrivacyDataSection({
         setAsking(undefined);
         // Chat text kept on this phone for search goes too.
         void chatController()?.forgetSearch();
+        void savedScreens.forget();
         // The server removed this phone's push registration too: register again on next start.
         // On your own server the phone then leaves it, the way Leave this server does.
         // Leaving removes the profile here whatever the server says; nothing is left to report.

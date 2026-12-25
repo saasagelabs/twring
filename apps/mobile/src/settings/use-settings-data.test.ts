@@ -12,6 +12,8 @@ vi.mock('@/api', () => ({
 }));
 vi.mock('@/demo/demo-line', () => ({ demoLine: { generation: 0, apply: vi.fn() } }));
 vi.mock('@/hooks/foreground', () => ({ useFocusRefresh: () => undefined }));
+vi.mock('@/agents/agent-cache', () => ({ savedAgents: {} }));
+vi.mock('@/saved/screens', () => ({ savedScreens: {} }));
 vi.mock('@/language/store', () => ({ languageStore: { load: vi.fn() } }));
 
 const { ApiError } = await import('@/api');

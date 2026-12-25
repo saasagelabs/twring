@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, twringApi } from '@/api';
 import { demoLine } from '@/demo/demo-line';
 import { useFocusRefresh } from '@/hooks/foreground';
+import { savedAgents } from '@/agents/agent-cache';
 import { languageStore } from '@/language/store';
+import { savedScreens } from '@/saved/screens';
 
 export type Usage =
   { state: 'loading' } | { state: 'loaded'; usage: MeUsageResponse } | { state: 'unavailable' };
@@ -33,9 +35,12 @@ export function useSettingsData(): {
   retryUsage: () => Promise<void> | undefined;
   retryVoiceAccounts: () => Promise<void> | undefined;
 } {
-  const [usage, setUsage] = useState<Usage>({ state: 'loading' });
-  const [voice, setVoice] = useState<VoiceAccounts>('loading');
-  const [hasAgents, setHasAgents] = useState(false);
+  const [usage, setUsage] = useState<Usage>(() => {
+    const saved = savedScreens.peek('usage');
+    return saved === undefined ? { state: 'loading' } : { state: 'loaded', usage: saved };
+  });
+  const [voice, setVoice] = useState<VoiceAccounts>(() => savedScreens.peek('voice') ?? 'loading');
+  const [hasAgents, setHasAgents] = useState(() => (savedAgents.peek?.()?.length ?? 0) > 0);
   const retrying = useRef<Record<string, AbortController | undefined>>({});
 
   const loadUsage = useCallback((signal: AbortSignal): Promise<void> | undefined => {
@@ -45,10 +50,12 @@ export function useSettingsData(): {
       return undefined;
     }
     const started = demoLine.generation;
+    const save = savedScreens.saver('usage');
     return api.usage(signal).then(
       (result) => {
         if (signal.aborted) return;
         setUsage({ state: 'loaded', usage: result });
+        save(result);
         // The same answer feeds the demo row: one fetch per visit.
         demoLine.apply(result, started);
       },
@@ -63,12 +70,17 @@ export function useSettingsData(): {
   const loadVoice = useCallback((signal: AbortSignal): Promise<void> | undefined => {
     const api = twringApi();
     if (api === undefined) return undefined;
+    const save = savedScreens.saver('voice');
     return api.listSpeechKeys(signal).then(
       () => {
-        if (!signal.aborted) setVoice('on');
+        if (signal.aborted) return;
+        setVoice('on');
+        save('on');
       },
       (reason: unknown) => {
-        if (!signal.aborted) setVoice((now) => voiceAccountsAfterFailure(now, reason));
+        if (signal.aborted) return;
+        setVoice((now) => voiceAccountsAfterFailure(now, reason));
+        if (voiceAccountsAfterFailure('loading', reason) === 'off') save('off');
       },
     );
   }, []);

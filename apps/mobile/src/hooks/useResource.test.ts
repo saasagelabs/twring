@@ -18,7 +18,8 @@ vi.mock('react', () => ({
   },
   useState: (initial: unknown) => {
     const slot = react.cursor++;
-    if (!(slot in react.state)) react.state[slot] = initial;
+    if (!(slot in react.state))
+      react.state[slot] = typeof initial === 'function' ? (initial as () => unknown)() : initial;
     return [react.state[slot], (next: unknown) => (react.state[slot] = next)];
   },
 }));
@@ -65,6 +66,18 @@ beforeEach(() => {
 });
 
 describe('useResource with a saved copy', () => {
+  it('starts filled in, not loading, when the copy is already in memory', () => {
+    const cache = {
+      peek: () => ['saved'],
+      load: () => Promise.resolve(['saved']),
+      saver: () => vi.fn(),
+    };
+    const view = render(() => new Promise<string[]>(() => undefined), cache)();
+    expect(view.data).toEqual(['saved']);
+    expect(view.stale).toBe(true);
+    expect(view.loading).toBe(false);
+  });
+
   it('shows the saved copy when the load fails, then the fresh result', async () => {
     const save = vi.fn();
     const cache = { load: () => Promise.resolve(['saved']), saver: () => save };

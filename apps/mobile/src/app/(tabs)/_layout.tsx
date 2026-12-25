@@ -14,6 +14,7 @@ import { totalUnread } from '@/agents/order';
 import { Icon, type IconName } from '@/components/Icon';
 import { firstRunOpening, subscribeFirstRunOpening } from '@/onboarding/state';
 import { useUnseenMissed } from '@/ring/use-missed';
+import { useWarmScreens } from '@/saved/use-warm-screens';
 import { useChatList } from '@/threads/chats';
 import { bottomEdge } from '@/theme/edges';
 import { glow, radius, type, usePalette } from '@/theme/tokens';
@@ -34,6 +35,7 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const labelHeight = Math.ceil(LABEL_LINE * Math.min(Math.max(fontScale, 1), LABEL_MAX_SCALE));
+  useWarmScreens();
   const { threads } = useChatList();
   const unread = totalUnread(threads);
   const { count: missedCount } = useUnseenMissed();

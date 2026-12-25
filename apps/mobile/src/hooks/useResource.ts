@@ -19,6 +19,8 @@ export interface Resource<T> {
 
 /** A saved copy of the last good data, shown until the first load succeeds. */
 export interface ResourceCache<T> {
+  /** The copy already in memory, for the first frame. */
+  peek?(): T | undefined;
   /** The saved copy, or undefined when there is none (or it cannot be used). */
   load(): Promise<T | undefined>;
   /**
@@ -44,8 +46,8 @@ export function useResource<T>(
   load: (signal: AbortSignal) => Promise<T>,
   { pollMs, cache }: { pollMs?: number; cache?: ResourceCache<T> } = {},
 ): Resource<T> {
-  const [data, setData] = useState<T | undefined>(undefined);
-  const [stale, setStale] = useState(false);
+  const [data, setData] = useState<T | undefined>(() => cache?.peek?.());
+  const [stale, setStale] = useState(() => data !== undefined);
   const fresh = useRef(false);
   const seeded = useRef(false);
   const [error, setError] = useState<ErrorCopy | undefined>(undefined);

@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { useCallback, useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { agentCache, OFFLINE_SAVED_AGENTS } from '@/agents/agent-cache';
+import { OFFLINE_SAVED_AGENTS, savedAgents } from '@/agents/agent-cache';
 import { BROKEN_BUILD, CONNECT_ANOTHER, CONNECT_FIRST, homeRow } from '@/agents/home-rows';
 import { twringApi } from '@/api';
 import { useAuth } from '@/auth';
@@ -29,12 +29,11 @@ import { DEMO_TARGET } from '@/onboarding/first-run';
 import { publishRecentShortcuts, shortcutsGeneration } from '@/platform/shortcuts';
 import { markAgentMissedSeen, missedGeneration, setMissedEntries } from '@/ring/missed-seen';
 import { useUnseenMissed } from '@/ring/use-missed';
+import { savedScreens } from '@/saved/screens';
 import { space, type, usePalette } from '@/theme/tokens';
 import { useChatList } from '@/threads/chats';
 import { sortChatAgents } from '@/threads/presentation';
 import { demoBackPhrase, demoExhaustedA11yLabel } from '@/usage/copy';
-
-const savedAgents = agentCache();
 
 const GUIDE_LINE = 'Ask how Twring works, or get help connecting your agent.';
 const GUIDE_A11Y_LABEL = 'Twring guide, ask how Twring works';
@@ -48,10 +47,12 @@ function useMissedRefresh(): void {
     // A sign-out while this loads must not bring the old account's list or names back.
     const missedFrom = missedGeneration();
     const shortcutsFrom = shortcutsGeneration();
+    const save = savedScreens.saver('history');
     void api
       .history(controller.signal)
       .then(async (entries) => {
         if (controller.signal.aborted) return;
+        save(entries);
         setMissedEntries(entries, missedFrom);
         const list = await savedAgents.load();
         if (list && !controller.signal.aborted)
@@ -68,7 +69,17 @@ function useDemoRefresh(): void {
     const api = twringApi();
     if (!api) return;
     const controller = new AbortController();
-    void demoLine.load(api, controller.signal);
+    const save = savedScreens.saver('usage');
+    void demoLine.load(
+      {
+        usage: async (signal) => {
+          const usage = await api.usage(signal);
+          save(usage);
+          return usage;
+        },
+      },
+      controller.signal,
+    );
     return () => controller.abort();
   });
 }

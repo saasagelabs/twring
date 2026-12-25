@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
     ringSettings: vi.fn(),
     updateRingSettings: vi.fn(),
   },
+  saved: ((): unknown => undefined)(),
+  keep: vi.fn(),
   rows: [] as unknown[],
   read: true,
   testState: ((): unknown => ({ kind: 'idle' }))(),
@@ -30,7 +32,8 @@ vi.mock('react', async (importOriginal) => {
     },
     useState: (initial: unknown) => {
       const slot = mocks.cursor++;
-      if (!(slot in mocks.state)) mocks.state[slot] = initial;
+      if (!(slot in mocks.state))
+        mocks.state[slot] = typeof initial === 'function' ? (initial as () => unknown)() : initial;
       return [
         mocks.state[slot],
         (next: unknown) => {
@@ -87,6 +90,9 @@ vi.mock('@/ring/use-test-ring', () => ({
   useTestRing: () => ({ state: mocks.testState, start: mocks.start }),
 }));
 vi.mock('@/ring/settings', () => import('../ring/settings'));
+vi.mock('@/saved/screens', () => ({
+  savedScreens: { peek: () => mocks.saved, saver: () => mocks.keep },
+}));
 vi.mock('@/theme/tokens', () => ({
   space: new Proxy({}, { get: () => 0 }),
   type: new Proxy({}, { get: () => ({}) }),
@@ -119,6 +125,8 @@ const needed = (done: boolean) => ({ done, optional: false });
 
 beforeEach(() => {
   mocks.state = [];
+  mocks.saved = undefined;
+  mocks.keep.mockReset();
   mocks.supported = true;
   mocks.push.mockReset();
   mocks.start.mockReset();
@@ -256,5 +264,45 @@ describe('failed saves and retries', () => {
     mocks.api.ringSettings.mockClear();
     (retry.props.onRetry as () => void)();
     expect(mocks.api.ringSettings).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('settings from last time', () => {
+  const saved = { ...LOADED, dnd: false };
+
+  it('shows the switches on the first frame, with no spinner', () => {
+    mocks.saved = saved;
+    const tree = elements(render());
+    expect(tree.some((element) => element.type === 'ActivityIndicator')).toBe(false);
+    expect(switchFor('Quiet hours').props.value).toBe(true);
+  });
+
+  it('saves an early change on top of what the server holds now', async () => {
+    mocks.saved = saved;
+    // Quiet hours were turned off on another phone since.
+    const now = { ...LOADED, quiet_hours: { ...LOADED.quiet_hours, enabled: false } };
+    mocks.api.ringSettings.mockResolvedValue(now);
+    mocks.api.updateRingSettings.mockImplementation((next: unknown) => Promise.resolve(next));
+    render();
+    (switchFor('Do not disturb').props.onChange as (value: boolean) => void)(true);
+    expect(switchFor('Do not disturb').props.value).toBe(true);
+    expect(mocks.api.updateRingSettings).not.toHaveBeenCalled();
+    await settle();
+    expect(mocks.api.updateRingSettings).toHaveBeenCalledTimes(1);
+    expect(mocks.api.updateRingSettings.mock.calls[0][0]).toMatchObject({
+      dnd: true,
+      quiet_hours: { enabled: false },
+    });
+  });
+
+  it('puts an early change back and offers Try again when the server cannot be reached', async () => {
+    mocks.saved = saved;
+    mocks.api.ringSettings.mockRejectedValue(new Error('offline'));
+    render();
+    (switchFor('Do not disturb').props.onChange as (value: boolean) => void)(true);
+    await settle();
+    expect(mocks.api.updateRingSettings).not.toHaveBeenCalled();
+    expect(elements(render()).some((element) => element.type === 'UnavailableRow')).toBe(true);
+    expect((mocks.state[1] as { dnd: boolean }).dnd).toBe(false);
   });
 });

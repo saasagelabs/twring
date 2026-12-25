@@ -18,6 +18,7 @@ import { readyToRingValue } from '@/ring/readiness';
 import { TEST_RING_COPY, testRingNotice } from '@/ring/test-ring';
 import { useReadiness } from '@/ring/use-readiness';
 import { useTestRing } from '@/ring/use-test-ring';
+import { savedScreens } from '@/saved/screens';
 import {
   applyFields,
   createSaveQueue,
@@ -38,7 +39,8 @@ import { space, type, usePalette } from '@/theme/tokens';
 
 type Load =
   | { state: 'loading' }
-  | { state: 'loaded'; settings: Settings }
+  /** `saved`: from last time, until the server's answer lands. */
+  | { state: 'loaded'; settings: Settings; saved?: true }
   | { state: 'failed'; error: ErrorCopy };
 
 /** Which end of quiet hours the time picker is changing. */
@@ -104,8 +106,15 @@ export function RingSettings({
   const palette = usePalette();
   const readiness = useReadiness();
   const testRing = useTestRing();
-  const [load, setLoad] = useState<Load>({ state: 'loading' });
-  const [form, setForm] = useState<RingSettingsForm | undefined>(undefined);
+  const [load, setLoad] = useState<Load>(() => {
+    const saved = savedScreens.peek('ring');
+    return saved === undefined
+      ? { state: 'loading' }
+      : { state: 'loaded', settings: saved, saved: true };
+  });
+  const [form, setForm] = useState<RingSettingsForm | undefined>(() =>
+    load.state === 'loaded' ? formFromSettings(load.settings) : undefined,
+  );
   const [saveError, setSaveError] = useState<SaveFailure<ErrorCopy>>();
   const [resultSheet, setResultSheet] = useState(false);
   const [invalid, setInvalid] = useState<PickerField | undefined>(undefined);
@@ -117,7 +126,13 @@ export function RingSettings({
   const readGate = useRef(createSettingsReadGate()).current;
   const readRef = useRef<AbortController | undefined>(undefined);
   // The settings the form was last filled from, to tell unsaved edits from an untouched form.
-  const loadedRef = useRef<Settings | undefined>(undefined);
+  const loadedRef = useRef<Settings | undefined>(
+    load.state === 'loaded' ? load.settings : undefined,
+  );
+  // A change made on last time's settings: saved on top of the server's answer, so it never
+  // undoes something changed since on another phone.
+  const early = useRef<{ form: RingSettingsForm; fields: Set<SaveField> } | undefined>(undefined);
+  const queueRef = useRef<ReturnType<typeof createSaveQueue> | undefined>(undefined);
   // Fetches settings; the initial state is already 'loading', so the effect sets no state itself.
   // A refetch keeps what is shown until the answer arrives, and a failed one keeps it too.
   function fetchSettings() {
@@ -127,12 +142,22 @@ export function RingSettings({
     const controller = new AbortController();
     readRef.current = controller;
     const canApply = readGate.issueRead();
+    const keep = savedScreens.saver('ring');
     api.ringSettings(controller.signal).then(
       (settings) => {
         if (controller.signal.aborted || !canApply()) return;
         const shown = loadedRef.current;
         loadedRef.current = settings;
         setLoad({ state: 'loaded', settings });
+        keep(settings);
+        const change = early.current;
+        early.current = undefined;
+        if (change !== undefined) {
+          const merged = applyFields(formFromSettings(settings), change.fields, change.form);
+          setForm(merged);
+          queueRef.current?.enqueue(merged, [...change.fields]);
+          return;
+        }
         // The switches now show what the server holds, so an old failure's Retry could undo a
         // change made since on another phone or the web: drop it.
         setSaveError(undefined);
@@ -144,10 +169,18 @@ export function RingSettings({
         );
       },
       (error: unknown) => {
-        if (!controller.signal.aborted)
-          setLoad((current) =>
-            current.state === 'loaded' ? current : { state: 'failed', error: apiErrorCopy(error) },
-          );
+        if (controller.signal.aborted) return;
+        // Settings from last time cannot be changed safely without the server's own copy.
+        if (early.current !== undefined) {
+          setPending(new Set());
+          setForm(loadedRef.current && formFromSettings(loadedRef.current));
+        }
+        early.current = undefined;
+        setLoad((current) =>
+          current.state === 'loaded' && current.saved !== true
+            ? current
+            : { state: 'failed', error: apiErrorCopy(error) },
+        );
       },
     );
     return () => controller.abort();
@@ -156,7 +189,6 @@ export function RingSettings({
   const runRef = useRef<(form: RingSettingsForm) => Promise<SaveOutcome | undefined>>(() =>
     Promise.resolve(undefined),
   );
-  const queueRef = useRef<ReturnType<typeof createSaveQueue> | undefined>(undefined);
   useEffect(() => {
     queueRef.current = createSaveQueue({
       run: (next) => runRef.current(next),
@@ -201,6 +233,7 @@ export function RingSettings({
       if (result.ok) {
         loadedRef.current = result.settings;
         setLoad({ state: 'loaded', settings: result.settings });
+        savedScreens.saver('ring')(result.settings);
       }
       return result.ok
         ? { ok: true, form: result.form }
@@ -218,6 +251,14 @@ export function RingSettings({
   function save(next: RingSettingsForm, field: SaveField | readonly SaveField[]) {
     if (twringApi() === undefined) return;
     setForm(next);
+    if (load.state === 'loaded' && load.saved === true) {
+      const added = typeof field === 'string' ? [field] : field;
+      early.current = { form: next, fields: new Set([...(early.current?.fields ?? []), ...added]) };
+      setPending(new Set(early.current.fields));
+      // Its own read: leaving the screen must not drop the change.
+      fetchSettings();
+      return;
+    }
     queueRef.current?.enqueue(next, field);
   }
 
