@@ -1094,3 +1094,19 @@ async def test_a_turn_hermes_refuses_after_a_download_ends_as_failed(linked, cha
     await fake.wait_for(lambda m: m["type"] == "done" and m["turn_id"] == "f1")
     assert next(m for m in fake.agent_frames() if m["type"] == "done")["status"] == "failed"
     assert adapter._turns == {}
+
+
+async def test_a_turn_stopped_just_as_its_last_file_lands_never_reaches_hermes(linked, chat_files):
+    adapter, fake, events = linked
+    real_open = adapter._open_file
+
+    async def stopped_meanwhile(file, timeout_s):
+        path = await real_open(file, timeout_s)
+        # Python 3.11 can lose a cancel that arrives in the same moment as the download's end.
+        adapter._turns["ch_1/f1"].finish("cancelled")
+        return path
+
+    adapter._open_file = stopped_meanwhile
+    await send_files(fake, "f1", "Look", [chat_files.offer("a.txt", b"one")])
+    await until(lambda: chat_files.asked and not adapter._intakes)
+    assert events == [] and list(chat_files.folder.iterdir()) == []

@@ -537,6 +537,8 @@ class TwringAdapter(BasePlatformAdapter):
                 if unreadable:
                     count = "1 attached file" if unreadable == 1 else f"{unreadable} attached files"
                     missing.append(f"[Twring: {count} could not be opened.]")
+                if turn.finished:  # cancelled as the last file landed: Hermes must not start on it
+                    raise asyncio.CancelledError
                 self._opening.pop(key, None)  # from here a cancel stops Hermes, as for any turn
                 handed = True
                 beat.cancel()
