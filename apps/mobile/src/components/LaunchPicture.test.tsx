@@ -60,6 +60,7 @@ it('is shown once every picture has loaded, and says so once', () => {
     all(LaunchPicture({ size: 264, onShown, light: {}, pupils: {} })),
   );
   load(pupils);
+  load(pupils);
   load(base);
   expect(onShown).not.toHaveBeenCalled();
   load(stencil);

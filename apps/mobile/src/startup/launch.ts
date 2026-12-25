@@ -26,9 +26,10 @@ export const LAUNCH_GIVE_UP_MS = 2_000;
 export const LAUNCH_ROWS_CAP_MS = 500;
 /**
  * The clock starts this far before zero, on the still picture: the native splash was only just told
- * to leave, and must not hide the start of the blink.
+ * to leave, and must not hide the start of the blink. Android takes a few frames more: the app draws
+ * first, then the system hands its splash over to be removed.
  */
-export const LAUNCH_SPLASH_LEAVES_MS = 34;
+export const LAUNCH_SPLASH_LEAVES_MS = { ios: 34, android: 68 } as const;
 /** With reduced motion the picture shows still for this long. */
 export const LAUNCH_STILL_MS = 150;
 
@@ -87,7 +88,8 @@ export function launchFrame(ms: number): LaunchFrame {
     // A thin line of light stays when shut, as in the owner's video.
     eyes: 1 - 0.94 * (shutting - opening),
     sweep: clamp01(ms / LAUNCH_DONE_MS),
-    grow: smooth(ms / LAUNCH_DONE_MS),
+    // Only once the eyes have shut: a splash that leaves late still sits on a picture of its size.
+    grow: smooth((ms - LAUNCH_BLINK_SHUT_MS) / (LAUNCH_DONE_MS - LAUNCH_BLINK_SHUT_MS)),
   };
 }
 

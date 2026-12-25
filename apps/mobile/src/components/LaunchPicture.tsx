@@ -30,7 +30,8 @@ export function LaunchPicture({
   light?: AnimatedStyle;
   pupils?: AnimatedStyle;
 }) {
-  const waiting = useRef(light === undefined ? 2 : 3);
+  const pictures = light === undefined ? 2 : 3;
+  const ready = useRef(new Set<string>());
   const shown = useRef(false);
   const show = useCallback(() => {
     if (shown.current) return;
@@ -41,10 +42,11 @@ export function LaunchPicture({
     const timer = setTimeout(show, LAUNCH_PICTURES_CAP_MS);
     return () => clearTimeout(timer);
   }, [show]);
-  // Once for each picture. Android says nothing for one that failed: the cap above covers it.
-  const loaded = () => {
-    waiting.current -= 1;
-    if (waiting.current === 0) show();
+  // By name, as a picture may report twice. Android says nothing for one that failed: the cap
+  // above covers it.
+  const loaded = (picture: string) => {
+    ready.current.add(picture);
+    if (ready.current.size === pictures) show();
   };
   const whole = { width: size, height: size };
 
@@ -59,7 +61,7 @@ export function LaunchPicture({
         source={launchBase}
         fadeDuration={0}
         style={[styles.layer, whole]}
-        onLoadEnd={loaded}
+        onLoadEnd={() => loaded('base')}
       />
       {light !== undefined && (
         <>
@@ -87,7 +89,7 @@ export function LaunchPicture({
             source={launchStencil}
             fadeDuration={0}
             style={[styles.layer, whole]}
-            onLoadEnd={loaded}
+            onLoadEnd={() => loaded('stencil')}
           />
         </>
       )}
@@ -96,7 +98,7 @@ export function LaunchPicture({
           source={launchPupils}
           fadeDuration={0}
           style={styles.pupilsPicture}
-          onLoadEnd={loaded}
+          onLoadEnd={() => loaded('pupils')}
         />
       </Animated.View>
     </View>

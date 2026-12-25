@@ -30,9 +30,9 @@ import {
 import { SPLASH_IMAGE_WIDTH } from '@/startup/splash';
 import { space, type, usePalette } from '@/theme/tokens';
 
+const PHONE = Platform.OS === 'ios' ? 'ios' : 'android';
 /** The picture starts at the native splash's size: smaller on Android, whose splash is a circle. */
-const SPLASH_SCALE =
-  SPLASH_IMAGE_WIDTH[Platform.OS === 'ios' ? 'ios' : 'android'] / LAUNCH_PICTURE_WIDTH;
+const SPLASH_SCALE = SPLASH_IMAGE_WIDTH[PHONE] / LAUNCH_PICTURE_WIDTH;
 
 /**
  * The launch, drawn over the app while it loads. It starts on the native splash's own picture, at
@@ -70,7 +70,7 @@ export function LaunchCover({
   const [capped, setCapped] = useState(false);
   const screen = useSyncExternalStore(subscribeFirstScreen, firstScreen);
   const appReady = launchAppReady({ mounted, firstRunOpening, agentsFirst, screen, capped });
-  const clock = useSharedValue(mode === 'still' ? LAUNCH_DONE_MS : -LAUNCH_SPLASH_LEAVES_MS);
+  const clock = useSharedValue(mode === 'still' ? LAUNCH_DONE_MS : -LAUNCH_SPLASH_LEAVES_MS[PHONE]);
   const cover = useSharedValue(1);
 
   // One function for every render: a new one would register again and lose a frame of the blink.
@@ -168,7 +168,7 @@ export function LaunchCover({
         <LaunchPicture
           size={LAUNCH_PICTURE_WIDTH}
           onShown={onShown}
-          light={lightStyle}
+          light={mode === 'still' ? undefined : lightStyle}
           pupils={pupilsStyle}
         />
       </Animated.View>

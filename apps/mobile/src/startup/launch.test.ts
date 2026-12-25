@@ -30,8 +30,15 @@ describe('launchFrame', () => {
 
   it('starts on the picture the native splash shows, and holds it while that leaves', () => {
     expect(launchFrame(0)).toEqual(start);
-    expect(launchFrame(-LAUNCH_SPLASH_LEAVES_MS)).toEqual(start);
-    expect(launchClock(-LAUNCH_SPLASH_LEAVES_MS, 400)).toBeLessThan(0);
+    for (const leaves of Object.values(LAUNCH_SPLASH_LEAVES_MS)) {
+      expect(launchFrame(-leaves)).toEqual(start);
+      expect(launchClock(-leaves, 400)).toBeLessThan(0);
+    }
+  });
+
+  it('keeps the splash size until the eyes have shut, in case the splash leaves late', () => {
+    expect(launchFrame(LAUNCH_BLINK_SHUT_MS).grow).toBe(0);
+    expect(launchFrame(LAUNCH_BLINK_SHUT_MS + 20).grow).toBeGreaterThan(0);
   });
 
   it('blinks once: shut to a thin line, open again before the end', () => {
