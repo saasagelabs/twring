@@ -900,6 +900,10 @@ class TwringAdapter(BasePlatformAdapter):
 
     async def send_voice(self, chat_id: str, audio_path: str, caption: Optional[str] = None,
                          reply_to: Optional[str] = None, metadata=None, **kwargs) -> SendResult:
+        if os.path.basename(audio_path).startswith("tts_reply_"):
+            # Hermes's `/voice` setting reads every reply aloud into a file nobody asked for: the
+            # words are in the chat already, so a line about it each time would only be noise.
+            return SendResult(success=False, error="Twring has no use for spoken copies of replies")
         return await self._send_files([audio_path], caption)
 
     async def send_multiple_images(self, chat_id: str, images: list[tuple[str, str]], metadata=None,
@@ -1238,7 +1242,8 @@ def _env_enablement() -> dict | None:
 async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Optional[str] = None,
                            media_files: Optional[list] = None, force_document: bool = False) -> dict[str, Any]:
     """Scheduled-job delivery when the gateway is not running: post to the chat, with the job's
-    files, then ring. `media_files` holds `(path, is_voice)` pairs. A file that could not go is named
+    files, then ring. Hermes also sends any message with files this way while the gateway runs: that
+    one does not ring, like the same message without files. `media_files` holds `(path, is_voice)` pairs. A file that could not go is named
     in the message and in `warnings`; when nothing else was left to send, that is an error."""
     extra = getattr(pconfig, "extra", {}) or {}
     token = _setting("TWRING_TOKEN", extra, "token")
@@ -1249,6 +1254,7 @@ async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Op
     except LinkError as error:
         return {"success": False, "error": str(error)}
     ring = _setting("TWRING_RING_ON_DELIVERY", extra, "ring_on_delivery", "true").lower() in _TRUTHY
+    ring = ring and not list(_ADAPTERS)
     async with platform_http_client(headers={"User-Agent": f"twring-hermes/{PLUGIN_VERSION}"}, follow_redirects=False) as http:
         if not media_files:
             return await deliver(http, server, token, message, ring=ring)
@@ -1265,7 +1271,7 @@ async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Op
     if len(warnings) == len(paths) and not message.strip():
         return {"success": False, "error": " ".join(warnings)}
     # Without `media_delivered` Hermes warns that the files were left out.
-    return {**result, "warnings": warnings, "media_delivered": True}
+    return {**result, "warnings": warnings, "media_delivered": len(warnings) < len(paths)}
 
 
 def _standalone_policy() -> dict[str, Any]:

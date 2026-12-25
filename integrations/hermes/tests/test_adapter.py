@@ -1364,14 +1364,43 @@ async def test_a_background_jobs_file_started_from_a_turn_is_its_own_message(lin
     assert said(fake, "o1") == "Started." and [len(p["file_ids"]) for p in sending.posts] == [1]
 
 
-async def test_hermes_send_through_the_live_gateway_keeps_the_words_with_the_file(linked, sending):
-    from gateway.outbound.send import _send_live_adapter_media
+async def test_a_message_with_a_file_sent_while_the_gateway_runs_does_not_ring(linked, sending, monkeypatch):
+    from gateway.config import Platform
+    from gateway.outbound import send as outbound
+    from gateway.platform_registry import PlatformEntry, platform_registry
 
     adapter, _, _ = linked
-    result = await _send_live_adapter_media(adapter, "owner", "The numbers", [(sending.make("a.csv"), False)])
-    assert result["success"] and result["message_id"] == MESSAGE_ID
+    entry = PlatformEntry(
+        name="twring", label="Twring", adapter_factory=twring.TwringAdapter, check_fn=lambda: True,
+        standalone_sender_fn=twring._standalone_send, **twring._standalone_policy(),
+    )
+    monkeypatch.setattr(platform_registry, "get", lambda name: entry)
+    monkeypatch.setattr(outbound, "_plugin_standalone_sender", lambda name, **kw: (entry.standalone_sender_fn, None))
+    monkeypatch.setattr(twring, "platform_http_client", lambda **kw: contextlib.nullcontext(adapter._http))
+    rung = []
+
+    async def ring(http, server, token, reason):
+        rung.append(reason)
+
+    monkeypatch.setattr(twring, "post_ring", ring)
+    send = lambda: outbound._send_to_platform(  # noqa: E731
+        Platform("twring"), PlatformConfig(enabled=True, extra={}), "owner", "The numbers.",
+        media_files=[(sending.make("a.csv"), False)],
+    )
+    result = await send()
+    assert result["success"] and result["message_id"] == MESSAGE_ID and rung == []
     [post] = sending.posts
-    assert post["text"] == "The numbers" and len(post["file_ids"]) == 1
+    assert post["text"] == "The numbers." and len(post["file_ids"]) == 1
+    # Without a gateway in this process it is a scheduled job, which rings.
+    twring._ADAPTERS.discard(adapter)
+    await send()
+    assert rung == ["The numbers."]
+
+
+async def test_hermes_spoken_copy_of_a_reply_is_dropped_without_a_word(linked, sending):
+    adapter, _, _ = linked
+    result = await adapter.send_voice("owner", sending.make("tts_reply_ab12cd34ef56.mp3"))
+    assert not result.success and sending.uploads == sending.posts == []
 
 
 async def test_a_refused_file_is_said_once_in_plain_words_and_reported_as_failed(linked, sending):
