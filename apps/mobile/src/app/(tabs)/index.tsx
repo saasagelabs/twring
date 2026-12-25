@@ -33,6 +33,7 @@ import { publishRecentShortcuts, shortcutsGeneration } from '@/platform/shortcut
 import { markAgentMissedSeen, missedGeneration, setMissedEntries } from '@/ring/missed-seen';
 import { useUnseenMissed } from '@/ring/use-missed';
 import { savedScreens } from '@/saved/screens';
+import { markFirstScreenDrawn } from '@/startup/first-screen';
 import { space, type, usePalette } from '@/theme/tokens';
 import { useChatList } from '@/threads/chats';
 import { sortChatAgents } from '@/threads/presentation';
@@ -118,6 +119,15 @@ export default function AgentsScreen() {
   useEffect(() => {
     if (!mobileEnv.ok) console.warn('[twring] missing configuration', mobileEnv.issues.join('; '));
   }, []);
+  // Rows wait for the pins and the chat list or its saved copy: agents alone sort and read wrong.
+  const waiting = (agents.data?.length ?? 0) > 0 && !(chats.ready && pins.ready);
+  // The launch lifts once the rows, the empty state or an error shows, not the skeleton. An empty
+  // saved list shows nothing until the server answers.
+  const blank = agents.stale && agents.data?.length === 0 && !agents.error;
+  const settled = !mobileEnv.ok || !(agents.loading || waiting || blank);
+  useEffect(() => {
+    if (settled) markFirstScreenDrawn();
+  }, [settled]);
   if (!mobileEnv.ok) {
     return (
       <Screen title="Twring">
@@ -125,8 +135,6 @@ export default function AgentsScreen() {
       </Screen>
     );
   }
-  // Rows wait for the pins and the chat list or its saved copy: agents alone sort and read wrong.
-  const waiting = (agents.data?.length ?? 0) > 0 && !(chats.ready && pins.ready);
   const sorted = waiting
     ? []
     : pinnedFirst(sortChatAgents(agents.data ?? [], chats.threads), pins.pinned);

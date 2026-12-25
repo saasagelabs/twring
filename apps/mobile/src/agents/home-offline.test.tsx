@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   demo: ((): DemoState => 'unknown')(),
   pins: { ready: true, ids: [] as string[] },
   show: vi.fn(),
+  firstDrawn: vi.fn(),
   toggle: vi.fn(),
   notice: null as { id: string; text: string } | null,
 }));
@@ -81,6 +82,7 @@ vi.mock('@/demo/demo-line', () => ({
     typeof state !== 'string' && state.enabled === true && state.callsUsed === 3,
   useDemoLine: () => mocks.demo,
 }));
+vi.mock('@/startup/first-screen', () => ({ markFirstScreenDrawn: mocks.firstDrawn }));
 vi.mock('@/config/env', () => ({ mobileEnv: { ok: true } }));
 vi.mock('@/platform/shortcuts', () => ({
   publishRecentShortcuts: vi.fn(),
@@ -246,6 +248,24 @@ describe('agents home offline', () => {
     tree = await render();
     expect(tree.find((e) => e.type === 'ListRow')?.props.title).toBe('Home agent');
     expect(tree.some((e) => e.type === 'Skeleton')).toBe(false);
+  });
+
+  it('lets the launch lift once the rows, an empty list or an error shows, not the skeleton', async () => {
+    const drawn = async (resource: object, chatsReady = true) => {
+      mocks.firstDrawn.mockClear();
+      mocks.resource = resource;
+      mocks.chatsReady = chatsReady;
+      await render();
+      return mocks.firstDrawn.mock.calls.length > 0;
+    };
+    const none = { data: undefined, stale: false, error: undefined, loading: true };
+    const rows = { data: [agent], stale: false, error: undefined, loading: false };
+    expect(await drawn(none)).toBe(false);
+    expect(await drawn(rows, false)).toBe(false);
+    expect(await drawn(rows)).toBe(true);
+    expect(await drawn({ ...rows, data: [] })).toBe(true);
+    expect(await drawn({ ...rows, data: [], stale: true })).toBe(false);
+    expect(await drawn({ ...none, error: new Error('down'), loading: false })).toBe(true);
   });
 });
 

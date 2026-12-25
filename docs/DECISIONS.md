@@ -2229,6 +2229,10 @@ bottom, "plastic"), and asked to keep the old black:
 - Screens pad the bottom themselves (`theme/edges.ts`): the native safe area padded tab screens
   twice on iPhone.
 
+**Revised 2026-12-26**: the launch felt like lag, so the owner asked for the same design about ten
+times faster: the animation takes 110 ms and the fade 40 ms (1.1 s and 250 ms before). The cover
+waits for the first rows on Agents, at most 500 ms, so it never lifts on an empty screen.
+
 ### Consequences
 
 - Every screen changes look at once; tests that locked the old look now lock the new one.

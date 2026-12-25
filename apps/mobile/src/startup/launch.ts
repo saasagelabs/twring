@@ -1,29 +1,42 @@
+import type { FirstScreen } from './first-screen';
+
 /**
  * The launch animation (look v2, spec 9): a point of light at the centre draws the mark in one
  * stroke, a thin ring opens out, the mark settles smaller and higher while "twring" fades in, then
- * the app fades in. Timing and the play decision are pure, so they are tested without a phone.
+ * the app fades in. All of it is over in a blink (owner, 2026-12-26). Timing and the play decision are pure, so they are tested without a phone.
  */
 
 /** The mark is fully drawn at this point. */
-export const LAUNCH_DRAW_MS = 700;
+export const LAUNCH_DRAW_MS = 70;
+/** The stroke's white tip comes on over the first, and leaves over the second, as it closes. */
+export const LAUNCH_TIP_IN_MS = 10;
+export const LAUNCH_TIP_OUT_MS = 15;
 /** The ring opens out over this window. */
-export const LAUNCH_RING_START_MS = 400;
-export const LAUNCH_RING_END_MS = 850;
+export const LAUNCH_RING_START_MS = 40;
+export const LAUNCH_RING_END_MS = 85;
 /** The mark settles and the wordmark fades in over this window. */
-export const LAUNCH_SETTLE_START_MS = 700;
+export const LAUNCH_SETTLE_START_MS = 70;
 /** The finished logo is on screen. */
-export const LAUNCH_DONE_MS = 1_100;
+export const LAUNCH_DONE_MS = 110;
 /** The cover fades out over the app once the logo is done and the app is ready. */
-export const LAUNCH_FADE_MS = 250;
+export const LAUNCH_FADE_MS = 40;
 /**
  * The most the animation moves on in one frame. The app mounts under the cover, so frames get
  * dropped: the clock waits for them, so the logo is always seen being drawn from its first point.
+ * One frame of a 60 Hz screen passes whole.
  */
-export const LAUNCH_MAX_STEP_MS = 32;
+export const LAUNCH_MAX_STEP_MS = 17;
 /** If no frame ever comes, the logo counts as done this long after the start. */
-export const LAUNCH_GIVE_UP_MS = 3_000;
+export const LAUNCH_GIVE_UP_MS = 2_000;
+/** The cover waits at most this long for the first screen's rows once the app has mounted. */
+export const LAUNCH_ROWS_CAP_MS = 500;
+/**
+ * The clock starts this far before zero, on the first point of light: the native splash was only
+ * just told to leave, and must not hide the start of the drawing.
+ */
+export const LAUNCH_SPLASH_LEAVES_MS = 34;
 /** With reduced motion the finished logo shows still for this long. */
-export const LAUNCH_STILL_MS = 400;
+export const LAUNCH_STILL_MS = 150;
 
 /** Geometry in points, measured from the pictures at 390 points wide. */
 export const LAUNCH_GEOMETRY = {
@@ -100,7 +113,9 @@ export function launchFrame(ms: number): LaunchFrame {
   return {
     drawn,
     // The head turns white once it moves, and fades as the stroke closes.
-    tip: smooth(ms / 100) * (1 - smooth((ms - (LAUNCH_DRAW_MS - 100)) / 150)),
+    tip:
+      smooth(ms / LAUNCH_TIP_IN_MS) *
+      (1 - smooth((ms - (LAUNCH_DRAW_MS - LAUNCH_TIP_IN_MS)) / LAUNCH_TIP_OUT_MS)),
     // Opens fast, then slows, as in the pictures.
     ringRadius:
       LAUNCH_GEOMETRY.ringFrom +
@@ -146,8 +161,28 @@ export function launchMode(input: {
 }
 
 /**
- * The cover stays until the logo is done and the app is ready under it; it never holds the app
- * longer than itself. A ring screen waiting to open lifts it at once.
+ * The app under the cover is worth showing: laid out and, when it opens on Agents, with its rows
+ * drawn, so a short launch never lifts on the skeleton. The cap keeps a slow read from holding it.
+ */
+export function launchAppReady(input: {
+  /** The root draws the app, not a wait. */
+  mounted: boolean;
+  firstRunOpening: boolean;
+  /** This open lands on Agents, not on sign-in, consent or full. */
+  agentsFirst: boolean;
+  screen: FirstScreen;
+  /** `LAUNCH_ROWS_CAP_MS` have passed since the app mounted. */
+  capped: boolean;
+}): boolean {
+  if (!input.mounted || input.firstRunOpening) return false;
+  return (
+    input.capped || input.screen === 'drawn' || (input.screen === 'laid-out' && !input.agentsFirst)
+  );
+}
+
+/**
+ * The cover stays until the logo is done and the app is ready under it (see launchAppReady for how long
+ * that can take). A ring screen waiting to open lifts it at once.
  */
 export function launchCoverLifts(input: {
   logoDone: boolean;
