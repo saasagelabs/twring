@@ -22,6 +22,13 @@ export function callFramePadding(
   };
 }
 
+/** The padding a call screen has now; for what must be placed inside its frame. */
+export function useCallFramePadding(horizontal: number) {
+  const insets = useSafeAreaInsets();
+  const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
+  return callFramePadding(insets, horizontal, statusBarHeight);
+}
+
 /**
  * The outer frame of the live call, the ended call and the incoming ring.
  *
@@ -37,13 +44,9 @@ export function CallScreenFrame({
   style?: StyleProp<ViewStyle>;
   horizontalPadding: number;
 }) {
-  const insets = useSafeAreaInsets();
-  const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
+  const padding = useCallFramePadding(horizontalPadding);
   return (
-    <View
-      testID="call-screen-frame"
-      style={[style, callFramePadding(insets, horizontalPadding, statusBarHeight)]}
-    >
+    <View testID="call-screen-frame" style={[style, padding]}>
       {children}
     </View>
   );

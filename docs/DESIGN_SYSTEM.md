@@ -166,11 +166,14 @@ Do not add model badges, tool badges, token counts, or protocol metadata to norm
 Use sheets for:
 
 - transcript;
-- audio route;
 - approval;
 - advanced diagnostics.
 
 Critical approvals must remain prominent.
+
+The call's audio route is not a sheet: it is a small menu just above the Audio button
+(`components/call/RouteMenu.tsx`), with the output in use as a solid accent row. The call stays
+visible behind it, and an approval closes it (owner's choice, 2026-12-25).
 
 ## 11. Loading
 

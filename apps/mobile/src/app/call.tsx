@@ -8,15 +8,14 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   AppState,
   BackHandler,
   KeyboardAvoidingView,
+  type LayoutRectangle,
   Linking,
-  Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -67,25 +66,29 @@ import { ApprovalCard } from '@/components/ApprovalCard';
 import { statusLineCount, statusLineMinHeight } from '@/components/call/status-height';
 import { Avatar } from '@/components/Avatar';
 import { CallControl } from '@/components/CallControl';
+import { routeIcon } from '@/components/call/AudioMenu';
+import {
+  audioMenuAllowed,
+  audioMenuLayout,
+  CONTROLS_PAD,
+} from '@/components/call/audio-menu-layout';
 import { CallBackButton } from '@/components/call/CallBackButton';
-import { CallScreenFrame } from '@/components/call/CallScreenFrame';
+import { CallScreenFrame, useCallFramePadding } from '@/components/call/CallScreenFrame';
 import { CallFeedback } from '@/components/call/CallFeedback';
+import { RouteMenu } from '@/components/call/RouteMenu';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
 import { TranscriptToChat } from '@/components/call/TranscriptToChat';
 import { ConnectionPill } from '@/components/ConnectionPill';
 import { playCallFeedback } from '@/platform/haptics';
 import { GhostButton } from '@/components/GhostButton';
-import { Icon, type IconName } from '@/components/Icon';
 import { NoticeLine } from '@/components/NoticeLine';
 import { OfflineHelp } from '@/components/OfflineHelp';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ReportSheet } from '@/components/ReportSheet';
-import { Sheet } from '@/components/Sheet';
 import { TextButton } from '@/components/TextButton';
 import { REPORT_COPY, type ReportTarget } from '@/report/note';
 import { useActiveServer } from '@/servers/active';
 import { Waveform } from '@/components/Waveform';
-import { showAudioRoutePicker } from '@/platform/audio-route';
 import {
   clearDemoFromFirstRun,
   connectParamsAfterDemo,
@@ -170,21 +173,6 @@ function Caret() {
   return <Animated.Text style={[styles.reply, motion]}>▍</Animated.Text>;
 }
 
-function routeIcon(output: AudioOutput | undefined): IconName {
-  switch (output) {
-    case 'speaker':
-      return 'volume';
-    case 'earpiece':
-      return 'phone';
-    case 'bluetooth':
-      return 'bluetooth';
-    case 'headset':
-      return 'headset';
-    case undefined:
-      return 'volume';
-  }
-}
-
 const ROUTE_POLL_MS = 2000;
 const ROUTE_FAILURE_MS = 4000;
 
@@ -228,72 +216,11 @@ const REPLY_LINE_HEIGHT = 22;
 const CAPTION_LINES = 2;
 const CAPTION_LINE_HEIGHT = 19;
 
-function RouteSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { outputs, current } = useAudioRoutes();
-  const openPicker = useRef(false);
-  // Apple's picker opens once the sheet is gone: on onDismiss, or after a short wait if iOS never
-  // reports it. Taken once either way.
-  const showPicker = () => {
-    if (!openPicker.current) return;
-    openPicker.current = false;
-    void audioRoutes.choose('earpiece').then(showAudioRoutePicker);
-  };
-  return (
-    <Sheet visible={visible} title="Audio output" onClose={onClose} onDismiss={showPicker}>
-      <View accessibilityRole="radiogroup" accessibilityLabel="Audio output">
-        {outputs.map((output) => (
-          <Pressable
-            key={output}
-            accessibilityRole="radio"
-            accessibilityLabel={routeLabel(output)}
-            accessibilityState={{ checked: output === current }}
-            onPress={() => {
-              void audioRoutes.choose(output);
-              onClose();
-            }}
-            style={({ pressed }) => [
-              styles.routeRow,
-              {
-                backgroundColor: output === current ? palette.accentTint : 'transparent',
-                opacity: pressed ? 0.7 : 1,
-              },
-            ]}
-          >
-            <Icon
-              name={routeIcon(output)}
-              size={18}
-              color={output === current ? palette.accent : palette.textSecondary}
-            />
-            <Text style={[type.body, styles.routeName]}>{routeLabel(output)}</Text>
-            {output === current && (
-              <Icon name="check" size={16} color={palette.accent} strokeWidth={2.2} />
-            )}
-          </Pressable>
-        ))}
-        {outputs.length === 0 && (
-          <Text style={[type.caption, styles.routeRow, styles.hearing]}>
-            Looking for audio outputs…
-          </Text>
-        )}
-        {Platform.OS === 'ios' && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Bluetooth and more"
-            onPress={() => {
-              openPicker.current = true;
-              onClose();
-              setTimeout(showPicker, 700);
-            }}
-            style={styles.routeRow}
-          >
-            <Icon name="bluetooth" size={18} color={palette.textSecondary} />
-            <Text style={[type.body, styles.routeName]}>Bluetooth &amp; more</Text>
-          </Pressable>
-        )}
-      </View>
-    </Sheet>
-  );
-}
+/** The call behind the open audio menu: a screen reader must not wander into it. */
+const HIDDEN_FROM_READERS = {
+  importantForAccessibility: 'no-hide-descendants',
+  accessibilityElementsHidden: true,
+} as const;
 
 function ActiveCall({
   view,
@@ -308,7 +235,8 @@ function ActiveCall({
   agentId?: string;
   avatarVersion?: number;
 }) {
-  const { fontScale, height: windowHeight } = useWindowDimensions();
+  const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const frame = useCallFramePadding(space.xl);
   const compact = windowHeight < 700;
   const replyLines = compact ? REPLY_LINES_COMPACT : REPLY_LINES;
   const avatarSize = compact ? 80 : 104;
@@ -319,6 +247,10 @@ function ActiveCall({
   const routes = useAudioRoutes();
   const routeFailure = useRouteFailure();
   const [routesOpen, setRoutesOpen] = useState(false);
+  const closeRoutes = useCallback(() => setRoutesOpen(false), []);
+  const [controlsAt, setControlsAt] = useState<LayoutRectangle>();
+  const audioRef = useRef<View>(null);
+  const [audioAt, setAudioAt] = useState<LayoutRectangle>();
   const [waveWidth, setWaveWidth] = useState(0);
   const agentIntensity = useSharedValue(0.18);
   const youIntensity = useSharedValue(0.18);
@@ -326,6 +258,14 @@ function ActiveCall({
   const status = view.call.status;
   const ending = status === 'ENDING';
   const polling = connected && !ending;
+  const menuAllowed = audioMenuAllowed({
+    connected,
+    measured: controlsAt !== undefined && audioAt !== undefined,
+    status,
+    approval: view.approval !== undefined,
+  });
+  if (routesOpen && !menuAllowed) setRoutesOpen(false);
+  const behindMenu = routesOpen ? HIDDEN_FROM_READERS : undefined;
   const detail = detailText(view.call);
   const look = callLook(status, view.muted, detail !== undefined);
   const ringColor = palette[ringKey(look)];
@@ -388,11 +328,11 @@ function ActiveCall({
 
   return (
     <>
-      <View style={styles.topBar}>
+      <View {...behindMenu} style={styles.topBar}>
         <CallBackButton onPress={minimize} hint="The call keeps going" showLabel />
       </View>
       {/* Its own row under Back, centred: in the top bar it sat up against the status bar. */}
-      <View style={styles.connectionRow}>
+      <View {...behindMenu} style={styles.connectionRow}>
         {connectionPill(status) ? (
           <ConnectionPill {...connectionPill(status)!} />
         ) : (
@@ -400,7 +340,7 @@ function ActiveCall({
         )}
       </View>
 
-      <View style={styles.body}>
+      <View {...behindMenu} style={styles.body}>
         <View style={styles.portrait}>
           <View
             style={[
@@ -537,7 +477,11 @@ function ActiveCall({
         </View>
       </View>
 
-      <View style={styles.controls}>
+      <View
+        {...behindMenu}
+        onLayout={(event) => setControlsAt(event.nativeEvent.layout)}
+        style={styles.controls}
+      >
         {connected ? (
           <View
             accessible
@@ -596,6 +540,8 @@ function ActiveCall({
             onAccessibilityTap={() => {
               if (!ending) chooseAudio();
             }}
+            ref={audioRef}
+            onLayout={(event) => setAudioAt(event.nativeEvent.layout)}
             style={styles.sideSlot}
           >
             <CallControl
@@ -612,7 +558,7 @@ function ActiveCall({
         )}
       </View>
 
-      <View style={styles.hearingArea}>
+      <View {...behindMenu} style={styles.hearingArea}>
         {routeFailure !== undefined ? (
           <Text style={[type.caption, styles.routeFailure]}>{routeFailure}</Text>
         ) : connected ? (
@@ -622,7 +568,24 @@ function ActiveCall({
         )}
       </View>
 
-      <RouteSheet visible={routesOpen} onClose={() => setRoutesOpen(false)} />
+      {controlsAt !== undefined && audioAt !== undefined && (
+        <RouteMenu
+          visible={routesOpen}
+          layout={audioMenuLayout({
+            windowWidth,
+            controls: controlsAt,
+            slot: audioAt,
+            frame,
+            fontScale,
+          })}
+          onClose={closeRoutes}
+          onGone={() => {
+            // Back to the button it came from, unless an approval or the call's end took over.
+            if (menuAllowed && audioRef.current)
+              AccessibilityInfo.sendAccessibilityEvent(audioRef.current, 'focus');
+          }}
+        />
+      )}
       {view.approval !== undefined && (
         <Animated.View
           key={view.approval.id}
@@ -1021,20 +984,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-evenly',
     alignItems: 'center',
-    paddingVertical: 10,
+    paddingVertical: CONTROLS_PAD,
   },
   sideSlot: { width: 72, alignItems: 'center' },
   hearingArea: { paddingTop: 2, paddingBottom: 6 },
   hearing: { color: palette.textTertiary, textAlign: 'center' },
   routeFailure: { color: palette.reconnecting, textAlign: 'center', paddingHorizontal: 16 },
-  routeRow: {
-    minHeight: 56,
-    paddingHorizontal: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-  },
-  routeName: { color: palette.textPrimary, flex: 1 },
   approvalOverlay: {
     position: 'absolute',
     top: '42%',

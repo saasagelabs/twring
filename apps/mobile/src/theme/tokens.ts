@@ -49,6 +49,9 @@ export const type = {
 /** The fine light line along the top inside edge of a card: a crisp cut instead of a soft blob. */
 export const cutEdge = 'inset 0 1px 0 rgba(255,255,255,0.07)';
 
+/** The dark drop shadow that lifts a small menu off the screen behind it. */
+export const menuShadow = '0 18px 50px rgba(0,0,0,0.7)';
+
 /**
  * Glows (box-shadow), always in Twring's own colour. The main button, the round call button, the
  * active tab and a switch that is on carry `button` or `soft`; the stronger ones are for live things
