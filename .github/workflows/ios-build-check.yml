@@ -25,8 +25,10 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 60
+    # GitHub often has no Apple-chip machine free, and the check then fails without starting.
+    # Intel machines build more slowly.
+    runs-on: macos-15-intel
+    timeout-minutes: 120
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
       SENTRY_DISABLE_AUTO_UPLOAD: 'true'
@@ -49,8 +51,8 @@ jobs:
           path: |
             ${{ env.PNPM_STORE }}
             ~/Library/Caches/CocoaPods
-          key: ios-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: ios-${{ runner.os }}-
+          key: ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: ios-${{ runner.os }}-${{ runner.arch }}-
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
       - name: Generate iOS project and install pods (CNG)
