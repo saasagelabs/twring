@@ -364,11 +364,12 @@ const systemCallSync = createSystemCallSync({
   setSystemCallMuted: (muted) => ringPlatform.setSystemCallMuted?.(muted),
   hangUp: () => void callController()?.hangUp(),
   setMuted: (muted) => void callController()?.setMuted(muted),
+  answerPending: () => systemAnswering.size > 0,
 });
 
 function syncSystemCall(): () => void {
   const unsubscribe = callController()?.subscribe(() => systemCallSync.changed());
-  const ended = ringPlatform.onSystemCallEnded?.(() => systemCallSync.systemCallEnded());
+  const ended = ringPlatform.onSystemCallEnded?.((last) => systemCallSync.systemCallEnded(last));
   const muted = ringPlatform.onSystemCallMuted?.((value) => systemCallSync.systemCallMuted(value));
   return () => {
     unsubscribe?.();

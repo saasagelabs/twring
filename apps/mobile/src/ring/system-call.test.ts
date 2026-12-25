@@ -77,18 +77,23 @@ describe('iOS system call sync', () => {
     let view: { call: CallState; muted: boolean } = { call: { status: 'IDLE' }, muted: false };
     const endSystemCall = vi.fn();
     const hangUp = vi.fn();
+    let pending = false;
     const sync = createSystemCallSync({
       view: () => view,
       endSystemCall,
       setSystemCallMuted: vi.fn(),
       hangUp,
       setMuted: vi.fn(),
+      answerPending: () => pending,
     });
     const show = (call: CallState) => {
       view = { call, muted: false };
       sync.changed();
     };
-    return { sync, show, endSystemCall, hangUp };
+    const answer = (value: boolean) => {
+      pending = value;
+    };
+    return { sync, show, answer, endSystemCall, hangUp };
   }
 
   it('keeps the answered system call when it replaces a reconnecting call', () => {
@@ -103,6 +108,40 @@ describe('iOS system call sync', () => {
     expect(hangUp).not.toHaveBeenCalled();
     show({ status: 'LISTENING', callId: 'call_new' });
     sync.systemCallEnded();
+    expect(hangUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a system call being answered when the old system call ends first', () => {
+    const { sync, show, answer, endSystemCall, hangUp } = setup();
+    show(live);
+    // End & Accept: the old call goes, the new one is answered over the network.
+    sync.systemCallEnded(true);
+    expect(hangUp).toHaveBeenCalledTimes(1);
+    answer(true);
+    show({ status: 'ENDING', callId: 'call_old' });
+    show({ status: 'ENDED', callId: 'call_old' });
+    expect(endSystemCall).not.toHaveBeenCalled();
+    sync.answering();
+    answer(false);
+    show({ status: 'PREPARING' });
+    show({ status: 'LISTENING', callId: 'call_new' });
+    expect(endSystemCall).not.toHaveBeenCalled();
+    show({ status: 'ENDED', callId: 'call_new' });
+    expect(endSystemCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('hangs up a new call the person ended on the system screen before it began', () => {
+    const { sync, show, hangUp } = setup();
+    show(live);
+    sync.answering();
+    sync.systemCallEnded(true);
+    show({ status: 'ENDING', callId: 'call_old' });
+    show({ status: 'ENDED', callId: 'call_old' });
+    expect(hangUp).not.toHaveBeenCalled();
+    show({ status: 'PREPARING' });
+    expect(hangUp).toHaveBeenCalledTimes(1);
+    show({ status: 'ENDED', callId: 'call_new' });
+    show({ status: 'PREPARING' });
     expect(hangUp).toHaveBeenCalledTimes(1);
   });
 

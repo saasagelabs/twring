@@ -26,10 +26,10 @@ export const LAUNCH_GIVE_UP_MS = 2_000;
 export const LAUNCH_ROWS_CAP_MS = 500;
 /**
  * The clock starts this far before zero, on the still picture: the native splash was only just told
- * to leave, and must not hide the start of the blink. Android takes a few frames more: the app draws
- * first, then the system hands its splash over to be removed.
+ * to leave, and must not hide the start of the blink. Android takes several frames more: the app
+ * draws first, then the system hands its splash over to be removed (measured on a phone).
  */
-export const LAUNCH_SPLASH_LEAVES_MS = { ios: 34, android: 68 } as const;
+export const LAUNCH_SPLASH_LEAVES_MS = { ios: 34, android: 102 } as const;
 /** With reduced motion the picture shows still for this long. */
 export const LAUNCH_STILL_MS = 150;
 

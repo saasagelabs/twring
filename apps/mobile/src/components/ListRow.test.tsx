@@ -164,6 +164,21 @@ it('keeps the same label and taps on the card', () => {
   expect(onPress).toHaveBeenCalledTimes(1);
 });
 
+it('gives a pinned name on the card two lines, with the pin on the status line', () => {
+  const row = ListRow({
+    avatar: null,
+    title: 'Hermes Test',
+    line: 'Online',
+    pinned: true,
+    look: 'hero',
+    accessibilityLabel: 'Hermes Test',
+  });
+  const title = all(row).find((el) => el.props.children === 'Hermes Test');
+  expect(title?.props.numberOfLines).toBe(2);
+  const drawn = JSON.stringify(row);
+  expect(drawn.indexOf('"name":"pin"')).toBeGreaterThan(drawn.indexOf('"Online"'));
+});
+
 it('marks a pinned row before its time, and no other', () => {
   const icons = (pinned: boolean) => {
     const row = ListRow({

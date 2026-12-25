@@ -46,36 +46,50 @@ export interface SystemCallSyncDeps {
   setSystemCallMuted(muted: boolean): void;
   hangUp(): void;
   setMuted(muted: boolean): void;
+  /** A ring answered on the system call screen is still being answered over the network. */
+  answerPending(): boolean;
 }
 
 /**
  * iOS: keeps the system call screen and the app's call in step. A ring answered there replaces
  * any call still on this phone (often one reconnecting after a gateway restart): ending that old
- * call must not end the system call just answered, and a system end that arrives meanwhile
- * belongs to the old call, so it must not hang up the new one.
+ * call must not end the system call just answered, from the moment it is answered, and a system end
+ * that arrives meanwhile belongs to the old call, so it must not hang up the new one, unless it was
+ * the last answered system call: then the person ended the new one before it began.
  */
 export function createSystemCallSync(deps: SystemCallSyncDeps) {
   let wasActive = false;
   let wasMuted = false;
   // 'old': the replaced call is still winding down; 'new': the answered call has not started yet.
   let replacing: 'old' | 'new' | undefined;
+  let endedEarly = false;
   return {
     /** A ring answered on the system call screen is about to be joined. */
     answering(): void {
       replacing = isActive(deps.view().call) ? 'old' : 'new';
+      endedEarly = false;
     },
     changed(): void {
       const view = deps.view();
       const active = isActive(view.call);
       if (replacing === 'old' && !active) replacing = 'new';
       else if (replacing === 'new' && active) replacing = undefined;
-      else if (wasActive && !active) deps.endSystemCall();
+      // Native ends every answered system call at once, so not while a new one is being answered.
+      else if (wasActive && !active && !deps.answerPending()) deps.endSystemCall();
       if (active && view.muted !== wasMuted) deps.setSystemCallMuted(view.muted);
       wasActive = active;
       wasMuted = view.muted;
+      if (endedEarly && replacing === undefined) {
+        endedEarly = false;
+        if (active) deps.hangUp();
+      }
     },
-    systemCallEnded(): void {
-      if (replacing !== undefined) return;
+    /** `last`: no other answered system call is left. */
+    systemCallEnded(last = false): void {
+      if (replacing !== undefined) {
+        if (last) endedEarly = true;
+        return;
+      }
       if (isActive(deps.view().call)) deps.hangUp();
     },
     systemCallMuted(muted: boolean): void {

@@ -6,6 +6,7 @@ import {
 } from '@twring/contracts';
 import { z } from 'zod';
 
+import { addBeforeSignOut } from '../auth';
 import { historyEntrySchema, ringSettingsSchema } from '../ring/protocol';
 import type { HistoryEntry, RingSettings } from '../ring/protocol';
 import { currentScope } from '../threads/chats';
@@ -75,7 +76,7 @@ export function createSavedScreens(
   }
 
   return {
-    /** Delete my data: nothing is left in memory or in the file. A load still open is dropped. */
+    /** Sign-out and Delete my data: nothing is left in memory or in the file. A load still open is dropped. */
     forget(): Promise<void> {
       const key = scope();
       held = undefined;
@@ -114,3 +115,4 @@ export function createSavedScreens(
 }
 
 export const savedScreens = createSavedScreens();
+addBeforeSignOut(() => savedScreens.forget());

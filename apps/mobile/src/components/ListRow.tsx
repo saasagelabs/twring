@@ -21,7 +21,7 @@ interface Props {
   /** Lines the title may use; a name stays on one, an action label may take two. */
   titleLines?: 1 | 2;
   titleTone?: 'primary' | 'secondary';
-  /** A small pin before the time: the agent is pinned to the top. */
+  /** A small pin (before the time; on the card, on the status line): pinned to the top. */
   pinned?: boolean;
   meta?: string;
   metaTone?: 'tertiary' | 'accent';
@@ -82,13 +82,15 @@ export function ListRow({
     working: palette.accent,
   }[lineTone];
   const showBadge = badge !== undefined && badge > 0;
+  const pin = pinned && <Icon name="pin" size={16} color={palette.textSecondary} />;
   const main = (
     <>
       {avatar}
       <View style={styles.text}>
         <View style={styles.line}>
           <Text
-            numberOfLines={titleLines}
+            // The card has room for a second line, so a name is never cut there.
+            numberOfLines={hero ? 2 : titleLines}
             style={[
               styles.title,
               hero && styles.heroTitle,
@@ -97,7 +99,7 @@ export function ListRow({
           >
             {title}
           </Text>
-          {pinned && <Icon name="pin" size={16} color={palette.textSecondary} />}
+          {!hero && pin}
           {meta !== undefined && (
             <Text
               numberOfLines={1}
@@ -110,7 +112,7 @@ export function ListRow({
             </Text>
           )}
         </View>
-        {(line !== undefined || showBadge) && (
+        {(line !== undefined || showBadge || (hero && pinned)) && (
           <View style={styles.line}>
             {/* The wave moves only while the line says the agent is really working. */}
             {hero && lineTone === 'working' && <MiniWave size={20} color={palette.accent} active />}
@@ -127,6 +129,7 @@ export function ListRow({
             >
               {line ?? ''}
             </Text>
+            {hero && pin}
             {showBadge && (
               <View style={[styles.badge, { backgroundColor: palette.accent }]}>
                 <Text style={[styles.badgeText, { color: palette.onAccent }]}>

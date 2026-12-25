@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('../auth', () => ({ addBeforeSignOut: () => undefined }));
 vi.mock('../threads/chats', () => ({ currentScope: () => undefined }));
 
 import { memoryStore, type JsonStore } from '../threads/outbox-storage';
