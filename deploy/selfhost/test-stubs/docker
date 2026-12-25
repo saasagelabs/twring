@@ -144,7 +144,9 @@ case $1 in
       script=""
       for a in "$@"; do script=$a; done
       case $script in
-        *tar\ -xpf*) cp "$dir/data.tar" "$STUB_DIR/restored-data.tar" ;;
+        # STUB_RESTORE_FAIL: the data cannot be put back.
+        *tar\ -xpf*) [ -z "${STUB_RESTORE_FAIL:-}" ] || exit 1
+          cp "$dir/data.tar" "$STUB_DIR/restored-data.tar" ;;
         *cat\ \>*) cat >"$STUB_DIR/volume-stdin" ;;
         test\ -s*) [ -s "$STUB_DIR/volume-stdin" ] || exit 1 ;;
       esac

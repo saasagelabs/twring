@@ -109,7 +109,12 @@ import {
 } from './ring/store';
 import { flushSentry, initSentry } from './sentry';
 import { JsonFileCollection } from './store/collection';
-import { BillingAccounts, billingAccountSchema, claimSchema } from './billing/accounts';
+import {
+  BillingAccounts,
+  billingAccountSchema,
+  claimSchema,
+  spentTopupSchema,
+} from './billing/accounts';
 import { DemoMonth, demoMonthRowSchema } from './billing/demo-month';
 import { MinuteMeter, usageRowSchema } from './billing/meter';
 import { fetchSubscriber, RevenueCatSync } from './billing/revenuecat';
@@ -295,6 +300,7 @@ const billing = (() => {
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'billing-accounts.json'), billingAccountSchema),
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'billing-claims.json'), claimSchema),
     now,
+    new JsonFileCollection(join(env.CORD_DATA_DIR, 'billing-spent-topups.json'), spentTopupSchema),
   );
   const meter = new MinuteMeter(
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'minute-usage.json'), usageRowSchema),

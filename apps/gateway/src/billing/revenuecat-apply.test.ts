@@ -319,6 +319,60 @@ describe('applying RevenueCat events', () => {
     expect((await accounts.get(OTHER))!.topup_seconds).toBe(6000);
   });
 
+  it.each([
+    ['the same person after Delete my data', USER],
+    ['another account the purchase moved to', OTHER],
+  ])('a used top-up of a deleted account is not credited again to %s', async (_who, holder) => {
+    const { rest, sync, accounts } = await setup();
+    const bought = {
+      ...emptyTruth(),
+      non_subscriptions: { twring_topup_minutes: [missedTopup()] },
+    };
+    rest.set(USER, bought);
+    await sync.refresh(USER);
+    expect((await accounts.get(USER))!.topup_seconds).toBe(6000);
+    await accounts.erase(USER);
+    await accounts.ensure(USER);
+    rest.set(holder, bought);
+    await sync.refresh(holder);
+    // The store's own message sent again.
+    await sync.apply(
+      ev('NON_RENEWING_PURCHASE', {
+        app_user_id: holder,
+        product_id: 'twring_topup_minutes',
+        transaction_id: 'GPA.7',
+      }),
+    );
+    expect((await accounts.get(holder))!.topup_seconds).toBe(0);
+  });
+
+  it('keeps a top-up credited while the account was being deleted', async () => {
+    const { accounts } = await setup();
+    const credit = accounts.update(USER, (a) => ({ ...a, credited_transactions: ['GPA.7'] }));
+    await Promise.all([accounts.erase(USER), credit]);
+    expect([...(await accounts.spentTopups(['GPA.7', 'GPA.8']))]).toEqual(['GPA.7']);
+  });
+
+  it('a refunded top-up stays refunded after Delete my data, and a new one still counts', async () => {
+    const { rest, sync, accounts } = await setup();
+    await sync.apply(refund({ transaction_id: 'GPA.7' }));
+    await accounts.erase(USER);
+    await accounts.ensure(USER);
+    rest.set(USER, {
+      ...emptyTruth(),
+      non_subscriptions: {
+        twring_topup_minutes: [
+          missedTopup(),
+          missedTopup({ id: 'b', store_transaction_id: 'GPA.8' }),
+        ],
+      },
+    });
+    await sync.refresh(USER);
+    const account = (await accounts.get(USER))!;
+    expect(account.credited_transactions).toEqual(['GPA.8']);
+    expect(account.topup_seconds).toBe(6000);
+  });
+
   it('a refresh never credits a refunded, sandbox, untagged or old top-up', async () => {
     const { rest, sync, accounts } = await setup();
     await sync.apply(refund({ transaction_id: 'GPA.7' }));

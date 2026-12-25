@@ -6,7 +6,12 @@ import { pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
 import { buildPairLink } from '@twring/contracts';
 
-import { BillingAccounts, billingAccountSchema, claimSchema } from './billing/accounts';
+import {
+  BillingAccounts,
+  billingAccountSchema,
+  claimSchema,
+  spentTopupSchema,
+} from './billing/accounts';
 import { BillingAdminUsageError, runAdmin as runBillingAdmin } from './billing/admin';
 import { MinuteMeter, usageRowSchema } from './billing/meter';
 import { runAccountCommand } from './me/account-admin-cli';
@@ -236,6 +241,7 @@ async function runBilling(
     new JsonFileCollection(join(dir, 'billing-accounts.json'), billingAccountSchema),
     new JsonFileCollection(join(dir, 'billing-claims.json'), claimSchema),
     now,
+    new JsonFileCollection(join(dir, 'billing-spent-topups.json'), spentTopupSchema),
   );
   const meter = new MinuteMeter(
     new JsonFileCollection(join(dir, 'minute-usage.json'), usageRowSchema),

@@ -1338,6 +1338,93 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(calls.at(-1)).toMatch(/ up -d$/);
   });
 
+  it.each([
+    ['interrupted', { STUB_SIGNAL_AT: '-e', STUB_SIGNAL: 'HUP' }],
+    ['not ready', { STUB_READY_BAD: 'b'.repeat(64) }],
+  ])('an update rolled back (%s) keeps the data copy when it cannot be put back', (_why, stubs) => {
+    const b = installed();
+    const { status, out } = b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(NEW),
+      STUB_DATA: 'before-update',
+      STUB_RESTORE_FAIL: '1',
+      ...stubs,
+    });
+    expect(status).not.toBe(0);
+    expect(out).toContain('could not be put back');
+    expect(readFileSync(`${b.root}/rollback/data.tar`, 'utf8')).toBe('DATA:before-update\n');
+    // Never started on half its data, not by hand either.
+    expect(b.docker().at(-1)!.args.join(' ')).not.toMatch(/ (up -d|start twring)$/);
+    const start = b.run(TWRING, ['start']);
+    expect(start.status).toBe(1);
+    expect(start.out).toContain('twring update');
+    // The next update puts the data back, then goes on.
+    expect(b.run(TWRING, ['update'], { STUB_VERSIONS: versions(NEW) }).status).toBe(0);
+    expect(readFileSync(`${b.dir}/restored-data.tar`, 'utf8')).toBe('DATA:before-update\n');
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(`${REPO}@${NEW}`);
+    expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+    expect(existsSync(`${b.root}/rollback/restoring`)).toBe(false);
+  });
+
+  /** What a power loss in the middle of an update leaves; `newer`: the new version was in place. */
+  const cutOff = (b: ReturnType<typeof installed>, newer: boolean) => {
+    mkdirSync(`${b.root}/rollback`, { recursive: true });
+    for (const file of ['compose.yml', 'install.conf']) {
+      const now = readFileSync(`${b.root}/${file}`, 'utf8');
+      writeFileSync(`${b.root}/rollback/${file}`, now);
+      if (newer) writeFileSync(`${b.root}/${file}`, now.replaceAll(OLD, NEW));
+    }
+    writeFileSync(`${b.root}/rollback/data.tar`, 'DATA:left-behind\n');
+  };
+
+  it('a version that never started after a power loss does not block a fixed one', () => {
+    const b = installed();
+    cutOff(b, true);
+    const fixed = `sha256:${'c'.repeat(64)}`;
+    const { status, out } = b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(fixed),
+      STUB_READY_BAD: NEW.replace('sha256:', ''),
+    });
+    expect(status).toBe(0);
+    expect(out).toContain('data-before-update.tar');
+    expect(readFileSync(`${b.root}/rollback/data-before-update.tar`, 'utf8')).toBe(
+      'DATA:left-behind\n',
+    );
+    // Cut off once more: the first copy is not written over.
+    writeFileSync(`${b.root}/rollback/data.tar`, 'DATA:second\n');
+    const next = `sha256:${'d'.repeat(64)}`;
+    b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(next),
+      STUB_READY_BAD: fixed.replace('sha256:', ''),
+    });
+    expect(readFileSync(`${b.root}/rollback/data-before-update.tar`, 'utf8')).toBe(
+      'DATA:left-behind\n',
+    );
+    expect(readdirSync(`${b.root}/rollback`).filter((f) => f.startsWith('data-'))).toHaveLength(2);
+    // Newer data is never replaced by the older copy.
+    expect(existsSync(`${b.dir}/restored-data.tar`)).toBe(false);
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(next);
+  });
+
+  it('an unfinished rollback is finished even when twring.com cannot be reached', () => {
+    const b = installed();
+    cutOff(b, true);
+    writeFileSync(`${b.root}/rollback/restoring`, '');
+    b.run(TWRING, ['update'], { STUB_VERSIONS: 'not json' });
+    expect(readFileSync(`${b.dir}/restored-data.tar`, 'utf8')).toBe('DATA:left-behind\n');
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(OLD);
+    expect(b.run(TWRING, ['start']).status).toBe(0);
+  });
+
+  it('the next update starts a server that a power loss left stopped, and removes the data copy', () => {
+    const b = installed();
+    cutOff(b, false);
+    const { status, out } = b.run(TWRING, ['update']);
+    expect(status).toBe(0);
+    expect(out).toContain('An earlier update was cut off');
+    expect(b.docker().some((c) => / up -d$/.test(c.args.join(' ')))).toBe(true);
+    expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+  });
+
   it('link replaces a saved connector whose checksum changed, and keeps it when twring.com is unreachable', () => {
     const b = installed();
     const saved = `${b.root}/twring-connect.mjs`;

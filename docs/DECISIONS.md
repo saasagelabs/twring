@@ -2030,6 +2030,10 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
 - Amended 2026-12-09 (owner): accounts marked existing by the backfill are never blocked by the
   one-free-account-per-phone rule, and an earlier block on one no longer counts; they still claim a
   phone nobody holds. Testers are exempt only while `tester_until` is in the future.
+- Amended 2026-12-26: deleting a person's data or account also removes the record of which top-ups
+  were credited, while the store still lists the purchases, so a plan refresh could credit a spent
+  or refunded one again. The deletion now keeps a SHA-256 of those store transaction ids in
+  `billing-spent-topups.json`, with no user id. An older release ignores the file.
 - Amended 2026-12-09 (owner): an account that already holds a phone of its own is not blocked when
   it signs in on a phone another account holds (a spouse's phone, say), and it does not take that
   phone's claim. Accounts holding no phone of their own are still blocked there; the order does not

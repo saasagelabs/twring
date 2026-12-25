@@ -96,6 +96,7 @@ To remove an app, go to Settings, Connected AI apps, Remove. This deletes its ch
 | Plan, minutes used, top-up balance | Until you delete your account |
 | Purchase records (product, price, store transaction id) | Until you delete your account, or longer where tax law requires it |
 | Keyed hashes of email and phone id (one trial and one free account per person; founding price) | Kept after account deletion, with no readable email or phone id |
+| Hashes of the store receipt numbers of top-ups already used (so one purchase is never counted twice) | Kept after your data or account is deleted, with nothing that names you |
 | Speech counters (voice notes, Listen) | 90 days, or until you delete your data                                              |
 | Your place (email, join time)    | Until you delete your account                                                            |
 | Reminder to connect an agent     | Email address: until the reminder is sent or not needed, two days at most; the record that it was handled, until you delete your data |

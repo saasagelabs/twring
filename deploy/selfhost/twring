@@ -497,7 +497,13 @@ open_backup() {
 # Replaces the data volume's contents with <dir>/data.tar.
 restore_volume() {
   docker run --rm --user 0:0 -v "$VOLUME:/data" -v "$1:/backup" --entrypoint sh "$TWRING_IMAGE" \
-    -c "find /data -mindepth 1 -delete && tar -xpf /backup/data.tar -C /data"
+    -c "find /data -mindepth 1 -delete && tar -xpf /backup/data.tar -C /data && sync"
+}
+
+# False while a rollback has not finished putting the data back.
+whole_data() {
+  [ ! -f "$ROOT/rollback/restoring" ] ||
+    die "The data was not put back yet after an update that failed. Run twring update to finish that first."
 }
 
 cmd_restore() {
@@ -522,6 +528,8 @@ cmd_restore() {
   docker volume create --label com.docker.compose.project=twring \
     --label com.docker.compose.volume=twring-data "$VOLUME" >/dev/null
   restore_volume "$WORK"
+  # The data is the backup's now: nothing of a cut-off update is to be put back over it.
+  rm -f "$ROOT/rollback/data.tar" "$ROOT/rollback/restoring"
   dc up -d >/dev/null 2>&1 || die "Docker could not start Twring. See: twring logs"
   wait_ready 60 || die "The restored server did not report ready. See: twring logs"
   say "Restored. Twring is running at $TWRING_ADDRESS"
@@ -529,16 +537,37 @@ cmd_restore() {
 
 # --- update --------------------------------------------------------------------------------------
 
+# Said on fd 3 (see on_signal). The server stays as it is, and the copy stays.
+rollback_stuck() {
+  say "$1 A copy of the data from before the update is kept in $ROOT/rollback/data.tar: do not delete it. Run twring update, or write to support@twring.com." >&3
+  exit 1
+}
+
 # Back to the copy in $ROOT/rollback: the previous image and settings, and its data while the copy
 # is still there.
 roll_back() {
-  dc stop twring >/dev/null 2>&1 || true
-  cp "$ROOT/rollback/compose.yml" "$ROOT/compose.yml"
-  cp "$ROOT/rollback/install.conf" "$ROOT/install.conf"
   if [ -f "$ROOT/rollback/data.tar" ]; then
-    restore_volume "$ROOT/rollback"
+    # The data must not be put back under a running server.
+    dc stop twring >/dev/null 2>&1 || rollback_stuck "Twring could not be stopped to go back."
+    # From here until the data is back the copy may be the only whole one: the mark makes the next
+    # update finish the job, whatever stops this one. Only on a stopped server, which a reboot
+    # leaves stopped, so nothing newer is ever written over. (A subshell: a failed redirect of a
+    # builtin ends the whole script.)
+    (: >"$ROOT/rollback/restoring") 2>/dev/null || rollback_stuck "Twring is stopped: the disk may be full."
+    sync
+    # Whole files or none: a full disk must not leave half of one.
+    cp "$ROOT/rollback/compose.yml" "$ROOT/compose.yml.new" &&
+      cp "$ROOT/rollback/install.conf" "$ROOT/install.conf.new" &&
+      mv "$ROOT/compose.yml.new" "$ROOT/compose.yml" &&
+      mv "$ROOT/install.conf.new" "$ROOT/install.conf" &&
+      restore_volume "$ROOT/rollback" ||
+      rollback_stuck "The data could not be put back, so Twring is stopped."
     # Back in the volume: the unencrypted copy goes now, as after a good update.
-    rm -f "$ROOT/rollback/data.tar"
+    rm -f "$ROOT/rollback/data.tar" "$ROOT/rollback/restoring"
+  else
+    dc stop twring >/dev/null 2>&1 || true
+    cp "$ROOT/rollback/compose.yml" "$ROOT/compose.yml"
+    cp "$ROOT/rollback/install.conf" "$ROOT/install.conf"
   fi
   dc up -d >/dev/null 2>&1 || true
 }
@@ -550,7 +579,41 @@ link_hint() {
   fi
 }
 
+# What an update cut off by a power loss left behind.
+STARTS=yes
+finish_cut_update() {
+  if [ ! -f "$ROOT/rollback/data.tar" ]; then
+    rm -f "$ROOT/rollback/restoring"
+    return 0
+  fi
+  say "An earlier update was cut off. Putting that right first..."
+  if [ -f "$ROOT/rollback/restoring" ]; then
+    roll_back
+    load
+  elif cmp -s "$ROOT/rollback/compose.yml" "$ROOT/compose.yml"; then
+    # Cut off while the copy was made, which may be half of it. The data itself was not touched.
+    rm -f "$ROOT/rollback/data.tar"
+    dc up -d >/dev/null 2>&1 || true
+  else
+    dc up -d >/dev/null 2>&1 || true
+  fi
+  if wait_ready 60; then
+    rm -f "$ROOT/rollback/data.tar"
+    return 0
+  fi
+  STARTS=no
+  [ -f "$ROOT/rollback/data.tar" ] || return 0
+  # The newer version was in place and may have been in use since, so its data is not replaced. The
+  # older copy is kept aside and the update goes on: a fixed version may start.
+  aside="$ROOT/rollback/data-before-update.tar"
+  # Never over an earlier one, which may be the last good copy.
+  [ ! -e "$aside" ] || aside="$ROOT/rollback/data-before-update-$(date +%Y%m%d-%H%M%S).tar"
+  mv "$ROOT/rollback/data.tar" "$aside"
+  say "The version it installed does not start. A copy of the data from before it is kept, unencrypted, in $aside: delete it once all is well."
+}
+
 cmd_update() {
+  finish_cut_update
   version=${TWRING_VERSION_OVERRIDE:-$TWRING_VERSION}
   case $version in
     '' | *[!A-Za-z0-9.]*) die "TWRING_VERSION may only contain letters, digits and dots, like 1 or 1.2.0." ;;
@@ -560,6 +623,7 @@ cmd_update() {
   [ -n "$digest" ] || die "Version $version is not published."
   new_image="$REPO@$digest"
   if [ "$new_image" = "$TWRING_IMAGE" ]; then
+    [ "$STARTS" = yes ] || die "Twring $version is the newest, but it does not start. See: twring logs"
     say "Twring is up to date ($version)."
     link_hint
     return 0
@@ -574,6 +638,7 @@ cmd_update() {
   chmod 700 "$ROOT/rollback"
   cp "$ROOT/compose.yml" "$ROOT/rollback/compose.yml"
   cp "$ROOT/install.conf" "$ROOT/rollback/install.conf"
+  rm -f "$ROOT/rollback/restoring"
   RECOVER=copy
   dc stop twring >/dev/null 2>&1
   docker run --rm --user 0:0 -v "$VOLUME:/data:ro" -v "$ROOT/rollback:/backup" --entrypoint tar \
@@ -583,6 +648,7 @@ cmd_update() {
     RECOVER=none
     die "Could not copy the data volume. Nothing was changed."
   }
+  sync
   RECOVER=rollback
 
   sed "s|image: '$TWRING_IMAGE'|image: '$new_image'|" "$ROOT/rollback/compose.yml" >"$ROOT/compose.yml.new"
@@ -674,12 +740,12 @@ case $command in
   link) load && cmd_link "$@" ;;
   audio) load && cmd_audio "$@" ;;
   update) load && cmd_update ;;
-  backup) load && cmd_backup "$@" ;;
+  backup) load && whole_data && cmd_backup "$@" ;;
   restore) cmd_restore "$@" ;;
   logs) load && dc logs --tail 200 "$@" ;;
-  start) load && dc up -d && say "Twring is starting." ;;
+  start) load && whole_data && dc up -d && say "Twring is starting." ;;
   stop) load && dc stop && say "Twring is stopped." ;;
-  register) load && cmd_register ;;
+  register) load && whole_data && cmd_register ;;
   uninstall) load && cmd_uninstall "$@" ;;
   '' | help | --help | -h) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "Unknown command $command. Run twring help." ;;
