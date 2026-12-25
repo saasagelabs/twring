@@ -105,7 +105,7 @@ export const ringPlatform: RingPlatform = {
   onAlertToken: (listener) => listen('onAlertToken', () => listener()),
   onRingAnswered: (listener) => listen('onRingAnswered', () => listener()),
   takeAnsweredRing: () => safely(() => native?.takeAnsweredRing() ?? null, null),
-  onSystemCallEnded: (listener) => listen('onCallEnded', () => listener()),
+  onSystemCallEnded: (listener) => listen('onCallEnded', (event) => listener(event.last === true)),
   onSystemCallMuted: (listener) =>
     listen('onCallMuted', (data) => {
       if (typeof data.muted === 'boolean') listener(data.muted);

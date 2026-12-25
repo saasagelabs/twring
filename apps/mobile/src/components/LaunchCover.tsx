@@ -36,8 +36,8 @@ const SPLASH_SCALE = SPLASH_IMAGE_WIDTH[PHONE] / LAUNCH_PICTURE_WIDTH;
 
 /**
  * The launch, drawn over the app while it loads. It starts on the native splash's own picture, at
- * the same size and place, then hands the native splash off and blinks. The app mounts and loads
- * under it as before; the cover lifts once the blink is done and the first screen is drawn, and at
+ * the same size and place, then hands the native splash off and lets the light run. The app mounts and loads
+ * under it as before; the cover lifts once the light is through and the first screen is drawn, and at
  * once when a ring screen is waiting. A slow app keeps the picture with "Still connecting...".
  */
 export function LaunchCover({
@@ -73,7 +73,7 @@ export function LaunchCover({
   const clock = useSharedValue(mode === 'still' ? LAUNCH_DONE_MS : -LAUNCH_SPLASH_LEAVES_MS[PHONE]);
   const cover = useSharedValue(1);
 
-  // One function for every render: a new one would register again and lose a frame of the blink.
+  // One function for every render: a new one would register again and lose a frame of the light.
   const tick = useCallback(
     (frame: FrameInfo) => {
       'worklet';
@@ -91,7 +91,7 @@ export function LaunchCover({
     if (!shown) return;
     const still = mode === 'still';
     if (!still) frames.setActive(true);
-    // The clock says when the blink is done; the timer is the way out if frames never come.
+    // The clock says when the light is through; the timer is the way out if frames never come.
     const timer = setTimeout(() => setPlayed(true), still ? LAUNCH_STILL_MS : LAUNCH_GIVE_UP_MS);
     return () => {
       clearTimeout(timer);
@@ -143,11 +143,8 @@ export function LaunchCover({
       transform: [{ translateX: LAUNCH_PICTURE_WIDTH * middle }, { rotate: LAUNCH_LIGHT.lean }],
     };
   });
-  const pupilsStyle = useAnimatedStyle(() => ({
-    transform: [{ scaleY: launchFrame(clock.value).eyes }],
-  }));
 
-  // Drawn, so the native splash can leave and the blink can start.
+  // Drawn, so the native splash can leave and the light can start.
   const onShown = useCallback(() => {
     onLaidOut();
     setShown(true);
@@ -169,7 +166,6 @@ export function LaunchCover({
           size={LAUNCH_PICTURE_WIDTH}
           onShown={onShown}
           light={mode === 'still' ? undefined : lightStyle}
-          pupils={pupilsStyle}
         />
       </Animated.View>
       {launchShowsStillConnecting({ logoDone: played, slow }) && (

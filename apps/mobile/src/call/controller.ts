@@ -1104,7 +1104,7 @@ export class CallController {
   }
 
   /** Ends a call on the server; it stays in `unended` until that works. Never rejects. */
-  private endOnServer(callId: string, parent = new AbortController().signal): Promise<void> {
+  endOnServer(callId: string, parent = new AbortController().signal): Promise<void> {
     const ending = this.requestEnd(callId, parent);
     this.unended.set(callId, ending);
     return ending;

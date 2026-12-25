@@ -1,22 +1,20 @@
 import type { FirstScreen } from './first-screen';
 
 /**
- * The launch: the native splash shows Twring's face from the first moment; then its eyes blink once
- * while a soft light sweeps over the glass, and the app fades in. All of it is over in a blink
- * (owner, 2026-12-26). Timing and the play decision are pure, so they are tested without a phone.
+ * The launch: the native splash shows Twring's logo from the first moment; then one soft light runs
+ * through its glass while it grows a little, and the app fades in (owner, 2026-12-26). Timing and the
+ * play decision are pure, so they are tested without a phone.
  */
 
-/** The eyes shut and open again over this window. */
-export const LAUNCH_BLINK_START_MS = 10;
-export const LAUNCH_BLINK_SHUT_MS = 45;
-export const LAUNCH_BLINK_END_MS = 85;
 /** The light has passed and the picture has its full size. */
 export const LAUNCH_DONE_MS = 110;
+/** The picture keeps the native splash's size until here. */
+export const LAUNCH_GROW_FROM_MS = 30;
 /** The cover fades out over the app once the logo is done and the app is ready. */
 export const LAUNCH_FADE_MS = 40;
 /**
  * The most the animation moves on in one frame. The app mounts under the cover, so frames get
- * dropped: the clock waits for them, so the blink is always seen whole.
+ * dropped: the clock waits for them, so the light is always seen whole.
  * One frame of a 60 Hz screen passes whole.
  */
 export const LAUNCH_MAX_STEP_MS = 17;
@@ -26,31 +24,29 @@ export const LAUNCH_GIVE_UP_MS = 2_000;
 export const LAUNCH_ROWS_CAP_MS = 500;
 /**
  * The clock starts this far before zero, on the still picture: the native splash was only just told
- * to leave, and must not hide the start of the blink. Android takes a few frames more: the app draws
- * first, then the system hands its splash over to be removed.
+ * to leave, and must not hide the start of the light. Android takes several frames more: the app
+ * draws first, then the system hands its splash over to be removed (measured on a phone).
  */
-export const LAUNCH_SPLASH_LEAVES_MS = { ios: 34, android: 68 } as const;
+export const LAUNCH_SPLASH_LEAVES_MS = { ios: 34, android: 102 } as const;
 /** With reduced motion the picture shows still for this long. */
 export const LAUNCH_STILL_MS = 150;
 
 /** The native splash waits at most this long for the launch's pictures to load. */
 export const LAUNCH_PICTURES_CAP_MS = 400;
 
-/** The picture's size once it has grown; the drawing fills 7/8 of it, as in the owner's picture. */
+/** The picture's size once it has grown; the logo fills 7/8 of its width. */
 export const LAUNCH_PICTURE_WIDTH = 264;
-/** The light: a leaning band, in shares of the picture's width. */
+/** The light: a leaning band, its top ahead of its foot, in shares of the picture's width. */
 export const LAUNCH_LIGHT = {
-  width: 0.42,
+  width: 0.34,
   height: 1.6,
-  lean: '42deg',
-  /** Where its middle starts and ends, both off the drawing. */
-  from: -0.34,
-  to: 1.34,
+  lean: '45deg',
+  /** Where its middle starts and ends, both off the logo whatever the lean. */
+  from: -0.4,
+  to: 1.4,
 } as const;
 
 export interface LaunchFrame {
-  /** How open the eyes are: 1 open, near 0 shut. */
-  eyes: number;
   /** The light's way over the glass, 0 to 1. It shows only on the way. */
   sweep: number;
   /** 0 at the native splash's size, 1 at the full size. */
@@ -78,18 +74,10 @@ export function launchClock(ms: number, sinceLastFrameMs: number): number {
 /** Where every part of the launch is at `ms` after it starts. */
 export function launchFrame(ms: number): LaunchFrame {
   'worklet';
-  const shutting = smooth(
-    (ms - LAUNCH_BLINK_START_MS) / (LAUNCH_BLINK_SHUT_MS - LAUNCH_BLINK_START_MS),
-  );
-  const opening = smooth(
-    (ms - LAUNCH_BLINK_SHUT_MS) / (LAUNCH_BLINK_END_MS - LAUNCH_BLINK_SHUT_MS),
-  );
   return {
-    // A thin line of light stays when shut, as in the owner's video.
-    eyes: 1 - 0.94 * (shutting - opening),
     sweep: clamp01(ms / LAUNCH_DONE_MS),
-    // Only once the eyes have shut: a splash that leaves late still sits on a picture of its size.
-    grow: smooth((ms - LAUNCH_BLINK_SHUT_MS) / (LAUNCH_DONE_MS - LAUNCH_BLINK_SHUT_MS)),
+    // Only after a moment: a native splash that leaves late still sits on a picture of its size.
+    grow: smooth((ms - LAUNCH_GROW_FROM_MS) / (LAUNCH_DONE_MS - LAUNCH_GROW_FROM_MS)),
   };
 }
 

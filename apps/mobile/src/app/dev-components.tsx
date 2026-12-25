@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/Avatar';
-import { TwringLockup, TwringMark, TwringWordmark } from '@/components/Brand';
+import { TwringLockup, TwringWordmark } from '@/components/Brand';
 import { CallControl } from '@/components/CallControl';
 import { CallPill } from '@/components/CallPill';
 import { ConnectionPill } from '@/components/ConnectionPill';
@@ -41,16 +41,11 @@ function ComponentsGallery() {
   return (
     <Screen back title="Components">
       <Text style={styles.heading}>Brand</Text>
-      <View style={styles.row}>
-        <TwringMark size={120} />
-        <TwringMark size={120} glow={false} />
-        <TwringMark size={20} />
-        <TwringMark size={20} glow={false} />
-      </View>
       <View style={styles.stack}>
         <TwringWordmark size={36} />
         <TwringWordmark size={20} glow />
         <TwringLockup />
+        <TwringLockup size={20} />
       </View>
 
       <Text style={styles.heading}>Icons</Text>

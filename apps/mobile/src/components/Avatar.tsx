@@ -18,7 +18,7 @@ import { avatarColours } from '@/theme/avatar-colour';
 import { font } from '@/theme/fonts';
 import { usePalette, glow, callPalette } from '@/theme/tokens';
 
-import { TwringMark } from './Brand';
+import twringGuide from '../../assets/images/twring-guide.png';
 
 function PulseRing({
   size,
@@ -54,7 +54,7 @@ function PulseRing({
   );
 }
 
-/** The agent's photo, or its letter on its own colours (the guide wears the mark), with an optional presence indicator. Decorative: the name is always nearby. */
+/** The agent's photo, or its letter on its own colours (the Twring guide wears the logo), with an optional presence indicator. Decorative: the name is always nearby. */
 export function Avatar({
   id,
   name,
@@ -90,6 +90,10 @@ export function Avatar({
   }, [avatarVersion, id]);
   const reducedMotion = useReducedMotion();
   const colours = avatarColours(id);
+  const guide = id === DEMO_AGENT_ID;
+  // The guide's black disc needs an edge on the black page.
+  const ring = online ? 2 : guide ? 1 : 0;
+  const inside = size - 2 * ring;
   const dotSize = Math.max(8, size * 0.2);
   return (
     <View
@@ -106,9 +110,9 @@ export function Avatar({
             width: size,
             height: size,
             borderRadius: size / 2,
-            backgroundColor: id === DEMO_AGENT_ID ? palette.accent : colours.fill,
+            backgroundColor: guide ? palette.background : colours.fill,
             borderColor: online ? palette.accent : palette.border,
-            borderWidth: online ? 2 : 0,
+            borderWidth: ring,
             boxShadow: online ? glow.online : undefined,
           },
         ]}
@@ -119,8 +123,12 @@ export function Avatar({
             style={{ width: size, height: size, borderRadius: size / 2 }}
             onError={() => setPhoto(undefined)}
           />
-        ) : id === DEMO_AGENT_ID ? (
-          <TwringMark size={size * 0.72} stroke={6} color={palette.onAccent} glow={false} />
+        ) : guide ? (
+          <Image
+            source={twringGuide}
+            fadeDuration={0}
+            style={{ width: inside, height: inside, borderRadius: inside / 2 }}
+          />
         ) : (
           <Text
             allowFontScaling={false}

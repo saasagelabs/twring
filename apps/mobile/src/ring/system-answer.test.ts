@@ -27,7 +27,7 @@ function deps(answer: () => Promise<InviteAnswer>, overrides: Partial<SystemAnsw
     speechSource: vi.fn(() => Promise.resolve(source)),
     speakThenEnd: vi.fn(),
     endSystemCall: vi.fn(),
-    joinCall: vi.fn(),
+    joinCall: vi.fn(() => true),
     showWhenActive: vi.fn(),
     notify: vi.fn(),
   };
@@ -45,6 +45,15 @@ describe('answerSystemRing', () => {
       params: { agentId: 'agt_1', name: 'Hermes' },
     });
     expect(fns.endSystemCall).not.toHaveBeenCalled();
+  });
+
+  it('opens nothing for a call ended on the system screen while it was being answered', async () => {
+    const { fns, deps: d } = deps(() => Promise.resolve({ mode: 'call', session }), {
+      joinCall: () => false,
+    });
+    await answerSystemRing(push, d);
+    expect(fns.showWhenActive).not.toHaveBeenCalled();
+    expect(fns.notify).not.toHaveBeenCalled();
   });
 
   it("reads an AI app's message out on the system call, then opens its chat", async () => {

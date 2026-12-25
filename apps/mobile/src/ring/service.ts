@@ -312,8 +312,13 @@ function systemAnswerDeps(): SystemAnswerDeps {
     },
     endSystemCall: () => ringPlatform.endSystemCall?.(),
     joinCall: (target, session) => {
-      systemCallSync.answering();
+      if (!systemCallSync.answering()) {
+        // Ended on the system call screen meanwhile: a call already in the app goes on.
+        void callController()?.endOnServer(session.call_id);
+        return false;
+      }
       startCall(target, session, { open: false });
+      return true;
     },
     showWhenActive,
     notify: (title, body) => ringPlatform.notify?.(title, body),
@@ -325,10 +330,14 @@ function takeAnsweredRing(): void {
   const push = answeredRing(ringPlatform.takeAnsweredRing?.());
   if (push === undefined || systemAnswering.has(push.invite_id)) return;
   systemAnswering.add(push.invite_id);
+  systemCallSync.answerStarted();
   // A ring answered at cold start: a self-hosted server's token is released only after its check.
   void answerWhenReady({ active: () => profileStore.active(), ready: serverChecked }, () =>
     answerSystemRing(push, systemAnswerDeps()),
-  ).finally(() => systemAnswering.delete(push.invite_id));
+  ).finally(() => {
+    systemAnswering.delete(push.invite_id);
+    systemCallSync.answerSettled();
+  });
 }
 
 /** iOS: a tapped message or missed-call notification. */
@@ -368,7 +377,7 @@ const systemCallSync = createSystemCallSync({
 
 function syncSystemCall(): () => void {
   const unsubscribe = callController()?.subscribe(() => systemCallSync.changed());
-  const ended = ringPlatform.onSystemCallEnded?.(() => systemCallSync.systemCallEnded());
+  const ended = ringPlatform.onSystemCallEnded?.((last) => systemCallSync.systemCallEnded(last));
   const muted = ringPlatform.onSystemCallMuted?.((value) => systemCallSync.systemCallMuted(value));
   return () => {
     unsubscribe?.();

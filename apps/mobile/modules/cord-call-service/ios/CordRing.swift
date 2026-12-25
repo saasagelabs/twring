@@ -535,7 +535,7 @@ final class CordRing: NSObject, PKPushRegistryDelegate, CXProviderDelegate,
     timers.removeAll()
     rings.removeAll()
     if hadCall { emit("onCallAudioReleased") }
-    if hadCall { emit("onCallEnded") }
+    if hadCall { emit("onCallEnded", ["last": true]) }
   }
 
   func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
@@ -559,8 +559,9 @@ final class CordRing: NSObject, PKPushRegistryDelegate, CXProviderDelegate,
     stopSpeech()
     if let ring = rings.removeValue(forKey: action.callUUID) {
       if ring.answered {
-        if !rings.values.contains(where: { $0.answered }) { emit("onCallAudioReleased") }
-        emit("onCallEnded")
+        let last = !rings.values.contains(where: { $0.answered })
+        if last { emit("onCallAudioReleased") }
+        emit("onCallEnded", ["last": last])
       } else {
         queueDecline(ring.inviteId)
         emit("onRingDeclined", ["invite_id": ring.inviteId])

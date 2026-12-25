@@ -57,7 +57,7 @@ export interface RingPlatform {
   /** The answered ring's push payload, once. */
   takeAnsweredRing?(): unknown;
   /** Hang up or mute pressed on the system call screen. */
-  onSystemCallEnded?(listener: () => void): () => void;
+  onSystemCallEnded?(listener: (last: boolean) => void): () => void;
   onSystemCallMuted?(listener: (muted: boolean) => void): () => void;
   /** The app's call ended or its mute changed: keep the system call screen in step. */
   endSystemCall?(): void;

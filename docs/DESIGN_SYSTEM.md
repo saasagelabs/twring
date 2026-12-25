@@ -26,7 +26,7 @@ Avoid:
 - excessive blur/glass that reduces readability;
 - a glow, a gradient fill and a hairline stacked on the same element. Pick one way to lift an element off black. (Audit 2026-11-12: `/connector/` and `/oauth/consent/` carried a glowing logo, haloed gradient buttons and glowing bullets while the home page beside them was flat; they now share the site's stylesheet.)
 
-In the app, Twring's cyan looks lit (owner decision 2026-12-25, ADR-061): the header mark, the main button, the round call and send buttons, a switch that is on, the active tab and the hero card carry a glow made of a tight bright rim and a wide faint one (`glow.button`, `glow.soft`, `glow.card`). The stronger glows stay for live things: the call orb, a speaking waveform, the online dot and a ringing Answer button. Nothing grey or red glows except a ringing Decline. The website stays flat (owner decision 2026-11-12, audit P1).
+In the app, Twring's cyan looks lit (owner decision 2026-12-25, ADR-061): the main button, the round call and send buttons, a switch that is on, the active tab and the hero card carry a glow made of a tight bright rim and a wide faint one (`glow.button`, `glow.soft`, `glow.card`). The stronger glows stay for live things: the call orb, a speaking waveform, the online dot and a ringing Answer button. Nothing grey or red glows except a ringing Decline. The website stays flat (owner decision 2026-11-12, audit P1). The logo beside the wordmark is the glass picture itself and has no glow around it (2026-12-26).
 
 The website and the app are one product. A screen in either should be recognisable as the other's: black stage, white type, cyan for the user and for the one action on the screen.
 
