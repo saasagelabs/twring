@@ -2233,6 +2233,10 @@ bottom, "plastic"), and asked to keep the old black:
 times faster: the animation takes 110 ms and the fade 40 ms (1.1 s and 250 ms before). The cover
 waits for the first rows on Agents, at most 500 ms, so it never lifts on an empty screen.
 
+**App icon, 2026-12-26**: the owner's new picture (the mark as eyes in a glass sound wave, on black)
+is the app icon on both phones. Inside the app, on the launch and in notifications the plain mark
+stays.
+
 ### Consequences
 
 - Every screen changes look at once; tests that locked the old look now lock the new one.
