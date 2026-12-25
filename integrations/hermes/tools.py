@@ -41,7 +41,9 @@ RING_DESCRIPTION = (
 MESSAGE_DESCRIPTION = (
     "Send your owner a message in their Twring chat with you (a notification, no ring). Use it for "
     "results, progress and anything that can wait; use twring_ring_owner only when they must act now "
-    "or asked to be rung. Send one message per thing, not one per step. A result with push none and why "
+    "or asked to be rung. Send one message per thing, not one per step. `file` adds one file: a photo "
+    "(JPEG, PNG, WebP), PDF or text file (txt, md, csv, json), at most 10 MB. If the result has `say`, "
+    "nothing was sent: that is why, in words for your owner. A result with push none and why "
     "on_call or chat_open is a success: the owner is on a call with you or reading your chat, so no "
     "notification was needed. " + _NO_SHELL
 )
@@ -83,7 +85,12 @@ def _message_owner(args: Any, **_: Any) -> str:
     text = args.get("text")
     if not isinstance(text, str) or not text.strip():
         return _bad()
-    return _guarded(lambda: twring_outbound.send_message(text))
+    file = args.get("file")
+    if file is not None and not isinstance(file, str):
+        return _bad()
+    if file is None or not file.strip():
+        return _guarded(lambda: twring_outbound.send_message(text))
+    return _guarded(lambda: twring_outbound.send_message(text, file))
 
 
 def _linked() -> bool:
@@ -114,7 +121,13 @@ _TOOLS: dict[str, tuple[Callable[..., str], str, dict[str, Any], list[str]]] = {
     "twring_message_owner": (
         _message_owner,
         MESSAGE_DESCRIPTION,
-        {"text": {"type": "string", "description": "The message for the owner's Twring chat."}},
+        {
+            "text": {"type": "string", "description": "The message for the owner's Twring chat."},
+            "file": {
+                "type": "string",
+                "description": "Optional file to send with it: its absolute path on this computer.",
+            },
+        },
         ["text"],
     ),
 }

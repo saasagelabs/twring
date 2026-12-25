@@ -1,13 +1,29 @@
 """Files from the owner's Twring chat: what is accepted, how they are named and fetched."""
 
 import dataclasses
+import json
+import sys
 import time
+import uuid
 
 import httpx
 import pytest
 
 import twring_files
-from twring_files import FileRefused, clean_name, fetch_turn_file, not_opened_line, parse_attachments, saved_name
+from twring_files import (
+    FileRefused,
+    SentFile,
+    clean_name,
+    fetch_turn_file,
+    not_opened_line,
+    not_sent_line,
+    parse_attachments,
+    post_files,
+    read_outbound,
+    saved_name,
+    upload_file,
+    upload_files,
+)
 
 SERVER = "https://api.twring.com"
 FILE_ID = "fil_" + "a2b3c4d5e6" * 2
@@ -174,3 +190,159 @@ def test_the_line_about_a_missing_file_is_one_plain_line():
     assert not_opened_line("a.pdf", "expired") == (
         "[Twring: a.pdf could not be opened: its link expired. Ask your owner to send it again.]"
     )
+
+
+TOKEN = "cct_" + "a" * 43
+
+
+def client(handler):
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def stored(file_id=FILE_ID, status=201):
+    return httpx.Response(status, json={"file": {"id": file_id}})
+
+
+async def upload(handler, **options):
+    async with client(handler) as c:
+        return await upload_file(
+            c, SERVER, TOKEN, name="a b.txt", mime_type="text/plain", data=b"hello", client_id="c1", **options
+        )
+
+
+@pytest.mark.parametrize(
+    "name, size, code",
+    [
+        ("report.docx", 1, "unsupported_file_type"),
+        ("noending", 1, "unsupported_file_type"),
+        ("empty.pdf", 0, "empty_file"),
+        ("big.pdf", twring_files.MAX_FILE_BYTES + 1, "file_too_large"),
+    ],
+)
+def test_only_twrings_types_and_10_mb_are_read_for_sending(tmp_path, allow_paths, name, size, code):
+    allow_paths(lambda path: path)
+    (tmp_path / name).write_bytes(b"x" * size)
+    with pytest.raises(FileRefused) as refused:
+        read_outbound(str(tmp_path / name))
+    assert refused.value.code == code
+
+
+def test_a_file_is_read_at_the_path_hermes_resolved_and_named_to_fit_its_type(tmp_path, allow_paths):
+    real = tmp_path / "Chart.PNG"
+    real.write_bytes(b"png")
+    allow_paths(lambda path: str(real) if path == "/sandbox/x" else None)
+    assert read_outbound("/sandbox/x") == ("Chart.PNG", "image/png", b"png")
+    assert read_outbound("/sandbox/x", "Sales: May") == ("Sales_ May.png", "image/png", b"png")
+
+
+def test_a_path_hermes_refuses_or_cannot_check_is_never_opened(tmp_path, allow_paths, monkeypatch):
+    path = tmp_path / "a.txt"
+    path.write_text("secret")
+    monkeypatch.setattr("builtins.open", lambda *a, **k: pytest.fail("opened a file"))
+
+    def broken(path):
+        raise RuntimeError("no sandbox")
+
+    for check in (lambda path: None, broken):
+        allow_paths(check)
+        with pytest.raises(FileRefused, match="not_allowed"):
+            read_outbound(str(path))
+    monkeypatch.setitem(sys.modules, "gateway.platforms.base", None)  # a Hermes without the check
+    with pytest.raises(FileRefused, match="not_allowed"):
+        read_outbound(str(path))
+
+
+def test_the_owner_reads_the_files_name_and_never_its_path():
+    line = "I could not send report.docx: Twring can send photos, PDFs and text files only."
+    for path in ("/home/me/secret/report.docx", "C:\\Users\\me\\report.docx", "report.docx"):
+        assert not_sent_line(path, "unsupported_file_type") == line
+    assert not_sent_line("a.pdf", "some_new_code") == "I could not send a.pdf: it did not reach Twring."
+
+
+async def test_upload_sends_bytes_name_type_and_client_id():
+    seen = []
+    sent = await upload(lambda request: seen.append(request) or stored())
+    assert sent == SentFile(FILE_ID, "a b.txt", "text/plain")
+    [request] = seen
+    assert request.url.path == "/v1/connectors/files"
+    assert dict(request.url.params) == {"local_agent": "hermes", "client_id": "c1", "name": "a b.txt"}
+    assert request.headers["content-type"] == "text/plain" and request.content == b"hello"
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+
+
+@pytest.mark.parametrize("first", ["lost", 500])
+async def test_a_retried_upload_reuses_its_client_id(first):
+    ids = []
+
+    def answer(request):
+        ids.append(request.url.params["client_id"])
+        if len(ids) > 1:
+            return stored(status=200)
+        if first == "lost":
+            raise httpx.ReadError("gone", request=request)
+        return httpx.Response(500)
+
+    assert (await upload(answer)).id == FILE_ID
+    assert ids == ["c1", "c1"]
+
+
+@pytest.mark.parametrize("status, code", [(413, "file_too_large"), (507, "storage_full"), (429, "files_daily_limit")])
+async def test_upload_refusals_keep_twrings_code_and_are_not_retried(status, code):
+    asked = []
+
+    def answer(request):
+        asked.append(1)
+        return httpx.Response(status, json={"error": {"code": code, "message": "No."}})
+
+    with pytest.raises(FileRefused, match=code):
+        await upload(answer)
+    assert len(asked) == 1
+
+
+async def test_an_upload_that_fails_twice_hangs_or_answers_nonsense_is_a_failed_file():
+    import asyncio
+
+    async def hang(request):
+        await asyncio.sleep(30)
+
+    for answer, options in (
+        (lambda request: httpx.Response(502), {}),
+        (lambda request: httpx.Response(302, headers={"location": "https://evil.example"}), {}),
+        (lambda request: httpx.Response(201, json={"file": {"id": "../x"}}), {}),
+        (lambda request: httpx.Response(201, text="ok"), {}),
+        (hang, {"timeout_s": 0.05}),
+    ):
+        with pytest.raises(FileRefused, match="failed"):
+            await upload(answer, **options)
+
+
+async def test_one_bad_file_does_not_stop_the_others_and_each_has_its_own_client_id(tmp_path, allow_paths):
+    allow_paths(lambda path: path)
+    for name in ("a.txt", "b.docx", "c.txt"):
+        (tmp_path / name).write_text(name)
+    ids = []
+    async with client(lambda request: ids.append(request.url.params["client_id"]) or stored()) as c:
+        files, missing = await upload_files(
+            c, SERVER, TOKEN, [str(tmp_path / n) for n in ("a.txt", "b.docx", "c.txt")], delivery=uuid.uuid4()
+        )
+    assert [file.name for file in files] == ["a.txt", "c.txt"]
+    assert missing == ["I could not send b.docx: Twring can send photos, PDFs and text files only."]
+    assert len(set(ids)) == 2 and all(uuid.UUID(i) for i in ids)
+
+
+async def test_a_retried_post_reuses_its_idempotency_key_and_files_go_five_to_a_message():
+    posts = []
+
+    def answer(request):
+        posts.append((request.headers["idempotency-key"], json.loads(request.content)))
+        if len(posts) == 1:
+            raise httpx.ReadError("gone", request=request)
+        return httpx.Response(201, json={"message_id": "msg_" + "a" * 20, "delivery": "push"})
+
+    files = [SentFile(f"fil_{c * 20}", "a.txt", "text/plain") for c in "abcdefg"]
+    async with client(answer) as c:
+        posted, lost = await post_files(c, SERVER, TOKEN, "Here", files, delivery=uuid.uuid4())
+    assert posted.message_id == "msg_" + "a" * 20 and lost == []
+    keys = [key for key, _ in posts]
+    assert keys[0] == keys[1] != keys[2]
+    assert [(body["text"], len(body["file_ids"])) for _, body in posts[1:]] == [("Here", 5), ("", 2)]

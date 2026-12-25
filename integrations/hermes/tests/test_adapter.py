@@ -5,6 +5,7 @@ Needs Hermes installed (run with Hermes's own Python); skipped elsewhere.
 
 import asyncio
 import concurrent.futures
+import contextlib
 import json
 
 import httpx
@@ -1151,3 +1152,385 @@ async def test_a_background_answer_still_owed_after_hanging_up_is_posted_once(li
     await adapter.send("owner", "11 GB are free.")
     assert call_results == [("11 GB are free.", "call_turn", "c1")]
     assert not adapter._awaiting and not adapter._orphan_text and not adapter._turns
+
+
+@pytest.fixture
+def sending(linked, monkeypatch, tmp_path):
+    """Files Hermes sends: `make(name)` writes one, `uploads` and `posts` are what Twring's HTTPS side
+    got. `gate` holds every upload while it is cleared; `refuse` answers a call instead when set."""
+    adapter, _, _ = linked
+
+    class Sending:
+        gate = asyncio.Event()
+        refuse = None
+        uploads: list[dict] = []
+        posts: list[dict] = []
+
+        def make(self, name, body=b"x"):
+            path = tmp_path / name
+            path.write_bytes(body)
+            return str(path)
+
+    out = Sending()
+    out.gate.set()
+    out.uploads, out.posts = [], []
+
+    async def answer(request):
+        if request.url.path == "/v1/connectors/files":
+            out.uploads.append(dict(request.url.params))
+            await out.gate.wait()
+        refused = out.refuse(request) if out.refuse else None
+        if refused is not None:
+            return refused
+        if request.url.path == "/v1/connectors/files":
+            return httpx.Response(201, json={"file": {"id": f"fil_{'abcdefghij'[len(out.uploads) - 1] * 20}"}})
+        out.posts.append(json.loads(request.content))
+        return httpx.Response(201, json={"message_id": MESSAGE_ID, "delivery": "push"})
+
+    answer_http(monkeypatch, adapter, answer)
+    return out
+
+
+def of_turn(fake, turn_id):
+    """What the phone's chat got for a turn, without the signs of life."""
+    return [m for m in fake.agent_frames() if m.get("turn_id") == turn_id and m["type"] != "activity"]
+
+
+def said(fake, turn_id):
+    return "".join(m.get("delta", "") for m in of_turn(fake, turn_id))
+
+
+async def streamed(adapter, event, answer):
+    """A streamed answer as Hermes's gateway sends it: words as drafts, then its MEDIA files."""
+    from gateway.run_notifications import GatewayNotificationsMixin as Gateway
+
+    words = "\n".join(line for line in answer.splitlines() if not line.startswith("MEDIA:"))
+    if words:
+        await adapter.send_draft("owner", 1, words)
+        await adapter.send("owner", words)
+    await Gateway._deliver_media_from_response(None, answer, event, adapter, thread_metadata={"notify": True})
+
+
+async def run(adapter, event, answer):
+    """One turn through Hermes's own message loop; `answer(event)` stands in for the gateway."""
+    adapter._message_handler = answer
+    await asyncio.create_task(adapter._process_message_background(event, "sk"))
+
+
+async def test_a_streamed_answers_files_ride_on_its_typed_turn(linked, sending):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+    answer = "\n".join(["Here you go.", *(f"MEDIA:{sending.make(n)}" for n in ("my chart.png", "b.jpg", "report.pdf"))])
+    await run(adapter, event, lambda event: streamed(adapter, event, answer))
+    await fake.wait_for(lambda m: m["type"] == "done")
+    frames = of_turn(fake, "o1")
+    assert [m["type"] for m in frames] == ["text.start", "text.delta", "file", "file", "file", "text.end", "done"]
+    assert [(m["name"], m["mime_type"]) for m in frames if m["type"] == "file"] == [
+        ("my chart.png", "image/png"), ("b.jpg", "image/jpeg"), ("report.pdf", "application/pdf")]
+    assert [m["seq"] for m in frames] == sorted({m["seq"] for m in frames})
+    assert said(fake, "o1") == "Here you go." and frames[-1]["status"] == "completed" and sending.posts == []
+
+
+async def test_an_answer_that_is_only_a_file_completes_its_turn(linked, sending):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+
+    async def answer(event):  # not streamed: Hermes's message loop sends the files itself
+        return f"MEDIA:{sending.make('chart.png')}"
+
+    await run(adapter, event, answer)
+    await fake.wait_for(lambda m: m["type"] == "done")
+    assert [m["type"] for m in of_turn(fake, "o1")] == ["file", "done"]
+    assert of_turn(fake, "o1")[-1]["status"] == "completed"
+    assert not adapter._turns and not adapter._awaiting and not adapter._runs
+
+
+@pytest.mark.parametrize("words", ["", "Here you go."])
+async def test_after_a_dropped_link_the_words_then_the_file_reach_the_chat(linked, sending, words):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+
+    async def answer(event):
+        adapter._drop_open_turns()
+        await streamed(adapter, event, f"{words}\nMEDIA:{sending.make('chart.png')}")
+
+    await run(adapter, event, answer)
+    file = {"local_agent": "hermes", "text": "", "origin": "agent", "file_ids": ["fil_" + "a" * 20]}
+    text = {"local_agent": "hermes", "text": words, "origin": "text_turn", "turn_id": "o1"}
+    assert sending.posts == ([text] if words else []) + [file]
+    assert not adapter._turns and not adapter._awaiting and not adapter._orphan_text
+
+
+async def test_a_link_that_drops_during_the_upload_sends_the_file_to_the_chat(linked, sending):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+    sending.gate.clear()
+    path = sending.make("chart.png")
+    running = asyncio.create_task(run(adapter, event, lambda e: streamed(adapter, e, f"MEDIA:{path}")))
+    await until(lambda: sending.uploads)
+    adapter._drop_open_turns()
+    sending.gate.set()
+    await running
+    assert [p["file_ids"] for p in sending.posts] == [["fil_" + "a" * 20]]
+    assert not any(m["type"] == "file" for m in fake.agent_frames()) and not adapter._turns
+
+
+async def test_a_file_waits_with_the_words_when_they_cannot_be_posted(linked, sending):
+    """The file must not get to the chat before what was said about it."""
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+    down = [True]
+    sending.refuse = lambda r: httpx.Response(503) if down[0] and r.url.path.endswith("/messages") else None
+
+    async def answer(event):
+        adapter._drop_open_turns()
+        await streamed(adapter, event, f"Here you go.\nMEDIA:{sending.make('chart.png')}")
+        down[0] = False
+
+    await run(adapter, event, answer)
+    [post] = sending.posts
+    assert post["text"] == "Here you go.\n\nI could not send chart.png: it did not reach Twring."
+    assert "file_ids" not in post
+
+
+async def test_a_sixth_file_in_a_turn_is_posted_as_its_own_message(linked, sending):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "All of them", surface="text", turn_id="o1")
+    answer = "\n".join(["Seven.", *(f"MEDIA:{sending.make(f'{n}.png')}" for n in range(7))])
+    await run(adapter, event, lambda event: streamed(adapter, event, answer))
+    await fake.wait_for(lambda m: m["type"] == "done")
+    assert [m["name"] for m in of_turn(fake, "o1") if m["type"] == "file"] == [f"{n}.png" for n in range(5)]
+    assert [len(p["file_ids"]) for p in sending.posts] == [2]
+
+
+async def test_a_file_during_a_call_is_posted_to_the_chat(linked, sending):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Send me the chart", turn_id="o1")
+    answer = f"I sent it to your chat.\nMEDIA:{sending.make('chart.png')}\nMEDIA:{sending.make('a.docx')}"
+    await run(adapter, event, lambda event: streamed(adapter, event, answer))
+    await fake.wait_for(lambda m: m["type"] == "done")
+    assert [m["type"] for m in of_turn(fake, "o1")] == ["text.start", "text.delta", "text.end", "done"]
+    assert said(fake, "o1") == "I sent it to your chat."
+    assert [p["text"] for p in sending.posts] == [
+        "", "I could not send a.docx: Twring can send photos, PDFs and text files only."]
+
+
+async def test_a_file_after_hang_up_follows_the_calls_answer_into_the_chat(linked, sending):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Send me the chart", turn_id="o1")
+
+    async def answer(event):
+        await fake.agent({"type": "turn.cancel", "turn_id": "o1", "reason": "call_ended"})
+        await until(lambda: adapter._orphan_text)
+        await streamed(adapter, event, f"It is ready.\nMEDIA:{sending.make('chart.png')}")
+
+    await run(adapter, event, answer)
+    assert [(p["text"], p["origin"], len(p.get("file_ids", []))) for p in sending.posts] == [
+        ("It is ready.", "call_turn", 0), ("", "agent", 1)]
+
+
+async def test_a_scheduled_jobs_file_never_joins_an_open_typed_turn(linked, sending):
+    from cron.scheduler_delivery_media import _send_media_via_adapter
+
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Hello", surface="text", turn_id="o1")
+    errors = []
+
+    async def answer(event):
+        # Cron sends from its own thread; the metadata of a file does not name the job.
+        files = [(sending.make("nightly.csv"), False), (sending.make("nightly.docx"), False)]
+        errors.extend(await asyncio.to_thread(
+            _send_media_via_adapter, adapter, "owner", files, {"notify": True}, asyncio.get_running_loop(), {"id": "j1"}))
+        await streamed(adapter, event, "Hi.")
+
+    await run(adapter, event, answer)
+    await fake.wait_for(lambda m: m["type"] == "done")
+    refused = "I could not send nightly.docx: Twring can send photos, PDFs and text files only."
+    assert said(fake, "o1") == "Hi." and not any(m["type"] == "file" for m in fake.agent_frames())
+    assert [(p["text"], len(p.get("file_ids", []))) for p in sending.posts] == [("", 1), (refused, 0)]
+    assert len(errors) == 1 and refused in errors[0]
+
+
+async def test_a_background_jobs_file_started_from_a_turn_is_its_own_message(linked, sending):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "/background chart it", surface="text", turn_id="o1")
+
+    async def answer(event):
+        await asyncio.create_task(adapter.send_image_file(chat_id="owner", image_path=sending.make("a.png"), metadata=None))
+        return "Started."
+
+    await run(adapter, event, answer)
+    await fake.wait_for(lambda m: m["type"] == "done")
+    assert said(fake, "o1") == "Started." and [len(p["file_ids"]) for p in sending.posts] == [1]
+
+
+async def test_hermes_send_through_the_live_gateway_keeps_the_words_with_the_file(linked, sending):
+    from gateway.outbound.send import _send_live_adapter_media
+
+    adapter, _, _ = linked
+    result = await _send_live_adapter_media(adapter, "owner", "The numbers", [(sending.make("a.csv"), False)])
+    assert result["success"] and result["message_id"] == MESSAGE_ID
+    [post] = sending.posts
+    assert post["text"] == "The numbers" and len(post["file_ids"]) == 1
+
+
+async def test_a_refused_file_is_said_once_in_plain_words_and_reported_as_failed(linked, sending):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "The report", surface="text", turn_id="o1")
+    results = []
+    real = adapter._send_files
+
+    async def watched(*args, **kwargs):
+        results.append(await real(*args, **kwargs))
+        return results[-1]
+
+    adapter._send_files = watched
+
+    async def answer(event):  # not streamed: here Hermes adds its own notice about a failed file
+        return "Done.\n" + "\n".join(f"MEDIA:{sending.make(n)}" for n in ("report.docx", "clip.mp4", "note.mp3"))
+
+    await run(adapter, event, answer)
+    await fake.wait_for(lambda m: m["type"] == "done")
+    why = "Twring can send photos, PDFs and text files only."
+    assert said(fake, "o1").split("\n\n")[0] == "Done."
+    assert sorted(said(fake, "o1").split("\n\n")[1:]) == [
+        f"I could not send {n}: {why}" for n in ("clip.mp4", "note.mp3", "report.docx")]
+    assert [r.success for r in results] == [False] * 3 and sending.uploads == sending.posts == []
+
+
+async def test_a_path_hermes_does_not_allow_is_never_read_or_named(linked, sending):
+    adapter, _, _ = linked
+    secret = sending.make(".env", b"KEY=1")
+    result = await adapter.send_document("owner", secret, file_name="notes.txt")
+    assert not result.success and sending.uploads == []
+    [post] = sending.posts
+    assert post["text"] == "I could not send notes.txt: it was not found, or Hermes does not allow it to be sent."
+    assert result.error == post["text"]
+
+
+@pytest.mark.parametrize("surface", ["text", "call"])
+async def test_a_turn_stopped_during_an_upload_gets_no_late_file(linked, sending, surface):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface=surface, turn_id="o1")
+    sending.gate.clear()
+    path, results = sending.make("chart.png"), []
+
+    async def answer(event):
+        results.append(await adapter.send_document("owner", path))
+        results.append(await adapter.send_document("owner", path))
+
+    running = asyncio.create_task(run(adapter, event, answer))
+    await until(lambda: sending.uploads)
+    await fake.agent({"type": "turn.cancel", "turn_id": "o1", "reason": "superseded"})
+    await fake.wait_for(lambda m: m["type"] == "done")
+    sending.gate.set()
+    await running
+    assert [r.success for r in results] == [False, False] and len(sending.uploads) == 1
+    assert sending.posts == [] and not any(m["type"] == "file" for m in fake.agent_frames())
+
+
+async def test_a_slow_upload_keeps_the_typed_turn_alive_and_pings_answered(linked, sending, monkeypatch):
+    adapter, fake, events = linked
+    monkeypatch.setattr(twring, "ACTIVITY_EVERY_S", 0.05)
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+    sending.gate.clear()
+    path = sending.make("chart.png")
+    running = asyncio.create_task(run(adapter, event, lambda e: streamed(adapter, e, f"MEDIA:{path}")))
+    beats = lambda: [m for m in fake.agent_frames() if m.get("label") == "Sending a file…"]  # noqa: E731
+    await until(lambda: len(beats()) >= 3)
+    await fake.agent({"type": "ping", "id": "p1"})
+    await fake.wait_for(lambda m: m == {"type": "pong", "id": "p1"})
+    sending.gate.set()
+    await running
+
+
+async def test_a_command_that_sends_a_file_does_not_hold_up_the_link(linked, sending, monkeypatch):
+    """While Hermes works it runs a command such as /save inside handle_message itself."""
+    adapter, fake, _ = linked
+    path = sending.make("chat.json")
+
+    async def handle(event):
+        await adapter.send_document("owner", path, caption="Your chat")
+        await adapter.send("owner", "Saved.")
+
+    monkeypatch.setattr(adapter, "handle_message", handle)
+    sending.gate.clear()
+    await send_files(fake, "o1", "/save", None)
+    await until(lambda: sending.uploads)
+    await fake.agent({"type": "ping", "id": "p1"})
+    await fake.wait_for(lambda m: m == {"type": "pong", "id": "p1"})
+    sending.gate.set()
+    await until(lambda: sending.posts)
+    assert sending.posts[0]["text"] == "Your chat"
+
+
+async def test_images_on_the_web_stay_links_next_to_a_sent_one(linked, sending):
+    from urllib.parse import quote
+
+    adapter, _, _ = linked
+    local = "file://" + quote(sending.make("a b.png"))
+    result = await adapter.send_multiple_images("owner", [(local, "Mine"), ("https://x.io/c.png", "Web")])
+    assert result.success and sending.uploads[0]["name"] == "a b.png"
+    assert [p["text"] for p in sending.posts] == ["Mine", "Web\nhttps://x.io/c.png"]
+    assert not (await adapter.send_multiple_images("owner", [])).success
+
+
+@pytest.fixture
+def standalone(sending, linked, monkeypatch):
+    """Hermes's own route for a job when the gateway is not running, ending at the fake Twring."""
+    from gateway.outbound import send as outbound
+    from gateway.platform_registry import PlatformEntry, platform_registry
+
+    adapter, _, _ = linked
+    entry = PlatformEntry(
+        name="twring", label="Twring", adapter_factory=twring.TwringAdapter, check_fn=lambda: True,
+        standalone_sender_fn=twring._standalone_send, **twring._standalone_policy())
+    monkeypatch.setattr(platform_registry, "get", lambda name: entry)
+    monkeypatch.setattr(outbound, "_plugin_standalone_sender", lambda name, **kw: (entry.standalone_sender_fn, None))
+    monkeypatch.setattr(twring, "platform_http_client", lambda **kw: contextlib.nullcontext(adapter._http))
+
+    async def send(message, *paths):
+        from gateway.config import Platform
+
+        config = PlatformConfig(enabled=True, extra={"ring_on_delivery": "false"})
+        return await outbound._send_to_platform(
+            Platform("twring"), config, "owner", message, media_files=[(path, False) for path in paths])
+
+    return send
+
+
+async def test_a_job_without_the_gateway_sends_its_files_and_warns_about_a_refused_one(standalone, sending):
+    result = await standalone("Nightly report.", sending.make("a.csv"), sending.make("b.docx"), sending.make("c.png"))
+    refused = "I could not send b.docx: Twring can send photos, PDFs and text files only."
+    assert result["success"] and result["message_id"] == MESSAGE_ID and result["warnings"] == [refused]
+    [post] = sending.posts
+    assert post["text"] == f"Nightly report.\n\n{refused}" and len(post["file_ids"]) == 2
+
+
+async def test_a_job_whose_result_is_only_a_file_is_delivered(standalone, sending):
+    assert (await standalone("", sending.make("a.csv")))["success"]
+    assert [(p["text"], len(p["file_ids"])) for p in sending.posts] == [("", 1)]
+
+
+async def test_a_job_with_only_refused_files_is_an_error_the_owner_reads_too(standalone, sending):
+    result = await standalone("", sending.make("b.docx"))
+    assert not result.get("success") and "b.docx" in result["error"]
+    assert [p["text"] for p in sending.posts] == [result["error"]]
+
+
+async def test_a_jobs_words_go_even_when_twring_refuses_its_file_message(standalone, sending):
+    sending.refuse = lambda r: (
+        httpx.Response(400, json={"error": {"code": "bad_request", "message": "Invalid file attachment."}})
+        if b"file_ids" in r.content else None)
+    result = await standalone("Nightly report.", sending.make("a.csv"))
+    line = "I could not send a.csv: it did not reach Twring."
+    assert result["success"] and result["warnings"] == [line]
+    assert not (await standalone("", sending.make("a.csv"))).get("success")
+    assert [p["text"] for p in sending.posts] == [f"Nightly report.\n\n{line}", line]
+
+
+def test_a_hermes_without_a_standalone_setting_still_registers(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "gateway.platforms.send_targets", None)
+    assert twring._standalone_policy() == {}

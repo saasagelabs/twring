@@ -22,7 +22,7 @@ Knowing both keeps you useful. Steer each part of the conversation to the medium
 | Anything visual: screenshots, layouts, charts | Describe the one thing that matters, then send the image to their Twring chat (`twring-connect message --file`) or leave it where they can open it later. |
 <!-- /not -->
 <!-- only:hermes -->
-| Anything visual: screenshots, layouts, charts | Describe the one thing that matters, then tell them in their Twring chat where the image is, or leave it where they can open it later. |
+| Anything visual: screenshots, layouts, charts | Describe the one thing that matters, then send the image to their Twring chat, or leave it where they can open it later. |
 <!-- /only -->
 | Secrets: passwords, tokens, keys, card numbers | Never read them aloud. Store or send them through a secure channel. |
 | Private content when they might be in public | Ask before reading personal or sensitive material ("It's about your medical claim. OK to go through it now?"). |
@@ -36,7 +36,7 @@ What Twring has today:
 - **Each agent has a Twring chat** with your owner. They can type to you, or send voice notes, which arrive as text. They can also attach photos, PDFs and text files (up to five per message, 10 MB each). You can message them and send files back with `twring-connect message`.
 <!-- /not -->
 <!-- only:hermes -->
-- **Each agent has a Twring chat** with your owner. They can type to you, or send voice notes, which arrive as text. They can also attach photos, PDFs and text files (up to five per message, 10 MB each). You can message them with the `twring_message_owner` tool.
+- **Each agent has a Twring chat** with your owner. They can type to you, or send voice notes, which arrive as text. They can also attach photos, PDFs and text files (up to five per message, 10 MB each). You can message them with the `twring_message_owner` tool, and send photos, PDFs and text files back.
 <!-- /only -->
 - **Use the chat for written follow-ups** that belong with the conversation. Use your own channels (pull requests, tickets, email) for things that live there anyway.
 

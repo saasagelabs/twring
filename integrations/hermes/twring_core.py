@@ -17,7 +17,7 @@ RELAY_PROTOCOL = "cord-relay/1"
 AGENT_PROTOCOL = "cord-agent/1"
 DEFAULT_SERVER = "https://api.twring.com"
 #: This plugin's version: the relay hello, the User-Agent and plugin.yaml all say the same.
-PLUGIN_VERSION = "0.2.3"
+PLUGIN_VERSION = "0.3.0"
 
 #: The one agent this computer offers Twring. `acp` is the closest connector kind Twring knows.
 AGENT_ID = "hermes"
@@ -122,6 +122,8 @@ class TurnState:
         self.reply = ReplyStream()
         self._seq = 0
         self._message_id: str | None = None
+        self.files = 0  # files sent on this turn
+        self.posted = False  # part of the answer went to the chat as its own message
         self.finished = False
 
     def event(self, event_type: str, /, **fields: Any) -> dict[str, Any]:
@@ -144,10 +146,20 @@ class TurnState:
             )
         return events
 
+    def paragraph(self, text: str) -> list[dict[str, Any]]:
+        """Events that add words of the plugin's own to the reply, apart from Hermes's."""
+        self.reply.start_paragraph()
+        return self.text(text if self._message_id is None else "\n\n" + text)
+
+    def file(self, name: str, mime_type: str, file_id: str) -> dict[str, Any]:
+        """The event that puts an uploaded file on this turn's reply."""
+        self.files += 1
+        return self.event("file", name=name, mime_type=mime_type, file_id=file_id)
+
     @property
     def answered(self) -> bool:
-        """Whether any reply text has gone out for this turn."""
-        return self._message_id is not None
+        """Whether any part of the answer, words or a file, has gone out for this turn."""
+        return self._message_id is not None or self.files > 0 or self.posted
 
     def finish(self, status: str) -> list[dict[str, Any]]:
         """Ends the turn (`completed`, `failed` or `cancelled`); later text is dropped."""
@@ -173,6 +185,10 @@ class ReplyStream:
         self._sent = ""
         self._draft_id: int | None = None
         self._spoke = False
+
+    def start_paragraph(self) -> None:
+        """Other words went out: a new answer of Hermes's starts on its own line after them."""
+        self._spoke = True
 
     def draft(self, draft_id: int, content: str) -> str:
         if self._draft_id is not None and draft_id != self._draft_id:

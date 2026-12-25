@@ -154,3 +154,16 @@ def test_hooks_are_marked_registered_only_after_they_register(monkeypatch):
     c.fail = False
     hooks.register_hooks(c)
     assert len(c.hooks) == 3
+
+
+def test_the_message_tool_takes_an_optional_file(ctx, monkeypatch):
+    entry = ctx.tools["twring_message_owner"]
+    params = entry["schema"]["parameters"]
+    assert params["properties"]["file"]["type"] == "string" and params["required"] == ["text"]
+    seen = []
+    monkeypatch.setattr(twring_outbound, "send_message", lambda *args: seen.append(args) or {"delivered": "chat"})
+    entry["handler"]({"text": "Here", "file": "/tmp/a.pdf"})
+    entry["handler"]({"text": "Here", "file": " "})
+    entry["handler"]({"text": "Here", "file": None})
+    assert seen == [("Here", "/tmp/a.pdf"), ("Here",), ("Here",)]
+    assert json.loads(entry["handler"]({"text": "Here", "file": 3}))["why"] == "bad_arguments"

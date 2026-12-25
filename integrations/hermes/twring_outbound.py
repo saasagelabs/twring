@@ -13,15 +13,20 @@ import logging
 import os
 import re
 import threading
+import uuid
 from typing import Any, Awaitable, Callable, Optional
 
 import httpx
 
 try:  # loaded by Hermes as a package
     from .twring_core import DEFAULT_SERVER, PLUGIN_VERSION
+    from .twring_files import FILE_TIMEOUT_S, FileRefused, not_sent_line, post_files, read_outbound, upload_file
     from .twring_link import LinkError, check_server, post_message, post_message_delivery, post_ring
 except ImportError:  # loaded directly (tests)
     from twring_core import DEFAULT_SERVER, PLUGIN_VERSION  # type: ignore[no-redef]
+    from twring_files import (  # type: ignore[no-redef]
+        FILE_TIMEOUT_S, FileRefused, not_sent_line, post_files, read_outbound, upload_file,
+    )
     from twring_link import LinkError, check_server, post_message, post_message_delivery, post_ring  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
@@ -80,8 +85,9 @@ def _client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=HTTP_TIMEOUT_S, follow_redirects=False, headers={"User-Agent": USER_AGENT})
 
 
-def _run(call: Callable[[httpx.AsyncClient], Awaitable[Any]]) -> Any:
-    """Runs `call` on a fresh event loop; on a helper thread when this thread already runs one."""
+def _run(call: Callable[[httpx.AsyncClient], Awaitable[Any]], *, wait_s: float = HTTP_TIMEOUT_S * 3) -> Any:
+    """Runs `call` on a fresh event loop; on a helper thread, for at most `wait_s`, when this thread
+    already runs one."""
 
     async def main() -> Any:
         async with _client() as http:
@@ -101,7 +107,7 @@ def _run(call: Callable[[httpx.AsyncClient], Awaitable[Any]]) -> Any:
 
     thread = threading.Thread(target=worker, name="twring-outbound-call", daemon=True)
     thread.start()
-    thread.join(HTTP_TIMEOUT_S * 3)
+    thread.join(wait_s)
     if "error" in box:
         raise box["error"]
     if "value" not in box:
@@ -113,8 +119,10 @@ def _why(error: Exception) -> str:
     return getattr(error, "code", None) or "failed"
 
 
-def send_message(text: str) -> dict[str, Any]:
-    """Posts `text` to the owner's Hermes chat in Twring (a push, no ring). Never raises.
+def send_message(text: str, file: Optional[str] = None) -> dict[str, Any]:
+    """Posts `text`, with the file at the path `file` if given, to the owner's Hermes chat in Twring
+    (a push, no ring). Never raises. A file that cannot be sent stops the message too, and `say`
+    tells why in plain words: Hermes decides what to do instead.
     `push` `none` with `why` `on_call` or `chat_open` means no notification was needed: the owner is
     on a call with Hermes or reading its chat, and the message is there."""
     body = str(text or "").strip()
@@ -125,13 +133,33 @@ def send_message(text: str) -> dict[str, Any]:
         return {"delivered": "none", "why": "not_linked"}
     server, token = found
     try:
-        delivery, why = _run(lambda http: post_message_delivery(http, server, token, body))
+        if file is None:
+            delivery, why = _run(lambda http: post_message_delivery(http, server, token, body))
+        else:
+            delivery, why = _send_with_file(server, token, body, file)
+    except FileRefused as refused:
+        return {"delivered": "none", "why": refused.code, "say": not_sent_line(file or "", refused.code)}
     except Exception as error:
         logger.debug("Twring: message not delivered (%s)", _why(error))
         return {"delivered": "none", "why": _why(error)}
     if why is not None:
         return {"delivered": "chat", "push": delivery, "why": why}
     return {"delivered": "chat", "push": delivery}
+
+
+def _send_with_file(server: str, token: str, text: str, path: str) -> tuple[str, Optional[str]]:
+    # Read on this thread: Hermes's path check follows the profile this thread runs for.
+    name, mime_type, data = read_outbound(path)
+    delivery = uuid.uuid4()
+
+    async def upload_then_post(http: httpx.AsyncClient) -> tuple[str, Optional[str]]:
+        file = await upload_file(
+            http, server, token, name=name, mime_type=mime_type, data=data, client_id=str(delivery)
+        )
+        posted, _ = await post_files(http, server, token, text, [file], delivery=delivery)
+        return posted.delivery, posted.why
+
+    return _run(upload_then_post, wait_s=FILE_TIMEOUT_S + HTTP_TIMEOUT_S * 3)
 
 
 def ring_owner(reason: str, details: Optional[str] = None) -> dict[str, Any]:
