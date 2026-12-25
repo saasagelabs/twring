@@ -1338,6 +1338,44 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(calls.at(-1)).toMatch(/ up -d$/);
   });
 
+  it.each([
+    ['interrupted', { STUB_SIGNAL_AT: '-e', STUB_SIGNAL: 'HUP' }],
+    ['not ready', { STUB_READY_BAD: 'b'.repeat(64) }],
+  ])('an update rolled back (%s) keeps the data copy when it cannot be put back', (_why, stubs) => {
+    const b = installed();
+    const { status, out } = b.run(TWRING, ['update'], {
+      STUB_VERSIONS: versions(NEW),
+      STUB_DATA: 'before-update',
+      STUB_RESTORE_FAIL: '1',
+      ...stubs,
+    });
+    expect(status).not.toBe(0);
+    expect(out).toContain('could not be put back');
+    expect(readFileSync(`${b.root}/rollback/data.tar`, 'utf8')).toBe('DATA:before-update\n');
+    // Never started on half its data, not by hand either.
+    expect(b.docker().at(-1)!.args.join(' ')).not.toMatch(/ (up -d|start twring)$/);
+    const start = b.run(TWRING, ['start']);
+    expect(start.status).toBe(1);
+    expect(start.out).toContain('twring update');
+    // The next update puts the data back, then goes on.
+    expect(b.run(TWRING, ['update'], { STUB_VERSIONS: versions(NEW) }).status).toBe(0);
+    expect(readFileSync(`${b.dir}/restored-data.tar`, 'utf8')).toBe('DATA:before-update\n');
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain(`${REPO}@${NEW}`);
+    expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+    expect(existsSync(`${b.root}/rollback/restoring`)).toBe(false);
+  });
+
+  it('the next update starts a server that a power loss left stopped, and removes the data copy', () => {
+    const b = installed();
+    mkdirSync(`${b.root}/rollback`, { recursive: true });
+    writeFileSync(`${b.root}/rollback/data.tar`, 'DATA:left-behind\n');
+    const { status, out } = b.run(TWRING, ['update']);
+    expect(status).toBe(0);
+    expect(out).toContain('An earlier update was cut off');
+    expect(b.docker().some((c) => / up -d$/.test(c.args.join(' ')))).toBe(true);
+    expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+  });
+
   it('link replaces a saved connector whose checksum changed, and keeps it when twring.com is unreachable', () => {
     const b = installed();
     const saved = `${b.root}/twring-connect.mjs`;

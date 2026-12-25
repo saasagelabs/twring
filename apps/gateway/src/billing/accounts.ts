@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
+
 import { z } from 'zod';
 
-import type { Collection } from '../store/collection';
+import { MemoryCollection, type Collection } from '../store/collection';
 
 /** How many top-up transaction ids an account remembers, so a replayed receipt credits once. */
 export const MAX_CREDITED_TRANSACTIONS = 200;
@@ -62,6 +64,19 @@ export const claimSchema = z.object({
 });
 export type Claim = z.infer<typeof claimSchema>;
 
+/**
+ * One row per top-up a deleted account had used, in `billing-spent-topups.json`: the store still
+ * lists the purchase, and it must not be credited again to whoever holds it next. Names no person.
+ */
+export const spentTopupSchema = z.object({ hash: z.string().min(1), at: z.iso.datetime() });
+export type SpentTopup = z.infer<typeof spentTopupSchema>;
+
+/** Longer than a plan refresh looks back for purchases (30 days, revenuecat.ts). */
+const SPENT_TOPUP_KEEP_MS = 45 * 86_400_000;
+
+const spentHash = (transactionId: string) =>
+  createHash('sha256').update(transactionId).digest('hex');
+
 /** Thrown by `update` when the user has no billing account yet. */
 export class BillingAccountMissingError extends Error {
   readonly code = 'billing_account_missing';
@@ -78,6 +93,7 @@ export class BillingAccounts {
     private readonly accounts: Collection<BillingAccount>,
     private readonly claims: Collection<Claim>,
     private readonly now: () => Date,
+    private readonly spent: Collection<SpentTopup> = new MemoryCollection<SpentTopup>(),
   ) {}
 
   async get(userId: string): Promise<BillingAccount | undefined> {
@@ -196,8 +212,37 @@ export class BillingAccounts {
     });
   }
 
-  /** Deletes the user's account row and clears their id from claims; the claim hashes stay. */
+  /** Which of these store transactions a since deleted account had credited or refunded. */
+  async spentTopups(transactionIds: readonly string[]): Promise<ReadonlySet<string>> {
+    if (transactionIds.length === 0) return new Set();
+    const hashes = new Set((await this.spent.read()).map((row) => row.hash));
+    return new Set(transactionIds.filter((id) => hashes.has(spentHash(id))));
+  }
+
+  /**
+   * Deletes the user's account row and clears their id from claims; the claim hashes stay, and so
+   * do the hashes of its top-ups, written first so a failure in between never frees them.
+   */
   async erase(userId: string): Promise<void> {
+    const account = await this.get(userId);
+    const used = new Set([
+      ...(account?.credited_transactions ?? []),
+      ...(account?.refunded_transactions ?? []),
+    ]);
+    if (used.size > 0) {
+      const at = this.now();
+      const hashes = new Set([...used].map(spentHash));
+      await this.spent.update((items) => ({
+        items: [
+          ...items.filter(
+            (row) =>
+              !hashes.has(row.hash) && Date.parse(row.at) > at.getTime() - SPENT_TOPUP_KEEP_MS,
+          ),
+          ...[...hashes].map((hash) => ({ hash, at: at.toISOString() })),
+        ],
+        result: undefined,
+      }));
+    }
     await this.accounts.update((items) => ({
       items: items.filter((account) => account.user_id !== userId),
       result: undefined,

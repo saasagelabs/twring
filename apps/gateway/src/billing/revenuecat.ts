@@ -308,14 +308,17 @@ export class RevenueCatSync {
 
   /**
    * Leaves out purchases another account was already credited (or refunded) for: a restore on a
-   * second account moves the purchase list there, and its minutes must not count twice.
+   * second account moves the purchase list there, and its minutes must not count twice. The same
+   * goes for purchases an account had used before it was deleted.
    */
   private async notCreditedElsewhere<T extends { transactionId: string }>(
     userId: string,
     purchases: T[],
   ): Promise<T[]> {
     if (purchases.length === 0) return purchases;
-    const used = new Set<string>();
+    const used = new Set(
+      await this.opts.accounts.spentTopups(purchases.map(({ transactionId }) => transactionId)),
+    );
     for (const other of await this.opts.accounts.list()) {
       if (other.user_id === userId) continue;
       for (const id of other.credited_transactions) used.add(id);
@@ -386,6 +389,7 @@ export class RevenueCatSync {
     const account = await this.opts.accounts.get(userId);
     if (account?.credited_transactions.includes(transactionId) === true) return 'applied';
     if (account?.refunded_transactions?.includes(transactionId) === true) return 'applied';
+    if ((await this.opts.accounts.spentTopups([transactionId])).size > 0) return 'applied';
     const truth = await this.opts.fetchSubscriber(userId);
     const acceptSandbox = this.opts.acceptSandbox(userId);
     const purchases = (truth.non_subscriptions[productId] ?? []).filter(

@@ -825,18 +825,23 @@ class TwringAdapter(BasePlatformAdapter):
         None when it could not be saved."""
         if self._http is None or self._server is None:
             return None
-        try:
-            return await post_chat_message(
-                self._http,
-                self._server,
-                self._token,
-                text,
-                origin="call_turn" if turn.surface == "call" else "text_turn",
-                turn_id=turn.turn_id,
-            )
-        except LinkError as error:
-            logger.warning("Twring: could not save a reply in the chat: %s", error)
-            return None
+        # Asked twice, so one dropped connection never loses the answer; the same key keeps it one message.
+        key = uuid.uuid4().hex
+        for last in (False, True):
+            try:
+                return await post_chat_message(
+                    self._http,
+                    self._server,
+                    self._token,
+                    text,
+                    origin="call_turn" if turn.surface == "call" else "text_turn",
+                    turn_id=turn.turn_id,
+                    idempotency_key=key,
+                )
+            except LinkError as error:
+                if last:
+                    logger.warning("Twring: could not save a reply in the chat: %s", error)
+        return None
 
     def supports_draft_streaming(self, chat_type=None, metadata=None, chat_id=None) -> bool:
         return True
