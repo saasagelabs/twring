@@ -26,6 +26,7 @@ import os
 import uuid
 import weakref
 from typing import Any, Optional
+from urllib.request import url2pathname
 
 from gateway.config import Platform
 from gateway.platforms._shared import get_scoped_secret, seed_extra_from_env
@@ -64,13 +65,18 @@ try:  # loaded by Hermes as a package
     from .twring_files import (
         EXTS_BY_MIME,
         FILE_TIMEOUT_S,
+        MAX_FILES,
         FileRefused,
+        SentFile,
         TurnFile,
         clean_name,
         fetch_turn_file,
         not_opened_line,
+        not_sent_line,
         parse_attachments,
+        post_files,
         saved_name,
+        upload_files,
     )
     from .twring_link import LinkError, Posted, check_server, post_chat_message, post_ring
     from .twring_calls import register_asker, unregister_asker
@@ -100,13 +106,18 @@ except ImportError:  # loaded directly (tests)
     from twring_files import (  # type: ignore[no-redef]
         EXTS_BY_MIME,
         FILE_TIMEOUT_S,
+        MAX_FILES,
         FileRefused,
+        SentFile,
         TurnFile,
         clean_name,
         fetch_turn_file,
         not_opened_line,
+        not_sent_line,
         parse_attachments,
+        post_files,
         saved_name,
+        upload_files,
     )
     from twring_link import LinkError, Posted, check_server, post_chat_message, post_ring  # type: ignore[no-redef]
     from twring_calls import register_asker, unregister_asker  # type: ignore[no-redef]
@@ -114,6 +125,12 @@ except ImportError:  # loaded directly (tests)
 logger = logging.getLogger(__name__)
 
 TEXT_TURN_TAG = "[Twring message]"
+# Hermes keeps the instructions a conversation started with, so one that began on a plugin without
+# files never learns of them from CALL_HINT. The first typed message after a start says it once.
+FILES_NOTE = (
+    "[Twring: this chat carries files now. To send your owner a photo, PDF or text file, write "
+    "MEDIA:<absolute path> on its own line in your reply.]"
+)
 #: Twring ends a quiet turn after 30 s; a working Hermes says so at least this often.
 ACTIVITY_EVERY_S = 10.0
 #: How long `connect()` waits for Twring to accept the link before reporting a failure.
@@ -122,6 +139,9 @@ READY_TIMEOUT_S = 20.0
 AWAIT_ANSWER_S = 600.0
 #: How long fetching all the files of one turn may take before Hermes gets the turn without the rest.
 OPEN_FILES_S = 150.0
+#: How long a scheduled job sent without the gateway may spend uploading its files: Hermes gives the
+#: whole delivery 60 s, and a slow file must not cost the owner the words.
+STANDALONE_FILES_S = 35.0
 
 #: WebSocket close codes the Twring server uses on the relay socket (packages/contracts RELAY_CLOSE).
 CLOSE_HELLO_REFUSED = 4400
@@ -153,7 +173,9 @@ CALL_HINT = (
     f"with {TEXT_TURN_TAG} was typed in the Twring chat: answer in normal written text; markdown, "
     "lists and code are fine there, and the call rules do not apply. If a call ends while you are "
     "still working on something your owner asked for, keep going and finish it: your final reply "
-    "reaches their Twring chat, and Twring may ring them with it. To reach your owner later, use "
+    "reaches their Twring chat, and Twring may ring them with it. To send a photo, PDF or text file, "
+    "write MEDIA:<absolute path> on its own line; on a call it goes to their Twring chat, so say you "
+    "sent it there. To reach your owner later, use "
     "the twring_message_owner tool, or twring_ring_owner when they must act now; a cron job that "
     "delivers to twring also rings them. Your full Twring instructions are in the skill "
     "twring:twring. Never read or use TWRING_TOKEN, and never call the Twring server yourself."
@@ -220,8 +242,10 @@ class TwringAdapter(BasePlatformAdapter):
         self._approvals: dict[str, tuple[str, str, Optional[concurrent.futures.Future]]] = {}
         self._orphan_text: dict[str, str] = {}  # turn key -> reply text after its call hung up
         self._started: set[str] = set()  # turn keys Hermes has begun working on
+        self._runs: dict[asyncio.Task, str] = {}  # Hermes's task for a turn -> the turn's key
         self._stopped: set[str] = set()  # turn keys the owner cancelled, so Hermes was stopped
         self._own_ids: set[str] = set()  # message ids of the plugin's own `/stop` commands
+        self._files_noted = False  # FILES_NOTE goes out once per start
         self._joined: dict[str, str] = {}  # turn key -> key of the run it arrived during
         self._awaiting: dict[str, float] = {}  # turn key -> when Hermes returned from it unanswered
         self._tasks: set[asyncio.Task] = set()  # background tasks, kept so they are not collected
@@ -385,12 +409,13 @@ class TwringAdapter(BasePlatformAdapter):
                 logger.debug("Twring: send failed", exc_info=True)
                 return False
 
-    async def _emit(self, turn: TurnState, events: list[dict[str, Any]]) -> None:
+    async def _emit(self, turn: TurnState, events: list[dict[str, Any]]) -> bool:
+        """Whether every event went out on the turn's channel."""
         if turn.channel not in self._channels:
             logger.info("Twring: channel %s is closed; %d event(s) for turn %s not sent", turn.channel, len(events), turn.turn_id)
-            return
-        for event in events:
-            await self._send(channel_message(turn.channel, event))
+            return False
+        sent = [await self._send(channel_message(turn.channel, event)) for event in events]
+        return all(sent)
 
     def _drop_open_turns(self) -> None:
         """A dropped link fails Twring's running turn there; Hermes's answer goes to the chat instead."""
@@ -506,8 +531,10 @@ class TwringAdapter(BasePlatformAdapter):
             return
         if surface == "text":
             files, unreadable = parse_attachments(message.get("attachments"))
-            if files or unreadable or self._intakes:
-                # On its own task: a download must not hold up pings, calls or a cancel on this link.
+            command = text.lstrip().startswith("/")
+            if files or unreadable or command or self._intakes:
+                # On its own task: a download must not hold up pings, calls or a cancel on this link,
+                # nor may a command Hermes runs at once and answers with a file (`/save`).
                 self._start_intake(key, turn, text, files, unreadable)
                 return
         await self._hand_to_hermes(key, turn, text)
@@ -530,7 +557,7 @@ class TwringAdapter(BasePlatformAdapter):
         """Fetches a typed turn's files, then gives Hermes the turn, after every turn typed before it."""
         media: dict[str, list] = {"media_urls": [], "media_types": [], "media_filenames": []}
         handed = False
-        beat = asyncio.create_task(self._keep_intake_alive(turn, "Opening your files…" if files else "Working…"))
+        beat = asyncio.create_task(self._keep_turn_alive(turn, "Opening your files…" if files else "Working…"))
         try:
             async with self._intake_lock:
                 missing = await self._open_files(files, media)
@@ -584,9 +611,9 @@ class TwringAdapter(BasePlatformAdapter):
             return await cache_image_from_bytes_async(data, EXTS_BY_MIME[file.mime_type][0])
         return await cache_document_from_bytes_async(data, saved_name(file.name, file.mime_type))
 
-    async def _keep_intake_alive(self, turn: TurnState, label: str) -> None:
-        """Twring gives up on a typed turn that says nothing for a minute, so one still waiting for
-        its files says it is being worked on."""
+    async def _keep_turn_alive(self, turn: TurnState, label: str) -> None:
+        """Twring gives up on a typed turn that says nothing for a minute, so one waiting for files
+        to come or go says it is being worked on."""
         while not turn.finished and turn.channel in self._channels:
             await self._emit(turn, [turn.event("activity", label=label, kind="working")])
             await asyncio.sleep(ACTIVITY_EVERY_S)
@@ -603,6 +630,9 @@ class TwringAdapter(BasePlatformAdapter):
         # `/approve` reaches Hermes as typed, or the gateway would not see the command.
         tagged = turn.surface == "text" and not text.lstrip().startswith("/")
         body = f"{TEXT_TURN_TAG}\n{text}" if tagged else text
+        if tagged and not self._files_noted:
+            self._files_noted = True
+            body = f"{body}\n{FILES_NOTE}"
         event = MessageEvent(
             text=body,
             message_type=MessageType.TEXT,
@@ -707,6 +737,8 @@ class TwringAdapter(BasePlatformAdapter):
 
     async def on_processing_start(self, event: MessageEvent) -> None:
         key = event.message_id or ""
+        # Hermes runs a turn, and sends the files of its answer, in the task that calls this.
+        self._runs[asyncio.current_task()] = key
         turn = self._turns.get(key)
         logger.info("Twring: Hermes started on %s (known turn: %s)", event.message_id, turn is not None)
         if turn is None:
@@ -723,6 +755,7 @@ class TwringAdapter(BasePlatformAdapter):
 
     async def on_processing_complete(self, event: MessageEvent, outcome: ProcessingOutcome) -> None:
         key = event.message_id or ""
+        self._runs.pop(asyncio.current_task(), None)
         turn = self._turns.get(key)
         logger.info("Twring: Hermes finished %s (%s, known turn: %s)", event.message_id, outcome, turn is not None)
         if turn is None:
@@ -858,6 +891,143 @@ class TwringAdapter(BasePlatformAdapter):
         if not result.get("success"):
             return SendResult(success=False, error=str(result.get("error", "Twring refused the message")))
         return SendResult(success=True, message_id=result.get("message_id"))
+
+    # ── Files Hermes sends ────────────────────────────────────────────────────────────────────
+
+    async def send_image_file(self, chat_id: str, image_path: str, caption: Optional[str] = None,
+                              reply_to: Optional[str] = None, metadata=None, **kwargs) -> SendResult:
+        return await self._send_files([image_path], caption)
+
+    async def send_document(self, chat_id: str, file_path: str, caption: Optional[str] = None,
+                            file_name: Optional[str] = None, reply_to: Optional[str] = None,
+                            metadata=None, **kwargs) -> SendResult:
+        return await self._send_files([file_path], caption, file_name=file_name)
+
+    async def send_video(self, chat_id: str, video_path: str, caption: Optional[str] = None,
+                         reply_to: Optional[str] = None, metadata=None, **kwargs) -> SendResult:
+        """Twring carries no video or audio: refused like any other type, never reported as sent."""
+        return await self._send_files([video_path], caption)
+
+    async def send_voice(self, chat_id: str, audio_path: str, caption: Optional[str] = None,
+                         reply_to: Optional[str] = None, metadata=None, **kwargs) -> SendResult:
+        if os.path.basename(audio_path).startswith("tts_reply_"):
+            # Hermes's `/voice` setting reads every reply aloud into a file nobody asked for: the
+            # words are in the chat already, so a line about it each time would only be noise.
+            return SendResult(success=False, error="Twring has no use for spoken copies of replies")
+        return await self._send_files([audio_path], caption)
+
+    async def send_multiple_images(self, chat_id: str, images: list[tuple[str, str]], metadata=None,
+                                   human_delay: float = 0.0) -> SendResult:
+        """Images on this computer go together; ones on the web stay links, as Hermes sends them."""
+        local = [(url2pathname(url[len("file://"):]), alt) for url, alt in images if url.startswith("file://")]
+        links = [(url, alt) for url, alt in images if not url.startswith("file://")]
+        if not local:
+            return await super().send_multiple_images(chat_id, links, metadata, human_delay)
+        caption = "\n".join(alt for _, alt in local if alt)
+        result = await self._send_files([path for path, _ in local], caption)
+        if links:
+            linked = await super().send_multiple_images(chat_id, links, metadata, human_delay)
+            result = result if result.success else linked
+        return result
+
+    async def _notify_media_delivery_failure(self, *args, **kwargs) -> None:
+        """Hermes's own notice about a file that failed: `_send_files` has already told the owner."""
+
+    def _open_chat_turn(self, key: str) -> Optional[TurnState]:
+        """The typed turn `key` while its reply can still take a file; a call has no place for one."""
+        turn = self._turns.get(key)
+        if turn is None or turn.finished or turn.surface != "text":
+            return None
+        return None if key in self._orphan_text or turn.channel not in self._channels else turn
+
+    async def _send_files(self, paths: list[str], caption: Optional[str] = None, *,
+                          file_name: Optional[str] = None) -> SendResult:
+        """Sends files to the owner: on the typed turn whose own run sends them, else as their own
+        chat message (a call, after a hang-up, a scheduled job, a sixth file). The owner is told in
+        words, once, about each file that could not go."""
+        if self._http is None or self._server is None:
+            return SendResult(success=False, error="Twring is not connected")
+        key = self._runs.get(asyncio.current_task(), "")
+        stopped = SendResult(success=False, error="The owner stopped this turn")
+        if self._was_stopped(key):
+            return stopped
+        turn = self._open_chat_turn(key)
+        beat = self._spawn(self._keep_turn_alive(turn, "Sending a file…")) if turn is not None else None
+        delivery = uuid.uuid4()
+        try:
+            files, missing = await upload_files(
+                self._http, self._server, self._token, paths, delivery=delivery, name=file_name
+            )
+        finally:
+            if beat is not None:
+                beat.cancel()
+        words, sent, message_id = caption or "", 0, None
+        # The turn may have been stopped, hung up or dropped during the upload: look again.
+        turn = self._open_chat_turn(key)
+        if turn is not None:
+            if words and files and await self._emit(turn, turn.paragraph(words)):
+                words = ""
+            while files and turn.files < MAX_FILES and self._open_chat_turn(key) is turn:
+                if not await self._emit(turn, [turn.file(files[0].name, files[0].mime_type, files[0].id)]):
+                    break
+                files.pop(0)
+                sent, message_id = sent + 1, f"{turn.turn_id}-m"
+        if self._was_stopped(key):
+            return SendResult(success=True, message_id=message_id) if sent else stopped
+        if files:
+            posted, lost = await self._post_files(key, words, files, delivery)
+            if posted is not None:
+                words, sent, message_id = "", sent + len(files) - len(lost), message_id or posted.message_id
+            missing += [not_sent_line(file.name, "failed") for file in lost]
+        note = "\n\n".join(part for part in (words, "\n".join(missing)) if part)
+        if note:
+            await self._tell_owner(key, note)
+        return SendResult(success=sent > 0, message_id=message_id, error=None if sent else " ".join(missing))
+
+    def _was_stopped(self, key: str) -> bool:
+        """The owner stopped the turn `key`: nothing more of its run reaches them."""
+        turn = self._turns.get(key)
+        return key in self._stopped or (turn is not None and turn.finished)
+
+    async def _post_files(
+        self, key: str, text: str, files: list[SentFile], delivery: uuid.UUID
+    ) -> tuple[Optional[Posted], list[SentFile]]:
+        """Posts files as their own chat message, after the words Hermes wrote before them; returns
+        the message (None when nothing was posted) and the files that did not get there."""
+        turn = self._turns.get(key)
+        said = self._orphan_text.get(key, "")
+        if turn is not None and said.strip():
+            # The call or link is gone and this answer waits for its run to end: it goes first.
+            self._orphan_text[key] = ""
+            if await self._post_result(turn, said.strip()) is None:
+                self._orphan_text[key] = said + self._orphan_text[key]
+                return None, files
+            turn.posted = True
+        try:
+            posted, lost = await post_files(self._http, self._server, self._token, text, files, delivery=delivery)
+        except LinkError as error:
+            logger.warning("Twring: could not post a file in the chat: %s", error)
+            return None, files
+        if turn is not None:
+            turn.posted = True
+        return posted, lost
+
+    async def _tell_owner(self, key: str, note: str) -> None:
+        """Words about files, for the owner to read: on the open typed turn, else in the chat."""
+        turn = self._open_chat_turn(key)
+        if turn is not None and await self._emit(turn, turn.paragraph(note)):
+            return
+        if self._orphan_text.get(key):  # still to be posted: the note goes with it
+            self._orphan_text[key] += "\n\n" + note
+            return
+        try:
+            await post_chat_message(self._http, self._server, self._token, note)
+        except LinkError as error:
+            logger.warning("Twring: could not tell the owner about a file: %s", error)
+            return
+        turn = self._turns.get(key)
+        if turn is not None:
+            turn.posted = True
 
     async def edit_message(self, chat_id: str, message_id: str, content: str, *args, **kwargs) -> SendResult:
         return SendResult(success=False, error="Twring does not edit sent messages")
@@ -1008,15 +1178,29 @@ class TwringAdapter(BasePlatformAdapter):
         return {"name": "Twring", "type": "dm", "chat_id": chat_id}
 
 
-async def deliver(http: Any, server: str, token: str, content: str, *, ring: bool) -> dict[str, Any]:
-    """Posts `content` to the owner's Twring chat with Hermes, then rings with its first sentence."""
+async def deliver(
+    http: Any, server: str, token: str, content: str, *, ring: bool, files: Optional[list[SentFile]] = None
+) -> dict[str, Any]:
+    """Posts `content`, with any uploaded `files`, to the owner's Twring chat with Hermes, then rings
+    with its first sentence."""
     text = content.strip()
-    if not text:
+    if not text and not files:
         return {"success": False, "error": "empty message"}
+    lost: list[SentFile] = []
     try:
-        posted = await post_chat_message(http, server, token, text, origin="agent")
+        if files:
+            posted, lost = await post_files(http, server, token, text, files, delivery=uuid.uuid4())
+        else:
+            posted = await post_chat_message(http, server, token, text, origin="agent")
     except LinkError as error:
-        return {"success": False, "error": str(error)}
+        if not files or error.code is None:
+            return {"success": False, "error": str(error)}
+        # Twring refused the message because of its files: the words still go.
+        lost, note = files, "\n".join(not_sent_line(file.name, "failed") for file in files)
+        try:
+            posted = await post_chat_message(http, server, token, f"{text}\n\n{note}".strip(), origin="agent")
+        except LinkError as refused:
+            return {"success": False, "error": str(refused)}
     if ring:
         reason = _first_sentence(text)
         if reason:
@@ -1024,7 +1208,13 @@ async def deliver(http: Any, server: str, token: str, content: str, *, ring: boo
                 await post_ring(http, server, token, reason)
             except LinkError as error:
                 logger.info("Twring: saved in the chat, but could not ring: %s", error)
-    return {"success": True, "message_id": posted.message_id}
+    result: dict[str, Any] = {"success": True, "message_id": posted.message_id}
+    if lost:
+        result["warnings"] = [not_sent_line(file.name, "failed") for file in lost]
+        if lost is not files:  # a later message failed, so the first could not say it
+            with contextlib.suppress(LinkError):
+                await post_chat_message(http, server, token, "\n".join(result["warnings"]))
+    return result
 
 
 # ── Registration ──────────────────────────────────────────────────────────────────────────────
@@ -1060,8 +1250,11 @@ def _env_enablement() -> dict | None:
 
 
 async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Optional[str] = None,
-                           media_files: Optional[list[str]] = None, force_document: bool = False) -> dict[str, Any]:
-    """Scheduled-job delivery when the gateway is not running: post to the chat, then ring."""
+                           media_files: Optional[list] = None, force_document: bool = False) -> dict[str, Any]:
+    """Scheduled-job delivery when the gateway is not running: post to the chat, with the job's
+    files, then ring. Hermes also sends any message with files this way while the gateway runs: that
+    one does not ring, like the same message without files. `media_files` holds `(path, is_voice)` pairs. A file that could not go is named
+    in the message and in `warnings`; when nothing else was left to send, that is an error."""
     extra = getattr(pconfig, "extra", {}) or {}
     token = _setting("TWRING_TOKEN", extra, "token")
     if not token:
@@ -1071,8 +1264,37 @@ async def _standalone_send(pconfig, chat_id: str, message: str, *, thread_id: Op
     except LinkError as error:
         return {"success": False, "error": str(error)}
     ring = _setting("TWRING_RING_ON_DELIVERY", extra, "ring_on_delivery", "true").lower() in _TRUTHY
+    ring = ring and not list(_ADAPTERS)
     async with platform_http_client(headers={"User-Agent": f"twring-hermes/{PLUGIN_VERSION}"}, follow_redirects=False) as http:
-        return await deliver(http, server, token, message, ring=ring)
+        if not media_files:
+            return await deliver(http, server, token, message, ring=ring)
+        paths = [str(item[0] if isinstance(item, (list, tuple)) else item) for item in media_files]
+        files, missing = await upload_files(
+            http, server, token, paths, delivery=uuid.uuid4(), total_s=STANDALONE_FILES_S
+        )
+        text = "\n\n".join(part for part in (message.strip(), "\n".join(missing)) if part)
+        # A ring says the job's first sentence, never the line about a file.
+        result = await deliver(http, server, token, text, ring=ring and bool(message.strip()), files=files)
+    if not result["success"]:
+        return result
+    warnings = [*missing, *result.get("warnings", [])]
+    if len(warnings) == len(paths) and not message.strip():
+        return {"success": False, "error": " ".join(warnings)}
+    # Without `media_delivered` Hermes warns that the files were left out.
+    return {**result, "warnings": warnings, "media_delivered": len(warnings) < len(paths)}
+
+
+def _standalone_policy() -> dict[str, Any]:
+    """Asks Hermes to give a job's files to `_standalone_send`: by default it refuses a result that
+    is only files. Nothing to ask in a Hermes that has no such setting."""
+    try:
+        from gateway.platform_registry import PlatformEntry
+        from gateway.platforms.send_targets import StandaloneSendPolicy
+    except ImportError:
+        return {}
+    if "standalone_send" not in PlatformEntry.__dataclass_fields__:
+        return {}
+    return {"standalone_send": StandaloneSendPolicy(label="Twring", media=True)}
 
 
 def _hand_to_adapters(method: str, *args: Any) -> None:
@@ -1164,6 +1386,7 @@ def register(ctx) -> None:
         emoji="📞",
         pii_safe=True,
         platform_hint=CALL_HINT,
+        **_standalone_policy(),
     )
     global _TOOL_HOOKS
     _TOOL_HOOKS = _register_tool_hooks(ctx)

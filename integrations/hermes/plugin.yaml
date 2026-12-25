@@ -1,14 +1,15 @@
 name: twring
 label: Twring
 kind: platform
-version: 0.2.3
+version: 0.3.0
 manifest_version: 1
 description: >
   Call Hermes from your phone and let it call you back, through the Twring app (iPhone and
   Android). Live two-way voice calls and typed chat in one conversation with your own Hermes,
   dangerous-command approvals answered by voice or tap, and Hermes can message you or ring your
-  phone from any chat, the terminal or a scheduled job. Twring does the speech; Hermes keeps its
-  own model, memory and tools. `hermes twring link` asks whether to approve Hermes's commands from
+  phone from any chat, the terminal or a scheduled job. Photos, PDFs and text files go both ways in the chat: the ones Hermes sends
+  are uploaded to the Twring server (POST on /v1/connectors/files) after Hermes's own path check.
+  Twring does the speech; Hermes keeps its own model, memory and tools. `hermes twring link` asks whether to approve Hermes's commands from
   your phone (Enter means yes; `hermes twring approvals on|off|status` changes it). When on, every
   approval from any surface sends the command (after Hermes's redaction), its reason and where it
   came from to the Twring server over HTTPS (POST, GET long-poll, DELETE on

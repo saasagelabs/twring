@@ -207,22 +207,27 @@ async def post_chat_message(
     *,
     origin: str = "agent",
     turn_id: str | None = None,
+    file_ids: list[str] | None = None,
+    idempotency_key: str | None = None,
 ) -> Posted:
     """Posts Hermes's text to the owner's Twring chat with Hermes; returns the message's id, how
     Twring delivered it (`ring`, `push` or `none`) and, for `none`, why when Twring says (`on_call`
     or `chat_open`).
     `origin` `call_turn` with the call's `turn_id` is a reply that finished after the owner hung up:
-    Twring rings with its first sentence when the owner's ring settings allow. One idempotency key,
-    so a retried post is never shown twice."""
+    Twring rings with its first sentence when the owner's ring settings allow. `file_ids` are one to
+    five uploaded files; `text` may then be empty. A post sent again with the same
+    `idempotency_key` is never shown twice."""
     body: dict[str, Any] = {"local_agent": AGENT_ID, "text": text, "origin": origin}
     if turn_id is not None:
         body["turn_id"] = turn_id
+    if file_ids:
+        body["file_ids"] = file_ids
     try:
         response = await client.post(
             f"{server}/v1/connectors/messages",
             headers={
                 "authorization": f"Bearer {token}",
-                "idempotency-key": uuid.uuid4().hex,
+                "idempotency-key": idempotency_key or uuid.uuid4().hex,
                 DELIVERY_WHY_HEADER: "1",
             },
             json=body,

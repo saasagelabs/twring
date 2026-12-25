@@ -200,7 +200,14 @@ To send a photo, chart, PDF or text file, use `twring-connect message --file <pa
 <!-- only:hermes -->
 Use the `twring_message_owner` tool with the text. It puts the text in their Twring chat and notifies them, without a call, wherever this conversation started. Prefer a message for results, reports, links and anything they can read later. Ring only when they must talk or decide now, or asked you to ring.
 
-The tool sends text only. To share a file, say in the message where it is on this computer, or put it somewhere they can open and send the link.
+### Files you send
+
+Send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
+
+- **In a reply on Twring, or the result of a scheduled job that delivers to `twring`**, write `MEDIA:<absolute path>` on its own line, one line per file, at most five. A path without `MEDIA:` is only text: no file goes.
+- **From anywhere else**, use `twring_message_owner` with `file` set to the absolute path. It sends one file with your message.
+- **On a call the file goes to their Twring chat**, not into the call. Say so in plain words, and never read the path aloud.
+- **If a file can't be sent, your owner sees why in the chat.** When the tool answers with `say`, nothing was sent, not even the text: fix the file or send the message without it. Never say a file was sent when it wasn't.
 <!-- /only -->
 
 ## Ringing your owner

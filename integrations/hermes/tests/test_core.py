@@ -229,3 +229,23 @@ def test_an_activity_event_can_carry_its_own_kind():
     turn = TurnState("ch_1", "t1", "call")
     event = turn.event("activity", label="Working…", kind="working")
     assert event["type"] == "activity" and event["kind"] == "working" and event["label"] == "Working…"
+
+
+def test_a_file_event_counts_as_an_answer():
+    turn = TurnState("ch_1", "t1", "text")
+    assert not turn.answered
+    event = turn.file("a.pdf", "application/pdf", "fil_1")
+    assert event == {
+        "type": "file", "event_id": "t1-0", "turn_id": "t1", "seq": 0,
+        "name": "a.pdf", "mime_type": "application/pdf", "file_id": "fil_1",
+    }
+    assert turn.answered and turn.files == 1
+    assert [e["type"] for e in turn.finish("completed")] == ["done"]
+
+
+def test_the_plugins_own_words_stand_apart_from_hermess():
+    turn = TurnState("ch_1", "t1", "text")
+    deltas = [e["delta"] for e in turn.paragraph("A note.") if "delta" in e]
+    deltas += [e["delta"] for e in turn.text(turn.reply.final("Hermes speaks.")) if "delta" in e]
+    deltas += [e["delta"] for e in turn.paragraph("Another.") if "delta" in e]
+    assert "".join(deltas) == "A note.\n\nHermes speaks.\n\nAnother."

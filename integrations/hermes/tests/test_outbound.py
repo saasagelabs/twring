@@ -12,22 +12,27 @@ from twring_outbound import clean_reason, ring_owner, run_in_background, send_me
 
 SERVER = "https://api.twring.com"
 TOKEN = "cct_" + "a" * 43
+UPLOAD = "/v1/connectors/files"
+FILE_ID = "fil_" + "a" * 20
 
 
 @pytest.fixture
 def fake(monkeypatch):
     """A fake Twring server behind httpx.MockTransport; records every request in order."""
     state = SimpleNamespace(calls=[], ring=lambda: httpx.Response(201, json={"invite_id": "inv_1"}),
-                            message=lambda: httpx.Response(201, json={"delivery": "push"}))
+                            message=lambda: httpx.Response(201, json={"delivery": "push"}),
+                            upload=lambda: httpx.Response(201, json={"file": {"id": FILE_ID}}))
 
     def handler(request):
         state.calls.append(
             {
                 "path": request.url.path,
-                "body": json.loads(request.content),
+                "body": json.loads(request.content) if request.url.path != UPLOAD else request.content,
                 "auth": request.headers.get("authorization"),
             }
         )
+        if request.url.path == UPLOAD:
+            return state.upload()
         return state.ring() if request.url.path == "/v1/connectors/ring" else state.message()
 
     monkeypatch.setattr(
@@ -103,6 +108,47 @@ def test_an_empty_message_is_not_sent(fake):
 def test_send_message_reports_twrings_refusal_code(fake):
     fake.message = refused("agent_not_saved", 404)
     assert send_message("hi") == {"delivered": "none", "why": "agent_not_saved"}
+
+
+@pytest.fixture
+def report(tmp_path, allow_paths):
+    allow_paths(lambda path: path)
+    path = tmp_path / "report.pdf"
+    path.write_bytes(b"%PDF")
+    return str(path)
+
+
+def test_a_message_with_a_file_uploads_then_posts_one_message(fake, report):
+    assert send_message("The report.", report) == {"delivered": "chat", "push": "push"}
+    assert [c["path"] for c in fake.calls] == [UPLOAD, "/v1/connectors/messages"]
+    assert fake.calls[0]["body"] == b"%PDF"
+    assert fake.calls[1]["body"] == {
+        "local_agent": "hermes", "text": "The report.", "origin": "agent", "file_ids": [FILE_ID],
+    }
+
+
+async def test_a_file_can_be_sent_from_inside_a_running_event_loop(fake, report):
+    assert send_message("The report.", report) == {"delivered": "chat", "push": "push"}
+
+
+def test_a_refused_file_sends_nothing_and_says_why(fake, report):
+    fake.upload = refused("storage_full", 507)
+    assert send_message("The report.", report) == {
+        "delivered": "none", "why": "storage_full",
+        "say": "I could not send report.pdf: your file space in Twring is full.",
+    }
+    assert [c["path"] for c in fake.calls] == [UPLOAD]
+
+
+def test_without_hermes_path_check_no_file_is_sent(fake, tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "gateway.platforms.base", None)
+    path = tmp_path / "a.txt"
+    path.write_text("x")
+    result = send_message("Here", str(path))
+    assert (result["delivered"], result["why"]) == ("none", "not_allowed")
+    assert str(tmp_path) not in result["say"] and fake.calls == []
 
 
 def test_ring_posts_details_to_the_chat_first_then_rings_with_the_clean_reason(fake):
