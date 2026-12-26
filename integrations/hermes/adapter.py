@@ -79,7 +79,7 @@ try:  # loaded by Hermes as a package
         upload_files,
     )
     from .twring_link import LinkError, Posted, check_server, post_chat_message, post_ring
-    from .twring_calls import register_asker, unregister_asker
+    from .twring_calls import register_asker, register_finder, unregister_asker, unregister_finder
 except ImportError:  # loaded directly (tests)
     from twring_core import (  # type: ignore[no-redef]
         AGENT_ID,
@@ -120,7 +120,7 @@ except ImportError:  # loaded directly (tests)
         upload_files,
     )
     from twring_link import LinkError, Posted, check_server, post_chat_message, post_ring  # type: ignore[no-redef]
-    from twring_calls import register_asker, unregister_asker  # type: ignore[no-redef]
+    from twring_calls import register_asker, register_finder, unregister_asker, unregister_finder  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +149,8 @@ CLOSE_REVOKED = 4403
 CLOSE_REPLACED = 4409
 
 _TRUTHY = {"1", "true", "yes", "on"}
+#: Longest call or message id a task may name (`source` in packages/contracts/src/tasks.ts).
+MAX_CALL_ID_CHARS = 200
 
 #: Whether Hermes's pre_tool_call and post_tool_call hooks are registered, so Twring is told when a
 #: tool runs (session.ready then declares `tools`). Without them Twring is never told, and must
@@ -177,7 +179,8 @@ CALL_HINT = (
     "write MEDIA:<absolute path> on its own line; on a call it goes to their Twring chat, so say you "
     "sent it there. To reach your owner later, use "
     "the twring_message_owner tool, or twring_ring_owner when they must act now; a cron job that "
-    "delivers to twring also rings them. Your full Twring instructions are in the skill "
+    "delivers to twring also rings them. When they ask for something that takes "
+    "more than your reply, write it down with twring_task in the same turn, then start. Your full Twring instructions are in the skill "
     "twring:twring. Never read or use TWRING_TOKEN, and never call the Twring server yourself."
 )
 
@@ -234,6 +237,7 @@ class TwringAdapter(BasePlatformAdapter):
         self._stopping = False
         self._fatal: Optional[tuple[str, str]] = None
         self._channels: dict[str, str] = {}  # channel -> agent session id (once hello'd)
+        self._call_ids: dict[str, str] = {}  # channel -> the call or typed message it carries
         self._turns: dict[str, TurnState] = {}  # turn key -> turn still owed an answer
         self._current: Optional[TurnState] = None  # the turn Hermes is answering now
         self._last_activity: dict[str, float] = {}
@@ -285,6 +289,7 @@ class TwringAdapter(BasePlatformAdapter):
         self._loop = asyncio.get_running_loop()
         _ADAPTERS.add(self)
         register_asker(self._ask_in_call)
+        register_finder(self._asked_on)
         self._http = platform_http_client(headers={"User-Agent": f"twring-hermes/{PLUGIN_VERSION}"}, follow_redirects=False)
         self._task = asyncio.create_task(self._run())
         try:
@@ -306,6 +311,7 @@ class TwringAdapter(BasePlatformAdapter):
         self._stopping = True
         _ADAPTERS.discard(self)
         unregister_asker(self._ask_in_call)
+        unregister_finder(self._asked_on)
         self._release_call_approvals()
         self._loop = None
         with contextlib.suppress(Exception):
@@ -428,6 +434,7 @@ class TwringAdapter(BasePlatformAdapter):
                 self._orphan_text.setdefault(key, "")
         self._release_call_approvals()
         self._channels.clear()
+        self._call_ids.clear()
 
     # ── Twring → Hermes ───────────────────────────────────────────────────────────────────────
 
@@ -445,6 +452,7 @@ class TwringAdapter(BasePlatformAdapter):
             return
         if kind == "channel.close":
             self._channels.pop(channel, None)
+            self._call_ids.pop(channel, None)
             for key, turn in self._turns.items():
                 if turn.channel == channel and not turn.finished:
                     # Hung up mid-answer: the rest of the reply goes to the chat (and may ring).
@@ -461,6 +469,9 @@ class TwringAdapter(BasePlatformAdapter):
         kind = message.get("type")
         if kind == "session.hello":
             self._channels[channel] = str(message.get("session_id") or "")
+            call_id = message.get("call_id")
+            if isinstance(call_id, str) and 0 < len(call_id) <= MAX_CALL_ID_CHARS:
+                self._call_ids[channel] = call_id
             await self._send(channel_message(channel, session_ready(tools=_TOOL_HOOKS)))
         elif kind == "ping":
             await self._send(channel_message(channel, {"type": "pong", "id": message.get("id")}))
@@ -528,6 +539,7 @@ class TwringAdapter(BasePlatformAdapter):
             return
         surface = "text" if message.get("surface") == "text" else "call"
         turn = TurnState(channel, turn_id, surface)
+        turn.asked_on = self._call_ids.get(channel)
         self._turns[key] = turn
         logger.info("Twring: %s turn %s on %s", surface, turn_id, channel)
         if not self._message_handler:
@@ -1090,6 +1102,20 @@ class TwringAdapter(BasePlatformAdapter):
             return None
         return turn
 
+    def _asked_on(self, token: str) -> Optional[str]:
+        """The call or typed message the calling tool thread works for (see twring_calls.Finder).
+        None unless it is certain: a task on the wrong call is worse than one on no call."""
+        key = _running_message_id() if token == self._token else None
+        turns = dict(self._turns)  # copied in one step: the loop may change it meanwhile
+        turn = turns.get(key or "")
+        if turn is None or key not in self._started:
+            return None  # another platform, or work that outlived the turn it began on
+        for other_key, other in turns.items():
+            # Hermes may have folded this one into the same run: either could have asked.
+            if other.asked_on != turn.asked_on and other_key not in self._opening:
+                return None
+        return turn.asked_on
+
     def _tool_started(self, call_id: str, name: str) -> None:
         # Hooks are global across Hermes's platforms, so a tool run for another chat may be reported
         # on this call. That is the safe direction: Twring then never merges this turn with the next.
@@ -1341,6 +1367,26 @@ def _hand_to_adapters(method: str, *args: Any) -> None:
                 loop.call_soon_threadsafe(getattr(adapter, method), *args)
         except Exception:
             pass
+
+
+def _running_message_id() -> Optional[str]:
+    """The id of the Twring message whose turn this thread runs in. Hermes binds the turn's event in a
+    context variable and copies it to the threads tools run on; other platforms bind their own event,
+    and scheduled jobs and the terminal bind none, so a turn that merely runs at the same time is
+    never seen here. Subagents copy the variable but work in a session of their own: left out."""
+    try:
+        from agent.delegation_context import is_delegated_child_context
+        from gateway.session_context import _SESSION_TURN_EVENT
+    except ImportError:
+        return None  # a Hermes that does not say
+    event = _SESSION_TURN_EVENT.get()
+    if event is None or is_delegated_child_context():
+        return None
+    platform = getattr(getattr(event, "source", None), "platform", None)
+    if getattr(platform, "value", None) != "twring":
+        return None
+    message_id = getattr(event, "message_id", None)
+    return message_id if isinstance(message_id, str) else None
 
 
 def _hook_id(value: Any) -> str:

@@ -27,14 +27,14 @@ def manifest_list(field):
 
 def test_one_version_everywhere():
     version = re.search(r"^version: (\S+)$", manifest_text(), re.MULTILINE).group(1)
-    assert version == "0.3.0"
+    assert version == "0.4.0"
     assert twring_core.PLUGIN_VERSION == version
     assert cli.USER_AGENT == f"twring-hermes/{version}"
     assert twring_outbound.USER_AGENT == f"twring-hermes/{version}"
 
 
 def test_manifest_declares_the_tools_and_every_hook():
-    assert manifest_list("provides_tools") == ["twring_ring_owner", "twring_message_owner"]
+    assert manifest_list("provides_tools") == ["twring_ring_owner", "twring_message_owner", "twring_task", "twring_tasks"]
     assert set(manifest_list("provides_hooks")) == {
         "pre_tool_call",
         "post_tool_call",
@@ -80,6 +80,7 @@ def test_register_adds_tools_and_hooks_then_the_platform(plugin_package):
     module.register(ctx)
     assert ("tool", "twring_ring_owner") in ctx.order
     assert ("tool", "twring_message_owner") in ctx.order
+    assert ("tool", "twring_task") in ctx.order and ("tool", "twring_tasks") in ctx.order
     assert [name for kind, name in ctx.order if kind == "hook"] == [
         "pre_approval_request",
         "post_approval_response",
@@ -99,6 +100,11 @@ def test_a_broken_tools_module_does_not_stop_calls(plugin_package, monkeypatch):
     monkeypatch.setitem(sys.modules, "twring_plugin.tools", broken)
     module.register(FakeCtx())
     assert calls == ["platform"]
+
+
+def test_disclosure_covers_the_work_list():
+    for text in ((PLUGIN / "README.md").read_text(encoding="utf-8"), manifest_text()):
+        assert "/v1/connectors/tasks" in text and "work list" in text
 
 
 def test_disclosure_covers_the_phone_approval_transport():

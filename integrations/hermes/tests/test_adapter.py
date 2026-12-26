@@ -1702,3 +1702,182 @@ def test_a_hermes_without_a_standalone_setting_still_registers(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "gateway.platforms.send_targets", None)
     assert twring._standalone_policy() == {}
+
+
+# ── What a task was asked on ──────────────────────────────────────────────────────────────────
+#
+# Each test binds the turn the way Hermes's gateway does (`set_session_vars` in a copied context) and
+# runs the tool on a worker thread, as Hermes's tool executor does, while Twring turns are open.
+
+
+def on_a_tool_thread(event=None, wrap=None):
+    """What the task tool would name as its source, run for `event`'s turn on a tool worker thread."""
+    import contextvars
+
+    from gateway.session_context import set_session_vars
+
+    try:
+        from tools.thread_context import propagate_context_to_thread
+    except ImportError:  # newer Hermes
+        from tools.context import propagate_context_to_thread
+
+    def turn_body():
+        if event is not None:
+            set_session_vars(platform=event.source.platform.value, chat_id=event.source.chat_id, turn_event=event)
+
+        def tool():
+            with wrap() if wrap else contextlib.nullcontext():
+                return twring_calls.asked_on(TOKEN)
+
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            return pool.submit(propagate_context_to_thread(tool)).result()
+
+    return contextvars.copy_context().run(turn_body)
+
+
+async def open_channel(fake, channel, call_id):
+    await fake.send({"type": "channel.open", "channel": channel, "agent": "hermes"})
+    await fake.send({"type": "channel.message", "channel": channel, "message": {
+        "type": "session.hello", "protocol": "cord-agent/1", "session_id": "s2", "call_id": call_id, "capabilities_requested": []}})
+
+
+async def turn_on(fake, events, channel, turn_id, surface="call"):
+    await fake.send({"type": "channel.message", "channel": channel, "message": {
+        "type": "user.turn", "session_id": "s2", "turn_id": turn_id, "text": "Hi", "surface": surface,
+        "started_at": "x", "committed_at": "x"}})
+    await until(lambda: any(e.message_id == f"{channel}/{turn_id}" for e in events))
+    return next(e for e in events if e.message_id == f"{channel}/{turn_id}")
+
+
+def telegram_event(message_id):
+    from gateway.config import Platform
+    from gateway.platforms.event import MessageEvent
+    from gateway.session import SessionSource
+
+    source = SessionSource(platform=Platform.TELEGRAM, chat_id="42", chat_type="dm", user_id="42")
+    return MessageEvent(text="Send it", source=source, message_id=message_id)
+
+
+async def test_a_task_names_the_call_its_turn_runs_on(linked):
+    adapter, fake, events = linked
+    event = await turn(fake, events)
+    assert on_a_tool_thread(event) is None  # Hermes has not started on it
+    await adapter.on_processing_start(event)
+    assert on_a_tool_thread(event) == "c1"
+
+
+async def test_a_task_from_a_typed_message_names_that_message(linked):
+    adapter, fake, events = linked
+    await open_channel(fake, "ch_2", MESSAGE_ID)
+    event = await turn_on(fake, events, "ch_2", "turn_1", "text")
+    await adapter.on_processing_start(event)
+    assert on_a_tool_thread(event) == MESSAGE_ID
+
+
+async def test_work_that_goes_on_after_hang_up_still_names_its_call(linked):
+    adapter, fake, events = linked
+    event = await turn(fake, events)
+    await adapter.on_processing_start(event)
+    await fake.send({"type": "channel.close", "channel": "ch_1"})
+    await until(lambda: "ch_1" not in adapter._channels)
+    assert on_a_tool_thread(event) == "c1"
+
+
+async def test_another_chat_running_beside_a_call_never_names_the_call(linked):
+    adapter, fake, events = linked
+    event = await turn(fake, events)
+    await adapter.on_processing_start(event)
+    assert on_a_tool_thread(telegram_event("7")) is None
+    assert on_a_tool_thread(telegram_event(event.message_id)) is None  # even with the same message id
+    assert on_a_tool_thread(event) == "c1"
+
+
+async def test_a_terminal_or_unbound_thread_never_names_the_call(linked):
+    adapter, fake, events = linked
+    await adapter.on_processing_start(await turn(fake, events))
+    assert on_a_tool_thread() is None
+
+
+async def test_a_scheduled_job_never_names_a_call_even_when_started_from_one(linked):
+    from cron.scheduler import _CronRunScope
+
+    adapter, fake, events = linked
+    event = await turn(fake, events)
+    await adapter.on_processing_start(event)
+
+    @contextlib.contextmanager
+    def job():
+        scope = _CronRunScope({"id": "job_1"}, "job_1", "run_1")
+        scope.enter()
+        try:
+            yield
+        finally:
+            scope.exit()
+
+    assert on_a_tool_thread(event, job) is None
+
+
+async def test_a_subagent_never_names_the_call(linked):
+    from agent.delegation_context import delegated_child_context
+
+    adapter, fake, events = linked
+    event = await turn(fake, events)
+    await adapter.on_processing_start(event)
+    assert on_a_tool_thread(event, delegated_child_context) is None
+
+
+async def test_a_background_task_that_outlives_its_turn_names_neither_it_nor_the_next(linked):
+    adapter, fake, events = linked
+    first = await turn(fake, events)
+    await adapter.on_processing_start(first)
+    await adapter.send("owner", "On it.")
+    await adapter.on_processing_complete(first, ProcessingOutcome.SUCCESS)
+    assert on_a_tool_thread(first) is None
+    await open_channel(fake, "ch_2", "c2")
+    second = await turn_on(fake, events, "ch_2", "t1")
+    await adapter.on_processing_start(second)
+    assert on_a_tool_thread(first) is None
+    assert on_a_tool_thread(second) == "c2"
+
+
+async def test_when_a_turn_from_another_call_may_be_in_the_same_run_no_call_is_named(linked):
+    adapter, fake, events = linked
+    first = await turn(fake, events)
+    await adapter.on_processing_start(first)
+    same_call = await turn(fake, events, "And one more", turn_id="t2")
+    assert on_a_tool_thread(first) == "c1"
+    await open_channel(fake, "ch_2", "c2")
+    other = await turn_on(fake, events, "ch_2", "t1")
+    assert on_a_tool_thread(first) is None
+    await adapter.on_processing_start(other)
+    assert on_a_tool_thread(other) is None and on_a_tool_thread(first) is None
+    for event in (first, same_call):
+        await adapter.send("owner", "Done.")
+        await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    adapter._turns.pop("ch_1/t1", None), adapter._turns.pop("ch_1/t2", None)
+    assert on_a_tool_thread(other) == "c2"
+
+
+async def test_two_linked_profiles_never_name_each_others_calls(linked):
+    adapter, fake, events = linked
+    event = await turn(fake, events)
+    await adapter.on_processing_start(event)
+    assert adapter._asked_on("cct_" + "z" * 43) is None
+
+
+async def test_after_the_link_closes_no_call_is_named(linked):
+    adapter, fake, events = linked
+    event = await turn(fake, events)
+    await adapter.on_processing_start(event)
+    await adapter.disconnect()
+    assert on_a_tool_thread(event) is None
+
+
+async def test_a_hermes_that_does_not_say_whose_turn_it_is_names_no_call(linked, monkeypatch):
+    import gateway.session_context
+
+    adapter, fake, events = linked
+    event = await turn(fake, events)
+    await adapter.on_processing_start(event)
+    monkeypatch.delattr(gateway.session_context, "_SESSION_TURN_EVENT")
+    assert adapter._asked_on(TOKEN) is None

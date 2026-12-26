@@ -2370,6 +2370,13 @@ ring for every step.
   `updated_at` moves when it is 5 minutes old or more. So "no update since" on the phone means the
   agent said nothing, to within 5 minutes.
 - Tasks make no message, notification or ring.
+- The Hermes plugin (0.4.0) has two tools for it, `twring_task` and `twring_tasks`. Hermes writes a
+  request down in the turn it is made and starts without a confirm; its own file is only for when
+  Twring did not save. Without a key from Hermes the plugin makes one from a hash of the title, so
+  the same request said twice is one task. It names the call or message only when the tool runs in
+  the context Hermes bound for that Twring turn, the turn is still running, and no turn from another
+  call may be in the same run; otherwise it names none, as a wrong link is worse than no link. The
+  tool waits at most 3.5 seconds, since the owner may be on the line.
 - Refused in a private chat (409 `private_chat`), because the server would read them, and on a
   shared computer (403 `session_scoped`), as approvals are. Making a chat private deletes its list.
 - 50 tasks per agent, 20 of them open. A new one past 50 pushes out the oldest done one; a 21st open

@@ -37,6 +37,12 @@ def test_the_bundled_skill_is_the_hermes_build():
             assert banned not in body, (file.name, banned)
 
 
+def test_the_bundled_skill_writes_requests_down_with_the_task_tool():
+    text = (twring_skill.SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    for phrase in ("`twring_task`", "`twring_tasks`", "small talk", "`needs_you`", "`stopped`", "`again`", "restart", "`twring-requests.md`"):
+        assert phrase in text, phrase
+
+
 def test_the_bundled_skill_explains_a_waiting_ring():
     for name in ("SKILL.md", "references/ringing.md"):
         text = (twring_skill.SKILL_DIR / name).read_text(encoding="utf-8")
