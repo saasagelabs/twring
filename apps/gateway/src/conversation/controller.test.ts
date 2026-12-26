@@ -6285,6 +6285,122 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     });
   });
 
+  /** `ducking()` with the caller's sound since its onset under the test's control (ms). */
+  async function clicking() {
+    const ctx = await ducking();
+    const voice: { ms: number | undefined } = { ms: 40 };
+    Object.assign(ctx.speech, { callerVoiceMs: () => voice.ms });
+    const last = (event: string) =>
+      ctx.logger.events.filter((e) => e.fields.event === event).at(-1)?.fields;
+    return { ...ctx, voice, last };
+  }
+
+  it('a click gone quiet lifts at once, once, and leaves no timer behind', async () => {
+    const { speech, conversation, logger, scheduler, last } = await clicking();
+    const timers = scheduler.pending;
+    conversation.callerOnset(ONSET);
+    scheduler.advance(340);
+    conversation.callerQuiet();
+    expect(speech.calls.at(-1)).toBe('unduck');
+    expect(last('duck_released')).toMatchObject({ reason: 'quiet', click: true, held_ms: 340 });
+    expect(scheduler.pending).toBe(timers);
+    scheduler.advance(5_000);
+    expect(released(logger)).toEqual(['quiet']);
+    expect(speech.calls.filter((c) => c.startsWith('unduck'))).toHaveLength(1);
+  });
+
+  it('a sound of 200 ms or more ignores the quiet and lifts at the release time as before', async () => {
+    const { speech, conversation, logger, scheduler, voice } = await clicking();
+    voice.ms = 200;
+    conversation.callerOnset(ONSET);
+    scheduler.advance(500);
+    conversation.callerQuiet();
+    scheduler.advance(699);
+    expect(released(logger)).toEqual([]);
+    scheduler.advance(1);
+    expect(released(logger)).toEqual(['timeout']);
+    expect(speech.calls.at(-1)).toBe('unduck learn');
+  });
+
+  it('a turn STT heard start keeps the duck through the quiet, and the next words still cut', async () => {
+    const { speech, conversation, logger, scheduler } = await clicking();
+    conversation.callerOnset(ONSET);
+    scheduler.advance(200);
+    conversation.userSpeechStarted();
+    scheduler.advance(140);
+    conversation.callerQuiet();
+    expect(released(logger)).toEqual([]);
+    conversation.userPartial('hold on');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(speech.calls.filter((c) => c.startsWith('unduck'))).toEqual([]);
+    expect(released(logger)).toEqual(['barge_in']);
+  });
+
+  it('never pumps: a click soon after a quick release holds the full release time', async () => {
+    const { conversation, logger, scheduler } = await clicking();
+    conversation.callerOnset(ONSET);
+    scheduler.advance(340);
+    conversation.callerQuiet();
+    scheduler.advance(500);
+    conversation.callerOnset(ONSET);
+    scheduler.advance(340);
+    conversation.callerQuiet();
+    scheduler.advance(859);
+    expect(released(logger)).toEqual(['quiet']);
+    scheduler.advance(1);
+    expect(released(logger)).toEqual(['quiet', 'timeout']);
+    // More than 1.2 s after the quick release, a click lifts quickly again.
+    conversation.callerOnset(ONSET);
+    scheduler.advance(340);
+    conversation.callerQuiet();
+    expect(released(logger)).toEqual(['quiet', 'timeout', 'quiet']);
+  });
+
+  it('spaced clicks never turn ducking off and are never learned as echo', async () => {
+    const { speech, conversation, logger, scheduler } = await clicking();
+    for (let i = 0; i < 3; i += 1) {
+      conversation.callerOnset(ONSET);
+      scheduler.advance(340);
+      conversation.callerQuiet();
+      scheduler.advance(1_500);
+    }
+    expect(released(logger)).toEqual(['quiet', 'quiet', 'quiet']);
+    expect(speech.calls).not.toContain('unduck learn');
+    expect(logger.names()).not.toContain('duck_disabled');
+    conversation.callerOnset(ONSET);
+    expect(speech.calls.at(-1)).toBe('duck');
+  });
+
+  it('quiet does nothing without a known voice length, without a duck, or after the call', async () => {
+    const { speech, conversation, logger, scheduler, voice } = await clicking();
+    conversation.callerQuiet(); // no duck
+    voice.ms = undefined;
+    conversation.callerOnset(ONSET);
+    conversation.callerQuiet();
+    expect(released(logger)).toEqual([]);
+    voice.ms = 40;
+    conversation.close();
+    conversation.callerQuiet();
+    scheduler.advance(5_000);
+    expect(released(logger)).toEqual(['call_ended']);
+    expect(speech.calls.filter((c) => c.startsWith('unduck'))).toEqual([]);
+  });
+
+  it('the next duck and barge-in say how long after a quick release they came', async () => {
+    const { conversation, scheduler, last } = await clicking();
+    conversation.callerOnset(ONSET);
+    expect(last('barge_in_ducked')).not.toHaveProperty('since_quiet_ms');
+    scheduler.advance(340);
+    conversation.callerQuiet();
+    scheduler.advance(400);
+    conversation.callerOnset(ONSET);
+    expect(last('barge_in_ducked')).toMatchObject({ since_quiet_ms: 400 });
+    scheduler.advance(300);
+    conversation.userSpeechStarted();
+    conversation.userPartial('hold on');
+    expect(last('barge_in')).toMatchObject({ since_quiet_ms: 700, ducked_ms: 300 });
+  });
+
   it('never ducks a sentence that has not started because the last one is still in its echo tail', async () => {
     const { speech, conversation, agent, scheduler } = await ducking();
     conversation.speechState('gen_1', 'finished'); // sentence one played out, its tail is audible

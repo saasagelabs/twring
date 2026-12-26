@@ -13,8 +13,9 @@ export const DUCK_GAIN = 10 ** (-24 / 20);
 /**
  * An unconfirmed duck lifts after this long: STT heard no turn start, so it was not the caller
  * talking. Real barge-ins were confirmed 544 to 829 ms after their duck, STT hearing the turn start
- * up to 827 ms in (staging, 2026-12-05); a turn STT heard start holds the duck past it. A false duck
- * costs at most this much quiet.
+ * up to 827 ms in (staging, 2026-12-05); a turn STT heard start holds the duck past it. A click
+ * (under VOICE_CUT_MS of sound) lifts sooner, once the detector re-arms after 300 ms of quiet
+ * (2026-12-26), but not when it ducked within this long of the last such quick release.
  */
 export const DUCK_RELEASE_MS = 1_200;
 /**

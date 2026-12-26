@@ -693,6 +693,7 @@ export class CallRuntime {
     this.voice?.pushCallerAudio(samples);
     this.speechDetector?.push(samples);
     const now = this.options.scheduler.now();
+    const wasActive = this.duckDetector?.callerActive() === true;
     const onset = this.duckDetector?.callerFrame(now, peak);
     if (onset !== undefined) {
       this.duckOnsetPeak = onset.peakDbfs;
@@ -709,6 +710,7 @@ export class CallRuntime {
       if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
       const sustained = this.voiceEpisode.sustained();
       if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
+      if (wasActive && !this.duckDetector.callerActive()) this.conversation?.callerQuiet();
     }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
       const delayed = this.echo.push(samples);
