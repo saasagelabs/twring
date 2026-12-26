@@ -35,6 +35,8 @@ MAX_FRAME_BYTES = 64 * 1024 + 4096
 #: Twring's approval card limits.
 MAX_APPROVAL_TITLE = 80
 MAX_APPROVAL_DESCRIPTION = 200
+#: Commands Twring may deliver while another turn runs (`delivery: "control"` on `user.turn`).
+CONTROL_COMMANDS = ("stop", "approve", "deny", "status")
 #: How long an approval card may say it waits (`expires_in_s` in packages/contracts/src/agent.ts).
 APPROVAL_EXPIRES_MIN_S, APPROVAL_EXPIRES_MAX_S = 10, 600
 
@@ -56,7 +58,17 @@ def connector_hello(version: str) -> dict[str, Any]:
         "agent_protocol": AGENT_PROTOCOL,
         "agents": [{"id": AGENT_ID, "label": AGENT_LABEL, "kind": AGENT_KIND}],
         "version": version,
+        "control_commands": list(CONTROL_COMMANDS),
     }
+
+
+def control_command(message: dict[str, Any]) -> str | None:
+    """The command of a `user.turn` sent past the turn that runs; None for a normal turn."""
+    text = message.get("text")
+    if message.get("delivery") != "control" or not isinstance(text, str):
+        return None
+    word = (text.split() or [""])[0].lower().split("@", 1)[0]
+    return word[1:] if word.startswith("/") and word[1:] in CONTROL_COMMANDS else None
 
 
 def session_ready(tools: bool = False) -> dict[str, Any]:
@@ -127,6 +139,7 @@ class TurnState:
         self.files = 0  # files sent on this turn
         self.posted = False  # part of the answer went to the chat as its own message
         self.finished = False
+        self.arrival = 0  # its place among the turns and channels that came to the plugin
         self.asked_on: str | None = None  # the call, or typed message, it came on
         self.worked = False  # Hermes ran a tool, sent a file or had other work going while it was open
         self.hung_up_at: float | None = None  # when the owner hung up on it (loop time)

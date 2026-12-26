@@ -16,6 +16,7 @@ from twring_core import (
     backoff_delays,
     channel_message,
     connector_hello,
+    control_command,
     pairing_revoked,
     parse_frame,
     restart_delay,
@@ -33,7 +34,26 @@ def test_hello_offers_one_hermes_agent_over_the_relay_protocol():
         "agent_protocol": "cord-agent/1",
         "agents": [{"id": AGENT_ID, "label": "Hermes", "kind": "acp"}],
         "version": "0.1.0",
+        "control_commands": ["stop", "approve", "deny", "status"],
     }
+
+
+@pytest.mark.parametrize(
+    "message, command",
+    [
+        ({"text": "/stop", "delivery": "control"}, "stop"),
+        ({"text": "  /Approve session", "delivery": "control"}, "approve"),
+        ({"text": "/stop@twring now", "delivery": "control"}, "stop"),
+        ({"text": "/stop"}, None),  # nothing runs: a normal turn
+        ({"text": "/stop", "delivery": "later"}, None),
+        ({"text": "stop", "delivery": "control"}, None),
+        ({"text": "/new", "delivery": "control"}, None),
+        ({"text": "", "delivery": "control"}, None),
+        ({"delivery": "control"}, None),
+    ],
+)
+def test_only_a_declared_command_sent_as_one_goes_past_the_running_turn(message, command):
+    assert control_command(message) == command
 
 
 def test_session_ready_declares_streaming_activity_cancel_and_approvals():

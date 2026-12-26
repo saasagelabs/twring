@@ -24,8 +24,9 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 try:  # loaded by Hermes as a package
-    from . import twring_outbound
+    from . import twring_calls, twring_outbound
 except ImportError:  # loaded directly (tests)
+    import twring_calls  # type: ignore[no-redef]
     import twring_outbound  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
@@ -224,6 +225,8 @@ def _on_pre_approval_request(**kwargs: Any) -> None:
 
 def _on_post_approval_response(**kwargs: Any) -> None:
     try:
+        if kwargs.get("coalesced") is not True and not kwargs.get("request_id"):
+            twring_calls.note_choice(str(kwargs.get("session_key") or ""), str(kwargs.get("choice") or ""))
         if kwargs.get("coalesced") is True and kwargs.get("choice") in ("timeout", "cancelled"):
             return None  # a second wait on the same approval gave up; the first still asks
         key = _approval_key(kwargs)

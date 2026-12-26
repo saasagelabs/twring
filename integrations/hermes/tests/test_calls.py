@@ -1,5 +1,7 @@
 """Asking the owner on a live Twring call from Hermes's approval worker thread."""
 
+import threading
+
 import pytest
 
 import twring_calls
@@ -90,4 +92,52 @@ def test_waiting_turns_are_told_and_a_broken_one_stops_nobody():
     for waiter in waiters:
         twring_calls.unregister_waiter(waiter)
     twring_calls.hold_turn("sk", "r2")
-    assert told == [("hold", "sk", "r1"), ("release", "r1"), ("settled", "r1", "timeout")]
+    assert told == [("hold", "sk", "r1"), ("release", "r1"), ("settled", "r1", "timeout", "deny")]
+
+
+@pytest.fixture
+def settled():
+    told = []
+
+    class Waiter:
+        def settled(self, *args):
+            told.append(args)
+
+    waiter = Waiter()
+    twring_calls.register_waiter(waiter)
+    twring_calls._answered.request = None
+    yield told
+    twring_calls.unregister_waiter(waiter)
+
+
+@pytest.mark.parametrize(
+    "choice, by, decision",
+    [
+        ("once", "owner", "approve"),
+        ("session", "owner", "approve"),
+        ("always", "owner", "approve"),
+        ("deny", "owner", "deny"),
+        ("timeout", "timeout", "deny"),
+        ("cancelled", "cancelled", "deny"),
+        ("something new", "cancelled", "deny"),
+    ],
+)
+def test_an_answer_given_somewhere_else_is_told_as_it_was(settled, choice, by, decision):
+    twring_calls.note_answered("sk", "r1")
+    twring_calls.note_choice("sk", choice)
+    twring_calls.note_choice("sk", "once")  # one choice for one request
+    assert settled == [("r1", by, decision)]
+
+
+def test_a_choice_is_never_put_on_another_request(settled):
+    twring_calls.note_choice("sk", "once")
+    twring_calls.note_answered("sk", "r1")
+    twring_calls.note_choice("other", "once")  # another session
+    twring_calls.note_choice("sk", "once")
+    twring_calls.note_answered("sk", "r2")
+    thread = threading.Thread(target=twring_calls.note_choice, args=("sk", "once"))  # another agent
+    thread.start()
+    thread.join()
+    assert settled == []
+    twring_calls.note_choice("sk", "deny")
+    assert settled == [("r2", "owner", "deny")]
