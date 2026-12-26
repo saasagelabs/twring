@@ -6,15 +6,11 @@ import { COMPOSER_LIMIT } from '../components/chat/composer-state';
 
 /** An open task the agent said nothing about for this long says so. */
 export const STALE_AFTER_MS = 60 * 60_000;
-/** Titles named on the call-ended screen before "and 2 more". */
-export const CALL_ENDED_TITLES = 3;
 const TITLE_CHARS = 140;
 
 export const WORK_COPY = {
   empty: 'Nothing here now.',
   onCall: 'Written down on this call',
-  callEnded: 'Written down',
-  openChat: 'Open chat',
   back: 'Back to the list',
 } as const;
 
@@ -140,6 +136,10 @@ export function fixDraft(title: string, draft: string): string {
   if (draft.startsWith(about) || about.length + draft.length > COMPOSER_LIMIT) return draft;
   return about + draft;
 }
+
+/** The one line on the call-ended screen. */
+export const callEndedLine = (titles: readonly string[]) =>
+  titles.length === 1 ? `Written down: ${titles[0]}` : `${titles.length} things written down`;
 
 export function tasksOfCall(tasks: readonly Task[], callId: string): Task[] {
   return tasks.filter((task) => task.source?.kind === 'call' && task.source.call_id === callId);

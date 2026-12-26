@@ -201,6 +201,8 @@ export default function ChatScreen() {
   const tasks = useAgentTasks(id);
   const [workView, setWorkView] = useState<WorkView>();
   const [focusRequest, setFocusRequest] = useState(0);
+  // Another screen came in front (an incoming ring): an open sheet would lie over it.
+  useFocusEffect(useCallback(() => () => setWorkView(undefined), []));
   const [files, setFiles] = useState<PreparedFile[]>([]);
   const unsentFiles = useRef<PreparedFile[]>([]);
   useEffect(() => {
@@ -392,6 +394,16 @@ export default function ChatScreen() {
   // A search hit: load older pages until it is in the chat, scroll to it, tint it for 2 s.
   const target = useMemo(() => jumpTarget(messageId, seq), [messageId, seq]);
   const [highlightId, setHighlightId] = useState<string>();
+  /** What the jump on its way is for: the words it says, and where it ends when it finds nothing. */
+  const jumpFor = useRef<'search' | 'task'>('search');
+  const toBottom = useCallback(
+    () => list.current?.scrollToOffset({ offset: 0, animated: true }),
+    [],
+  );
+  const showNewest = useCallback(() => {
+    toBottom();
+    AccessibilityInfo.announceForAccessibility('Showing the newest messages');
+  }, [toBottom]);
   const loadUntil = chat.loadUntil;
   const jumpStarted = useRef(false);
   const retriedScroll = useRef(false);
@@ -417,8 +429,10 @@ export default function ChatScreen() {
         messages: chat.state.messages.length,
         loadFailed: !!messagePage.error,
       });
-      if (outcome === 'found') setHighlightId(target.id);
-      else if (outcome === 'too_far') setTooFar(true);
+      if (outcome === 'found') {
+        jumpFor.current = 'search';
+        setHighlightId(target.id);
+      } else if (outcome === 'too_far') setTooFar(true);
       else setJumpFailed(true);
     });
     // jumpStarted keeps a later change of these from starting a second jump.
@@ -440,23 +454,27 @@ export default function ChatScreen() {
     ? rows.findIndex((row) => row.kind === 'message' && row.message.id === highlightId)
     : -1;
   const scrolledTo = useRef<string>(undefined);
-  const jumpWords = useRef('Showing the message you searched for');
   // Found, yet no row for it (a kind the list does not draw): say it is not there to show.
   useEffect(() => {
     if (highlightId === undefined || highlightIndex >= 0) return undefined;
     const timer = setTimeout(() => {
       setHighlightId(undefined);
-      setTooFar(true);
+      if (jumpFor.current === 'task') showNewest();
+      else setTooFar(true);
     }, 500);
     return () => clearTimeout(timer);
-  }, [highlightId, highlightIndex]);
+  }, [highlightId, highlightIndex, showNewest]);
   useEffect(() => {
     if (highlightId === undefined || highlightIndex < 0 || scrolledTo.current === highlightId)
       return undefined;
     // Marked done only when it runs: rows shifting before then reschedule it with the new index.
     const timer = setTimeout(() => {
       scrolledTo.current = highlightId;
-      AccessibilityInfo.announceForAccessibility(jumpWords.current);
+      AccessibilityInfo.announceForAccessibility(
+        jumpFor.current === 'task'
+          ? 'Showing where you asked for this'
+          : 'Showing the message you searched for',
+      );
       list.current?.scrollToIndex({ index: highlightIndex, viewPosition: 0.5, animated: false });
     }, 0);
     return () => clearTimeout(timer);
@@ -535,12 +553,11 @@ export default function ChatScreen() {
     },
     [updatePill],
   );
-  const toBottom = () => list.current?.scrollToOffset({ offset: 0, animated: true });
   /** Goes to where the task was asked; when that is not there to show, the newest messages. */
   const openTask = (task: Task) => {
     const source = taskMessageId(task, messages);
     if (source === undefined) {
-      toBottom();
+      showNewest();
       return;
     }
     jumpAbort.current?.abort();
@@ -551,12 +568,12 @@ export default function ChatScreen() {
     void loadUntil({ id: source, seq: 0 }, abort.signal).then((result) => {
       if (abort.signal.aborted) return;
       if (result !== 'found') {
-        toBottom();
+        showNewest();
         return;
       }
       scrolledTo.current = undefined;
       retriedScroll.current = false;
-      jumpWords.current = 'Showing where you asked for this';
+      jumpFor.current = 'task';
       setHighlightId(source);
     });
   };
@@ -565,6 +582,7 @@ export default function ChatScreen() {
     setFocusRequest((count) => count + 1);
   };
   const askToStop = (task: Task) => {
+    if (onCall) return;
     chat.send(stopRequest(task.title));
     toBottom();
   };

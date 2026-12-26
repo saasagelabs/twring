@@ -2,6 +2,7 @@ import type { Task, ThreadMessage } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
+  callEndedLine,
   fixDraft,
   isStale,
   phoneTime,
@@ -159,6 +160,11 @@ describe('where a task came from', () => {
     const known = task({ source: { kind: 'message', message_id: 'msg_x' } });
     expect(taskMessageId(known, [])).toBe('msg_x');
   });
+});
+
+it('says what was written down on a call in one line', () => {
+  expect(callEndedLine(['Book it'])).toBe('Written down: Book it');
+  expect(callEndedLine(['A', 'B', 'C'])).toBe('3 things written down');
 });
 
 it('uses no plumbing words', () => {

@@ -102,8 +102,11 @@ export function Composer({
     setRemeasure((count) => count + 1);
   }, [value]);
   const input = useRef<TextInput>(null);
+  // A box drawn again must not open the keyboard for a request it already answered.
+  const focusHandled = useRef(focusRequest);
   useEffect(() => {
-    if (focusRequest === 0) return undefined;
+    if (focusRequest === focusHandled.current) return undefined;
+    focusHandled.current = focusRequest;
     // The sheet that asked is still closing; a keyboard asked for under it would not open.
     const timer = setTimeout(() => {
       input.current?.focus();

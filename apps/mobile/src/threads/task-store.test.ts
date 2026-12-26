@@ -33,7 +33,7 @@ vi.mock('@/config/env', () => ({ mobileEnv: { ok: false } }));
 vi.mock('@/hooks/useResource', () => ({ STATUS_POLL_MS: 20_000 }));
 
 import { ChatController } from './chats';
-import { CHANGED_DEBOUNCE_MS, RETRY_MS } from './task-store';
+import { CHANGED_WAIT_MS, RETRY_MS } from './task-store';
 
 const agent = 'agt_abcdefghij0123456789';
 const task = (id: string): Task => ({
@@ -47,7 +47,7 @@ const task = (id: string): Task => ({
 const changed: ThreadSocketFrame = { type: 'tasks.changed', agent_id: agent };
 const cleared: ThreadSocketFrame = { type: 'thread.cleared', agent_id: agent };
 const settle = () => vi.advanceTimersByTimeAsync(0);
-const debounce = () => vi.advanceTimersByTimeAsync(CHANGED_DEBOUNCE_MS);
+const debounce = () => vi.advanceTimersByTimeAsync(CHANGED_WAIT_MS);
 
 let server: Task[];
 let listTasks: ReturnType<typeof vi.fn<NonNullable<TwringApi['listTasks']>>>;
@@ -107,6 +107,35 @@ describe('loading the work list', () => {
     });
     await chats.refreshList();
     expect(chats.getTasks(agent)).toEqual([]);
+  });
+
+  it('loads a watched chat that is private no more', async () => {
+    const chats = controller([{ agent_id: agent, private: true }]);
+    chats.watchTasks(agent);
+    await settle();
+    listThreads.mockResolvedValue({ threads: [{ agent_id: agent }], files: false });
+    await chats.refreshList();
+    await settle();
+    expect(listTasks).toHaveBeenCalledTimes(1);
+    expect(chats.getTasks(agent)).toEqual(server);
+    await chats.refreshList();
+    expect(listTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it('a cleared list may try once more again', async () => {
+    const chats = controller();
+    chats.watchTasks(agent);
+    await settle();
+    listTasks.mockRejectedValue(new ApiError('network'));
+    chats.frame(changed);
+    await debounce();
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(listTasks).toHaveBeenCalledTimes(3);
+    chats.frame(cleared);
+    chats.frame(changed);
+    await debounce();
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(listTasks).toHaveBeenCalledTimes(5);
   });
 
   it('an older server (404) means no tasks and no more requests', async () => {

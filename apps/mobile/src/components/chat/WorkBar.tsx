@@ -27,7 +27,8 @@ export function WorkBar({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${workTitle(name)}: ${parts.map((part) => part.text).join(', ')}. Opens the list.`}
+      accessibilityLabel={`${workTitle(name)}: ${parts.map((part) => part.text).join(', ')}`}
+      accessibilityHint="Opens the list"
       onPress={onPress}
       style={({ pressed }) => [
         styles.bar,

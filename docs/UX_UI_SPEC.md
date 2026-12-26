@@ -335,15 +335,13 @@ Operator
 Ring me when it's done           [switch]
 Put call transcripts in chat     [switch]
 Activity
-Written down                     (when the agent wrote tasks on this call)
-Book the 8 am train
-and 2 more
-Open chat
 ```
 
-"Written down" shows up to three titles of the work list (section 12) to read, then "and 2 more". It
-sits last and appears when the list arrives, so the screen never waits for it and nothing the person
-is about to tap moves.
+When the agent wrote work down on the call (section 12), one tappable line sits right under the
+call's length, above the rating: "Written down: Book the 8 am train", or "3 things written down". It
+opens the chat. It shows only when the list is there within 1 second of this screen appearing, and
+then stays as it is, so it never moves the rating under a finger. Later than that it is left out: the
+call's card in the chat has it. Not for a call that never connected, nor the demo.
 
 The transcripts switch is the `call_transcripts` ring setting (ADR-050): on, every call's
 transcript goes on its card in the agent's chat. The app can also send the call just

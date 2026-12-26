@@ -1,5 +1,5 @@
 import type { Task } from '@twring/contracts';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { apiErrorCopy, type ErrorCopy } from '@/api/errors';
@@ -61,7 +61,7 @@ export function WorkSheetContent({
   const task = view.step === 'list' ? undefined : tasks.find((entry) => entry.id === view.taskId);
   if (view.step === 'list' || !task) {
     // A task that left the list while its actions were open leads back to what is still there.
-    const groups = view.step === 'list' || view.fromList ? taskGroups(tasks) : [];
+    const groups = taskGroups(tasks);
     if (!groups.length)
       return <Text style={[type.body, { color: palette.textSecondary }]}>{WORK_COPY.empty}</Text>;
     return (
@@ -174,18 +174,42 @@ export function WorkSheet({
     setError(undefined);
     onView(next);
   };
+  const open = view !== undefined;
+  const latest = useRef(view);
+  /** One choice each time the sheet opens: a quick second tap must not send twice. */
+  const acted = useRef(false);
+  useEffect(() => {
+    latest.current = view;
+  }, [view]);
+  useEffect(() => {
+    if (open) acted.current = false;
+  }, [open]);
   const act = (action: TaskAction, task: Task) => {
+    if (acted.current) return;
+    acted.current = true;
     if (action === 'remove') {
       const back: WorkView | undefined =
         view?.step !== 'list' && view?.fromList ? { step: 'list' } : undefined;
+      // The sheet may have been closed meanwhile (a call came in): the answer must not open it.
+      const stillHere = () =>
+        latest.current !== undefined &&
+        latest.current.step !== 'list' &&
+        latest.current.taskId === task.id;
       setError(undefined);
       setBusy(true);
       onRemove(task)
         .then(
-          () => show(back),
-          (reason: unknown) => setError(apiErrorCopy(reason)),
+          () => {
+            if (stillHere()) show(back);
+          },
+          (reason: unknown) => {
+            if (stillHere()) setError(apiErrorCopy(reason));
+          },
         )
-        .finally(() => setBusy(false));
+        .finally(() => {
+          acted.current = false;
+          setBusy(false);
+        });
       return;
     }
     show(undefined);
@@ -194,29 +218,37 @@ export function WorkSheet({
     else if (action === 'ask_stop') onAskToStop(task);
     else if (task.source?.kind === 'message') onStop(task.source.message_id);
   };
-  // A task that left the list while its actions were open: the sheet shows the list again.
+  // A task that left the list while its actions were open: the sheet shows the list again, or
+  // closes when it was opened from a call's card.
   const gone =
     view !== undefined &&
     view.step !== 'list' &&
     !rest.tasks.some((task) => task.id === view.taskId);
+  const closing = gone && !view.fromList;
+  useEffect(() => {
+    if (closing) onView(undefined);
+  }, [closing, onView]);
+  // A call that starts turns the message box off, and the question with it.
+  const shown: WorkView | undefined =
+    view?.step === 'ask_stop' && rest.onCall ? { ...view, step: 'task' } : view;
   const title =
-    view?.step === 'list' || gone
+    shown?.step === 'list' || gone
       ? workTitle(rest.name)
-      : view?.step === 'ask_stop'
+      : shown?.step === 'ask_stop'
         ? `Ask ${rest.name} to stop this?`
         : undefined;
   return (
     <Sheet
-      visible={view !== undefined}
+      visible={open && !closing}
       title={title}
       onClose={() => {
         if (!busy) show(undefined);
       }}
     >
-      {view !== undefined && (
+      {shown !== undefined && !closing && (
         <WorkSheetContent
           {...rest}
-          view={view}
+          view={shown}
           onView={show}
           onAction={act}
           busy={busy}

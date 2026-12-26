@@ -1,74 +1,100 @@
-import type { Agent } from '@twring/contracts';
 import { router } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text } from 'react-native';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 
-import { TextButton } from '@/components/TextButton';
-import { callPalette as palette, space, type } from '@/theme/tokens';
+import { systemTimers, type Timers } from '@/call/timers';
+import { Icon } from '@/components/Icon';
+import { callPalette as palette, radius, space, type } from '@/theme/tokens';
 import { useAgentTasks } from '@/threads/chats';
-import { CALL_ENDED_TITLES, tasksOfCall, WORK_COPY } from '@/threads/tasks';
+import { callEndedLine, tasksOfCall } from '@/threads/tasks';
 
-/** What the agent wrote down on the call that just ended: the first titles, to read only. */
+/** After this long the finished screen stays as it is: the person may be reaching for the stars. */
+export const CALL_WORK_WINDOW_MS = 1000;
+
+/** One line under the call's length: what the agent wrote down on it. Opens the chat. */
 export function CallWorkView({
   titles,
   name,
   onOpenChat,
 }: {
+  /** At least one. */
   titles: readonly string[];
   name: string;
   onOpenChat: () => void;
 }) {
-  const shown = titles.slice(0, CALL_ENDED_TITLES);
-  const more = titles.length - shown.length;
-  const lines = [...shown, ...(more > 0 ? [`and ${more} more`] : [])];
+  const line = callEndedLine(titles);
   return (
-    <View style={styles.box}>
-      <View accessible accessibilityLabel={[WORK_COPY.callEnded, ...lines].join('. ')}>
-        <Text style={[type.caption, styles.heading]}>{WORK_COPY.callEnded}</Text>
-        {shown.map((title, index) => (
-          <Text key={index} numberOfLines={2} style={[type.body, styles.title]}>
-            {title}
-          </Text>
-        ))}
-        {more > 0 && <Text style={[type.body, styles.heading]}>{lines[lines.length - 1]}</Text>}
-      </View>
-      <View style={styles.open}>
-        <TextButton
-          label={WORK_COPY.openChat}
-          accessibilityHint={`Opens your chat with ${name}`}
-          onPress={onOpenChat}
-        />
-      </View>
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={line}
+      accessibilityHint={`Opens your chat with ${name}`}
+      onPress={onOpenChat}
+      style={({ pressed }) => [styles.pill, { opacity: pressed ? 0.7 : 1 }]}
+    >
+      <Text numberOfLines={2} style={[type.bodyEmphasis, styles.words]}>
+        {line}
+      </Text>
+      <Icon name="chev" size={18} color={palette.textSecondary} />
+    </Pressable>
   );
 }
 
-/** Shows itself once the list arrives, if the agent wrote anything down; the screen never waits. */
-export function CallWork({ agent, callId }: { agent: Pick<Agent, 'id' | 'name'>; callId: string }) {
+/**
+ * Shows the line only when the list is there within a second of the finished screen appearing, and
+ * then keeps it as it was, so it never moves the rating under a finger. What comes later is on the
+ * call's card in the chat. Mount it with the screen: the second counts from there.
+ */
+export function CallWork({
+  agentId,
+  name,
+  callId,
+  timers = systemTimers,
+}: {
+  agentId: string;
+  name: string;
+  callId: string;
+  timers?: Timers;
+}) {
   const reducedMotion = useReducedMotion();
-  const tasks = tasksOfCall(useAgentTasks(agent.id), callId);
-  if (!tasks.length) return null;
+  const live = tasksOfCall(useAgentTasks(agentId), callId).map((task) => task.title);
+  const latest = useRef<readonly string[]>(live);
+  useEffect(() => {
+    latest.current = live;
+  });
+  const [kept, setKept] = useState<readonly string[]>();
+  useEffect(() => timers.setTimeout(() => setKept(latest.current), CALL_WORK_WINDOW_MS), [timers]);
+  const titles = kept ?? live;
+  if (!titles.length) return null;
   return (
     <Animated.View
       entering={reducedMotion ? undefined : FadeIn.duration(200)}
       style={styles.container}
     >
       <CallWorkView
-        titles={tasks.map((task) => task.title)}
-        name={agent.name}
-        onOpenChat={() =>
-          router.push({ pathname: '/chats/[agentId]', params: { agentId: agent.id } })
-        }
+        titles={titles}
+        name={name}
+        onOpenChat={() => router.push({ pathname: '/chats/[agentId]', params: { agentId } })}
       />
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { width: '100%' },
-  box: { width: '100%', gap: space.xs },
-  heading: { color: palette.textSecondary },
-  title: { color: palette.textPrimary, marginTop: space.xs },
-  // The button's own padding is taken back, so its words line up with the titles.
-  open: { alignItems: 'flex-start', marginLeft: -space.sm },
+  container: { maxWidth: '100%', marginTop: space.md },
+  pill: {
+    alignSelf: 'center',
+    minHeight: 48,
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: 18,
+    paddingVertical: space.sm,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: palette.border,
+    backgroundColor: palette.surface,
+  },
+  words: { color: palette.textPrimary, flexShrink: 1 },
 });

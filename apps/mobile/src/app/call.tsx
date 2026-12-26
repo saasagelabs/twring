@@ -669,6 +669,8 @@ function FinishedCall({
       ? formatDuration(view.finishedAt - view.connectedAt)
       : undefined;
   const failed = call.status === 'FAILED' ? call.error : undefined;
+  // From the call, not the loaded agent: CallWork's second counts from this screen appearing.
+  const workAgentId = view.target?.agentId;
   const needsSettings = failed?.code === 'MIC_PERMISSION_DENIED';
   const [waveWidth, setWaveWidth] = useState(0);
   const [report, setReport] = useState<ReportTarget>();
@@ -782,6 +784,12 @@ function FinishedCall({
                 style={[type.mono, styles.outcomeDetail]}
               >{`Call lasted ${duration}`}</Text>
             )}
+            {!demo &&
+              workAgentId !== undefined &&
+              callId !== undefined &&
+              view.connectedAt !== undefined && (
+                <CallWork key={callId} agentId={workAgentId} name={title} callId={callId} />
+              )}
             {failed !== undefined && (
               <>
                 <Text style={[type.body, styles.outcomeDetail]}>{failed.message}</Text>
@@ -831,10 +839,6 @@ function FinishedCall({
                   agent={agent}
                 />
               </View>
-              {/* Last, so a list that arrives late moves nothing the person is about to tap. */}
-              {agent !== undefined && callId !== undefined && view.connectedAt !== undefined && (
-                <CallWork agent={agent} callId={callId} />
-              )}
             </>
           )}
         </ScrollView>

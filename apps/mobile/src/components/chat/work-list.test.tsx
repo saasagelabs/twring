@@ -3,7 +3,21 @@ import type { ReactElement } from 'react';
 import type * as ReactModule from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const hooks = vi.hoisted(() => ({ state: [] as unknown[], cursor: 0 }));
+const hooks = vi.hoisted(() => ({
+  state: [] as unknown[],
+  cursor: 0,
+  effects: [] as { run: () => unknown; deps?: unknown[] }[],
+  deps: [] as (unknown[] | undefined)[],
+}));
+/** Runs the effects of the last draw whose dependencies changed, as React does after a draw. */
+function runEffects() {
+  hooks.effects.forEach(({ run, deps }, index) => {
+    const before = hooks.deps[index];
+    if (deps && before && deps.every((dep, i) => Object.is(dep, before[i]))) return;
+    hooks.deps[index] = deps;
+    run();
+  });
+}
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactModule>()),
   useState: (initial: unknown) => {
@@ -11,6 +25,12 @@ vi.mock('react', async (importOriginal) => ({
     if (!(slot in hooks.state)) hooks.state[slot] = initial;
     return [hooks.state[slot], (next: unknown) => (hooks.state[slot] = next)];
   },
+  useRef: (current: unknown) => {
+    const slot = hooks.cursor++;
+    if (!(slot in hooks.state)) hooks.state[slot] = { current };
+    return hooks.state[slot];
+  },
+  useEffect: (run: () => unknown, deps?: unknown[]) => hooks.effects.push({ run, deps }),
 }));
 vi.mock('react-native', () => ({
   StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
@@ -24,6 +44,7 @@ vi.mock('react-native-reanimated', () => ({
   FadeIn: { duration: () => 'fade' },
   useReducedMotion: () => true,
 }));
+vi.mock('@/call/timers', () => import('../../call/timers'));
 vi.mock('@/api/errors', () => ({ apiErrorCopy: () => ({ message: 'No network.' }) }));
 for (const name of [
   'ErrorNotice',
@@ -43,6 +64,7 @@ vi.mock('@/theme/tokens', () => {
     textTertiary: 'tertiary',
   };
   return {
+    radius: new Proxy({}, { get: () => 8 }),
     space: new Proxy({}, { get: () => 8 }),
     type: new Proxy({}, { get: () => ({ fontSize: 14 }) }),
     usePalette: () => palette,
@@ -99,9 +121,8 @@ describe('the bar', () => {
 
   it('says what waits, in accent only for the person', () => {
     const nodes = all(bar([task('a'), task('b', { state: 'needs_you' })]));
-    expect(nodes[0].props.accessibilityLabel).toBe(
-      "Hermes's work: 1 needs you, 1 working. Opens the list.",
-    );
+    expect(nodes[0].props.accessibilityLabel).toBe("Hermes's work: 1 needs you, 1 working");
+    expect(nodes[0].props.accessibilityHint).toBe('Opens the list');
     expect(nodes[0].props.accessibilityRole).toBe('button');
     expect(colorOf(nodes, '1 needs you').color).toBe('accent');
     expect(colorOf(nodes, '1 working').color).toBe('primary');
@@ -134,6 +155,7 @@ describe('the sheet', () => {
     onAction.mockClear();
     onView.mockClear();
     hooks.state = [];
+    hooks.deps = [];
     hooks.cursor = 0;
   });
   const content = (
@@ -156,10 +178,6 @@ describe('the sheet', () => {
 
   it('says so when everything was removed while it was open', () => {
     expect(texts(content([], { step: 'list' }))).toEqual(['Nothing here now.']);
-    // One task opened from a call's card, removed on another phone.
-    expect(texts(content([task('b')], { step: 'task', taskId: 'tsk_a', fromList: false }))).toEqual(
-      ['Nothing here now.'],
-    );
   });
 
   it('has one main button, and asks before the stop message with its exact words', () => {
@@ -182,7 +200,8 @@ describe('the sheet', () => {
     extra: Partial<Parameters<typeof WorkSheet>[0]> = {},
   ) => {
     hooks.cursor = 0;
-    return WorkSheet({
+    hooks.effects = [];
+    const element = WorkSheet({
       name: 'Hermes',
       tasks,
       now,
@@ -195,6 +214,8 @@ describe('the sheet', () => {
       onRemove: () => Promise.resolve(),
       ...extra,
     }) as ReactElement<Props>;
+    runEffects();
+    return element;
   };
   const act = (element: ReactElement<Props>, action: string, target: Task) => {
     const inner = all(element).find((n) => n.type === WorkSheetContent)!;
@@ -229,6 +250,42 @@ describe('the sheet', () => {
     expect(onView).toHaveBeenLastCalledWith({ step: 'list' });
   });
 
+  it('a quick second tap sends once; opened again, it can send again', () => {
+    const ask = { step: 'ask_stop', taskId: 'tsk_a', fromList: true } as const;
+    const onAskToStop = vi.fn();
+    const drawn = sheet([task('a')], ask, { onAskToStop });
+    act(drawn, 'ask_stop', task('a'));
+    act(drawn, 'ask_stop', task('a'));
+    expect(onAskToStop).toHaveBeenCalledOnce();
+    sheet([task('a')], undefined, { onAskToStop });
+    act(sheet([task('a')], ask, { onAskToStop }), 'ask_stop', task('a'));
+    expect(onAskToStop).toHaveBeenCalledTimes(2);
+  });
+
+  it('a call that starts while it asks shows the task again, without Ask to stop', () => {
+    const ask = { step: 'ask_stop', taskId: 'tsk_a', fromList: true } as const;
+    const drawn = sheet([task('a')], ask, { onCall: true });
+    expect(drawn.props.title).toBeUndefined();
+    const inner = all(drawn).find((n) => n.type === WorkSheetContent)!;
+    expect(inner.props.view).toEqual({ ...ask, step: 'task' });
+    const nodes = content([task('a')], { ...ask, step: 'task' }, { onCall: true });
+    expect(nodes.map((n) => n.props.label)).not.toContain('Ask to stop');
+  });
+
+  it("closes when a task opened from a call's card is gone", () => {
+    const drawn = sheet([task('b')], { step: 'task', taskId: 'tsk_a', fromList: false });
+    expect(drawn.props.visible).toBe(false);
+    expect(onView).toHaveBeenCalledWith(undefined);
+  });
+
+  it('a Remove that ends after the sheet was closed does not open it', async () => {
+    const done = task('a', { state: 'done' });
+    act(sheet([done], { step: 'task', taskId: 'tsk_a', fromList: true }), 'remove', done);
+    sheet([done], undefined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onView).not.toHaveBeenCalled();
+  });
+
   it('titles each step, and falls back to the list title when the task is gone', () => {
     const ask = { step: 'ask_stop', taskId: 'tsk_a', fromList: true } as const;
     expect(sheet([task('a')], { step: 'list' }).props.title).toBe("Hermes's work");
@@ -249,23 +306,78 @@ describe('on a call', () => {
     (row.props.onPress as () => void)();
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'tsk_a' }));
   });
+});
 
-  it('names three on the call-ended screen, then how many more', () => {
-    const nodes = all(
-      CallWorkView({ titles: ['A', 'B', 'C', 'D', 'E'], name: 'Hermes', onOpenChat: vi.fn() }),
-    );
-    expect(texts(nodes)).toEqual(['Written down', 'A', 'B', 'C', 'and 2 more']);
-    expect(of(nodes, 'TextButton')[0].props.label).toBe('Open chat');
-    const three = all(CallWorkView({ titles: ['A', 'B', 'C'], name: 'H', onOpenChat: vi.fn() }));
-    expect(texts(three)).toEqual(['Written down', 'A', 'B', 'C']);
+describe('the call-ended screen', () => {
+  beforeEach(() => {
+    hooks.state = [];
+    hooks.deps = [];
+    shared.tasks = [];
+  });
+  const mine = (id: string) => task(id, { source: { kind: 'call', call_id: 'call_1' } });
+  function screen() {
+    const waits: { callback: () => void; ms: number; cancelled: boolean }[] = [];
+    const timers = {
+      now: () => 0,
+      setTimeout: (callback: () => void, ms: number) => {
+        const wait = { callback, ms, cancelled: false };
+        waits.push(wait);
+        return () => (wait.cancelled = true);
+      },
+    };
+    const draw = () => {
+      hooks.cursor = 0;
+      hooks.effects = [];
+      const element = CallWork({ agentId: 'agt_a', name: 'Hermes', callId: 'call_1', timers });
+      runEffects();
+      const view = all(element).find((n) => n.type === CallWorkView);
+      return view?.props.titles as string[] | undefined;
+    };
+    return { waits, draw };
+  }
+
+  it('says one title, or how many, in one line that opens the chat', () => {
+    const onOpenChat = vi.fn();
+    const one = all(CallWorkView({ titles: ['Book it'], name: 'Hermes', onOpenChat }));
+    expect(one[0].props).toMatchObject({
+      accessibilityRole: 'button',
+      accessibilityLabel: 'Written down: Book it',
+      accessibilityHint: 'Opens your chat with Hermes',
+    });
+    expect(of(one, 'Text')[0].props.numberOfLines).toBe(2);
+    (one[0].props.onPress as () => void)();
+    expect(onOpenChat).toHaveBeenCalledOnce();
+    const three = all(CallWorkView({ titles: ['A', 'B', 'C'], name: 'Hermes', onOpenChat }));
+    expect(texts(three)).toEqual(['3 things written down']);
   });
 
-  it("appears on the call-ended screen only when that call's tasks are there", () => {
-    const agent = { id: 'agt_a', name: 'Hermes' };
-    shared.tasks = [task('a', { source: { kind: 'call', call_id: 'call_2' } })];
-    expect(CallWork({ agent, callId: 'call_1' })).toBeNull();
-    shared.tasks = [task('b', { source: { kind: 'call', call_id: 'call_1' } })];
-    const view = all(CallWork({ agent, callId: 'call_1' })).find((n) => n.type === CallWorkView);
-    expect(view?.props.titles).toEqual(['Task b']);
+  it("shows this call's tasks as they arrive within the first second", () => {
+    const { waits, draw } = screen();
+    shared.tasks = [task('x', { source: { kind: 'call', call_id: 'call_2' } })];
+    expect(draw()).toBeUndefined();
+    expect(waits.map((wait) => wait.ms)).toEqual([1000]);
+    shared.tasks = [mine('a')];
+    expect(draw()).toEqual(['Task a']);
+    shared.tasks = [mine('a'), mine('b')];
+    expect(draw()).toEqual(['Task a', 'Task b']);
+    expect(waits).toHaveLength(1);
+  });
+
+  it('leaves out a list that comes later, and never changes one it shows', () => {
+    const late = screen();
+    late.draw();
+    late.waits[0].callback();
+    shared.tasks = [mine('a')];
+    expect(late.draw()).toBeUndefined();
+
+    hooks.state = [];
+    hooks.deps = [];
+    const early = screen();
+    early.draw();
+    early.waits[0].callback();
+    shared.tasks = [mine('a'), mine('b')];
+    expect(early.draw()).toEqual(['Task a']);
+    shared.tasks = [];
+    expect(early.draw()).toEqual(['Task a']);
   });
 });

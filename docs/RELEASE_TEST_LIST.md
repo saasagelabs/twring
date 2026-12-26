@@ -57,7 +57,7 @@ If any of these three fails, the fix is to hold `startAudioSession` until CallKi
 
 ### Work list (Android and iPhone, with Hermes plugin 0.4.0 or later)
 
-- [ ] Call Hermes, ask for two things and hang up. Both appear under "Written down" on the call-ended screen (scroll down on a small phone); Call again and Done do not move when they arrive.
+- [ ] Call Hermes, ask for two things and hang up. The call-ended screen says "2 things written down" right under the call's length, seen without scrolling, and a tap opens the chat. With one thing it says "Written down:" and the title. The stars never move once the screen has been up for a second.
 - [ ] Open the chat. The bar under the header counts them, and the call's card lists them under "Written down on this call".
 - [ ] Open the list and tap a row, then "Open in chat". The chat goes to the call card and tints it. Do it for a task asked long ago too.
 - [ ] Tap "Fix this" with an empty message box, then with something already typed. The keyboard opens, the cursor is at the end, and the typed words are still there.

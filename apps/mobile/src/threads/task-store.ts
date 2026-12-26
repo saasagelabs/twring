@@ -4,8 +4,8 @@ import { ApiError, type TwringApi } from '@/api';
 
 import type { OutboxTimers } from './outbox';
 
-/** Several `tasks.changed` frames close together make one request. */
-export const CHANGED_DEBOUNCE_MS = 500;
+/** The first `tasks.changed` frame asks after this; those that come meanwhile share its request. */
+export const CHANGED_WAIT_MS = 500;
 /** A list that could not be read is asked for once more after this, then waits for the next reason. */
 export const RETRY_MS = 15_000;
 
@@ -15,7 +15,7 @@ interface Entry {
   list: readonly Task[];
   /** Screens showing this agent's list now. */
   watchers: number;
-  /** Wanted before the chat list said whether the chat is private. */
+  /** Not asked for yet because the chat is private, or not known to be ordinary. */
   waiting: boolean;
   loading: boolean;
   /** Changed while a request was running: ask again when it ends. */
@@ -64,7 +64,7 @@ export class TaskStore {
   /** The server says the list changed. A list nobody is looking at is read when it is opened. */
   changed(agentId: string): void {
     const entry = this.entries.get(agentId);
-    if (entry && entry.watchers > 0) this.schedule(agentId, entry, CHANGED_DEBOUNCE_MS);
+    if (entry && entry.watchers > 0) this.schedule(agentId, entry, CHANGED_WAIT_MS);
   }
 
   /** Changes may have been missed (the socket was down): the lists on screen are read again. */
@@ -72,11 +72,13 @@ export class TaskStore {
     for (const [agentId, entry] of this.entries) if (entry.watchers > 0) this.refresh(agentId);
   }
 
-  /** The chat list arrived: private chats lose their list, and one that waited for it loads. */
+  /** The chat list arrived: private chats lose their list, and an ordinary one that waited loads. */
   privacyKnown(): void {
     for (const [agentId, entry] of this.entries) {
-      if (this.isPrivate(agentId) === true) this.forget(agentId);
-      else if (entry.watchers > 0 && entry.waiting) this.load(agentId);
+      if (this.isPrivate(agentId) === true) {
+        this.forget(agentId);
+        entry.waiting = true;
+      } else if (entry.watchers > 0 && entry.waiting) this.load(agentId);
     }
   }
 
@@ -106,6 +108,7 @@ export class TaskStore {
     entry.generation++;
     entry.loading = false;
     entry.again = false;
+    entry.retried = false;
     this.put(entry, NO_TASKS);
   }
 
@@ -145,7 +148,7 @@ export class TaskStore {
   private load(agentId: string): void {
     const entry = this.entry(agentId);
     const isPrivate = this.isPrivate(agentId);
-    entry.waiting = isPrivate === undefined;
+    entry.waiting = isPrivate !== false;
     if (entry.loading || !this.api.listTasks || isPrivate !== false) return;
     this.cancelTimer(entry);
     entry.loading = true;
