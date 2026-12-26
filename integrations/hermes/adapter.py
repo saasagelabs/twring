@@ -1116,14 +1116,16 @@ class TwringAdapter(BasePlatformAdapter):
     def _is_parting(self, turn: TurnState, text: str) -> bool:
         """Whether an answer after the hang-up only ends the talk ("Fair enough, no rush."): a
         message in the chat, not worth a ring. Anything Hermes worked on, or that is not certain, rings."""
-        return (
-            _TOOL_HOOKS
-            and not turn.worked
-            and turn.hung_up_at is not None
-            and asyncio.get_running_loop().time() - turn.hung_up_at < PARTING_S
-            and len(text.strip()) < PARTING_CHARS
-            and not text.rstrip().endswith("?")  # Hermes waits for an answer
+        if turn.hung_up_at is None:
+            return False
+        after = asyncio.get_running_loop().time() - turn.hung_up_at
+        size = len(text.strip())
+        parting = _TOOL_HOOKS and not turn.worked and after < PARTING_S and size < PARTING_CHARS
+        logger.info(
+            "Twring: answer of %d chars %.1f s after the hang-up (worked: %s): %s",
+            size, after, turn.worked, "message" if parting else "may ring",
         )
+        return parting
 
     async def _post_kept(self, key: str, turn: TurnState, kept: str) -> tuple[Optional[Posted], str]:
         """Posts reply text kept for the turn `key`; returns the message and the text still to post
