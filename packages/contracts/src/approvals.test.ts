@@ -66,6 +66,19 @@ describe('approval contracts', () => {
     ).toBe(false);
   });
 
+  it('reads how long the agent waits, and drops a bad value without failing the turn', () => {
+    const required = { ...base, type: 'approval.required', action: 'run_command', title: 'Run' };
+    const read = (fields: object) => {
+      const event = agentEventSchema.parse({ ...required, ...fields });
+      return event.type === 'approval.required' ? event.expires_in_s : 'wrong type';
+    };
+    expect(read({})).toBeUndefined();
+    expect('expires_in_s' in agentEventSchema.parse(required)).toBe(false);
+    for (const good of [10, 300, 600]) expect(read({ expires_in_s: good })).toBe(good);
+    for (const bad of [9, 601, 0, -5, 30.5, '300', null, Infinity, {}])
+      expect(read({ expires_in_s: bad })).toBeUndefined();
+  });
+
   it('parses the gateway decision and approval capability', () => {
     expect(
       nativeClientMessageSchema.safeParse({

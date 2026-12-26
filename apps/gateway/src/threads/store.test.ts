@@ -75,6 +75,22 @@ describe('SqliteThreadStore', () => {
         rev: first.rev + 1,
       });
       expect(await store.updateApproval('a', agent, first.id, 'denied')).toBeUndefined();
+      // Allowed to expired: only for the same request, and never back again.
+      expect(await store.expireAllowedApproval('a', agent, first.id, 'apr-x')).toBeUndefined();
+      expect(await store.expireAllowedApproval('b', agent, first.id, 'apr-1')).toBeUndefined();
+      const corrected = await store.appendMessage('a', agent, {
+        kind: 'approval',
+        approval_id: 'apr-3',
+        title: 'Late action',
+        status: 'pending',
+        expires_at: '2026-10-13T10:10:00.000Z',
+      });
+      expect(await store.expireAllowedApproval('a', agent, corrected.id, 'apr-3')).toBeUndefined();
+      await store.updateApproval('a', agent, corrected.id, 'allowed');
+      expect(await store.expireAllowedApproval('a', agent, corrected.id, 'apr-3')).toMatchObject({
+        status: 'expired',
+      });
+      expect(await store.updateApproval('a', agent, corrected.id, 'allowed')).toBeUndefined();
       const second = await store.appendMessage('a', agent, {
         kind: 'approval',
         approval_id: 'apr-2',

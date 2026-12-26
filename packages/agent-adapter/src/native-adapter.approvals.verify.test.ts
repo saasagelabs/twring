@@ -80,6 +80,30 @@ describe('native adapter: approval decisions', () => {
     expect(server.received.filter((m) => m.type === 'approval.decision')).toEqual([]);
   });
 
+  it('carries the stated wait, and a bad one or an unknown field never fails the turn', async () => {
+    const ask = { type: 'approval.required', action: 'run_command', title: 'Run' };
+    const server = await startFakeNativeServer({
+      script: (message, agent) => {
+        const id = message.turn_id;
+        agent.send(ev(id, 1, { ...ask, approval_id: 'apr_1', expires_in_s: 300 }));
+        agent.send(ev(id, 2, { ...ask, approval_id: 'apr_2', expires_in_s: 'soon', later: 1 }));
+        agent.send(ev(id, 3, { type: 'done', status: 'completed' }));
+        return Promise.resolve();
+      },
+    });
+    servers.push(server);
+    const adapter = new NativeWsAdapter({ url: server.url });
+    adapters.push(adapter);
+    await adapter.connect(ctx, new AbortController().signal);
+    const events: AgentEvent[] = [];
+    for await (const event of adapter.sendTurn(turn('t1'), new AbortController().signal))
+      events.push(event);
+    expect(events.map((e) => e.type)).toEqual(['approval.required', 'approval.required', 'done']);
+    expect(events[0]).toMatchObject({ expires_in_s: 300 });
+    expect(events[1]).not.toHaveProperty('later');
+    expect(events[1]).toMatchObject({ approval_id: 'apr_2', expires_in_s: undefined });
+  });
+
   it('sends a decision only for the active turn', async () => {
     let release: (() => void) | undefined;
     const server = await startFakeNativeServer({
