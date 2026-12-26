@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -148,6 +148,17 @@ describe('saving a task', () => {
 });
 
 describe('limits', () => {
+  it.each(['done', 'stopped'] as const)('does not count %s tasks as open', async (state) => {
+    const s = store();
+    for (let i = 0; i <= MAX_OPEN_TASKS_PER_AGENT; i++)
+      await s.upsertTask('u1', A, { key: `k${i}`, title: 'T', state });
+    expect(await s.openTasks('u1', A)).toEqual([]);
+    expect(await s.upsertTask('u1', A, { key: 'k0', state: 'working' })).toMatchObject({
+      created: false,
+      state: 'working',
+    });
+  });
+
   it('refuses the 21st open task, new, reopened or brought back, but not a done one', async () => {
     const s = store();
     await s.upsertTask('u1', A, { key: 'done', title: 'D', state: 'done' });
@@ -160,9 +171,9 @@ describe('limits', () => {
     const full = { kind: 'full' };
     expect(await s.upsertTask('u1', A, { key: 'x', title: 'X' })).toEqual(full);
     expect(await s.upsertTask('u1', A, { key: 'done', state: 'working' })).toEqual(full);
-    expect(await s.upsertTask('u1', A, { key: 'gone', title: 'G', state: 'working' })).toEqual(
-      full,
-    );
+    expect(
+      await s.upsertTask('u1', A, { key: 'gone', title: 'G', state: 'working', reopen: true }),
+    ).toEqual(full);
     expect(await s.upsertTask('u1', A, { key: 'k0', state: 'needs_you' })).toMatchObject({
       changed: true,
     });
@@ -201,11 +212,18 @@ describe('a task the owner removed', () => {
     return { s, id: (saved as { id: string }).id };
   }
 
-  it('does not come back for a late done, a note, or a state without a title', async () => {
+  it('comes back for nothing but reopen with a title and an open state', async () => {
     const { s } = await removed();
     for (const update of [
       { state: 'done' as const },
+      { state: 'stopped' as const },
       { title: 'T', state: 'done' as const },
+      { title: 'T', state: 'working' as const, note: 'Half way' },
+      { title: 'T', state: 'working' as const, reopen: false },
+      { title: 'T', state: 'done' as const, reopen: true },
+      { title: 'T', state: 'stopped' as const, reopen: true },
+      { title: 'T', reopen: true },
+      { state: 'working' as const, reopen: true },
       { title: 'T' },
       { note: 'Half way' },
       { state: 'working' as const },
@@ -218,19 +236,24 @@ describe('a task the owner removed', () => {
     expect(await s.openTasks('u1', A)).toEqual([]);
   });
 
-  it.each(['working', 'needs_you'] as const)('comes back as a new task when %s', async (state) => {
-    const { s, id } = await removed('done');
-    ms += 5000;
-    expect(await s.upsertTask('u1', A, { key: 'k', title: 'T again', state })).toMatchObject({
-      kind: 'saved',
-      created: true,
-      state,
-    });
-    const [task] = await s.listTasks('u1', A);
-    expect(task).toMatchObject({ title: 'T again', created_at: new Date(ms).toISOString() });
-    expect(task).not.toHaveProperty('note');
-    expect(task!.id).not.toBe(id);
-  });
+  it.each(['working', 'needs_you'] as const)(
+    'comes back as a new task when reopened as %s',
+    async (state) => {
+      const { s, id } = await removed('done');
+      ms += 5000;
+      expect(
+        await s.upsertTask('u1', A, { key: 'k', title: 'T again', state, reopen: true }),
+      ).toMatchObject({
+        kind: 'saved',
+        created: true,
+        state,
+      });
+      const [task] = await s.listTasks('u1', A);
+      expect(task).toMatchObject({ title: 'T again', created_at: new Date(ms).toISOString() });
+      expect(task).not.toHaveProperty('note');
+      expect(task!.id).not.toBe(id);
+    },
+  );
 
   it('is forgotten after 30 days, quietly, and the memory is bounded', async () => {
     const path = file();
@@ -318,15 +341,16 @@ describe('source', () => {
   });
 });
 
-it('retention: done after 7 days, open after 30 days without an update', async () => {
+it('retention: done and stopped after 7 days, open after 30 days without an update', async () => {
   const s = store();
   await s.upsertTask('u1', A, { key: 'done', title: 'Done', state: 'done' });
+  await s.upsertTask('u1', A, { key: 'stopped', title: 'Stopped', state: 'stopped' });
   await s.upsertTask('u1', A, { key: 'open', title: 'Open' });
   await s.upsertTask('u1', A, { key: 'busy', title: 'Busy' });
   ms = T0 + TASK_DONE_TTL_MS;
   expect(await s.sweepTasks()).toEqual([]);
   ms += 1;
-  expect(await s.sweepTasks()).toEqual([{ userId: 'u1', agentId: A, count: 1 }]);
+  expect(await s.sweepTasks()).toEqual([{ userId: 'u1', agentId: A, count: 2 }]);
   expect((await titles(s)).sort()).toEqual(['Busy', 'Open']);
   await s.upsertTask('u1', A, { key: 'busy' });
   ms = T0 + TASK_TTL_MS + 1;
@@ -417,6 +441,85 @@ describe('on disk', () => {
     expect(await upgraded.upsertTask('u1', A, { key: 'k', title: 'T' })).toMatchObject({
       created: true,
     });
+  });
+
+  it('finds a task by a hash that needs the key, also after the server key changes', async () => {
+    const path = file();
+    const [one, two] = [1, 2].map((byte) => Buffer.alloc(32, byte).toString('base64'));
+    const old = new CredentialCipher(
+      messageKeys({ currentVersion: 1, keys: new Map([[1, one!]]) }),
+    );
+    const next = new CredentialCipher(
+      messageKeys({
+        currentVersion: 2,
+        keys: new Map([
+          [1, one!],
+          [2, two!],
+        ]),
+      }),
+    );
+    const s = store(path, old);
+    await s.upsertTask('u1', A, { key: 'k', title: 'T' });
+    const gone = await s.upsertTask('u1', A, { key: 'gone', title: 'G' });
+    await s.removeTask('u1', A, (gone as { id: string }).id);
+    await s.close();
+    const raw = new DatabaseSync(path);
+    const row = () =>
+      raw
+        .prepare(
+          "SELECT thread_id, key_hash, body FROM tasks WHERE state='working' AND body IS NOT NULL",
+        )
+        .get() as {
+        thread_id: string;
+        key_hash: string;
+        body: string;
+      };
+    const before = row();
+    for (const guess of ['k', `${before.thread_id}\0k`, `twring-task\0${before.thread_id}\0k`])
+      expect(before.key_hash).not.toBe(createHash('sha256').update(guess).digest('hex'));
+
+    const again = store(path, next);
+    expect(await again.upsertTask('u1', A, { key: 'gone', title: 'G' })).toMatchObject({
+      kind: 'removed',
+    });
+    expect(await again.upsertTask('u1', A, { key: 'k', note: 'n' })).toMatchObject({
+      created: false,
+    });
+    expect(await again.listTasks('u1', A)).toMatchObject([{ title: 'T', note: 'n' }]);
+    expect(row().key_hash).not.toBe(before.key_hash);
+    expect(JSON.parse(row().body)).toMatchObject({ key_version: 2 });
+    raw.close();
+  });
+
+  it('a state from a newer version is not shown, and not open, but stays', async () => {
+    const path = file();
+    const s = store(path);
+    await s.upsertTask('u1', A, { key: 'k', title: 'T' });
+    const raw = new DatabaseSync(path);
+    raw.exec("UPDATE tasks SET state='paused'");
+    expect(await s.listTasks('u1', A)).toEqual([]);
+    expect(await s.openTasks('u1', A)).toEqual([]);
+    await s.upsertTask('u1', A, { key: 'other', title: 'O' });
+    expect(raw.prepare("SELECT count(*) AS n FROM tasks WHERE state='paused'").get()).toEqual({
+      n: 1,
+    });
+    raw.close();
+  });
+
+  it('tasks sealed with a lost key do not fill the list', async () => {
+    const path = file();
+    const s = store(path);
+    for (let i = 0; i < MAX_OPEN_TASKS_PER_AGENT; i++)
+      await s.upsertTask('u1', A, { key: `k${i}`, title: 'T' });
+    await s.close();
+    const other = store(path, newCipher());
+    expect(await other.listTasks('u1', A)).toEqual([]);
+    expect(await other.upsertTask('u1', A, { key: 'new', title: 'New' })).toMatchObject({
+      created: true,
+    });
+    const raw = new DatabaseSync(path);
+    expect(raw.prepare('SELECT count(*) AS n FROM tasks').get()).toEqual({ n: 1 });
+    raw.close();
   });
 
   it('skips a task it can no longer read, and the agent can write it again', async () => {

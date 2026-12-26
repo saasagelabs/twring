@@ -7,6 +7,7 @@ import {
   MAX_TASK_NOTE_CHARS,
   MAX_TASK_TITLE_CHARS,
   taskKeySchema,
+  taskListResponseSchema,
   taskSchema,
 } from './tasks';
 import { threadSocketFrameSchema } from './threads';
@@ -44,8 +45,9 @@ describe('connectorTaskUpsertSchema', () => {
 
   it('is strict: no unknown field, no scoped session, no made-up state', () => {
     expect(upsert({ session_scope: 'x' }).success).toBe(false);
-    expect(upsert({ state: 'stopped' }).success).toBe(false);
+    expect(upsert({ state: 'paused' }).success).toBe(false);
     expect(upsert({ source: 7 }).success).toBe(false);
+    expect(upsert({ reopen: 'yes' }).success).toBe(false);
     expect(connectorTaskQuerySchema.safeParse({ local_agent: 'hermes', all: '1' }).success).toBe(
       false,
     );
@@ -76,6 +78,20 @@ it('parses the phone shape and drops what it does not know', () => {
   expect(taskSchema.parse(task)).toEqual(task);
   expect(taskSchema.parse({ ...task, key: 'report' })).toEqual(task);
   expect(taskSchema.safeParse({ ...task, source: { kind: 'message' } }).success).toBe(false);
+});
+
+it('reads the list task by task, and leaves out what it cannot read', () => {
+  const task = {
+    id: `tsk_${'a'.repeat(20)}`,
+    agent_id: `agt_${'a'.repeat(20)}`,
+    title: 'Send the report',
+    state: 'stopped',
+    created_at: '2026-12-26T10:00:00.000Z',
+    updated_at: '2026-12-26T10:00:00.000Z',
+  };
+  const tasks = [{ ...task, state: 'paused' }, { ...task, progress: 40 }, null, 'x', {}];
+  expect(taskListResponseSchema.parse({ tasks, next: 1 })).toEqual({ tasks: [task] });
+  expect(taskListResponseSchema.safeParse({ tasks: 'x' }).success).toBe(false);
 });
 
 it('announces a changed list with the agent only', () => {
