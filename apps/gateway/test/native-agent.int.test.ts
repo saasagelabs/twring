@@ -70,9 +70,9 @@ describe('CallRuntime with a Twring Native agent', () => {
     tts.send({ type: 'done', generationId: 'gen_1' });
     await vi.waitFor(() => expect(floors(transport).at(-1)).toBe('listening'));
 
-    expect(floors(transport)).toContain('agent_speaking:turn_1');
+    expect(floors(transport)).toContain('agent_speaking:turn_nativeintegration0_1');
     const texts = transport.reliableStatuses.filter((m) => m.type === 'agent_text');
-    expect(texts.at(-1)).toMatchObject({ turn_id: 'turn_1', final: true });
+    expect(texts.at(-1)).toMatchObject({ turn_id: 'turn_nativeintegration0_1', final: true });
     expect(transport.reliableStatuses.some((m) => m.type === 'notice')).toBe(false);
   });
 
@@ -131,7 +131,11 @@ describe('CallRuntime with a Twring Native agent', () => {
     tts.send({ type: 'done', generationId: 'gen_2' });
     await vi.waitFor(() =>
       expect(transport.reliableStatuses).toContainEqual(
-        expect.objectContaining({ type: 'agent_text', turn_id: 'turn_2', final: true }),
+        expect.objectContaining({
+          type: 'agent_text',
+          turn_id: 'turn_nativeintegration0_2',
+          final: true,
+        }),
       ),
     );
     const spoken = tts.calls.flatMap((c) => (c.startsWith('speak gen_2 ') ? [c.slice(12)] : []));
@@ -193,7 +197,11 @@ describe('CallRuntime with a Twring Native agent', () => {
     tts.send({ type: 'done', generationId: 'gen_2' });
     await vi.waitFor(() =>
       expect(transport.reliableStatuses).toContainEqual(
-        expect.objectContaining({ type: 'agent_text', turn_id: 'turn_2', final: true }),
+        expect.objectContaining({
+          type: 'agent_text',
+          turn_id: 'turn_nativeintegration0_2',
+          final: true,
+        }),
       ),
     );
     const spoken = tts.calls.flatMap((c) => (c.startsWith('speak gen_2 ') ? [c.slice(12)] : []));
@@ -202,11 +210,15 @@ describe('CallRuntime with a Twring Native agent', () => {
     expect(
       transport.reliableStatuses.some((m) => m.type === 'notice' && m.code === 'agent_failed'),
     ).toBe(false);
-    // Let any stray cancel for the finished turn_2 arrive before checking none was sent.
+    // Let any stray cancel for the finished turn_nativeintegration0_2 arrive before checking none was sent.
     await new Promise((resolve) => setTimeout(resolve, 50));
     const sent = agent.received.flatMap((m) =>
       m.type === 'user.turn' || m.type === 'turn.cancel' ? [`${m.type}:${m.turn_id}`] : [],
     );
-    expect(sent).toEqual(['user.turn:turn_1', 'turn.cancel:turn_1', 'user.turn:turn_2']);
+    expect(sent).toEqual([
+      'user.turn:turn_nativeintegration0_1',
+      'turn.cancel:turn_nativeintegration0_1',
+      'user.turn:turn_nativeintegration0_2',
+    ]);
   });
 });

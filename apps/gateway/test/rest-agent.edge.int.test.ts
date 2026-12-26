@@ -105,7 +105,7 @@ describe('CallRuntime with a failing REST agent', () => {
     const gen = tts.calls.at(-1)!.slice(6);
     tts.send({ type: 'audio', generationId: gen, bytes: speech() });
     tts.send({ type: 'done', generationId: gen });
-    await vi.waitFor(() => expect(finalTexts(transport)).toContain('turn_2'));
+    await vi.waitFor(() => expect(finalTexts(transport)).toContain('turn_restedge000000000_2'));
     expect(ended).toEqual([]);
     expect(notices(transport)).not.toContain('agent_not_streaming');
   });
@@ -127,7 +127,7 @@ describe('CallRuntime with a failing REST agent', () => {
     await vi.waitFor(() => expect(tts.calls.at(-1)).toBe('flush gen_1'), { timeout: 5_000 });
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: speech() });
     tts.send({ type: 'done', generationId: 'gen_1' });
-    await vi.waitFor(() => expect(finalTexts(transport)).toContain('turn_1'));
+    await vi.waitFor(() => expect(finalTexts(transport)).toContain('turn_restedge000000000_1'));
     await s.close();
     server = undefined;
     stt.send({ type: 'turn_ended', turnIndex: 1, text: 'second' });
@@ -184,7 +184,7 @@ describe('CallRuntime with a failing REST agent', () => {
       tts.send({ type: 'audio', generationId: `gen_${i + 1}`, bytes: speech() });
       tts.send({ type: 'done', generationId: `gen_${i + 1}` });
     }
-    await vi.waitFor(() => expect(finalTexts(transport)).toContain('turn_3'));
+    await vi.waitFor(() => expect(finalTexts(transport)).toContain('turn_restedge000000000_3'));
     expect(notices(transport)).toEqual(['agent_not_streaming']);
   });
 });

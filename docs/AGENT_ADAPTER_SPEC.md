@@ -134,7 +134,7 @@ type AgentEvent =
 {
   "type": "text.delta",
   "event_id": "evt_3",
-  "turn_id": "turn_k3f9x2m7q8w1e5r4t6y0_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "message_id": "msg_1",
   "delta": "I found the deployment.",
   "seq": 3
@@ -147,7 +147,7 @@ type AgentEvent =
 {
   "type": "activity",
   "event_id": "evt_5",
-  "turn_id": "turn_k3f9x2m7q8w1e5r4t6y0_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "label": "Checking deployments",
   "kind": "working",
   "seq": 5
@@ -160,7 +160,7 @@ type AgentEvent =
 {
   "type": "tool.start",
   "event_id": "evt_6",
-  "turn_id": "turn_k3f9x2m7q8w1e5r4t6y0_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "tool_call_id": "tool_1",
   "tool_name": "deployments.get",
   "display_label": "Checking deployment",
@@ -174,7 +174,7 @@ type AgentEvent =
 {
   "type": "tool.end",
   "event_id": "evt_7",
-  "turn_id": "turn_k3f9x2m7q8w1e5r4t6y0_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "tool_call_id": "tool_1",
   "status": "success",
   "seq": 7
@@ -193,7 +193,7 @@ the `approvals` capability; only ACP local agents emit approval requests in v0.0
 {
   "type": "approval.required",
   "event_id": "evt_8",
-  "turn_id": "turn_k3f9x2m7q8w1e5r4t6y0_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "approval_id": "approval_1",
   "title": "Send email?",
   "description": "Send the prepared message to John.",
@@ -211,7 +211,7 @@ the `approvals` capability; only ACP local agents emit approval requests in v0.0
 {
   "type": "done",
   "event_id": "evt_10",
-  "turn_id": "turn_k3f9x2m7q8w1e5r4t6y0_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "status": "completed",
   "seq": 10
 }
@@ -424,7 +424,7 @@ Idempotency-Key: <turn_id>
   "protocol": "cord-rest/1",
   "session_id": "call_...",
   "call_id": "call_...",
-  "turn_id": "turn_k3f9x2m7q8w1e5r4t6y0_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "text": "Check production deployment.",
   "started_at": "2026-09-27T10:00:00.000Z",
   "committed_at": "2026-09-27T10:00:01.200Z"
