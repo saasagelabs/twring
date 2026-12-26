@@ -4,6 +4,8 @@ import {
   CONNECTOR_APPROVAL_MAX_WAIT_S,
   connectorApprovalCreateSchema,
   connectorEndpointUrl,
+  connectorTaskQuerySchema,
+  connectorTaskUpsertSchema,
   DEMO_AGENT_ID,
   connectorMessageRequestSchema,
   connectorWordsRequestSchema,
@@ -16,6 +18,9 @@ import {
   DELIVERY_WHY_HEADER,
   fileIdSchema,
   MAX_FILE_BYTES,
+  MAX_OPEN_TASKS_PER_AGENT,
+  MAX_TASK_NOTE_CHARS,
+  MAX_TASK_TITLE_CHARS,
   MAX_SEALED_REPLY_TOTAL_CHARS,
   inviteIdSchema,
   localAgentIdSchema,
@@ -31,6 +36,8 @@ import {
   type CreateCallResponse,
   type ConnectorDeliveryWhy,
   type ConnectorMessageResponse,
+  type ConnectorTaskList,
+  type ConnectorTaskSaved,
   type ConnectorWordsResponse,
   type DeviceRegistrationResponse,
   type ErrorCode,
@@ -777,31 +784,34 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
     },
   );
 
+  /** The owner's own (not shared) computer, or undefined once a refusal was sent. */
+  const ownComputer =
+    (limiter: FixedWindowLimiter, words: { unavailable: string; shared: string }) =>
+    async (request: FastifyRequest, reply: FastifyReply): Promise<ConnectorRecord | undefined> => {
+      const connector = await connectorFor(request, reply);
+      if (connector === undefined) return undefined;
+      if (options.threads === undefined) {
+        sendError(reply, 404, 'not_found', words.unavailable);
+        return undefined;
+      }
+      if (!limiter.tryAcquire(connector.id)) {
+        tooMany(reply);
+        return undefined;
+      }
+      if (connector.shared === true) {
+        sendError(reply, 403, 'session_scoped', words.shared);
+        return undefined;
+      }
+      return connector;
+    };
+
   // Connector: approvals outside a call (ADR-047). The owner's own computers only.
 
-  const approvalLimiter = new FixedWindowLimiter(30, 60_000);
   const APPROVAL_NOT_FOUND = 'No such approval.';
-  /** The approving computer, or undefined once a refusal was sent. */
-  const approvalComputer = async (
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ): Promise<ConnectorRecord | undefined> => {
-    const connector = await connectorFor(request, reply);
-    if (connector === undefined) return undefined;
-    if (options.threads === undefined) {
-      sendError(reply, 404, 'not_found', 'Approvals are unavailable.');
-      return undefined;
-    }
-    if (!approvalLimiter.tryAcquire(connector.id)) {
-      tooMany(reply);
-      return undefined;
-    }
-    if (connector.shared === true) {
-      sendError(reply, 403, 'session_scoped', "A shared computer can't ask for approvals.");
-      return undefined;
-    }
-    return connector;
-  };
+  const approvalComputer = ownComputer(new FixedWindowLimiter(30, 60_000), {
+    unavailable: 'Approvals are unavailable.',
+    shared: "A shared computer can't ask for approvals.",
+  });
 
   app.post(
     '/v1/connectors/approvals',
@@ -899,6 +909,100 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
       return approval === undefined
         ? sendError(reply, 404, 'not_found', APPROVAL_NOT_FOUND)
         : reply.code(204).send();
+    },
+  );
+
+  // Connector: the agent's work list (ADR-064). The owner's own computers only.
+
+  const taskComputer = ownComputer(new FixedWindowLimiter(30, 60_000), {
+    unavailable: 'The work list is unavailable.',
+    shared: "A shared computer can't keep a work list.",
+  });
+  /** The saved agent a computer's local agent is, or undefined once the refusal was sent. */
+  const taskAgent = async (connector: ConnectorRecord, localAgent: string, reply: FastifyReply) => {
+    const url = connectorEndpointUrl(connector.id, localAgent);
+    const agent = (await stores!.agents.list(connector.user_id)).find(
+      (a) => a.protocol === 'cord-connector' && a.endpoint_url === url,
+    );
+    if (agent === undefined) {
+      const [status, message] = REFUSALS.agent_not_saved;
+      sendError(reply, status, 'agent_not_saved', message);
+    }
+    return agent;
+  };
+  const taskFailure = (reply: FastifyReply, cause: unknown): FastifyReply => {
+    if (cause instanceof ThreadServiceError) {
+      if (cause.code === 'private_thread')
+        return sendError(
+          reply,
+          409,
+          'private_chat',
+          'This chat is private, so its work list stays on the computer.',
+        );
+      if (cause.code === 'tasks_full')
+        return sendError(
+          reply,
+          409,
+          'tasks_full',
+          `${MAX_OPEN_TASKS_PER_AGENT} tasks are already open. Mark finished ones done or stopped first.`,
+        );
+      if (cause.code === 'agent_not_found') {
+        const [status, message] = REFUSALS.agent_not_saved;
+        return sendError(reply, status, 'agent_not_saved', message);
+      }
+      if (cause.code === 'task_not_found')
+        return sendError(
+          reply,
+          404,
+          'task_not_found',
+          'No task with this key is on the list. Send a title to add it.',
+        );
+    }
+    throw cause;
+  };
+
+  app.post(
+    '/v1/connectors/tasks',
+    { bodyLimit: 32 * 1024 },
+    async (request, reply): Promise<ConnectorTaskSaved | FastifyReply> => {
+      const connector = await taskComputer(request, reply);
+      if (connector === undefined) return reply;
+      const parsed = connectorTaskUpsertSchema.safeParse(request.body);
+      if (!parsed.success)
+        return sendError(
+          reply,
+          400,
+          'bad_request',
+          // The field's name helps whoever writes the agent; its value may be the owner's words.
+          `The task is not valid (${parsed.error.issues[0]?.path.join('.') || 'unknown field or no object'}). The title is 1 to ${MAX_TASK_TITLE_CHARS} characters and the note at most ${MAX_TASK_NOTE_CHARS}.`,
+        );
+      const { local_agent: localAgent, ...task } = parsed.data;
+      const agent = await taskAgent(connector, localAgent, reply);
+      if (agent === undefined) return reply;
+      try {
+        const saved = await options.threads!.saveTask(connector.user_id, agent.id, task);
+        void reply.code(saved.created ? 201 : 200);
+        return saved;
+      } catch (cause) {
+        return taskFailure(reply, cause);
+      }
+    },
+  );
+
+  app.get(
+    '/v1/connectors/tasks',
+    async (request, reply): Promise<ConnectorTaskList | FastifyReply> => {
+      const connector = await taskComputer(request, reply);
+      if (connector === undefined) return reply;
+      const query = connectorTaskQuerySchema.safeParse(request.query);
+      if (!query.success) return sendError(reply, 400, 'bad_request', 'Name one local agent.');
+      const agent = await taskAgent(connector, query.data.local_agent, reply);
+      if (agent === undefined) return reply;
+      try {
+        return await options.threads!.openTasks(connector.user_id, agent.id);
+      } catch (cause) {
+        return taskFailure(reply, cause);
+      }
     },
   );
 

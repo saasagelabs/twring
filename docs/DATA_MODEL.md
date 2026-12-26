@@ -27,6 +27,8 @@ Auth is deferred (ADR-018). Until Supabase Postgres + Auth land, the gateway kee
 
 Chats (ADR-031) live in a separate SQLite file, `threads.db` beside the JSON files (`node:sqlite`, WAL), behind `SqliteThreadStore`: one thread per user and saved agent, messages with a per-thread `seq` (order) and `rev` (change cursor for the phone's catch-up), bodies sealed with AES-256-GCM. Calls appear as cards with no text.
 
+The work list (ADR-064) is the `tasks` table in the same file: `id`, `thread_id` (a foreign key, deleted with the thread), `user_id`, `key_hash` (HMAC-SHA256 of the thread id and the agent's key, unique per thread; the HMAC key is derived by HKDF, info `cord-task-keys-v1`, from the key that seals message bodies, and older key versions are looked up too), `state`, `body` (key, title and note, sealed as message bodies are, AAD = user, thread and task ids), `source` (a call id or message id), `created_at`, `updated_at`. A row without a `body` is a task the owner removed. Done and stopped tasks are swept 7 days after their last update, every other row after 30.
+
 ## 3. Agents
 
 ```text

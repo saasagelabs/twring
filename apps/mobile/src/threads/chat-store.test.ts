@@ -36,6 +36,10 @@ describe('chat store', () => {
       maxRev: 5,
     });
   });
+  it('leaves the messages alone when the work list changes', () => {
+    const state = upsert(emptyChat(), [message(1, 5)]);
+    expect(applyFrame(state, agent, { type: 'tasks.changed', agent_id: agent })).toBe(state);
+  });
   it('clears progress on final user status or an answer for its turn', () => {
     const user = message(1, 1, { turn_id: 'turn-1' });
     const progress = applyFrame(upsert(emptyChat(), [user]), agent, {

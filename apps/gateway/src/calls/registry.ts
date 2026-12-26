@@ -367,6 +367,12 @@ export class CallRegistry {
     return false;
   }
 
+  /** The saved agent of `userId`'s call, while it is live or still remembered; else undefined. */
+  callAgent(userId: string, callId: string): string | undefined {
+    const agent = this.calls.get(callId)?.agent;
+    return agent?.userId === userId ? agent.agentId : undefined;
+  }
+
   /**
    * Without `agent`, the call uses the configured development audio mode. `ownerId` is the acting
    * user (a saved agent's calls always belong to the agent's user).

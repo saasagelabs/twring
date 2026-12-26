@@ -782,6 +782,7 @@ threadService =
         ...threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents),
         hasLiveCallToAgent: (userId, agentId) =>
           calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
+        callAgent: (userId, callId) => calls?.registry.callAgent(userId, callId),
         ring: ringService,
         isFocused: (userId, agentId) => phoneSocketHub?.isFocused(userId, agentId) ?? false,
         confirmFocused: (userId, agentId) =>

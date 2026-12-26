@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 
 import type { CredentialKeys } from '@twring/config/gateway';
 import type { SpeechProvider } from '@twring/contracts';
@@ -68,6 +68,20 @@ export class CredentialCipher {
     };
   }
 
+  /**
+   * Hashes to find a sealed value by without storing the value readable: HMAC-SHA256 with each key
+   * run through HKDF-SHA256 (info `info`, one per use), so they cannot be guessed without the
+   * server's key. The current key's hash is first: store that one, look up under all.
+   */
+  lookupHashes(info: string, value: string): [current: string, ...older: string[]] {
+    const hash = (key: Buffer) =>
+      createHmac('sha256', Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), info, 32)))
+        .update(value)
+        .digest('hex');
+    const older = [...this.keys].filter(([version]) => version !== this.currentVersion);
+    return [hash(this.keys.get(this.currentVersion)!), ...older.map(([, key]) => hash(key))];
+  }
+
   open(sealed: SealedSecret, aad: string): string {
     const key = this.keys.get(sealed.key_version);
     if (key === undefined) throw new CredentialDecryptError();
@@ -115,4 +129,9 @@ export function messageKeys(config: CredentialKeys): CredentialKeys {
 
 export function messageAad(userId: string, threadId: string, messageId: string): string {
   return `cord-message:v1:${userId}:${threadId}:${messageId}`;
+}
+
+/** The additional authenticated data for one work list task's text (ADR-064). */
+export function taskAad(userId: string, threadId: string, taskId: string): string {
+  return `cord-task:v1:${userId}:${threadId}:${taskId}`;
 }

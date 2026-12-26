@@ -921,6 +921,8 @@ export class ChatController {
   }
 
   frame(frame: ThreadSocketFrame): void {
+    // The work list (ADR-064) is not part of the messages or the chat list.
+    if (frame.type === 'tasks.changed') return;
     const agentId = frame.type === 'message.upserted' ? frame.message.agent_id : frame.agent_id;
     if (frame.type === 'message.upserted') this.outbox.reconcile(frame.message);
     if (frame.type === 'thread.cleared') {

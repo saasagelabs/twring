@@ -14,6 +14,8 @@ import {
   setPrivateRequestSchema,
   CLIENT_FEATURES_HEADER,
   SEALED_CHAT_FEATURE,
+  taskIdSchema,
+  taskListResponseSchema,
   threadListResponseSchema,
   threadMessageIdSchema,
   threadMessageSchema,
@@ -138,6 +140,8 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
   const userFor = options.userFor ?? devUserResolver;
   const reads = new FixedWindowLimiter(options.readRatePerMinute, 60_000);
   const writes = new FixedWindowLimiter(options.writeRatePerMinute, 60_000);
+  // Its own budget: a busy agent's work list must never keep the owner from reading a chat.
+  const taskReads = new FixedWindowLimiter(options.readRatePerMinute, 60_000);
   const daily = new Map<string, { day: string; count: number }>();
   const sends = new Map<string, Promise<{ message: ThreadMessage; created: boolean }>>();
   const limited = (reply: FastifyReply) =>
@@ -745,6 +749,32 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         })),
         next_cursor: page.hasMore && last ? mediaCursor.encode(last.createdAt, last.id) : null,
       });
+    },
+  );
+
+  // The agent's work list (ADR-064): the agent writes it, the owner reads it and removes lines.
+  app.get<{ Params: { agentId: string } }>('/v1/agents/:agentId/tasks', async (request, reply) => {
+    const userId = userFor(request);
+    if (!(await agentFor(userId, request.params.agentId)))
+      return error(reply, 404, 'not_found', 'No such agent.');
+    if (!taskReads.tryAcquire(userId)) return limited(reply);
+    return taskListResponseSchema.parse({
+      tasks: await options.store.listTasks(userId, request.params.agentId),
+    });
+  });
+
+  app.delete<{ Params: { agentId: string; taskId: string } }>(
+    '/v1/agents/:agentId/tasks/:taskId',
+    async (request, reply) => {
+      const userId = userFor(request);
+      if (!(await agentFor(userId, request.params.agentId)))
+        return error(reply, 404, 'not_found', 'No such agent.');
+      if (!writes.tryAcquire(userId)) return limited(reply);
+      if (!taskIdSchema.safeParse(request.params.taskId).success)
+        return error(reply, 404, 'task_not_found', 'No such task.');
+      // Already gone is a success too, and an id from elsewhere gets the same answer.
+      await options.service.removeTask(userId, request.params.agentId, request.params.taskId);
+      return reply.code(204).send();
     },
   );
 

@@ -322,6 +322,7 @@ export async function startConnectorGateway(
       ...threadAgentAccess(stores, policy, hub, shared),
       hasLiveCallToAgent: (userId, agentId) =>
         calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
+      callAgent: (userId, callId) => calls?.registry.callAgent(userId, callId),
       ...(ring && { ring: ring.service }),
       notify: (userId, frame) => threadFrames.push({ userId, frame }),
       privateChats: privateChatAccess(env, hub),

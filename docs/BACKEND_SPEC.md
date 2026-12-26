@@ -83,6 +83,14 @@ Server-side connection test.
 
 Delete profile + credential material.
 
+### `GET /v1/agents/:agentId/tasks`
+
+The agent's work list (ADR-064), newest update first: `{tasks: [{id, agent_id, title, state, note?, source?, created_at, updated_at}]}`. `source` is `{kind: "call", call_id, message_id?}` (`message_id` is the call's card, once the call has ended) or `{kind: "message", message_id}`. Empty for a private chat. The agent writes the list with `POST /v1/connectors/tasks` (AGENT_ADAPTER_SPEC). Changes send `{type: "tasks.changed", agent_id}` to the person's phones, at most one per agent every 2 seconds: the first at once, later ones as one frame at the end of that time. The frame says only that the list is to be fetched again, so the app should debounce it, fetch only for a list on screen, and empty the list itself on `thread.cleared`. This route has its own rate limit (429 `rate_limited`), the size of the chat read limit. A reader takes the tasks one by one and leaves out any it cannot read (`taskListResponseSchema`).
+
+### `DELETE /v1/agents/:agentId/tasks/:taskId`
+
+Takes one task off the list. 204 also when it is already gone; 404 `not_found` for an agent that is not the person's, 404 `task_not_found` for a malformed id. The agent is not told and its work goes on.
+
 ## 4. Authentication
 
 Use Supabase Auth initially if it remains the shortest reliable path.
