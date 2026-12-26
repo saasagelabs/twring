@@ -333,6 +333,11 @@ describe('after the call', () => {
         fields: expect.objectContaining({ event: 'ring_held_missed', why }) as unknown,
       }),
     );
+    // Its missed-call alert makes no sound when the owner asked for quiet meanwhile.
+    const alerts = t.pushes.filter((p) => p.data.type === 'cord.ring_cancel');
+    expect(alerts.map((p) => 'silent' in p.data && p.data.silent)).toEqual(
+      why === 'no_ring_phone' ? [] : [why === 'owner_unavailable' ? '1' : false],
+    );
   });
 
   it('is missed when another ring is already going, which rings on', async () => {

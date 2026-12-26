@@ -137,6 +137,17 @@ describe('what an iPhone gets', () => {
     });
   });
 
+  it('a missed call can be silent (Do Not Disturb, quiet hours)', () => {
+    const loud = apnsRequestFor(ios, cancel('missed'), BUNDLE);
+    expect(loud).toMatchObject({ priority: 10, body: { aps: { sound: 'default' } } });
+    const quiet = apnsRequestFor(ios, { ...cancel('missed'), silent: '1' }, BUNDLE);
+    expect(quiet).toMatchObject({
+      priority: 5,
+      body: { aps: { alert: { body: 'Missed call' }, 'interruption-level': 'passive' } },
+    });
+    expect(quiet?.body.aps).not.toHaveProperty('sound');
+  });
+
   it('skips alerts for a phone that gave no alert token', () => {
     const voipOnly = { token: VOIP, platform: 'ios' as const };
     expect(apnsRequestFor(voipOnly, message, BUNDLE)).toBeUndefined();

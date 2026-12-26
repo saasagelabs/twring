@@ -895,6 +895,9 @@ export class RingService {
     this.options.logger.info({ event: 'ring_settled', invite_id: id, status }, `ring ${status}`);
     // A ring no phone rang for has nothing to stop; only its missed call is news.
     if (!neverRang(settled) || status === 'missed') {
+      // It never rang, so this alert is the first the owner hears of it: silent when they asked
+      // for quiet meanwhile.
+      const silent = neverRang(settled) && (await this.wantsQuiet(settled.user_id));
       this.pushToUser(settled.user_id, {
         type: 'cord.ring_cancel',
         user_ref: userRef(settled.user_id),
@@ -902,6 +905,7 @@ export class RingService {
         status,
         agent_name: settled.agent_name,
         agent_id: settled.agent_id,
+        ...(silent && { silent: '1' as const }),
       });
     }
     if (this.options.onSettled) {
@@ -916,6 +920,15 @@ export class RingService {
       }
     }
     return settled;
+  }
+
+  /** Do Not Disturb or quiet hours now; settings that cannot be read count as quiet. */
+  private async wantsQuiet(userId: string): Promise<boolean> {
+    try {
+      return ownerUnavailable(await this.options.stores.settings.get(userId), this.now());
+    } catch {
+      return true;
+    }
   }
 
   private wake(id: string): void {

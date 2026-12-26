@@ -2317,7 +2317,7 @@ recorded, no missed call showed, and it was never tried again.
   are no minutes or no ring phone, another ring is going, or it is 10 minutes old (even while the
   call goes on).
 - A missed call that never rang gets the usual history entry and chat card. iPhones get the usual
-  alert. Android phones get a message push with the fixed text "Missed call", because the installed
+  alert, without a sound during Do Not Disturb or quiet hours. Android phones get a message push with the fixed text "Missed call", because the installed
   app shows a missed call only for a ring it showed.
 - Not held: a ring from the agent the owner is on the call with (hooks ring during their own call),
   finished-call results and approvals (they already push at once), and the test ring.
