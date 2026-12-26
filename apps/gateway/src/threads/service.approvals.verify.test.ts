@@ -582,23 +582,25 @@ describe('approval.resolved: the computer settles its own request', () => {
     adapter.push('end');
   });
 
-  it('after an Allow that lost the race: corrected to expired, once', async () => {
-    const t = setup();
-    const { adapter, card } = await started(t);
-    await t.service.decideApproval('u1', A, card.id, 'approve');
-    adapter.push(resolved('apr-1', 'deny', 'timeout'), resolved('apr-1', 'approve', 'owner'));
-    await until(async () => (await status(t)) === 'expired');
-    await pause();
-    expect(shown(t, card.id)).toEqual(['pending', 'allowed', 'expired']);
-    adapter.push('end');
-    await finished(t);
-    expect(await status(t)).toBe('expired');
-  });
+  it.each(['timeout', 'cancelled'] as const)(
+    'after an Allow that lost the race (%s): corrected to expired, once',
+    async (by) => {
+      const t = setup();
+      const { adapter, card } = await started(t);
+      await t.service.decideApproval('u1', A, card.id, 'approve');
+      adapter.push(resolved('apr-1', 'deny', by), resolved('apr-1', 'approve', 'owner'));
+      await until(async () => (await status(t)) === 'expired');
+      await pause();
+      expect(shown(t, card.id)).toEqual(['pending', 'allowed', 'expired']);
+      adapter.push('end');
+      await finished(t);
+      expect(await status(t)).toBe('expired');
+    },
+  );
 
   it.each([
     ['approve', 'owner'],
     ['deny', 'owner'],
-    ['deny', 'cancelled'],
   ] as const)('after Allow, %s by %s leaves it, and a later timeout too', async (decision, by) => {
     const t = setup();
     const { adapter, card } = await started(t);
@@ -749,7 +751,7 @@ describe('expires_in_s: the card waits only as long as the computer', () => {
     await vi.advanceTimersByTimeAsync(10);
   });
 
-  // No field: what Claude Code and Codex send. They never report a settled request either.
+  // No field: what the connector's ACP agents send. They never report a settled request either.
   it.each([[{}], [{ expires_in_s: 600 }]])('%j keeps the full 10 minutes', async (fields) => {
     const { t, card, holdMs } = await timed(fields);
     expect(holdMs).toBe(APPROVAL_HOLD_MS);

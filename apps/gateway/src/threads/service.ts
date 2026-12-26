@@ -34,6 +34,7 @@ import type { AgentFactory } from '../calls/agents';
 import { stripHangupMarkers as stripStreamedMarkers } from '../conversation/controller';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { ownerUnavailable, type RingService } from '../ring/service';
+import { ApprovalRings, approvalLine } from './approval-rings';
 import { FileStoreError, ThreadStoreError, type SqliteThreadStore } from './store';
 import type { FileService } from '../files/service';
 import { fetchAgentFile, FetchAgentFileError } from '../files/fetch-agent-file';
@@ -163,7 +164,7 @@ interface Running {
   };
   /**
    * Approvals the owner allowed in this turn that the computer has not confirmed yet: approval id
-   * to message id. The computer may still say its own time ran out first.
+   * to message id. The computer may still say it gave up first.
    */
   allowed: Map<string, string>;
 }
@@ -224,6 +225,7 @@ export class ThreadService {
   /** Sealed replies dropped as not this account's, not private, or not a known turn (ADR-044). */
   sealedRepliesRejected = 0;
   private readonly running = new Map<string, Running>();
+  private readonly approvalRings: ApprovalRings;
   /** Connector approvals (ADR-047): expiry timers and long-poll waiters, by message id. */
   private readonly connectorApprovalTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly connectorApprovalWaiters = new Map<string, Set<() => void>>();
@@ -248,6 +250,15 @@ export class ThreadService {
       (userId, frame) => options.notify(userId, frame),
       options.scheduler,
     );
+    this.approvalRings = new ApprovalRings({
+      ring: options.ring,
+      focused: (userId, agentId) => this.focused(userId, agentId),
+      hasLiveCallToAgent: (userId, agentId) => options.hasLiveCallToAgent(userId, agentId),
+      pending: async (userId, agentId, messageId) => {
+        const card = await options.store.findMessageById(userId, agentId, messageId);
+        return card?.kind === 'approval' && card.status === 'pending';
+      },
+    });
   }
 
   async noteNewSession(userId: string, agentId: string): Promise<void> {
@@ -642,6 +653,7 @@ export class ThreadService {
       this.timer = undefined;
       for (const timer of this.connectorApprovalTimers.values()) clearTimeout(timer);
       this.connectorApprovalTimers.clear();
+      this.approvalRings.clear();
       for (const wake of [...this.connectorApprovalWaiters.values()].flatMap((set) => [...set]))
         wake();
       return;
@@ -773,6 +785,7 @@ export class ThreadService {
         messageId,
         decision === 'approve' ? 'allowed' : 'denied',
       );
+      void this.approvalRings.end(messageId);
       if (!updated)
         throw new ThreadServiceError(
           'approval_conflict',
@@ -849,7 +862,7 @@ export class ThreadService {
       { event: 'connector_approval_created', agent_id: agentId, message_id: message.id },
       'connector_approval_created',
     );
-    void this.announceConnectorApproval(userId, agentId, input.agentName, message);
+    this.announceApproval(userId, agentId, input.agentName, message);
     return { approval: connectorView(message), created: true };
   }
 
@@ -959,6 +972,7 @@ export class ThreadService {
     const updated = await this.options.store.updateApproval(userId, agentId, messageId, 'expired');
     if (updated) this.settleConnectorApproval(userId, updated);
     else {
+      void this.approvalRings.end(messageId);
       clearTimeout(this.connectorApprovalTimers.get(messageId));
       this.connectorApprovalTimers.delete(messageId);
     }
@@ -968,6 +982,7 @@ export class ThreadService {
   private settleConnectorApproval(userId: string, message: ThreadMessage): void {
     clearTimeout(this.connectorApprovalTimers.get(message.id));
     this.connectorApprovalTimers.delete(message.id);
+    void this.approvalRings.end(message.id);
     this.upsert(userId, message);
     for (const wake of [...(this.connectorApprovalWaiters.get(message.id) ?? [])]) wake();
   }
@@ -1051,33 +1066,16 @@ export class ThreadService {
     return true;
   }
 
-  /**
-   * A chat ring (answering opens the chat, never a call) with the title only; a refused ring, a
-   * live call with this agent or a ring error leaves the push. Never throws.
-   */
-  private async announceConnectorApproval(
+  /** A new approval card, from a typed turn or a computer: a notification now, a ring later. */
+  private announceApproval(
     userId: string,
     agentId: string,
     agentName: string,
     message: ThreadMessage,
-  ): Promise<void> {
-    const ring = this.options.ring;
-    if (!ring || message.kind !== 'approval') return;
-    if (!this.options.hasLiveCallToAgent(userId, agentId)) {
-      try {
-        const result = await ring.ring({
-          userId,
-          agentId,
-          agentName,
-          reason: truncateRingText(sanitizeRingText(`Needs your OK: ${message.title}`), 140),
-          messageId: message.id,
-        });
-        if ('invite' in result) return;
-      } catch {
-        /* Fall back to the push. */
-      }
-    }
-    await this.notifyApproval(userId, agentId, agentName, message);
+  ): void {
+    if (message.kind !== 'approval') return;
+    void this.notifyApproval(userId, agentId, agentName, message);
+    this.approvalRings.start(userId, agentId, agentName, message);
   }
 
   private async expireApproval(run: Running, agentId: string): Promise<void> {
@@ -1093,6 +1091,7 @@ export class ThreadService {
     }
     run.approval = undefined;
     clearTimeout(pending.timer);
+    void this.approvalRings.end(pending.messageId);
     try {
       await boundedAdapterCall(
         run.adapter?.decideApproval?.(run.turnId, pending.approvalId, 'deny'),
@@ -1126,6 +1125,7 @@ export class ThreadService {
       if (run.approval === pending) {
         run.approval = undefined;
         clearTimeout(pending.timer);
+        void this.approvalRings.end(pending.messageId);
         const settled = await this.options.store.updateApproval(
           run.userId,
           agentId,
@@ -1140,7 +1140,8 @@ export class ThreadService {
     if (allowedId === undefined) return;
     // The computer's first word on it is final.
     run.allowed.delete(event.approval_id);
-    if (event.decision !== 'deny' || event.by !== 'timeout') return;
+    // Denied by its own clock or because the action was cancelled: nothing ran.
+    if (event.decision !== 'deny' || event.by === 'owner') return;
     const corrected = await this.options.store.expireAllowedApproval(
       run.userId,
       agentId,
@@ -1810,6 +1811,8 @@ export class ThreadService {
   }
 
   async deleteAgent(userId: string, agentId: string): Promise<number> {
+    // Before the chat goes: a stopped ring leaves a card in it.
+    await this.approvalRings.endAll(userId, agentId);
     this.discard(userId, agentId);
     this.heldTranscripts.deleteFor(userId, agentId);
     this.taskFrames.clear(userId, agentId);
@@ -1819,6 +1822,8 @@ export class ThreadService {
   }
 
   async deleteAllForUser(userId: string): Promise<number> {
+    // Before the chat goes: a stopped ring leaves a card in it.
+    await this.approvalRings.endAll(userId);
     this.heldTranscripts.deleteFor(userId);
     this.taskFrames.clear(userId);
     for (const [key, run] of this.running) if (key.startsWith(`${userId}\0`)) this.discardRun(run);
@@ -1835,6 +1840,7 @@ export class ThreadService {
     const deleted = await this.options.store.deleteMessage(userId, agentId, messageId);
     if (deleted.result === 'in_progress') throw new ThreadServiceError('message_in_progress');
     if (deleted.result === 'missing') return;
+    void this.approvalRings.end(messageId);
     await this.options.files?.deleteBlobs(deleted.fileIds);
     this.options.notify(userId, {
       type: 'message.deleted',
@@ -1853,6 +1859,8 @@ export class ThreadService {
   }
 
   async clear(userId: string, agentId: string): Promise<number> {
+    // Before the chat goes: a stopped ring leaves a card in it.
+    await this.approvalRings.endAll(userId, agentId);
     this.discard(userId, agentId);
     const result = await this.options.store.clearThread(userId, agentId);
     await this.options.files?.deleteBlobs(result.fileIds);
@@ -2213,7 +2221,7 @@ export class ThreadService {
               timer.unref();
               run.approval = { messageId: approval.id, approvalId: event.approval_id, timer };
               this.upsert(userId, approval);
-              void this.notifyApproval(userId, agentId, record.name, approval);
+              this.announceApproval(userId, agentId, record.name, approval);
             }
           }
         } else if (event.type === 'approval.resolved') {
@@ -2338,7 +2346,7 @@ export class ThreadService {
         message_id: message.id,
         preview: (await this.options.store.isPrivate(userId, agentId))
           ? PRIVATE_PUSH_TEXT
-          : truncateRingText(sanitizeRingText(`Needs your OK: ${message.title}`), 120),
+          : approvalLine(message.title),
         silent: ownerUnavailable(settings, ring.nowDate()) ? '1' : '0',
       });
     } catch {

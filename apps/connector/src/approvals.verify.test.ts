@@ -188,7 +188,7 @@ describe('channel session while an approval waits', () => {
     channel.close();
   });
 
-  it('Claude Code and Codex requests go out as before: no stated wait, nothing settled by itself', async () => {
+  it("a local agent's request goes out as before: no stated wait, nothing settled by itself", async () => {
     const { sent, adapter, channel } = session();
     adapter.queue.push({
       type: 'approval.required',
