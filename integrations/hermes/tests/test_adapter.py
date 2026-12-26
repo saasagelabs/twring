@@ -1320,9 +1320,116 @@ async def test_a_file_waits_with_the_words_when_they_cannot_be_posted(linked, se
         down[0] = False
 
     await run(adapter, event, answer)
-    [post] = sending.posts
-    assert post["text"] == "Here you go.\n\nI could not send chart.png: it did not reach Twring."
-    assert "file_ids" not in post
+    assert [p["text"] for p in sending.posts] == [
+        "Here you go.", "I could not send chart.png: it did not reach Twring."]
+    assert not any("file_ids" in p for p in sending.posts)
+
+
+NOT_SENT = "I could not send {}: it did not reach Twring."
+
+
+@pytest.fixture
+def lossy(sending):
+    """Twring's chat behind a bad line: every message arrives, and while `lost(body)` is true its
+    answer does not come back. `chat` is what the owner sees, one message per idempotency key."""
+
+    class Lossy:
+        chat: dict[str, tuple[str, str]] = {}
+        lost = staticmethod(lambda body: True)
+
+        def seen(self):
+            return list(self.chat.values())
+
+    out = Lossy()
+    out.chat = {}
+
+    def server(request):
+        if request.url.path.endswith("/messages"):
+            body = json.loads(request.content)
+            out.chat.setdefault(request.headers["idempotency-key"], (body["text"], body["origin"]))
+            if out.lost(body):
+                raise httpx.ReadError("the answer was lost", request=request)
+        return None
+
+    sending.refuse = server
+    return out
+
+
+async def test_words_whose_answers_were_lost_are_shown_once(linked, sending, lossy):
+    """Twring saved the words, but both answers got lost: they go again as the same message."""
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+
+    async def answer(event):
+        adapter._drop_open_turns()
+        await streamed(adapter, event, f"Here you go.\nMEDIA:{sending.make('chart.png')}")
+        lossy.lost = lambda body: False
+
+    await run(adapter, event, answer)
+    assert lossy.seen() == [("Here you go.", "text_turn"), (NOT_SENT.format("chart.png"), "text_turn")]
+    assert not adapter._unsure and not adapter._orphan_text
+
+
+async def lost_after_hang_up(adapter, fake, events, sending, *names):
+    """A call turn that said "Here you go." after a hang-up, then sent files while answers got lost."""
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    await adapter.send_draft("owner", 1, "Here you go.")
+    for name in names:
+        assert not (await adapter.send_document("owner", sending.make(name))).success
+    return event
+
+
+async def test_words_sent_twice_while_answers_are_lost_stay_one_message(linked, sending, lossy):
+    adapter, fake, events = linked
+    event = await lost_after_hang_up(adapter, fake, events, sending, "a.csv", "b.csv")
+    assert lossy.seen() == [("Here you go.", "call_turn")]
+    lossy.lost = lambda body: False
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    # What follows words that may have rung is a notification, never a second ring.
+    assert lossy.seen() == [
+        ("Here you go.", "call_turn"),
+        (f"{NOT_SENT.format('a.csv')}\n\n{NOT_SENT.format('b.csv')}", "text_turn"),
+    ]
+    assert not adapter._unsure and not adapter._orphan_text
+
+
+async def test_the_rest_after_confirmed_words_keeps_its_own_key(linked, sending, lossy):
+    adapter, fake, events = linked
+    event = await lost_after_hang_up(adapter, fake, events, sending, "a.csv")
+    lossy.lost = lambda body: body["text"] != "Here you go."  # now only the rest gets no answer
+    assert not (await adapter.send_document("owner", sending.make("b.csv"))).success
+    seen = [("Here you go.", "call_turn"), (NOT_SENT.format("a.csv"), "text_turn")]
+    assert lossy.seen() == seen
+    lossy.lost = lambda body: False
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert lossy.seen() == [*seen, (NOT_SENT.format("b.csv"), "text_turn")]
+    assert not adapter._unsure and not adapter._orphan_text
+
+
+@pytest.mark.parametrize("outcome", [ProcessingOutcome.CANCELLED, ProcessingOutcome.FAILURE])
+async def test_a_run_that_did_not_finish_forgets_its_unsure_words(linked, sending, lossy, outcome):
+    adapter, fake, events = linked
+    event = await lost_after_hang_up(adapter, fake, events, sending, "a.csv")
+    assert adapter._unsure
+    await adapter.on_processing_complete(event, outcome)
+    assert lossy.seen() == [("Here you go.", "call_turn")]
+    assert not adapter._unsure and not adapter._orphan_text
+
+
+async def test_an_answer_still_owed_goes_on_after_words_whose_answers_were_lost(linked, sending, lossy):
+    adapter, fake, events = linked
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)  # returned with no answer yet
+    assert adapter._awaiting
+    await adapter.on_processing_start(event)  # a file of that answer, sent by its own run
+    await adapter.send_draft("owner", 1, "Here you go.")
+    assert not (await adapter.send_document("owner", sending.make("a.csv"))).success
+    lossy.lost = lambda body: False
+    result = await adapter.send("owner", "Here you go. All done.")
+    assert result.success and result.message_id == MESSAGE_ID
+    assert [origin for _, origin in lossy.seen()] == ["call_turn", "text_turn"]
+    assert lossy.seen()[0][0] == "Here you go." and "All done." in lossy.seen()[1][0]
+    assert not adapter._unsure and not adapter._orphan_text and not adapter._awaiting
 
 
 async def test_a_sixth_file_in_a_turn_is_posted_as_its_own_message(linked, sending):
