@@ -410,6 +410,11 @@ interface HeldShortTurn {
 
 export interface ConversationOptions {
   callId: string;
+  /**
+   * Makes turn ids unique across calls. Agents and connectors reuse a turn's id as an
+   * Idempotency-Key, so two calls that both sent `turn_1` would lose the second call's result.
+   */
+  turnIdPrefix?: string;
   adapter: TwringAgentAdapter;
   speech: SpeechOutput;
   scheduler: Scheduler;
@@ -1762,7 +1767,7 @@ export class ConversationController {
     const committedAtWall = this.wallClock();
     this.turnCount += 1;
     const turn: Turn = {
-      id: `turn_${this.turnCount}`,
+      id: `${this.options.turnIdPrefix ?? 'turn'}_${this.turnCount}`,
       controller: new AbortController(),
       committedAt: this.options.scheduler.now(),
       filter: new SpeechTextFilter({ codeNote: LINES[this.language].codeOnScreen }),

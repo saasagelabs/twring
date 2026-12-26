@@ -185,13 +185,25 @@ describe('CallRuntime conversation (repeat agent)', () => {
       { ...base, type: 'floor', seq: 1, floor: 'user_speaking' },
       { ...base, type: 'caption', turn_index: 0, text: 'hello', final: false },
       { ...base, type: 'caption', turn_index: 0, text: 'hello world', final: true },
-      { ...base, type: 'floor', seq: 2, floor: 'agent_working', turn_id: 'turn_1' },
-      { ...base, type: 'floor', seq: 3, floor: 'agent_speaking', turn_id: 'turn_1' },
+      {
+        ...base,
+        type: 'floor',
+        seq: 2,
+        floor: 'agent_working',
+        turn_id: 'turn_aaaaaaaaaaaaaaaaaaaa_1',
+      },
+      {
+        ...base,
+        type: 'floor',
+        seq: 3,
+        floor: 'agent_speaking',
+        turn_id: 'turn_aaaaaaaaaaaaaaaaaaaa_1',
+      },
       // Captions follow the voice (ADR-050): the reply shows once heard, whole once played out.
       {
         ...base,
         type: 'agent_text',
-        turn_id: 'turn_1',
+        turn_id: 'turn_aaaaaaaaaaaaaaaaaaaa_1',
         text: 'You said: hello world',
         final: true,
       },
@@ -319,10 +331,10 @@ describe('CallRuntime conversation (repeat agent)', () => {
     await flushMicrotasks();
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: speechBytes() });
     await flushMicrotasks();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
     tts.send({ type: 'error', error: { code: 'connection_lost', recoverable: true } });
     await flushMicrotasks();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
     tts.calls.length = 0;
     scheduler.advance(250);
     await settleAll();
@@ -539,9 +551,9 @@ describe('CallRuntime conversation edge cases (verifier)', () => {
     tts.send({ type: 'done', generationId: 'gen_2' });
     await settleAll();
     expect(floorsOf(transport)).toEqual([
-      'agent_working:turn_1',
-      'agent_working:turn_2',
-      'agent_speaking:turn_2',
+      'agent_working:turn_aaaaaaaaaaaaaaaaaaaa_1',
+      'agent_working:turn_aaaaaaaaaaaaaaaaaaaa_2',
+      'agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_2',
       'listening',
     ]);
   });
@@ -582,7 +594,7 @@ describe('CallRuntime conversation edge cases (verifier)', () => {
     first.drop(1006);
     await flushMicrotasks();
     // The answer waits for the voice instead of ending.
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
 
     scheduler.advance(250);
     await settleAll();
@@ -603,7 +615,10 @@ describe('CallRuntime conversation edge cases (verifier)', () => {
     second.receive(speechBytes());
     second.receive({ type: 'SpeechMetadata', speech_id: 's2' });
     await settleAll();
-    expect(floorsOf(transport).slice(-2)).toEqual(['agent_speaking:turn_2', 'listening']);
+    expect(floorsOf(transport).slice(-2)).toEqual([
+      'agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_2',
+      'listening',
+    ]);
     expect(ended).toEqual([]);
   });
 
@@ -630,14 +645,14 @@ describe('CallRuntime conversation edge cases (verifier)', () => {
     tts.send({ type: 'done', generationId: 'gen_1' });
     await settleAll();
     expect(floorsOf(transport)).toEqual([
-      'agent_working:turn_1',
-      'agent_working:turn_1(Looking that up…)',
-      'agent_working:turn_1',
-      'agent_speaking:turn_1',
+      'agent_working:turn_aaaaaaaaaaaaaaaaaaaa_1',
+      'agent_working:turn_aaaaaaaaaaaaaaaaaaaa_1(Looking that up…)',
+      'agent_working:turn_aaaaaaaaaaaaaaaaaaaa_1',
+      'agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1',
       'listening',
     ]);
     const texts = transport.reliableStatuses.filter((m) => m.type === 'agent_text');
-    expect(texts.at(-1)).toMatchObject({ final: true, turn_id: 'turn_1' });
+    expect(texts.at(-1)).toMatchObject({ final: true, turn_id: 'turn_aaaaaaaaaaaaaaaaaaaa_1' });
     expect(transport.reliableStatuses.some((m) => m.type === 'notice')).toBe(false);
   });
 
@@ -714,7 +729,7 @@ describe('CallRuntime barge-in (ADR-015)', () => {
     await flushMicrotasks();
     gates.shift()!(); // the first frame has played
     await flushMicrotasks();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
 
     // The caller talks over it for 200 ms before STT is confident it is speech.
     const loud = new Int16Array(SAMPLES_PER_FRAME).fill(8000);
@@ -740,7 +755,7 @@ describe('CallRuntime barge-in (ADR-015)', () => {
 
     const fields = (name: string) => logger.events.find((e) => e.fields.event === name)?.fields;
     expect(fields('barge_in')).toMatchObject({
-      turn_id: 'turn_1',
+      turn_id: 'turn_aaaaaaaaaaaaaaaaaaaa_1',
       generation_id: 'gen_1',
       detect_ms: 200,
     });
@@ -772,7 +787,10 @@ describe('CallRuntime barge-in (ADR-015)', () => {
     expect(floorsOf(transport).at(-1)).toBe('user_speaking');
     // Nothing of it was heard: taken back, not cut (ADR-060).
     const takenBack = logger.events.find((e) => e.fields.event === 'speech_taken_back')?.fields;
-    expect(takenBack).toMatchObject({ turn_id: 'turn_1', generation_id: 'gen_1' });
+    expect(takenBack).toMatchObject({
+      turn_id: 'turn_aaaaaaaaaaaaaaaaaaaa_1',
+      generation_id: 'gen_1',
+    });
     expect(logger.names()).not.toContain('barge_in');
     expect(logger.names()).toContain('tts_stopped');
   });
@@ -833,7 +851,7 @@ describe('CallRuntime barge-in edge cases (verifier)', () => {
     expect(tts.calls[0]).toMatch(/^speak gen_1 /);
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: speechBytes() });
     await settleAll();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
 
     stt.send({ type: 'speech_started', turnIndex: 1 });
 
@@ -842,7 +860,7 @@ describe('CallRuntime barge-in edge cases (verifier)', () => {
     expect(tts.calls.at(-1)).toBe('cancel gen_1');
     await step(500);
     stt.send({ type: 'speech_discarded', turnIndex: 1 });
-    expect(floorsOf(transport).at(-1)).toBe('agent_working:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_working:turn_aaaaaaaaaaaaaaaaaaaa_1');
     await step(10_000); // the agent streams the rest of the story and finishes
     expect(tts.calls.slice(callsAtBargeIn)).toEqual([]);
     const published = transport.published.length;
@@ -874,8 +892,8 @@ describe('CallRuntime barge-in edge cases (verifier)', () => {
     tts.send({ type: 'done', generationId: 'gen_2' });
     await settleAll();
     expect(floorsOf(transport).slice(-3)).toEqual([
-      'agent_working:turn_2',
-      'agent_speaking:turn_2',
+      'agent_working:turn_aaaaaaaaaaaaaaaaaaaa_2',
+      'agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_2',
       'listening',
     ]);
   });
@@ -886,7 +904,7 @@ describe('CallRuntime barge-in edge cases (verifier)', () => {
     await step(400);
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: speechBytes() });
     await settleAll();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
     stt.send({ type: 'speech_started', turnIndex: 1 });
     stt.send({ type: 'turn_ended', turnIndex: 1, text: 'Wait.' });
     const callsAtCut = tts.calls.length;
@@ -894,7 +912,7 @@ describe('CallRuntime barge-in edge cases (verifier)', () => {
     await step(10_000); // the agent finishes its story, muted
     expect(tts.calls.slice(callsAtCut)).toEqual([]);
     expect(floorsOf(transport).at(-1)).toBe('listening');
-    expect(floorsOf(transport).some((f) => f.endsWith(':turn_2'))).toBe(false);
+    expect(floorsOf(transport).some((f) => f.endsWith(':turn_aaaaaaaaaaaaaaaaaaaa_2'))).toBe(false);
     expect(logger.events.some((e) => e.fields.event === 'floor_control')).toBe(true);
     expect(logger.events.some((e) => e.fields.event === 'agent_turn_superseded')).toBe(false);
   });
@@ -929,7 +947,7 @@ describe('CallRuntime barge-in edge cases (verifier)', () => {
     socket.receive({ type: 'SpeechStarted', speech_id: 's1' });
     socket.receive(speechBytes());
     await settleAll();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
     const publishedAtCut = transport.published.length;
 
     stt.send({ type: 'speech_started', turnIndex: 1 });
@@ -952,7 +970,10 @@ describe('CallRuntime barge-in edge cases (verifier)', () => {
     socket.receive({ type: 'SpeechMetadata', speech_id: 's2' });
     await settleAll();
     expect(transport.published.length).toBeGreaterThan(publishedAtCut);
-    expect(floorsOf(transport).slice(-2)).toEqual(['agent_speaking:turn_2', 'listening']);
+    expect(floorsOf(transport).slice(-2)).toEqual([
+      'agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_2',
+      'listening',
+    ]);
   });
 
   it('caller speech while TTS is reconnecting drops the paused answer (no barge-in), and the next turn still speaks', async () => {
@@ -999,7 +1020,10 @@ describe('CallRuntime barge-in edge cases (verifier)', () => {
     second.receive(speechBytes());
     second.receive({ type: 'SpeechMetadata', speech_id: 's2' });
     await settleAll();
-    expect(floorsOf(transport).slice(-2)).toEqual(['agent_speaking:turn_2', 'listening']);
+    expect(floorsOf(transport).slice(-2)).toEqual([
+      'agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_2',
+      'listening',
+    ]);
   });
 
   // CONFIRMED BUG. The answer is held while the caller talks over the working agent (ADR-015),
@@ -1061,7 +1085,7 @@ describe('CallRuntime echo rejection (ADR-015)', () => {
     await flushMicrotasks();
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: speechBytes() });
     await settleAll();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
 
     stt.send({ type: 'speech_started', turnIndex: 1 });
     // Only the start of "You said: tell me a story" has played: that is what is audible.
@@ -1072,7 +1096,7 @@ describe('CallRuntime echo rejection (ADR-015)', () => {
     expect(logger.names()).not.toContain('barge_in');
     expect(logger.names().filter((n) => n === 'echo_rejected')).toHaveLength(2);
     expect(logger.names()).not.toContain('agent_turn_superseded');
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
   });
 });
 
@@ -1086,7 +1110,7 @@ describe('CallRuntime echo rejection, attack pass (verifier)', () => {
     await flushMicrotasks();
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: speechBytes() });
     await settleAll();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
 
     stt.send({ type: 'speech_started', turnIndex: 1 });
     stt.send({ type: 'partial', turnIndex: 1, text: 'um' }); // not echo: confirms
@@ -1094,7 +1118,7 @@ describe('CallRuntime echo rejection, attack pass (verifier)', () => {
     stt.send({ type: 'turn_ended', turnIndex: 1, text: 'um the blue one' });
     await settleAll();
     expect(logger.names()).not.toContain('echo_rejected');
-    expect(floorsOf(transport)).toContain('agent_working:turn_2');
+    expect(floorsOf(transport)).toContain('agent_working:turn_aaaaaaaaaaaaaaaaaaaa_2');
   });
 
   it('an STT drop during a pending barge-in leaves the answer playing and nothing pending', async () => {
@@ -1109,7 +1133,7 @@ describe('CallRuntime echo rejection, attack pass (verifier)', () => {
     await settleAll();
     expect(stt.opens).toBe(2);
     expect(tts.calls.filter((c) => c.startsWith('cancel'))).toEqual([]);
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
     // A stray partial from the new session without a speech start cannot cut the answer.
     stt.send({ type: 'partial', turnIndex: 0, text: 'hold on' });
     expect(tts.calls.filter((c) => c.startsWith('cancel'))).toEqual([]);
@@ -1134,7 +1158,7 @@ describe('CallRuntime playout position for the echo window (verifier)', () => {
       bytes: new Uint8Array(new Int16Array(SAMPLES_PER_FRAME).fill(900).buffer),
     });
     await settleAll();
-    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_1');
+    expect(floorsOf(transport).at(-1)).toBe('agent_speaking:turn_aaaaaaaaaaaaaaaaaaaa_1');
     expect(voiceOf(runtime).playedMs('gen_1')).toBe(20);
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: speechBytes() }); // 1.5 frames
     tts.send({ type: 'done', generationId: 'gen_1' });

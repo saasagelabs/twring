@@ -802,6 +802,7 @@ export class CallRuntime {
     });
     const conversation = new ConversationController({
       callId,
+      turnIdPrefix: callId.replace(/^call_/, 'turn_'),
       adapter: agent,
       scheduler,
       logger,
