@@ -325,6 +325,13 @@ describe('MCP transport and contacts', () => {
     expect((await post('ping')).statusCode).toBe(200);
   });
 
+  it('refuses a message that is only a hang-up marker', async () => {
+    const { post, delivered } = setup();
+    const call = { name: 'message_me', arguments: { text: ' ⟪HANGUP⟫ ' } };
+    expect((await post('tools/call', call, 7)).json().error.code).toBe(-32602);
+    expect(delivered).toHaveLength(0);
+  });
+
   it('fetches files through the guarded fetch seam and reports a failed file', async () => {
     const { post, fileUploads, fetchFile, delivered } = setup();
     const sent = await post(

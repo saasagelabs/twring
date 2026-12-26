@@ -7,6 +7,7 @@ import {
   ringMeInputSchema,
   twringStatusInputSchema,
   mcpClientIdSchema,
+  stripHangupMarkers,
 } from '@twring/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AuthError, type McpIdentity } from '../auth';
@@ -332,6 +333,11 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
               result('Could not attach the file: its URL must use HTTPS.', { isError: true }),
             );
           }
+          logTool('invalid_params');
+          return fail(-32602, 'Invalid params');
+        }
+        // Only the marker that ends a call, which a chat never shows: there is no message.
+        if (!input.data.files?.length && stripHangupMarkers(input.data.text ?? '') === '') {
           logTool('invalid_params');
           return fail(-32602, 'Invalid params');
         }

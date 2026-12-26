@@ -882,6 +882,127 @@ describe('ThreadService', () => {
     ).toBe(true);
   });
 
+  /** One typed turn whose reply arrives as `deltas`; resolves with what the chat then holds. */
+  async function reply(deltas: string[], done = true, ring?: RingService) {
+    const t = setup((adapter) => {
+      adapter.held = !done;
+      adapter.events = [
+        ...deltas.map((delta) => event('text.delta', { message_id: 'reply', delta })),
+        ...(done ? [event('done', { status: 'completed' })] : []),
+      ];
+    }, ring && { ring });
+    const { message } = await send(t.service);
+    if (!done) {
+      await until(() => t.adapters[0]?.turns.length === 1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await t.service.stop('owner', message.id);
+    }
+    const finished = () =>
+      (t.logs as [Record<string, unknown>, string][]).some(([, m]) => m === 'thread_turn_finished');
+    await until(finished);
+    const rows = await messages(t.store);
+    return {
+      status: rows.find((row) => row.kind === 'user_text')?.status,
+      replies: rows.flatMap((row) => (row.kind === 'agent_text' ? [row.text] : [])),
+      shown: t.frames.flatMap((frame) =>
+        frame.type === 'turn.progress'
+          ? [frame.text]
+          : frame.type === 'message.upserted' && frame.message.kind === 'agent_text'
+            ? [frame.message.text]
+            : [],
+      ),
+    };
+  }
+
+  it('a hang-up marker never shows in a typed reply, whole or split, in any letter case', async () => {
+    for (const deltas of [
+      ['Hanging up now. ⟪hangup⟫'],
+      ['Hanging up now. ', '⟪han', 'gup⟫'],
+      ['Hanging up now. ⟪', 'HangUp', '⟫'],
+      ['Hanging up now. [[HANGUP]]'],
+      [...'Hanging up now. [[hangup]]'],
+    ]) {
+      const { status, replies, shown } = await reply(deltas);
+      expect(replies, deltas.join('|')).toEqual(['Hanging up now.']);
+      expect(status).toBe('answered');
+      expect(shown.join('\n'), deltas.join('|')).not.toMatch(/[⟪⟫[\]]/u);
+    }
+  });
+
+  it('a marker ends nothing in a chat: the text after it still arrives', async () => {
+    const { replies } = await reply(['Bye. ⟪hangup⟫', '\nOne more thing.']);
+    expect(replies).toEqual(['Bye. \nOne more thing.']);
+  });
+
+  it('a reply that is only a marker answers without a bubble', async () => {
+    for (const deltas of [['⟪hangup⟫'], ['\n', '[[han', 'gup]]', '\n']]) {
+      expect(await reply(deltas)).toEqual({ status: 'answered', replies: [], shown: [] });
+    }
+  });
+
+  it('a stopped reply keeps no half-arrived marker', async () => {
+    const { status, replies, shown } = await reply(['Bye. ', '⟪hang'], false);
+    expect(status).toBe('stopped');
+    expect(replies).toEqual(['Bye. ']);
+    expect(shown.join('')).not.toContain('⟪');
+  });
+
+  it('text that only looks like a marker is saved exactly as sent', async () => {
+    for (const deltas of [
+      ['  See ⟪', 'note⟫ and [[', 'link]] '],
+      ['The list is x[', '[0', ']]\n'],
+      ['Ends with ⟪hang'],
+      ['Open [['],
+    ]) {
+      expect((await reply(deltas)).replies).toEqual([deltas.join('')]);
+    }
+  });
+
+  it('pushes a typed reply without its marker, and nothing for a marker alone', async () => {
+    const pushMessage = vi.fn((_user: string, _push: MessagePush) => Promise.resolve(1));
+    const ring = {
+      settings: () => Promise.resolve({ quiet_hours: null }),
+      nowDate: () => new Date('2026-10-01T09:00:00.000Z'),
+      pushMessage,
+    } as unknown as RingService;
+    await reply(['⟪hangup⟫\nThe line is free. ', '⟪hang', 'up⟫'], true, ring);
+    await until(() => pushMessage.mock.calls.length === 1);
+    expect(pushMessage.mock.calls[0]?.[1].preview).toBe('The line is free.');
+    await reply(['⟪hangup⟫'], true, ring);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pushMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('a delivered result is saved and pushed without its marker, other text untouched', async () => {
+    const pushMessage = vi.fn((_user: string, _push: MessagePush) => Promise.resolve(1));
+    const t = setup(undefined, {
+      ring: {
+        settings: () => Promise.resolve({ quiet_hours: null }),
+        nowDate: () => new Date('2026-10-01T09:00:00.000Z'),
+        pushMessage,
+      } as unknown as RingService,
+    });
+    for (const [key, text] of [
+      ['a', 'Done. [[Hangup]]'],
+      ['b', ' Keep ⟪this⟫ '],
+    ] as const) {
+      await t.service.deliverResult('owner', agent, {
+        text,
+        origin: 'agent',
+        idempotencyKey: key,
+        target: { agentName: 'Agent' },
+      });
+    }
+    expect((await messages(t.store)).map((row) => row.kind === 'agent_text' && row.text)).toEqual([
+      ' Keep ⟪this⟫ ',
+      'Done.',
+    ]);
+    expect(pushMessage.mock.calls.map(([, push]) => push.preview)).toEqual([
+      'Done.',
+      'Keep ⟪this⟫',
+    ]);
+  });
+
   it('queues offline and during a live call, then starts on a sweep', async () => {
     const t = setup();
     t.setOnline(false);

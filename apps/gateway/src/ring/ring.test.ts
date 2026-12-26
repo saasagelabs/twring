@@ -716,6 +716,36 @@ describe('answering', () => {
     expect(page.messages.filter((m) => m.kind === 'agent_text')).toHaveLength(1);
   });
 
+  it('an AI app ring whose reason is only a hang-up marker leaves no empty message', async () => {
+    const g = await gateway({ calls: {}, threads: {}, ring: {} });
+    const id = newAgentId();
+    const at = new Date().toISOString();
+    await g.stores.agents.create({
+      id,
+      user_id: 'alice',
+      name: 'Claude',
+      protocol: 'mcp-app',
+      endpoint_url: 'mcp-app://claude',
+      voice_id: 'flux-haley-en',
+      status: 'ready',
+      created_at: at,
+      updated_at: at,
+    });
+    const placed = await g.ring!.service.ring({
+      userId: 'alice',
+      agentId: id,
+      agentName: 'Claude',
+      reason: '⟪hangup⟫',
+    });
+    if (!('invite' in placed)) throw new Error('not rung');
+    const answer = await g.send('POST', `/v1/invites/${placed.invite.id}/answer`, {
+      user: 'alice',
+    });
+    expect(answer.json()).toEqual({ mode: 'chat', agent_id: id });
+    const page = await g.threads!.store.listMessages('alice', id, { limit: 20 });
+    expect(page.messages.filter((m) => m.kind === 'agent_text')).toEqual([]);
+  });
+
   it('answers an AI app ring in chat without a call or agent turn', async () => {
     const g = await gateway({ calls: {}, threads: {}, ring: {} });
     const id = newAgentId();
