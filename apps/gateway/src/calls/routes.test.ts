@@ -269,7 +269,8 @@ describe('POST /v1/calls', () => {
       canPublish: true,
       canPublishSources: ['microphone'],
       canSubscribe: true,
-      canPublishData: false,
+      // Without it LiveKit silently drops the phone's device and audio route report.
+      canPublishData: true,
       canUpdateOwnMetadata: false,
     });
     // LiveKit creates the room on first join from these settings (no pre-create round trip).

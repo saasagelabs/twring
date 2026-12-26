@@ -676,6 +676,14 @@ export class CallRuntime {
       case 'device_info':
         this.onDeviceInfo(event.info);
         return;
+      case 'caller_data_flood':
+        // Not something the app does. Every call shares this process, so this one ends.
+        this.options.logger.warn(
+          { event: 'caller_data_flood', call_id: this.options.callId },
+          'the caller sent too many data packets; ending the call',
+        );
+        void this.end('caller_left');
+        return;
     }
   }
 

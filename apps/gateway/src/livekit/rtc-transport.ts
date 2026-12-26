@@ -1,10 +1,7 @@
 import {
   GATEWAY_END_REASON_ATTRIBUTE,
   GATEWAY_STATE_ATTRIBUTE,
-  MAX_PHONE_MESSAGE_BYTES,
-  PHONE_TOPIC,
   STATUS_TOPIC,
-  parsePhoneMessage,
   type GatewayEndReason,
   type GatewayState,
 } from '@twring/contracts';
@@ -25,6 +22,7 @@ import {
 
 import { FRAME_MS, SAMPLE_RATE, SAMPLES_PER_FRAME } from '../audio/pcm';
 import type { MediaTransport, TransportHandlers, TransportParams } from '../calls/transport';
+import { CallerDataReader } from './caller-data';
 
 /** How much gateway audio LiveKit may buffer ahead of playout. Small keeps barge-in snappy later. */
 const OUTPUT_QUEUE_MS = 200;
@@ -37,7 +35,7 @@ export class LiveKitRtcTransport implements MediaTransport {
   private readonly room = new Room();
   private readonly source = new AudioSource(SAMPLE_RATE, 1, OUTPUT_QUEUE_MS);
   private readonly encoder = new TextEncoder();
-  private readonly decoder = new TextDecoder();
+  private readonly callerData = new CallerDataReader();
   private handlers: TransportHandlers | undefined;
   private readingTrackSid: string | undefined;
   private closed = false;
@@ -167,10 +165,10 @@ export class LiveKitRtcTransport implements MediaTransport {
         if (participant.identity === callerIdentity) emit({ type: 'caller_unmuted' });
       })
       .on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
-        if (topic !== PHONE_TOPIC || participant?.identity !== callerIdentity) return;
-        if (payload.byteLength > MAX_PHONE_MESSAGE_BYTES) return;
-        const info = parsePhoneMessage(this.decoder.decode(payload));
-        if (info !== undefined) emit({ type: 'device_info', info });
+        if (participant?.identity !== callerIdentity) return;
+        const packet = this.callerData.read(payload, topic);
+        if (packet.kind === 'device_info') emit({ type: 'device_info', info: packet.info });
+        else if (packet.kind === 'flood') emit({ type: 'caller_data_flood' });
       })
       .on(RoomEvent.LocalTrackSubscribed, () => emit({ type: 'caller_listening' }))
       .on(RoomEvent.Reconnecting, () => emit({ type: 'reconnecting' }))

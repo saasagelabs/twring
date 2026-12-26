@@ -26,7 +26,9 @@ export type TransportEvent =
   /** The gateway left the room for good (room deleted, kicked, or unrecoverable). */
   | { type: 'disconnected'; reason: string }
   /** The caller's phone reported its device and audio route (validated; newer apps only). */
-  | { type: 'device_info'; info: DeviceInfoMessage };
+  | { type: 'device_info'; info: DeviceInfoMessage }
+  /** The caller is sending far more data packets than the app ever does. */
+  | { type: 'caller_data_flood' };
 
 export interface TransportHandlers {
   onEvent(event: TransportEvent): void;
