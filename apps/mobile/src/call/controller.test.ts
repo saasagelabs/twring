@@ -285,6 +285,78 @@ describe('call approvals', () => {
   });
 });
 
+describe('who the call is with', () => {
+  const INDO = { agentId: 'agt_indo', name: 'Indo' };
+  const target = (ctx: ReturnType<typeof setup>) => ctx.controller.getView().target;
+
+  it('is known from the first moment, through the call and its end, until reset', async () => {
+    const ctx = setup();
+    void ctx.controller.start({ agent_id: 'agt_indo' }, 'Indo');
+    // Before anything is awaited: the call screen that opens next must find a call, not idle.
+    expect(ctx.controller.getView().call.status).toBe('PREPARING');
+    expect(target(ctx)).toEqual(INDO);
+    await settle();
+    ctx.create.resolve(SESSION);
+    await settle();
+    expect(target(ctx)).toEqual(INDO);
+    ctx.transport.connected.resolve();
+    await settle();
+    ctx.transport.emit({ type: 'gateway_ready' });
+    ctx.transport.emit({ type: 'status', message: approvalMessage() });
+    await ctx.controller.decideApproval('approve');
+    ctx.transport.emit({
+      type: 'status',
+      message: { v: 1, type: 'floor', call_id: CALL_ID, seq: 1, floor: 'user_speaking' },
+    });
+    expect(target(ctx)).toEqual(INDO);
+    await ctx.controller.hangUp();
+    expect(ctx.controller.getView().call.status).toBe('ENDED');
+    expect(target(ctx)).toEqual(INDO);
+    ctx.controller.reset();
+    expect(target(ctx)).toBeUndefined();
+  });
+
+  it('stays after a failure, so Call again reaches the same agent', async () => {
+    const ctx = setup();
+    void ctx.controller.start({ agent_id: 'agt_indo' }, 'Indo');
+    ctx.create.reject(new CallApiError('http', 'capacity_exceeded'));
+    await settle();
+    expect(ctx.controller.getView().call.status).toBe('FAILED');
+    expect(target(ctx)).toEqual(INDO);
+  });
+
+  it('is not changed by a start that is ignored during a call', async () => {
+    const ctx = setup();
+    void ctx.controller.start({ agent_id: 'agt_indo' }, 'Indo');
+    await ctx.controller.start({ agent_id: 'agt_other' }, 'Hermes');
+    expect(target(ctx)).toEqual(INDO);
+  });
+
+  it('becomes the answered agent when a ring takes over, never idle on the way', async () => {
+    const ctx = setup();
+    void ctx.controller.start({ agent_id: 'agt_indo' }, 'Indo');
+    ctx.create.resolve(SESSION);
+    await settle();
+    void ctx.controller.start({ agent_id: 'agt_hermes' }, 'Hermes', {
+      ...SESSION,
+      call_id: 'call_answered',
+    });
+    expect(ctx.controller.getView().call.status).toBe('ENDING');
+    await settle();
+    expect(target(ctx)).toEqual({ agentId: 'agt_hermes', name: 'Hermes' });
+    expect(ctx.statuses).not.toContain('IDLE');
+  });
+
+  it('holds only what is known: no agent for the test line, no name for an unnamed agent', () => {
+    const line = setup();
+    void line.controller.start();
+    expect(target(line)).toStrictEqual({});
+    const unnamed = setup();
+    void unnamed.controller.start({ agent_id: 'agt_indo' });
+    expect(target(unnamed)).toStrictEqual({ agentId: 'agt_indo' });
+  });
+});
+
 describe('approval copy', () => {
   it.each([
     ['edit_files', 'change files'],

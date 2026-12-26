@@ -40,10 +40,8 @@ describe('answerSystemRing', () => {
     await answerSystemRing(push, d);
     expect(fns.answerInvite).toHaveBeenCalledWith('inv_1');
     expect(fns.joinCall).toHaveBeenCalledWith({ agentId: 'agt_1', name: 'Hermes' }, session);
-    expect(fns.showWhenActive).toHaveBeenCalledWith({
-      pathname: '/call',
-      params: { agentId: 'agt_1', name: 'Hermes' },
-    });
+    // The screen asks the call itself who it is with.
+    expect(fns.showWhenActive).toHaveBeenCalledWith({ pathname: '/call' });
     expect(fns.endSystemCall).not.toHaveBeenCalled();
   });
 

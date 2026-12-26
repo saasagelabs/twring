@@ -6,7 +6,7 @@ import {
   type CallState,
 } from '@twring/contracts';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -38,6 +38,12 @@ import { routeFailureText, routeLabel, type AudioOutput } from '@/call/audio-rou
 import { callAgentLocation } from '@/agents/labels';
 import { twringApi } from '@/api';
 import { useAuth } from '@/auth';
+import {
+  againTarget,
+  callScreenFocused,
+  callScreenMounted,
+  leavesIdleCallScreen,
+} from '@/call/call-screen';
 import type { CallView } from '@/call/controller';
 import { CAPTION_TAIL_CHARS, captionTail, readableReply, REPLY_TAIL_CHARS } from '@/call/captions';
 import {
@@ -713,9 +719,9 @@ function FinishedCall({
         exit();
         return;
       case 'plans':
-        // The call is over, so it is left behind for the plan screen.
+        // The call is over, so the plan screen takes its place.
         callController()?.reset();
-        router.navigate('/plan');
+        router.replace('/plan');
         return;
       case 'connect':
         callController()?.reset();
@@ -853,8 +859,10 @@ function FinishedCall({
 export default function CallScreen() {
   const view = useCallView();
   const active = isActive(view.call);
-  const params = useLocalSearchParams<{ agentId?: string; name?: string }>();
-  const agentId = typeof params.agentId === 'string' ? params.agentId : undefined;
+  const focused = useIsFocused();
+  // From the call, never from the route: the screen is also opened by ways that don't know who.
+  const { target } = view;
+  const agentId = target?.agentId;
   const [agent, setAgent] = useState<Agent | undefined>(undefined);
   useEffect(() => {
     if (agentId === undefined) return;
@@ -869,13 +877,12 @@ export default function CallScreen() {
     );
     return () => controller.abort();
   }, [agentId]);
-  const title = callTitle({
-    agentId,
-    paramName: typeof params.name === 'string' ? params.name : undefined,
-    agentName: agent?.id === agentId ? agent?.name : undefined,
-  });
-  const retry = () =>
-    void callController()?.start(agentId !== undefined ? { agent_id: agentId } : {}, title);
+  const listedName = agent?.id === agentId ? agent?.name : undefined;
+  const title = callTitle({ agentId, paramName: target?.name, agentName: listedName });
+  const retry = () => {
+    const again = againTarget(target, listedName);
+    void callController()?.start(again.request, again.name);
+  };
 
   const onLeaveRef = useRef<(() => void) | undefined>(undefined);
   const demo = agentId === DEMO_AGENT_ID;
@@ -884,7 +891,19 @@ export default function CallScreen() {
       ? closeToAgents
       : close;
 
+  useEffect(() => callScreenMounted(), []);
   useEffect(() => {
+    if (!focused) return;
+    const covered = callScreenFocused();
+    // Back in front with no call left: nothing to show. Read only on coming to the front, so
+    // closing a finished call (idle from then on) never goes back twice.
+    if (leavesIdleCallScreen(callController()?.getView().call.status ?? 'IDLE')) close();
+    return covered;
+  }, [focused]);
+
+  useEffect(() => {
+    // Behind another screen, Back belongs to that screen.
+    if (!focused) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (active) {
         minimize();
@@ -895,7 +914,7 @@ export default function CallScreen() {
       return true;
     });
     return () => subscription.remove();
-  }, [active, leave]);
+  }, [active, focused, leave]);
 
   return (
     <CallScreenFrame style={styles.container} horizontalPadding={space.xl}>

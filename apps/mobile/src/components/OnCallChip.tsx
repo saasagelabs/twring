@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
+import { openCallScreen } from '@/call/call-screen';
 import { StatusDot } from '@/components/StatusDot';
 import { useNow } from '@/hooks/useNow';
 import { radius, space, type, usePalette } from '@/theme/tokens';
@@ -19,7 +19,7 @@ export function OnCallChip({ startedAt }: { startedAt?: number }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Return to call, ${clock}`}
-      onPress={() => router.push('/call')}
+      onPress={() => openCallScreen()}
       style={({ pressed }) => [
         styles.chip,
         { backgroundColor: palette.accentTintStrong, opacity: pressed ? 0.7 : 1 },

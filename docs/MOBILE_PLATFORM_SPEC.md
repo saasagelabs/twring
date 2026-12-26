@@ -127,7 +127,7 @@ Primary surfaces:
 - history;
 - settings.
 
-Agent detail/call are stack/modal flows.
+Agent detail, the active call and an incoming ring are full-screen cards in the root stack, never modals: on iPhone every screen opened after a modal becomes a page sheet. There is one call screen; it shows the controller's current call, and every way in goes through `openCallScreen` (`apps/mobile/src/call/call-screen.ts`).
 
 Active call resists accidental back navigation.
 
