@@ -34,11 +34,13 @@ _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 class LinkError(Exception):
     """Something the person can act on, in plain words. Never carries a token. `code` is Twring's
     machine code for a refusal (for example `owner_unavailable`), or None when the server was not
-    reached or gave no code."""
+    reached or gave no code. `held_invite_id` is set when a refused ring waits for the owner's call
+    to end."""
 
-    def __init__(self, message: str = "", *, code: str | None = None) -> None:
+    def __init__(self, message: str = "", *, code: str | None = None, held_invite_id: str | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.held_invite_id = held_invite_id
 
 
 @dataclass(frozen=True)
@@ -254,8 +256,24 @@ async def post_chat_message(
     return Posted(message_id, delivery, why if delivery == "none" and why in DELIVERY_WHYS else None)
 
 
-async def post_ring(client: httpx.AsyncClient, server: str, token: str, reason: str) -> None:
-    """Rings the owner's phone for Hermes with a short reason (Twring keeps at most 140 characters)."""
+INVITE_ID_PATTERN = re.compile(r"^inv_[a-z2-7]{26}$")
+
+
+def _invite_id(found: Any) -> str | None:
+    return found if isinstance(found, str) and INVITE_ID_PATTERN.fullmatch(found) else None
+
+
+def _held_invite_id(response: httpx.Response) -> str | None:
+    """The waiting ring in a 409 `owner_busy` (ADR-063); None from a server that keeps no rings."""
+    if response.status_code != 409 or _error_code(response) != "owner_busy":
+        return None
+    return _invite_id(response.json()["error"].get("held_invite_id"))
+
+
+async def post_ring(client: httpx.AsyncClient, server: str, token: str, reason: str) -> str | None:
+    """Rings the owner's phone for Hermes with a short reason (Twring keeps at most 140 characters);
+    returns the ring's id, or None when the server gave no usable one. A ring that waits for the
+    owner's call to end is a LinkError with `held_invite_id`."""
     try:
         response = await client.post(
             f"{server}/v1/connectors/ring",
@@ -267,6 +285,27 @@ async def post_ring(client: httpx.AsyncClient, server: str, token: str, reason: 
     if response.status_code not in (200, 201):
         raise LinkError(
             _error_message(response, f"Twring did not ring (HTTP {response.status_code})."),
+            code=_error_code(response),
+            held_invite_id=_held_invite_id(response),
+        )
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return _invite_id(body.get("invite_id")) if isinstance(body, dict) else None
+
+
+async def cancel_ring(client: httpx.AsyncClient, server: str, token: str, invite_id: str) -> None:
+    """Stops a ring that is ringing or waiting. One that already ended, or is unknown, is left as it is."""
+    try:
+        response = await client.delete(
+            f"{server}/v1/connectors/ring/{quote(invite_id, safe='')}", headers={"authorization": f"Bearer {token}"}
+        )
+    except httpx.HTTPError as error:
+        raise LinkError("Could not reach the Twring server.") from error
+    if response.status_code not in (200, 204, 404):
+        raise LinkError(
+            _error_message(response, f"Twring did not stop the ring (HTTP {response.status_code})."),
             code=_error_code(response),
         )
 

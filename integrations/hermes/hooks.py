@@ -3,7 +3,8 @@
 - An approval Hermes asks for at the computer (terminal, Telegram, Discord...) that nobody answers
   for 60 s rings the owner once: "Hermes is waiting for your OK in Telegram." The command is never
   in the ring (it shows on the lock screen). Approvals on a Twring call, or shown by Twring's
-  approval transport, are skipped: those already reached the phone.
+  approval transport, are skipped: those already reached the phone. Once the approval is answered or
+  times out that ring stops, whether it is ringing or waiting for the owner's call to end.
 - Every approval's request_id is remembered with its session for 15 minutes, so the approval
   transport can tell whether it belongs to a live Twring call.
 - A scheduled job (platform `cron`) that stops on a model error posts the error type to the owner's
@@ -19,6 +20,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 try:  # loaded by Hermes as a package
@@ -30,7 +32,8 @@ logger = logging.getLogger(__name__)
 
 #: Seconds an approval at the computer may wait before the owner's phone rings.
 DESK_WAIT_S = 60.0
-#: How long a request_id stays mapped to its session.
+#: How long a request_id stays mapped to its session, and a ring to its approval (Twring keeps a
+#: waiting ring for at most 10 minutes).
 REQUEST_TTL_S = 15 * 60.0
 #: Upper bound for every table here, so a busy Hermes cannot grow them without limit.
 MAX_TRACKED = 256
@@ -57,8 +60,20 @@ def _thread_timer(delay: float, fn: Callable[[], None]) -> threading.Timer:
 _start_timer: Callable[[float, Callable[[], None]], Any] = _thread_timer
 _clock: Callable[[], float] = time.monotonic
 
+
+@dataclass
+class _DeskRing:
+    """The ring for one approval: `invite_id` is None until Twring has answered. `settled`: Hermes
+    no longer waits for that approval."""
+
+    at: float
+    invite_id: Optional[str] = None
+    settled: bool = False
+
+
 _lock = threading.Lock()
 _timers: "OrderedDict[str, Any]" = OrderedDict()  # approval key -> timer handle
+_rings: "OrderedDict[str, _DeskRing]" = OrderedDict()  # approval key -> its ring
 _requests: "OrderedDict[str, tuple[str, float]]" = OrderedDict()  # request_id -> (session_key, at)
 _reported_runs: "OrderedDict[str, None]" = OrderedDict()  # scheduled-job task ids already reported
 _registered_for: set[int] = set()
@@ -71,6 +86,7 @@ def _reset_for_tests() -> None:
             if callable(cancel):
                 cancel()
         _timers.clear()
+        _rings.clear()
         _requests.clear()
         _reported_runs.clear()
         _registered_for.clear()
@@ -134,12 +150,51 @@ def session_for_request(request_id: str) -> Optional[str]:
     return found[0] if found else None
 
 
+def _prune_rings(now: float) -> None:
+    while _rings:
+        oldest = next(iter(_rings))
+        if now - _rings[oldest].at <= REQUEST_TTL_S and len(_rings) <= MAX_TRACKED:
+            break
+        del _rings[oldest]
+
+
 def _desk_timer_fired(key: str, line: str) -> None:
     with _lock:
         if key not in _timers:
             return  # answered (or cancelled) meanwhile
         _timers.pop(key, None)
-    twring_outbound.run_in_background(lambda: twring_outbound.ring_owner(line), name="twring-approval-ring")
+        now = _clock()
+        ring = _rings[key] = _DeskRing(now)
+        _rings.move_to_end(key)
+        _prune_rings(now)
+    twring_outbound.run_in_background(lambda: _ring_for_approval(key, ring, line), name="twring-approval-ring")
+
+
+def _ring_for_approval(key: str, ring: _DeskRing, line: str) -> None:
+    if ring.settled:  # read without the lock: one that settles right after this is caught below
+        return
+    _, invite_id = twring_outbound.place_ring(line)
+    with _lock:
+        ring.invite_id = invite_id
+        settled = ring.settled
+        if invite_id is None and _rings.get(key) is ring:
+            # Refused, or Twring's answer was lost: such a ring may still come, and without its id
+            # nothing here can stop it.
+            del _rings[key]
+    if settled and invite_id is not None:  # settled while the ring was being placed
+        twring_outbound.stop_ring(invite_id)
+
+
+def _settle_ring(key: str) -> None:
+    """Hermes stopped waiting for an approval (answered, timed out or interrupted): its ring stops."""
+    with _lock:
+        ring = _rings.pop(key, None)
+        if ring is None:
+            return
+        ring.settled = True
+        invite_id = ring.invite_id
+    if invite_id is not None:
+        twring_outbound.run_in_background(lambda: twring_outbound.stop_ring(invite_id), name="twring-stop-ring")
 
 
 def _on_pre_approval_request(**kwargs: Any) -> None:
@@ -152,6 +207,8 @@ def _on_pre_approval_request(**kwargs: Any) -> None:
             _remember(request_id, session_key)
         if surface.startswith("transport:") or _is_twring_session(session_key):
             return None
+        if kwargs.get("coalesced") is True:
+            return None  # a second wait on an approval already asked for: the first one rings
         if twring_outbound.settings() is None:
             return None
         key = _approval_key(kwargs)
@@ -167,6 +224,8 @@ def _on_pre_approval_request(**kwargs: Any) -> None:
 
 def _on_post_approval_response(**kwargs: Any) -> None:
     try:
+        if kwargs.get("coalesced") is True and kwargs.get("choice") in ("timeout", "cancelled"):
+            return None  # a second wait on the same approval gave up; the first still asks
         key = _approval_key(kwargs)
         with _lock:
             handle = _timers.pop(key, None)
@@ -176,6 +235,7 @@ def _on_post_approval_response(**kwargs: Any) -> None:
         cancel = getattr(handle, "cancel", None)
         if callable(cancel):
             cancel()
+        _settle_ring(key)
     except Exception:
         logger.debug("Twring: approval hook failed", exc_info=True)
     return None

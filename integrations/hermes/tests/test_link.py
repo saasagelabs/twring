@@ -13,6 +13,7 @@ from twring_link import (
     post_chat_message,
     post_message,
     post_message_delivery,
+    cancel_ring,
     post_ring,
     start_link,
     wait_approval,
@@ -282,6 +283,84 @@ async def test_an_unreachable_server_has_no_reason_code():
         with pytest.raises(LinkError) as caught:
             await post_message(c, SERVER, TOKEN, "hi")
     assert caught.value.code is None
+
+
+INVITE = "inv_" + "a2" * 13
+
+
+def held(code="owner_busy", status=409, **extra):
+    return httpx.Response(status, json={"error": {"code": code, "message": "On another call.", "request_id": "r", **extra}})
+
+
+async def ring_error(response):
+    async with async_client(lambda request: response) as c:
+        with pytest.raises(LinkError) as caught:
+            await post_ring(c, SERVER, TOKEN, "Build failed")
+    return caught.value
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ({"invite_id": INVITE, "expires_at": "2026-12-26T10:00:30.000Z"}, INVITE),
+        ({"invite_id": INVITE + "\n"}, None),
+        ({"invite_id": "inv_1"}, None),
+        ({"invite_id": 7}, None),
+        ({}, None),
+        ([], None),
+    ],
+)
+async def test_a_ring_returns_its_id_only_when_it_is_a_real_one(body, expected):
+    async with async_client(lambda request: httpx.Response(201, json=body)) as c:
+        assert await post_ring(c, SERVER, TOKEN, "Build failed") == expected
+
+
+async def test_a_ring_answered_without_json_still_rang():
+    async with async_client(lambda request: httpx.Response(201, text="ok")) as c:
+        assert await post_ring(c, SERVER, TOKEN, "Build failed") is None
+
+
+async def test_a_ring_held_for_after_the_call_carries_its_id():
+    error = await ring_error(held(held_invite_id=INVITE))
+    assert (error.code, error.held_invite_id) == ("owner_busy", INVITE)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        held(),
+        held(held_invite_id="inv_1"),
+        held(held_invite_id=INVITE.upper()),
+        held(held_invite_id=INVITE + "/../x"),
+        held(held_invite_id=INVITE + "\n"),
+        held(held_invite_id=[INVITE]),
+        held(code="ring_pending", held_invite_id=INVITE),
+        held(status=503, held_invite_id=INVITE),
+        httpx.Response(409, text="busy"),
+    ],
+)
+async def test_anything_else_is_a_plain_refusal(response):
+    assert (await ring_error(response)).held_invite_id is None
+
+
+@pytest.mark.parametrize("status", [200, 404])
+async def test_cancel_ring_stops_the_ring_and_accepts_one_already_gone(status):
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, str(request.url), request.headers["authorization"]))
+        return httpx.Response(status, json={})
+
+    async with async_client(handler) as c:
+        await cancel_ring(c, SERVER, TOKEN, INVITE)
+    assert seen == [("DELETE", f"{SERVER}/v1/connectors/ring/{INVITE}", f"Bearer {TOKEN}")]
+
+
+async def test_a_ring_that_could_not_be_cancelled_is_an_error_without_the_token():
+    async with async_client(lambda request: httpx.Response(500)) as c:
+        with pytest.raises(LinkError) as caught:
+            await cancel_ring(c, SERVER, TOKEN, INVITE)
+    assert TOKEN not in str(caught.value)
 
 
 def approval(status="pending", approval_id="ap_1"):
