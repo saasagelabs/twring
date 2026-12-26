@@ -1,4 +1,5 @@
-"""Hermes tools that reach the owner through Twring: a quiet chat message, or a phone ring.
+"""Hermes tools that reach the owner through Twring: a quiet chat message, or a phone ring. The
+work-list tools are in twring_tasks.py and are registered here too.
 
 Hermes imports this module in every process (CLI, TUI, cron and gateway) because plugin.yaml
 declares `provides_tools`, while the Twring platform adapter stays deferred. So nothing here
@@ -103,7 +104,9 @@ def _linked() -> bool:
         return False
 
 
-_TOOLS: dict[str, tuple[Callable[..., str], str, dict[str, Any], list[str]]] = {
+ToolTable = dict[str, tuple[Callable[..., str], str, dict[str, Any], list[str]]]
+
+_TOOLS: ToolTable = {
     "twring_ring_owner": (
         _ring_owner,
         RING_DESCRIPTION,
@@ -138,9 +141,13 @@ _TOOLS: dict[str, tuple[Callable[..., str], str, dict[str, Any], list[str]]] = {
 def register_tools(ctx: Any) -> None:
     """Registers the Twring tools in the `twring` toolset (shown only while linked) and the Twring hooks."""
     try:
-        _register_twring_tools(ctx)
+        _register_table(ctx, _TOOLS)
     except Exception:
         logger.warning("Twring: could not register the Twring tools", exc_info=True)
+    try:
+        _register_table(ctx, _sibling("twring_tasks").TOOLS)
+    except Exception:
+        logger.warning("Twring: could not register the Twring work-list tools", exc_info=True)
 
     # Hermes imports only this module in CLI and cron processes, so the hooks are armed here too.
     # Each piece is optional: one that fails to load or register never stops the others.
@@ -156,8 +163,8 @@ def register_tools(ctx: Any) -> None:
             logger.warning("Twring: could not register %s", what, exc_info=True)
 
 
-def _register_twring_tools(ctx: Any) -> None:
-    for name, (handler, description, properties, required) in _TOOLS.items():
+def _register_table(ctx: Any, table: ToolTable) -> None:
+    for name, (handler, description, properties, required) in table.items():
         ctx.register_tool(
             name=name,
             toolset=TOOLSET,

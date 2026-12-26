@@ -101,9 +101,9 @@ describe('twring agent skill', () => {
     );
   });
 
-  it('is version 0.7.0 in both builds, and only the Hermes build says it is the Hermes build', () => {
-    expect(skill).toMatch(/\n {2}version: 0\.7\.0\n/);
-    expect(hermesSkill).toMatch(/\n {2}version: 0\.7\.0\n/);
+  it('is version 0.8.0 in both builds, and only the Hermes build says it is the Hermes build', () => {
+    expect(skill).toMatch(/\n {2}version: 0\.8\.0\n/);
+    expect(hermesSkill).toMatch(/\n {2}version: 0\.8\.0\n/);
     expect(hermesSkill).toMatch(/\n {2}build: hermes\n/);
     expect(skill).not.toContain('build: hermes');
   });
@@ -185,6 +185,20 @@ describe('twring skill, Hermes build', () => {
     expect(hermesSkill).toContain('`twring_ring_owner`');
     expect(hermesSkill).toContain('`twring_message_owner`');
     expect(all).toContain('"delivered": "chat", "ring": "refused"');
+  });
+
+  it('writes requests down with the task tool, and only the Hermes build names it', () => {
+    expect(hermesSkill).toContain('in that same turn with the `twring_task` tool');
+    expect(hermesSkill).toContain("Don't wait for them to confirm the list");
+    expect(hermesSkill).toContain("**Don't write a task** for small talk");
+    expect(hermesSkill).toContain('`done` only when it is finished');
+    expect(hermesSkill).toContain(
+      'Read `twring_tasks` after a restart, or when they ask what is open',
+    );
+    expect(hermesSkill).toContain('unless another conversation of yours is already doing it');
+    // The file is the fallback only.
+    expect(hermesSkill).toContain('write the request in `twring-requests.md`');
+    for (const file of SKILL_FILES) expect(file.content, file.path).not.toContain('twring_task');
   });
 
   it('says to install the plugin when the tools are missing, instead of improvising', () => {

@@ -17,7 +17,7 @@ RELAY_PROTOCOL = "cord-relay/1"
 AGENT_PROTOCOL = "cord-agent/1"
 DEFAULT_SERVER = "https://api.twring.com"
 #: This plugin's version: the relay hello, the User-Agent and plugin.yaml all say the same.
-PLUGIN_VERSION = "0.3.0"
+PLUGIN_VERSION = "0.4.0"
 
 #: The one agent this computer offers Twring. `acp` is the closest connector kind Twring knows.
 AGENT_ID = "hermes"
@@ -125,6 +125,7 @@ class TurnState:
         self.files = 0  # files sent on this turn
         self.posted = False  # part of the answer went to the chat as its own message
         self.finished = False
+        self.asked_on: str | None = None  # the call, or typed message, it came on
 
     def event(self, event_type: str, /, **fields: Any) -> dict[str, Any]:
         """One event for this turn; `fields` may include Twring's own `kind` (activity events)."""

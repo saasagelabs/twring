@@ -27,8 +27,8 @@ def ctx():
     return c
 
 
-def test_both_tools_register_in_the_twring_toolset(ctx):
-    assert set(ctx.tools) == {"twring_ring_owner", "twring_message_owner"}
+def test_the_tools_register_in_the_twring_toolset(ctx):
+    assert set(ctx.tools) == {"twring_ring_owner", "twring_message_owner", "twring_task", "twring_tasks"}
     for name, entry in ctx.tools.items():
         assert entry["toolset"] == "twring"
         assert entry["schema"]["name"] == name

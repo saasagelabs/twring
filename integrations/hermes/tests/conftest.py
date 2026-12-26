@@ -1,5 +1,11 @@
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+# Before anything imports Hermes, which reads its home as it loads: no test may see a real ~/.hermes.
+_HERMES_HOME = tempfile.TemporaryDirectory(prefix="twring-hermes-", ignore_cleanup_errors=True)
+os.environ["HERMES_HOME"] = _HERMES_HOME.name
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
