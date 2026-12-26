@@ -1075,7 +1075,8 @@ async def test_hermes_sends_a_command_apart_only_when_the_card_cannot_hold_it(li
 
 
 @pytest.mark.parametrize("reason, by", [("timeout", "timeout"), ("interrupted", "cancelled"), ("resolved", "cancelled")])
-async def test_a_request_hermes_settles_itself_closes_its_card_as_denied(linked, gate, reason, by):
+async def test_a_request_hermes_settles_itself_closes_its_card_as_denied(linked, gate, monkeypatch, reason, by):
+    monkeypatch.setattr(twring, "CHOICE_S", 0.1)
     adapter, fake, _ = linked
     await typed_run(linked)
     gate.ask("req1")
@@ -3141,6 +3142,18 @@ async def test_a_late_stop_leaves_the_message_that_has_just_started(linked):
     assert len(events) == 2 and frames(fake, "done", "t41") == [] and adapter._stopped == set()
 
 
+async def test_a_stop_does_not_silence_a_newer_turn_hermes_is_on(linked):
+    adapter, fake, events = linked
+    await turn(fake, events, "Clean up", surface="text", turn_id="t40")
+    channel = await open_control(fake, "c1")
+    await until(lambda: channel in adapter._channels)
+    newer = await turn(fake, events, "Next", surface="text", turn_id="t41")
+    await adapter.on_processing_start(newer)
+    await control(fake, "/stop", channel=channel)
+    await until(lambda: len(events) == 3)
+    assert adapter._stopped == {"ch_1/t40"} and frames(fake, "done", "t41") == []
+
+
 async def test_a_message_that_comes_during_a_stop_waits_for_its_end(linked, monkeypatch):
     adapter, fake, events = linked
     running = await typed_run(linked)
@@ -3310,6 +3323,47 @@ async def test_an_answer_never_lands_on_a_request_that_only_just_appeared(linked
     assert gate.answers == [(TWRING_SESSION, "deny", "req1")]
 
 
+async def test_a_card_still_going_out_can_not_be_approved(linked, gate, unread, monkeypatch):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    real_emit = adapter._emit
+    sending, go = asyncio.Event(), asyncio.Event()
+
+    async def slow_emit(turn, events):
+        if any(e["type"] == "approval.required" for e in events):
+            sending.set()
+            await go.wait()  # a busy socket
+        return await real_emit(turn, events)
+
+    monkeypatch.setattr(adapter, "_emit", slow_emit)
+    gate.ask("req1")
+    asking = asyncio.create_task(adapter._send_exec_approval_prompt(approval()))
+    await sending.wait()
+    await control(fake, "/approve")
+    assert (await answered(fake))[1] == twring.JUST_ASKED
+    go.set()
+    assert (await asking).success and gate.answers == []
+
+
+async def test_a_card_that_came_after_the_command_was_typed_can_not_be_approved(linked, gate, unread):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    channel = await open_control(fake, "c1")
+    await until(lambda: channel in adapter._channels)
+    await card(linked, gate)
+    await control(fake, "/approve", channel=channel)
+    assert (await answered(fake))[1] == twring.JUST_ASKED and gate.answers == []
+
+
+@pytest.mark.parametrize("text", ["/new", "Hello", ""])
+async def test_a_control_turn_with_no_command_of_ours_fails_by_itself(linked, text):
+    adapter, fake, events = linked
+    await typed_run(linked)
+    await control(fake, text)
+    assert await answered(fake) == ("failed", "")
+    assert len(events) == 1 and list(adapter._turns) == ["ch_1/t40"] and frames(fake, "done", "t40") == []
+
+
 async def test_a_card_whose_request_ended_first_is_never_shown_as_allowed(linked, gate, unread):
     _, fake, _ = linked
     await typed_run(linked)
@@ -3337,7 +3391,49 @@ async def test_a_request_not_shown_whole_can_not_be_approved(linked, gate, unrea
     await typed_run(linked)
     await in_words(linked, gate, shown=False)
     await control(fake, "/approve")
-    assert (await answered(fake))[1] == twring.NOT_FROM_HERE and gate.answers == []
+    assert (await answered(fake))[1] == twring.NOT_APPROVED_HERE and gate.answers == []
+    await control(fake, "/deny", "c2")
+    assert (await answered(fake, "c2"))[1] == "Denied." and gate.answers == [(TWRING_SESSION, "deny", "req1")]
+
+
+@pytest.mark.parametrize("before, shown", [(19_900, False), (9_600, False), (9_000, True)])
+async def test_a_command_the_phone_shows_cut_can_not_be_approved(linked, gate, unread, before, shown):
+    """Twring keeps 20,000 UTF-16 units of a turn's reply: an emoji is two."""
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    await adapter.send("owner", ("x" if before == 19_900 else "\U0001f600") * before)
+    await in_words(linked, gate, command="rm " + "y" * 900)
+    await control(fake, "/approve")
+    assert (await answered(fake))[1] == ("Approved, once." if shown else twring.NOT_APPROVED_HERE)
+    assert len(gate.answers) == shown
+
+
+async def test_a_command_that_never_went_out_can_not_be_approved(linked, gate, unread, monkeypatch):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    real_emit = adapter._emit
+
+    async def lossy(turn, events):
+        return False if any(e["type"] == "text.delta" for e in events) else await real_emit(turn, events)
+
+    monkeypatch.setattr(adapter, "_emit", lossy)
+    await in_words(linked, gate)
+    monkeypatch.setattr(adapter, "_emit", real_emit)
+    await control(fake, "/approve")
+    assert (await answered(fake))[1] == twring.NOT_APPROVED_HERE and gate.answers == []
+
+
+async def test_a_yes_hermes_refuses_leaves_the_request_for_a_no(linked, gate, unread, monkeypatch):
+    import tools.approval
+
+    _, fake, _ = linked
+    await typed_run(linked)
+    await in_words(linked, gate)
+    monkeypatch.setattr(tools.approval, "approve_gateway_text_requests", lambda *a: None, raising=False)
+    await control(fake, "/approve")
+    assert (await answered(fake))[1] == twring.NOT_APPROVED_HERE and gate.answers == []
+    await control(fake, "/deny", "c2")
+    assert (await answered(fake, "c2"))[1] == "Denied." and gate.answers == [(TWRING_SESSION, "deny", "req1")]
 
 
 async def test_with_several_waiting_a_yes_grants_nothing_and_a_no_takes_the_card(linked, gate, unread):
@@ -3467,6 +3563,45 @@ async def test_hermes_itself_answered_somewhere_else_shows_on_the_card(linked, m
     await fake.wait_for(lambda m: m["type"] == "approval.resolved")
     (closed,) = frames(fake, "approval.resolved")
     assert (closed["decision"], closed["by"]) == (decision, "owner")
+
+
+async def test_hermes_itself_stops_a_busy_run(linked, monkeypatch):
+    """Hermes's real handle_message with a session at work, and a handler that works until cancelled."""
+    adapter, fake, _ = linked
+    seen, started = [], asyncio.Event()
+
+    async def handler(event):
+        seen.append(event.get_command())
+        if event.get_command() == "stop":
+            event.accept_interrupt()
+            return "Stopped by Hermes."
+        if event.get_command() == "status":
+            return "Busy."
+        started.set()
+        if "Next" in event.text:
+            return "All good."
+        await asyncio.sleep(30)
+        return "an answer nobody should see"
+
+    async def message(turn_id, text):
+        await fake.agent({"type": "user.turn", "session_id": "s1", "turn_id": turn_id, "text": text, "surface": "text",
+                          "started_at": "x", "committed_at": "x"})
+        await asyncio.wait_for(started.wait(), 15)
+
+    monkeypatch.setattr(adapter, "handle_message", type(adapter).handle_message.__get__(adapter))
+    monkeypatch.setattr(adapter, "_message_handler", handler)
+    await message("t40", "Clean up")
+    await control(fake, "/status", "c1")
+    assert await answered(fake, "c1") == ("completed", "Busy.")
+    assert frames(fake, "done", "t40") == []
+    await control(fake, "/stop now", "c2")
+    assert await answered(fake, "c2") == ("completed", "Stopped by Hermes.")
+    assert (await answered(fake, "t40")) == ("cancelled", "")
+    await until(lambda: all(task.done() for task in adapter._runs), timeout=10)
+    started.clear()
+    await message("t41", "Next")  # runs as usual
+    assert await answered(fake, "t41") == ("completed", "All good.") and seen == [None, "status", "stop", None]
+    await until(lambda: all(task.done() for task in adapter._runs), timeout=10)
 
 
 async def test_hermes_itself_answers_status_and_stop(linked, runner, monkeypatch):

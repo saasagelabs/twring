@@ -91,7 +91,7 @@ A command over 500 characters, an unlinked computer, a private chat, or a Twring
 
 In the Twring chat, these work at once, even while Hermes is still on your last message:
 
-- `/stop` stops the work. A request that was waiting for your OK is closed and its command does not run. If the work has just ended, it says so and leaves your next message alone.
+- `/stop` stops the work. On newer Hermes versions it also ends the work this chat has going in the background, the same as the Stop button. A request that was waiting for your OK is closed and its command does not run. If the work has just ended, it says so and leaves your next message alone.
 - `/approve` allows the one command that is waiting, once. `/deny` says no to it. They work for a request that did not fit a card too, once Hermes has shown you the whole command.
 - `/status` shows what Hermes is doing, as its own message.
 
