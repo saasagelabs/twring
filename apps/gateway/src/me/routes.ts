@@ -238,7 +238,7 @@ export function createUserDataDeleter(
     // Connectors next: no computer may keep a socket, or pair, for a user being deleted.
     const connectors = await options.connectors?.revokeAllForUser(userId);
     await options.connectedApps?.deleteAllForUser(userId);
-    const messages = await options.threads?.deleteAllForUser(userId);
+    let messages = await options.threads?.deleteAllForUser(userId);
     options.threads?.closeUser(userId);
     options.e2eDevices?.deleteAllForUser(userId);
     // Rings before history: a ring missed now would otherwise leave a voicemail entry behind.
@@ -250,6 +250,9 @@ export function createUserDataDeleter(
     // is gone now, so its secret must go too. (A secret sealed later still is removed by the
     // create itself, which re-checks its agent.)
     credentials += await stores.credentials.deleteAllForUser(userId);
+    // The same for chats: a message or task a computer was already sending may have landed after
+    // the first sweep. With the agents gone, nothing can start a chat again.
+    if (messages !== undefined) messages += (await options.threads?.deleteAllForUser(userId)) ?? 0;
     await options.avatars?.deleteAllForUser(userId);
     // A call that ended above records its history as it finishes; delete after that landed.
     const callHistory = await stores.history.deleteAllForUser(userId);

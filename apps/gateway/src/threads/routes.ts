@@ -140,6 +140,8 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
   const userFor = options.userFor ?? devUserResolver;
   const reads = new FixedWindowLimiter(options.readRatePerMinute, 60_000);
   const writes = new FixedWindowLimiter(options.writeRatePerMinute, 60_000);
+  // Its own budget: a busy agent's work list must never keep the owner from reading a chat.
+  const taskReads = new FixedWindowLimiter(options.readRatePerMinute, 60_000);
   const daily = new Map<string, { day: string; count: number }>();
   const sends = new Map<string, Promise<{ message: ThreadMessage; created: boolean }>>();
   const limited = (reply: FastifyReply) =>
@@ -755,7 +757,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     const userId = userFor(request);
     if (!(await agentFor(userId, request.params.agentId)))
       return error(reply, 404, 'not_found', 'No such agent.');
-    if (!reads.tryAcquire(userId)) return limited(reply);
+    if (!taskReads.tryAcquire(userId)) return limited(reply);
     return taskListResponseSchema.parse({
       tasks: await options.store.listTasks(userId, request.params.agentId),
     });
@@ -768,12 +770,11 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       if (!(await agentFor(userId, request.params.agentId)))
         return error(reply, 404, 'not_found', 'No such agent.');
       if (!writes.tryAcquire(userId)) return limited(reply);
-      const removed =
-        taskIdSchema.safeParse(request.params.taskId).success &&
-        (await options.service.removeTask(userId, request.params.agentId, request.params.taskId));
-      return removed
-        ? reply.code(204).send()
-        : error(reply, 404, 'task_not_found', 'This is no longer on the list.');
+      if (!taskIdSchema.safeParse(request.params.taskId).success)
+        return error(reply, 404, 'task_not_found', 'No such task.');
+      // Already gone is a success too, and an id from elsewhere gets the same answer.
+      await options.service.removeTask(userId, request.params.agentId, request.params.taskId);
+      return reply.code(204).send();
     },
   );
 

@@ -2355,17 +2355,21 @@ ring for every step.
 ### Decision
 
 - An agent on the owner's computer declares tasks with `POST /v1/connectors/tasks`: a key of its
-  own, a title, a state (`working`, `needs_you`, `done`) and a one-line note. The key makes it one
-  task: the same key updates it. `GET` on the same route gives the agent what is not done.
+  own, a title, a state (`working`, `needs_you`, `done`, `stopped`) and a one-line note. `stopped` is
+  work the agent ended without finishing it. The key makes it one task: the same key updates it.
+  `GET` on the same route gives the agent the open ones (`working` and `needs_you`).
 - Twring stores and shows tasks. It never creates, completes or stops one. The owner can only take
   one off the list (`DELETE /v1/agents/:agentId/tasks/:taskId`). Fix and stop requests are ordinary
   chat messages from the owner. A task never means the owner approved anything.
 - A task keeps the call or message it was asked on, so a call's card can show what was written down
   on that call. The agent sends the id it got as `session.hello.call_id`; Twring keeps it only when
   it is this owner's call or typed message with this agent, and otherwise saves the task without it.
-- A removed task leaves its key's hash, state and times, not its words. A late "done" or a note does
-  not bring it back. A title with `working` or `needs_you` does, as a new task: that work is going
-  on, and the owner should not be kept from seeing it.
+- A removed task leaves its key's hash, state and times, not its words, and stays removed whatever
+  routine update comes. Only `reopen: true` with a title and an open state brings it back, as a new
+  task: an agent sends that when the owner asks for the work again. A finished task that was not
+  removed opens again with a plain update to `working`.
+- The key is found by an HMAC with a key derived from the server's own, because the agent may make
+  it from the title and a plain hash of that could be guessed.
 - An update that changes nothing writes nothing and tells no phone, except that an open task's
   `updated_at` moves when it is 5 minutes old or more. So "no update since" on the phone means the
   agent said nothing, to within 5 minutes.
@@ -2379,16 +2383,18 @@ ring for every step.
   tool waits at most 3.5 seconds, since the owner may be on the line.
 - Refused in a private chat (409 `private_chat`), because the server would read them, and on a
   shared computer (403 `session_scoped`), as approvals are. Making a chat private deletes its list.
-- 50 tasks per agent, 20 of them open. A new one past 50 pushes out the oldest done one; a 21st open
-  one is refused (409 `tasks_full`).
-- Done tasks go 7 days after their last update, any task after 30.
+- 50 tasks per agent, 20 of them open. A new one past 50 pushes out the oldest finished one; a 21st
+  open one is refused (409 `tasks_full`).
+- Done and stopped tasks go 7 days after their last update, any task after 30.
 
 ### Consequences
 
 - An agent that declares nothing shows nothing.
 - An agent that dies leaves its task `working` with an old `updated_at`, until the owner removes it
   or it is 30 days old. Twring does not guess.
-- Phones hear of a change by the `tasks.changed` socket frame and fetch the list again. Apps from
+- Phones hear of a change by the `tasks.changed` socket frame, at most one per agent every 2 seconds,
+  and fetch the list again. They read it task by task and leave out one they cannot read, so a later
+  state does not break a shipped app. Apps from
   before it drop frames they do not know. No existing response changed.
 
 ### Rollback

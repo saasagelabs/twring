@@ -944,8 +944,12 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
           reply,
           409,
           'tasks_full',
-          `${MAX_OPEN_TASKS_PER_AGENT} tasks are already open. Mark finished ones done first.`,
+          `${MAX_OPEN_TASKS_PER_AGENT} tasks are already open. Mark finished ones done or stopped first.`,
         );
+      if (cause.code === 'agent_not_found') {
+        const [status, message] = REFUSALS.agent_not_saved;
+        return sendError(reply, status, 'agent_not_saved', message);
+      }
       if (cause.code === 'task_not_found')
         return sendError(
           reply,
@@ -969,7 +973,8 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
           reply,
           400,
           'bad_request',
-          `The task is not valid. The title is 1 to ${MAX_TASK_TITLE_CHARS} characters and the note at most ${MAX_TASK_NOTE_CHARS}.`,
+          // The field's name helps whoever writes the agent; its value may be the owner's words.
+          `The task is not valid (${parsed.error.issues[0]?.path.join('.') || 'unknown field or no object'}). The title is 1 to ${MAX_TASK_TITLE_CHARS} characters and the note at most ${MAX_TASK_NOTE_CHARS}.`,
         );
       const { local_agent: localAgent, ...task } = parsed.data;
       const agent = await taskAgent(connector, localAgent, reply);

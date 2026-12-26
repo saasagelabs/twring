@@ -65,7 +65,7 @@ export const errorCodeSchema = z.enum([
   'approvals_full',
   /** A shared (team) computer cannot ask for approvals or keep a work list (403, ADR-047, ADR-064). */
   'session_scoped',
-  /** The agent already has MAX_OPEN_TASKS_PER_AGENT tasks that are not done (409, ADR-064). */
+  /** The agent already has MAX_OPEN_TASKS_PER_AGENT open tasks (409, ADR-064). */
   'tasks_full',
   /** No such task on the list; a computer's update to an unknown key needs a title (404, ADR-064). */
   'task_not_found',

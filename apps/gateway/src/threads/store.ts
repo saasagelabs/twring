@@ -1580,10 +1580,11 @@ export class SqliteThreadStore {
     input: TaskInput,
   ): Promise<TaskSaved | { kind: 'private' }> {
     return this.transaction(() => {
-      if (this.thread(userId, agentId)?.private === 1) return { kind: 'private' };
+      const thread = this.thread(userId, agentId);
+      if (thread?.private === 1) return { kind: 'private' };
       // An update to a task that was never written down must not start a chat.
-      if (input.title === undefined && !this.thread(userId, agentId)) return { kind: 'not_found' };
-      return this.tasks.upsert(userId, this.ensureThread(userId, agentId).id, input);
+      if (!thread && input.title === undefined) return { kind: 'not_found' };
+      return this.tasks.upsert(userId, (thread ?? this.ensureThread(userId, agentId)).id, input);
     });
   }
 

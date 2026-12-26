@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 import {
   callIdSchema,
+  isOpenTask,
   MAX_OPEN_TASKS_PER_AGENT,
   MAX_TASKS_PER_AGENT,
   TASK_ALIVE_MS,
@@ -26,6 +26,8 @@ export interface TaskInput {
   note?: string;
   /** A call or message already known to be this person's with this agent. */
   source?: string;
+  /** Bring it back if the owner removed it (with a title and an open state). */
+  reopen?: boolean;
 }
 export type TaskSaved =
   /** `changed`: the phones have something new to show. */
@@ -42,6 +44,7 @@ type Row = {
   id: string;
   thread_id: string;
   user_id: string;
+  key_hash: string;
   state: string;
   body: string | null;
   source: string | null;
@@ -49,11 +52,10 @@ type Row = {
   updated_at: string;
 };
 
-const COLUMNS = 'id,thread_id,user_id,state,body,source,created_at,updated_at';
+const COLUMNS = 'id,thread_id,user_id,key_hash,state,body,source,created_at,updated_at';
 
-/** Finds a task by its key without the key itself on disk. */
-const keyHash = (threadId: string, key: string) =>
-  createHash('sha256').update(`twring-task\0${threadId}\0${key}`).digest('hex');
+/** `isOpenTask`, in SQL. A state this version does not know is not open. */
+const OPEN = "state IN ('working','needs_you')";
 
 /**
  * The `tasks` table of the thread database (ADR-064). Rows belong to a thread and go with it by the
@@ -78,14 +80,25 @@ export class TaskTable {
     db.exec('DELETE FROM tasks WHERE thread_id IN (SELECT id FROM threads WHERE private=1)');
   }
 
+  /** Finds a task by its key without the key on disk; the first is the one to store. */
+  private keyHashes(threadId: string, key: string) {
+    return this.cipher.lookupHashes('cord-task-keys-v1', `${threadId}\0${key}`);
+  }
+
   private read(row: Row): (Body & { state: TaskState }) | undefined {
+    const body = this.unseal(row);
+    const state = taskStateSchema.safeParse(row.state);
+    return body && state.success ? { ...body, state: state.data } : undefined;
+  }
+
+  private unseal(row: Row): Body | undefined {
     if (row.body === null) return undefined;
     try {
       const text = this.cipher.open(
         sealedSecretSchema.parse(JSON.parse(row.body)),
         taskAad(row.user_id, row.thread_id, row.id),
       );
-      return { ...bodySchema.parse(JSON.parse(text)), state: taskStateSchema.parse(row.state) };
+      return bodySchema.parse(JSON.parse(text));
     } catch {
       // Sealed with a key that is gone: as if it was never written down.
       return undefined;
@@ -102,21 +115,32 @@ export class TaskTable {
 
   upsert(userId: string, threadId: string, input: TaskInput): TaskSaved {
     const at = this.now().toISOString();
-    const hash = keyHash(threadId, input.key);
-    const row = this.db
-      .prepare(`SELECT ${COLUMNS} FROM tasks WHERE thread_id=? AND user_id=? AND key_hash=?`)
-      .get(threadId, userId, hash) as Row | undefined;
-    const open = (state: TaskState | undefined) => state === 'working' || state === 'needs_you';
-    // Removed by the owner. An agent that finishes later must not put it back in front of them, but
-    // one that starts on it again must not work unseen: only a title with an open state counts as
-    // starting again, because the removed title is gone from the disk.
-    if (row?.body === null && (input.title === undefined || !open(input.state)))
-      return { kind: 'removed', state: taskStateSchema.parse(row.state) };
+    const hashes = this.keyHashes(threadId, input.key);
+    const [hash] = hashes;
+    const find = this.db.prepare(
+      `SELECT ${COLUMNS} FROM tasks WHERE thread_id=? AND user_id=? AND key_hash=?`,
+    );
+    let row: Row | undefined;
+    for (const candidate of hashes)
+      row ??= find.get(threadId, userId, candidate) as Row | undefined;
+    // Removed by the owner: a routine update must never undo that, so the agent has to say that it
+    // means to. The title is needed because the removed one is gone from the disk.
+    const reopen =
+      input.reopen === true &&
+      input.title !== undefined &&
+      input.state !== undefined &&
+      isOpenTask(input.state);
+    // Its hash moves to the current key as well, or it would be forgotten when an old key goes.
+    if (row?.body === null && row.key_hash !== hash)
+      this.db.prepare('UPDATE tasks SET key_hash=? WHERE id=?').run(hash, row.id);
+    if (row?.body === null && !reopen)
+      return { kind: 'removed', state: taskStateSchema.catch('stopped').parse(row.state) };
     const old = row && this.read(row);
     if (!row || !old) {
       if (input.title === undefined) return { kind: 'not_found' };
       const state = input.state ?? 'working';
-      if (open(state) && this.openFull(threadId)) return { kind: 'full' };
+      this.dropUnreadable(userId, threadId);
+      if (isOpenTask(state) && this.openFull(threadId)) return { kind: 'full' };
       if (row) this.db.prepare('DELETE FROM tasks WHERE id=?').run(row.id);
       this.makeRoom(threadId);
       const id = this.newId();
@@ -142,8 +166,11 @@ export class TaskTable {
       return { kind: 'saved', id, state, created: true, changed: true };
     }
     const state = input.state ?? old.state;
-    const reopened = old.state === 'done' && open(state);
-    if (reopened && this.openFull(threadId)) return { kind: 'full' };
+    const reopened = !isOpenTask(old.state) && isOpenTask(state);
+    if (reopened) {
+      this.dropUnreadable(userId, threadId);
+      if (this.openFull(threadId)) return { kind: 'full' };
+    }
     const title = input.title ?? old.title;
     const note = input.note ?? (state === old.state ? old.note : undefined);
     const source = reopened ? (input.source ?? row.source) : row.source;
@@ -153,14 +180,17 @@ export class TaskTable {
       (note || undefined) === old.note &&
       source === row.source;
     // Still being worked on, and the last sign of it is old enough to be worth a write.
-    const alive = open(state) && this.now().getTime() - Date.parse(row.updated_at) >= TASK_ALIVE_MS;
+    const alive =
+      isOpenTask(state) && this.now().getTime() - Date.parse(row.updated_at) >= TASK_ALIVE_MS;
     const saved = { kind: 'saved' as const, id: row.id, state, created: false };
     if (same && !alive) return { ...saved, changed: false };
     this.db
-      .prepare('UPDATE tasks SET state=?,body=?,source=?,updated_at=? WHERE id=?')
+      .prepare('UPDATE tasks SET key_hash=?,state=?,body=?,source=?,updated_at=? WHERE id=?')
       .run(
+        // Hash and text move to the current key together, so an old key can be retired.
+        hash,
         state,
-        same
+        same && row.key_hash === hash
           ? row.body
           : this.seal(userId, threadId, row.id, { key: input.key, title, ...(note && { note }) }),
         source,
@@ -175,16 +205,25 @@ export class TaskTable {
   }
 
   private openFull(threadId: string): boolean {
-    return this.count(threadId, "body IS NOT NULL AND state!='done'") >= MAX_OPEN_TASKS_PER_AGENT;
+    return this.count(threadId, `body IS NOT NULL AND ${OPEN}`) >= MAX_OPEN_TASKS_PER_AGENT;
   }
 
-  /** Room for one more: the oldest done tasks go. Open ones never do; they have their own limit. */
+  /**
+   * Tasks sealed with a key that is gone would fill the limits unseen. They go when a task is added
+   * or opened again, never on a read, so a key missing by mistake costs nothing until then.
+   */
+  private dropUnreadable(userId: string, threadId: string): void {
+    for (const row of this.rows(userId, threadId))
+      if (!this.unseal(row)) this.db.prepare('DELETE FROM tasks WHERE id=?').run(row.id);
+  }
+
+  /** Room for one more: the oldest finished tasks go. Open ones never do; they have their own limit. */
   private makeRoom(threadId: string): void {
     const over = this.count(threadId, 'body IS NOT NULL') + 1 - MAX_TASKS_PER_AGENT;
     if (over > 0)
       this.db
         .prepare(
-          "DELETE FROM tasks WHERE id IN (SELECT id FROM tasks WHERE thread_id=? AND body IS NOT NULL AND state='done' ORDER BY updated_at, rowid LIMIT ?)",
+          `DELETE FROM tasks WHERE id IN (SELECT id FROM tasks WHERE thread_id=? AND body IS NOT NULL AND NOT ${OPEN} ORDER BY updated_at, rowid LIMIT ?)`,
         )
         .run(threadId, over);
   }
@@ -197,11 +236,11 @@ export class TaskTable {
       .all(threadId, userId) as Row[];
   }
 
-  /** The tasks that are not done, as the agent sees them. */
+  /** The open tasks, as the agent sees them. */
   openTasks(userId: string, threadId: string): ConnectorTaskList['tasks'] {
     return this.rows(userId, threadId).flatMap((row) => {
       const task = this.read(row);
-      return task && task.state !== 'done' ? [{ ...task, updated_at: row.updated_at }] : [];
+      return task && isOpenTask(task.state) ? [{ ...task, updated_at: row.updated_at }] : [];
     });
   }
 
@@ -210,12 +249,16 @@ export class TaskTable {
     const rows = this.rows(userId, threadId);
     // A call's card is written after the call ends, so it is looked up here, not when saving.
     const cards = new Map<string, string>();
-    if (rows.some((row) => row.source !== null && callIdSchema.safeParse(row.source).success))
+    const calls = rows.flatMap(({ source }) =>
+      callIdSchema.safeParse(source).success ? [source] : [],
+    );
+    if (calls.length > 0)
       for (const card of this.db
         .prepare(
-          "SELECT id, json_extract(meta,'$.call_id') AS call_id FROM messages WHERE thread_id=? AND kind='call' ORDER BY seq",
+          `SELECT id, json_extract(meta,'$.call_id') AS call_id FROM messages WHERE thread_id=? AND kind='call'
+            AND json_extract(meta,'$.call_id') IN (SELECT value FROM json_each(?)) ORDER BY seq`,
         )
-        .all(threadId) as { id: string; call_id: string }[])
+        .all(threadId, JSON.stringify(calls)) as { id: string; call_id: string }[])
         cards.set(card.call_id, card.id);
     const message = this.db.prepare('SELECT 1 FROM messages WHERE id=? AND thread_id=?');
     const sourceOf = (source: string | null): TaskSource | undefined => {
@@ -284,7 +327,8 @@ export class TaskTable {
   /** Retention: the agents whose list got shorter, with how many tasks went. */
   sweep(): { userId: string; agentId: string; count: number }[] {
     const now = this.now().getTime();
-    const where = "updated_at<? AND (updated_at<? OR (state='done' AND body IS NOT NULL))";
+    const where =
+      "updated_at<? AND (updated_at<? OR (state IN ('done','stopped') AND body IS NOT NULL))";
     const cutoffs = [
       new Date(now - TASK_DONE_TTL_MS).toISOString(),
       new Date(now - TASK_TTL_MS).toISOString(),
