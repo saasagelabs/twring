@@ -85,8 +85,13 @@ describe('openCallScreen', () => {
   it('opens once when asked twice before the screen has mounted', () => {
     openCallScreen();
     openCallScreen();
-    openCallScreen('replace');
     expect(calls()).toEqual({ push: [['/call']], replace: [], dismissTo: [] });
+  });
+
+  it('an answered ring is never held back, so its ring screen cannot stay up', () => {
+    openCallScreen();
+    openCallScreen('replace');
+    expect(calls()).toEqual({ push: [['/call']], replace: [['/call']], dismissTo: [] });
   });
 
   it('opens again at once after the screen mounted and closed', () => {

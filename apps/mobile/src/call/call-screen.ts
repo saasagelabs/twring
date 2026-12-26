@@ -63,8 +63,9 @@ export function callScreenFocused(): () => void {
 
 /** Brings the call screen to the front: a new one, or the one already open under other screens. */
 export function openCallScreen(mode: CallScreenMode = 'open'): void {
-  // Navigation lands a moment later: a second ask meanwhile must not open a second screen.
-  if (opening()) return;
+  // Navigation lands a moment later: a second ask meanwhile must not open a second screen. An
+  // answered ring always goes through: swallowed, its ring screen would stay up over the call.
+  if (mode === 'open' && opening()) return;
   const move = callScreenMove({ mounted, focused, mode });
   if (move === 'none') return;
   openingSince = Date.now();
