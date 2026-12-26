@@ -251,7 +251,7 @@ export function createUserDataDeleter(
     // create itself, which re-checks its agent.)
     credentials += await stores.credentials.deleteAllForUser(userId);
     // The same for chats: a message or task a computer was already sending may have landed after
-    // the first sweep. With the agents gone, nothing can start a chat again.
+    // the first sweep. With the agents gone, a new request finds no agent to write to.
     if (messages !== undefined) messages += (await options.threads?.deleteAllForUser(userId)) ?? 0;
     await options.avatars?.deleteAllForUser(userId);
     // A call that ended above records its history as it finishes; delete after that landed.
