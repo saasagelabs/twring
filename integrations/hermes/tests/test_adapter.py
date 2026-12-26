@@ -2177,8 +2177,9 @@ async def test_giving_up_before_the_change_leaves_the_old_session_whole(linked, 
     await until(closing.is_set, timeout=60)
     monkeypatch.setattr(twring, "FRESH_CALL_RESET_S", 0.0)
     await until(lambda: events, timeout=10)
+    assert events[0].text == f"Hello\n{twring.NOT_FRESH_NOTE}"
     await asyncio.sleep(0.3)  # nothing of the cancelled `/new` moves it later
-    assert store.peek_session_id(KEY) == old and KEY not in runner._agent_cache and adapter._fresh_owed
+    assert store.peek_session_id(KEY) == old and KEY not in runner._agent_cache and adapter._not_fresh == {}
     assert store.get_or_create_session(adapter._owner_source()).session_id == old
 
 
@@ -2199,7 +2200,7 @@ async def test_giving_up_after_the_change_goes_on_in_the_new_session(linked, run
     await until(hooks.is_set, timeout=60)
     monkeypatch.setattr(twring, "FRESH_CALL_RESET_S", 0.0)
     await until(lambda: events, timeout=10)
-    assert runner.session_store.peek_session_id(KEY) != old and not adapter._fresh_owed and ended == []
+    assert runner.session_store.peek_session_id(KEY) != old and ended == []
     go.set()
     await until(lambda: ended)
 
@@ -2221,66 +2222,95 @@ async def test_typed_messages_wait_longer_than_calls(linked, new, monkeypatch):
     await until(lambda: len(events) == 2)
 
 
-# ── Asked for, and not started yet ──
-
-
-async def give_up(linked, monkeypatch, channel="ch_2", call_id="call_2"):
-    """Asks for a new conversation on a call while Hermes works: it goes on in the old one."""
+async def test_a_new_conversation_that_could_not_start_is_not_tried_again(linked, new):
     adapter, fake, events = linked
-    monkeypatch.setattr(twring, "FRESH_CALL_WAIT_S", 0.1)
-    old = await turn(fake, events, "Write the report")
-    await adapter.on_processing_start(old)
-    await open_fresh(fake, channel)
-    await hello(fake, channel, call_id)
-    await until(lambda: adapter._fresh_owed)
-    await adapter.on_processing_complete(old, ProcessingOutcome.CANCELLED)
-    await close(fake, "ch_1")
-
-
-async def test_a_new_conversation_that_had_to_wait_starts_at_the_next_open(linked, new, monkeypatch):
-    adapter, fake, events = linked
-    await give_up(linked, monkeypatch)
+    new.error = RuntimeError("no")
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2")
+    await until(lambda: events)
+    new.error = None
     await close(fake, "ch_2")
     await open_plain(fake, "ch_3", "call_3")
     await say(fake, "ch_3")
     await until(lambda: len(events) == 2)
-    assert new.asked == ["ch_3#new"] and not adapter._fresh_owed
-    await open_plain(fake, "ch_4", "call_4")  # done: not again
-    await asyncio.sleep(0.2)
-    assert len(new.asked) == 1
+    assert new.asked == ["ch_2#new"] and events[1].text == "Hello"
 
 
-async def test_a_call_that_went_on_is_never_reset_under_the_owner(linked, new, monkeypatch):
+async def test_hermes_is_told_once_that_it_could_not_start(linked, new):
     adapter, fake, events = linked
-    await give_up(linked, monkeypatch)
-    # A message typed during that call, and the call itself back after its link dropped.
-    await open_plain(fake, "ch_3", MESSAGE_ID)
-    await say(fake, "ch_3", surface="text")
+    adapter.set_session_store(Store("old", "before the work list"))
+    new.error = RuntimeError("no")
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2", "/status", surface="text")
+    await until(lambda: events)
+    await adapter.on_processing_complete(events[0], ProcessingOutcome.CANCELLED)
+    await say(fake, "ch_1", "Hi", turn_id="t9")  # another channel: not its news
     await until(lambda: len(events) == 2)
     await adapter.on_processing_complete(events[1], ProcessingOutcome.CANCELLED)
-    await close(fake, "ch_3")
-    await close(fake, "ch_2")
-    await open_plain(fake, "ch_4", "call_2")
-    await say(fake, "ch_4")
-    await until(lambda: len(events) == 3)
-    await adapter.on_processing_complete(events[2], ProcessingOutcome.CANCELLED)
-    assert new.asked == [] and adapter._fresh_owed
-    await close(fake, "ch_4")
-    await open_plain(fake, "ch_5", MESSAGE_ID)
-    await until(lambda: new.asked)
-    assert new.asked == ["ch_5#new"]
+    for turn_id in ("t2", "t3"):
+        await say(fake, "ch_2", turn_id=turn_id)
+    await until(lambda: len(events) == 4)
+    assert [e.text for e in events] == [
+        "/status", f"Hi\n{twring.TASKS_NOTE}", f"Hello\n{twring.NOT_FRESH_NOTE}", "Hello"
+    ]
+    assert "still working" not in twring.NOT_FRESH_NOTE and "still the old one" in twring.NOT_FRESH_NOTE
 
 
-async def test_a_new_typed_by_hand_settles_it(linked, new, monkeypatch):
+async def test_the_note_goes_with_the_channel(linked, new):
     adapter, fake, events = linked
-    await give_up(linked, monkeypatch)
-    await say(fake, "ch_2", "/new", surface="text")
-    await until(lambda: len(events) == 2)
-    await adapter.on_processing_complete(events[1], ProcessingOutcome.SUCCESS)
+    new.error = RuntimeError("no")
+    await open_fresh(fake, "ch_2")
+    await until(lambda: adapter._not_fresh)
     await close(fake, "ch_2")
-    await open_plain(fake, "ch_3", "call_3")
-    await asyncio.sleep(0.2)
-    assert new.asked == [] and not adapter._fresh_owed
+    await until(lambda: not adapter._not_fresh)
+
+
+@pytest.mark.parametrize("asks", [None, "clarify", "confirm", "approval", "unknown"])
+async def test_words_that_may_answer_a_running_question_stay_as_they_are(linked, new, monkeypatch, asks):
+    adapter, fake, events = linked
+    import tools.approval
+    from tools import clarify_gateway, slash_confirm
+
+    monkeypatch.setattr(twring, "FRESH_CALL_WAIT_S", 0.1)
+    await adapter.on_processing_start(await turn(fake, events, "Write the report"))
+    if asks == "clarify":
+        clarify_gateway.register("clarify-1", KEY, "Which one?", ["One", "Two"])
+    elif asks == "confirm":
+        slash_confirm.register(KEY, "7", "undo", None)
+    elif asks == "approval":
+        monkeypatch.setattr(tools.approval, "has_blocking_approval", lambda key: key == KEY)
+    elif asks == "unknown":
+        monkeypatch.delattr(tools.approval, "has_blocking_approval")
+    try:
+        await open_fresh(fake, "ch_2")
+        await say(fake, "ch_2", "Two")
+        await until(lambda: len(events) == 2)
+    finally:
+        clarify_gateway.clear_session(KEY)
+        slash_confirm.clear(KEY)
+    assert events[1].text == ("Two" if asks else f"Two\n{twring.NOT_FRESH_BUSY_NOTE}")
+    assert "because you are still working on something" in twring.NOT_FRESH_BUSY_NOTE and new.asked == []
+
+
+@pytest.mark.parametrize("whose", ["plugin", "owner"])
+async def test_a_failed_new_leaves_no_question_of_its_own_open(linked, monkeypatch, whose):
+    adapter, fake, events = linked
+    from tools import slash_confirm
+
+    async def ask(event):
+        if whose == "plugin":
+            slash_confirm.register(KEY, "8", "new", None)
+        return "Sure? Reply /approve"
+
+    monkeypatch.setattr(adapter, "_message_handler", ask)
+    slash_confirm.register(KEY, "7", "new", None)  # the owner typed `/new` before
+    try:
+        await open_fresh(fake, "ch_2")
+        await until(lambda: adapter._not_fresh)
+        left = slash_confirm.get_pending(KEY)
+    finally:
+        slash_confirm.clear(KEY)
+    assert left is None if whose == "plugin" else left["confirm_id"] == "7"
 
 
 async def test_a_run_that_never_reported_its_end_blocks_nothing(linked, new):
