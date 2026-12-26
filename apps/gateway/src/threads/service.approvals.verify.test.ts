@@ -489,3 +489,276 @@ describe('approval append racing stop or clear', () => {
     },
   );
 });
+
+describe('approval.resolved: the computer settles its own request', () => {
+  type By = 'owner' | 'timeout' | 'cancelled';
+  const resolved = (id: string, decision: 'approve' | 'deny', by: By) =>
+    ev('approval.resolved', { approval_id: id, decision, by });
+  const status = async (t: ReturnType<typeof setup>, i = 0) => (await cards(t.store))[i]?.status;
+  const pause = () => new Promise((r) => setTimeout(r, 20));
+  /** Every status each card was shown with, in order. */
+  const shown = (t: ReturnType<typeof setup>, id: string) =>
+    t.frames.flatMap((f) =>
+      f.type === 'message.upserted' && f.message.id === id && f.message.kind === 'approval'
+        ? [f.message.status]
+        : [],
+    );
+
+  it.each([
+    ['approve', 'owner', 'allowed'],
+    ['deny', 'owner', 'denied'],
+    ['deny', 'timeout', 'expired'],
+    ['deny', 'cancelled', 'expired'],
+    // Never allowed on anyone's word but the owner's.
+    ['approve', 'timeout', 'expired'],
+    ['approve', 'cancelled', 'expired'],
+  ] as const)('before the owner answers: %s by %s shows %s', async (decision, by, want) => {
+    const t = setup();
+    const { adapter, card } = await started(t);
+    adapter.push(resolved('apr-1', decision, by));
+    await until(async () => (await status(t)) === want);
+    expect(shown(t, card.id)).toEqual(['pending', want]);
+    // The turn is still running; a late tap is refused and nothing goes to the computer.
+    await expect(t.service.decideApproval('u1', A, card.id, 'approve')).rejects.toMatchObject({
+      code: 'approval_conflict',
+      current: { status: want },
+    });
+    adapter.push(ev('done', { status: 'completed' }));
+    await finished(t);
+    expect(adapter.decisions).toEqual([]);
+    expect(await status(t)).toBe(want);
+    expect(await userRow(t)).toMatchObject({ status: 'answered' });
+  });
+
+  it('an event for another approval changes nothing', async () => {
+    const t = setup();
+    const { adapter, card } = await started(t);
+    adapter.push(resolved('apr-other', 'deny', 'timeout'));
+    await pause();
+    expect(await status(t)).toBe('pending');
+    expect(await t.service.decideApproval('u1', A, card.id, 'approve')).toMatchObject({
+      status: 'allowed',
+    });
+    adapter.push(resolved('apr-other', 'deny', 'timeout'), 'end');
+    await finished(t);
+    expect(await status(t)).toBe('allowed');
+  });
+
+  it.each([
+    ['timeout', 'deny', 'expired'],
+    ['owner', 'approve', 'allowed'],
+  ] as const)('while the tap is on its way: by %s', async (by, decision, want) => {
+    const t = setup();
+    const { adapter, card } = await started(t);
+    let land: () => void = () => undefined;
+    adapter.decideImpl = () => new Promise((r) => (land = r));
+    const tap = t.service.decideApproval('u1', A, card.id, 'approve');
+    await until(() => adapter.decisions.length === 1);
+    adapter.push(resolved('apr-1', decision, by));
+    await pause();
+    expect(await status(t)).toBe('pending');
+    land();
+    expect(await tap).toMatchObject({ status: 'allowed' });
+    await until(async () => (await status(t)) === want);
+    await pause();
+    expect(await status(t)).toBe(want);
+    expect(adapter.decisions).toEqual([['apr-1', 'approve']]);
+    adapter.push('end');
+  });
+
+  it('while a tap that never reaches the computer is on its way: the event settles the card', async () => {
+    const t = setup();
+    const { adapter, card } = await started(t);
+    let fail: (e: Error) => void = () => undefined;
+    adapter.decideImpl = () => new Promise((_, reject) => (fail = reject));
+    const tap = t.service.decideApproval('u1', A, card.id, 'approve').catch((e: unknown) => e);
+    await until(() => adapter.decisions.length === 1);
+    adapter.push(resolved('apr-1', 'deny', 'timeout'));
+    await pause();
+    fail(new Error('down'));
+    expect(await tap).toBeInstanceOf(Error);
+    await until(async () => (await status(t)) === 'expired');
+    expect(shown(t, card.id)).toEqual(['pending', 'expired']);
+    adapter.push('end');
+  });
+
+  it.each(['timeout', 'cancelled', 'owner'] as const)(
+    'after an Allow that lost the race (%s): corrected to expired, once',
+    async (by) => {
+      const t = setup();
+      const { adapter, card } = await started(t);
+      await t.service.decideApproval('u1', A, card.id, 'approve');
+      adapter.push(resolved('apr-1', 'deny', by), resolved('apr-1', 'approve', 'owner'));
+      await until(async () => (await status(t)) === 'expired');
+      await pause();
+      expect(shown(t, card.id)).toEqual(['pending', 'allowed', 'expired']);
+      adapter.push('end');
+      await finished(t);
+      expect(await status(t)).toBe('expired');
+    },
+  );
+
+  it('after Allow, approve by owner confirms it, and a later timeout changes nothing', async () => {
+    const t = setup();
+    const { adapter, card } = await started(t);
+    await t.service.decideApproval('u1', A, card.id, 'approve');
+    adapter.push(resolved('apr-1', 'approve', 'owner'), resolved('apr-1', 'deny', 'timeout'));
+    await pause();
+    expect(await status(t)).toBe('allowed');
+    adapter.push('end');
+  });
+
+  it('a denied card is never turned into anything else', async () => {
+    const t = setup();
+    const { adapter, card } = await started(t);
+    await t.service.decideApproval('u1', A, card.id, 'deny');
+    adapter.push(resolved('apr-1', 'approve', 'owner'), resolved('apr-1', 'deny', 'timeout'));
+    await pause();
+    expect(shown(t, card.id)).toEqual(['pending', 'denied']);
+    adapter.push('end');
+  });
+
+  it('after the turn ended: ignored, and another turn cannot correct an old card', async () => {
+    const t = setup();
+    const { adapter, card } = await started(t);
+    await t.service.decideApproval('u1', A, card.id, 'approve');
+    adapter.push(ev('done', { status: 'completed' }), resolved('apr-1', 'deny', 'timeout'));
+    await finished(t);
+    await until(() => adapter.closed === 1);
+    await pause();
+    await send(t.service);
+    await until(() => t.adapters[1]?.turns.length === 1);
+    t.adapters[1]!.push(resolved('apr-1', 'deny', 'timeout'));
+    await pause();
+    expect(await status(t)).toBe('allowed');
+    t.adapters[1]!.push('end');
+  });
+
+  it('the next request in the turn gets its own card, and its own answer', async () => {
+    const t = setup();
+    const { adapter } = await started(t);
+    adapter.push(resolved('apr-1', 'deny', 'timeout'), approvalEvent('apr-2', 'Second'));
+    await until(async () => (await cards(t.store)).length === 2);
+    const second = (await cards(t.store)).find((c) => c.approval_id === 'apr-2')!;
+    expect(second.status).toBe('pending');
+    // A repeat about the first says nothing about the second.
+    adapter.push(resolved('apr-1', 'deny', 'timeout'));
+    await pause();
+    await t.service.decideApproval('u1', A, second.id, 'approve');
+    expect(adapter.decisions).toEqual([['apr-2', 'approve']]);
+    adapter.push('end');
+    await finished(t);
+    expect(
+      Object.fromEntries((await cards(t.store)).map((c) => [c.approval_id, c.status])),
+    ).toEqual({ 'apr-1': 'expired', 'apr-2': 'allowed' });
+  });
+
+  it('settling clears the timer and the quiet limit applies again', async () => {
+    vi.useFakeTimers();
+    const t = setup({ timeouts: { totalMs: 60_000, idleMs: 1_000, firstEventMs: 1_000 } });
+    await send(t.service);
+    await vi.advanceTimersByTimeAsync(5);
+    t.adapters[0]!.push(approvalEvent('apr-1'));
+    await vi.advanceTimersByTimeAsync(10_000);
+    t.adapters[0]!.push(resolved('apr-1', 'deny', 'timeout'));
+    await vi.advanceTimersByTimeAsync(5);
+    // Only the wait for the next event is left.
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(await userRow(t)).toMatchObject({ status: 'failed' });
+    expect(t.adapters[0]!.decisions).toEqual([]);
+  });
+
+  it.each(['pending', 'allowed'] as const)(
+    'a chat deleted while its card was %s: no crash, no frame, no card',
+    async (when) => {
+      const t = setup();
+      const { adapter, card } = await started(t);
+      if (when === 'allowed') await t.service.decideApproval('u1', A, card.id, 'approve');
+      const clearing = t.service.clear('u1', A);
+      adapter.push(resolved('apr-1', 'deny', 'timeout'));
+      await clearing;
+      const before = t.frames.length;
+      await pause();
+      expect(await cards(t.store)).toEqual([]);
+      expect(t.frames.slice(before).filter((f) => f.type === 'message.upserted')).toEqual([]);
+    },
+  );
+
+  it('the row gone while the turn still runs: the event is harmless', async () => {
+    const t = setup();
+    const { adapter, card } = await started(t);
+    await t.store.clearThread('u1', A);
+    adapter.push(resolved('apr-1', 'deny', 'timeout'), 'end');
+    await until(() => adapter.closed === 1);
+    expect(shown(t, card.id)).toEqual(['pending']);
+  });
+
+  it("a private chat's sealed card is untouched by another chat's events", async () => {
+    const t = setup();
+    await t.store.setPrivate('u1', B);
+    const sealed = await t.store.appendSealedMessage('u1', B, {
+      author: 'agent',
+      sealed: {
+        v: 1,
+        sender_device: `dev_${'c'.repeat(20)}`,
+        sender_seq: 1,
+        nonce: 'bm9uY2Vub25jZW5vbmNlbm9uY2U',
+        body: 'Y2lwaGVydGV4dA',
+        keys: [{ device: `dev_${'p'.repeat(20)}`, wrapped: 'd3JhcHBlZA' }],
+      },
+      approvalExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const before = await t.store.findMessageForUser('u1', sealed.message.id);
+    const { adapter } = await started(t);
+    adapter.push(resolved(sealed.message.id, 'approve', 'owner'));
+    adapter.push(resolved('apr-1', 'deny', 'timeout'), 'end');
+    await finished(t);
+    expect(await t.store.findMessageForUser('u1', sealed.message.id)).toEqual(before);
+  });
+});
+
+describe('expires_in_s: the card waits only as long as the computer', () => {
+  const timed = async (fields: object) => {
+    vi.useFakeTimers();
+    const t = setup({
+      timeouts: { totalMs: APPROVAL_HOLD_MS * 3, idleMs: 100, firstEventMs: 100 },
+    });
+    await send(t.service);
+    await vi.advanceTimersByTimeAsync(5);
+    const at = Date.now();
+    t.adapters[0]!.push({ ...approvalEvent('apr-1'), ...fields });
+    await vi.advanceTimersByTimeAsync(5);
+    const card = (await cards(t.store))[0]!;
+    return { t, card, holdMs: Date.parse(card.expires_at) - at };
+  };
+
+  it('a shorter time ends the card and denies then', async () => {
+    const { t, card, holdMs } = await timed({ expires_in_s: 300 });
+    expect(holdMs).toBe(300_000);
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect((await cards(t.store))[0]?.status).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect((await cards(t.store))[0]?.status).toBe('expired');
+    expect(t.adapters[0]!.decisions).toEqual([['apr-1', 'deny']]);
+    await expect(t.service.decideApproval('u1', A, card.id, 'approve')).rejects.toMatchObject({
+      code: 'approval_conflict',
+    });
+    t.adapters[0]!.push('end');
+    await vi.advanceTimersByTimeAsync(10);
+  });
+
+  // No field: what the connector's ACP agents send. They never report a settled request either.
+  it.each([[{}], [{ expires_in_s: 600 }]])('%j keeps the full 10 minutes', async (fields) => {
+    const { t, card, holdMs } = await timed(fields);
+    expect(holdMs).toBe(APPROVAL_HOLD_MS);
+    await vi.advanceTimersByTimeAsync(APPROVAL_HOLD_MS - 1_000);
+    expect(await t.service.decideApproval('u1', A, card.id, 'approve')).toMatchObject({
+      status: 'allowed',
+    });
+    expect(t.adapters[0]!.decisions).toEqual([['apr-1', 'approve']]);
+    t.adapters[0]!.push('end');
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await cards(t.store))[0]?.status).toBe('allowed');
+  });
+});

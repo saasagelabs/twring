@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RingService } from '../ring/service';
 import { CredentialCipher, messageKeys } from '../store/cipher';
 import type { AgentRecord } from '../store/repositories';
+import { APPROVAL_RING_DELAY_MS } from './approval-rings';
 import { ThreadService, ThreadServiceError } from './service';
 import { SqliteThreadStore } from './store';
 
@@ -80,11 +81,18 @@ const ask = (t: ReturnType<typeof setup>, requestId = 'req-1', expiresInS = 300)
   });
 
 describe('connector approvals', () => {
-  it('stores a card, chat-rings with the title only, and is idempotent', async () => {
+  it('stores a card, notifies, chat-rings later with the title only, and is idempotent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const t = setup({ invite: { id: 'inv_x' } as never });
     const first = await ask(t);
     expect(first.created).toBe(true);
     expect(first.approval.status).toBe('pending');
+    const again = await ask(t);
+    expect(again).toEqual({ approval: first.approval, created: false });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.rings).toEqual([]);
+    expect(t.pushes).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(APPROVAL_RING_DELAY_MS);
     expect(t.rings).toEqual([
       expect.objectContaining({
         userId: 'u1',
@@ -94,24 +102,17 @@ describe('connector approvals', () => {
       }),
     ]);
     expect(t.rings[0]).not.toHaveProperty('connectorId');
-    expect(t.pushes).toHaveLength(0);
-    const again = await ask(t);
-    expect(again).toEqual({ approval: first.approval, created: false });
-    expect(t.rings).toHaveLength(1);
+    expect(t.pushes).toHaveLength(1);
   });
 
-  it('pushes when the ring is refused', async () => {
-    const t = setup({ refused: 'owner_unavailable' });
-    await ask(t);
-    await vi.waitFor(() => expect(t.pushes).toHaveLength(1));
-  });
-
-  it('pushes at once while the owner is on another call, and asks for no held ring', async () => {
+  it('asks again, but for no held ring, while the owner is on another call, and pushes once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const t = setup({ refused: 'owner_busy' });
     await ask(t);
-    await vi.waitFor(() => expect(t.pushes).toHaveLength(1));
-    expect(t.rings).toHaveLength(1);
-    expect(t.rings[0]).not.toHaveProperty('hold');
+    await vi.advanceTimersByTimeAsync(APPROVAL_RING_DELAY_MS + 60_000);
+    expect(t.pushes).toHaveLength(1);
+    expect(t.rings).toHaveLength(5);
+    for (const ring of t.rings) expect(ring).not.toHaveProperty('hold');
   });
 
   it('refuses a private chat and a fourth pending approval', async () => {

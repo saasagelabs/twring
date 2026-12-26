@@ -16,6 +16,9 @@ import {
 export const MAX_AGENT_DELTA_CHARS = 4096;
 /** Longest activity/tool label shown in the call UI. */
 export const MAX_ACTIVITY_LABEL_CHARS = 80;
+/** Shortest and longest wait an agent may state for its own approval request, in seconds. */
+export const MIN_APPROVAL_EXPIRES_IN_S = 10;
+export const MAX_APPROVAL_EXPIRES_IN_S = 600;
 export const TEXT_TURN_TAG = '[Twring message]';
 
 const id = z.string().min(1).max(128);
@@ -76,6 +79,18 @@ export const agentEventSchema = z.discriminatedUnion('type', [
     action: approvalActionSchema,
     title: approvalTitleSchema,
     description: z.string().max(200).optional(),
+    /**
+     * How long the agent itself waits for the answer, in seconds, so a chat card never offers Allow
+     * for longer than that. Calls ignore it. Only a hint: a value out of range counts as absent
+     * instead of failing the turn, as a server that does not know the field would treat it.
+     */
+    expires_in_s: z
+      .number()
+      .int()
+      .min(MIN_APPROVAL_EXPIRES_IN_S)
+      .max(MAX_APPROVAL_EXPIRES_IN_S)
+      .optional()
+      .catch(undefined),
   }),
   z.object({
     type: z.literal('approval.resolved'),
