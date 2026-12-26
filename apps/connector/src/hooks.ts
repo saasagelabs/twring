@@ -1,5 +1,5 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 import {
   CONNECTOR_CLI_NAME,
@@ -25,6 +25,9 @@ import { posixQuote } from './preamble';
  *   `input-messages`, `last-assistant-message`
  *   (https://github.com/openai/codex/blob/main/docs/config.md#notify). Off unless asked for, since
  *   it fires after every turn.
+ *
+ * Neither rings at once: the phone rings only when the owner has not answered at the computer
+ * within about two minutes (hook-wait.ts).
  */
 
 export type HookSource = 'claude' | 'codex';
@@ -35,11 +38,16 @@ export interface HookRing {
   /** The agent's full words, for a message. */
   text: string;
   sessionRef?: string;
+  /** How long to give the owner to answer at the computer before ringing. */
+  waitMs: number;
+  /** What grows when someone goes on: Claude Code's transcript, or a Codex thread's file. */
+  watch?: { transcript: string; subagents: boolean } | { thread: string };
 }
 
 const claudeHookSchema = z
   .object({
     session_id: z.string().optional(),
+    transcript_path: z.string().optional(),
     hook_event_name: z.string().optional(),
     message: z.string().optional(),
     notification_type: z.string().optional(),
@@ -49,6 +57,14 @@ const claudeHookSchema = z
 /** The Claude Code notification types worth a ring; the installed hook's matcher. */
 const CLAUDE_RING_TYPES = ['permission_prompt', 'idle_prompt'] as const;
 export const CLAUDE_HOOK_MATCHER = CLAUDE_RING_TYPES.join('|');
+
+/**
+ * About two minutes since the agent began to wait, less what has gone by when the hook runs:
+ * Claude Code reports a permission prompt after about 6 s and an idle prompt after about 60 s.
+ */
+const PERMISSION_WAIT_MS = 114_000;
+const IDLE_WAIT_MS = 60_000;
+const CODEX_WAIT_MS = 120_000;
 
 const codexNotifySchema = z
   .object({
@@ -66,6 +82,16 @@ function reasonFrom(text: string | null | undefined, fallback: string): string {
 
 function sessionRef(value: string | undefined): string | undefined {
   return value !== undefined && sessionRefSchema.safeParse(value).success ? value : undefined;
+}
+
+/**
+ * A transcript path worth looking at: a local absolute `.jsonl` path. Never a network path
+ * (`\\host\share`): on Windows, only looking at one signs in to that host.
+ */
+function transcriptPath(value: string | undefined): string | undefined {
+  if (value === undefined || value.length > 4_096 || !value.endsWith('.jsonl')) return undefined;
+  if (!isAbsolute(value) || /^[\\/]{2}/.test(value) || /\p{Cc}/u.test(value)) return undefined;
+  return value;
 }
 
 /**
@@ -90,10 +116,17 @@ export function parseHookInput(source: HookSource, raw: string): HookRing | unde
       return undefined;
     }
     const ref = sessionRef(input.data.session_id);
+    const transcript = transcriptPath(input.data.transcript_path);
     return {
       reason: reasonFrom(input.data.message, 'Claude Code is waiting for you'),
       text: input.data.message?.trim() || 'Claude Code is waiting for you',
       ...(ref !== undefined && { sessionRef: ref }),
+      waitMs: type === 'idle_prompt' ? IDLE_WAIT_MS : PERMISSION_WAIT_MS,
+      // A permission prompt blocks only the main session: a subagent still at work in the background
+      // says nothing about the owner, and Claude Code does not ask twice.
+      ...(transcript !== undefined && {
+        watch: { transcript, subagents: type === 'idle_prompt' },
+      }),
     };
   }
   const input = codexNotifySchema.safeParse(json);
@@ -102,7 +135,8 @@ export function parseHookInput(source: HookSource, raw: string): HookRing | unde
   return {
     reason: reasonFrom(input.data['last-assistant-message'], 'Codex finished a turn'),
     text: input.data['last-assistant-message']?.trim() || 'Codex finished a turn',
-    ...(ref !== undefined && { sessionRef: ref }),
+    ...(ref !== undefined && { sessionRef: ref, watch: { thread: ref } }),
+    waitMs: CODEX_WAIT_MS,
   };
 }
 

@@ -750,6 +750,8 @@ describe('ring --cancel (release test: an agent could not cancel its ring)', () 
   });
 });
 
+const TRANSCRIPT = join(tmpdir(), 't.jsonl');
+
 describe('--from-hook parsing', () => {
   it('claude: a Notification with message and session id', () => {
     expect(
@@ -757,7 +759,7 @@ describe('--from-hook parsing', () => {
         'claude',
         JSON.stringify({
           session_id: 'abc-123',
-          transcript_path: '/t.jsonl',
+          transcript_path: TRANSCRIPT,
           cwd: '/w',
           hook_event_name: 'Notification',
           message: 'Claude needs your permission to use Bash',
@@ -767,7 +769,36 @@ describe('--from-hook parsing', () => {
       reason: 'Claude needs your permission to use Bash',
       text: 'Claude needs your permission to use Bash',
       sessionRef: 'abc-123',
+      waitMs: 114_000,
+      watch: { transcript: TRANSCRIPT, subagents: false },
     });
+  });
+
+  it("claude: subagents' files count for an idle prompt, not for a permission prompt", () => {
+    const watch = (type: string) =>
+      parseHookInput(
+        'claude',
+        JSON.stringify({ notification_type: type, transcript_path: TRANSCRIPT }),
+      )?.watch;
+    expect(watch('idle_prompt')).toEqual({ transcript: TRANSCRIPT, subagents: true });
+    expect(watch('permission_prompt')).toEqual({ transcript: TRANSCRIPT, subagents: false });
+  });
+
+  it('claude: a transcript path that is not a plain local file is not watched', () => {
+    const watch = (path: string) =>
+      parseHookInput('claude', JSON.stringify({ message: 'x', transcript_path: path }))?.watch;
+    expect(watch(TRANSCRIPT)).toEqual({ transcript: TRANSCRIPT, subagents: false });
+    for (const path of [
+      't.jsonl',
+      '../t.jsonl',
+      '/etc/passwd',
+      '\\\\evil.example\\share\\t.jsonl',
+      '//evil.example/share/t.jsonl',
+      `${TRANSCRIPT.slice(0, -6)}\u0000.jsonl`,
+      `/${'a'.repeat(5_000)}.jsonl`,
+    ]) {
+      expect(watch(path), path.slice(0, 40)).toBeUndefined();
+    }
   });
 
   it('claude: other events and junk ring nothing; no message falls back', () => {
@@ -776,6 +807,7 @@ describe('--from-hook parsing', () => {
     expect(parseHookInput('claude', JSON.stringify({ hook_event_name: 'Notification' }))).toEqual({
       reason: 'Claude Code is waiting for you',
       text: 'Claude Code is waiting for you',
+      waitMs: 114_000,
     });
   });
 
@@ -786,9 +818,10 @@ describe('--from-hook parsing', () => {
         message: 'Needs you',
         ...(type !== undefined && { notification_type: type }),
       });
-    const ring = { reason: 'Needs you', text: 'Needs you' };
+    const ring = { reason: 'Needs you', text: 'Needs you', waitMs: 114_000 };
     expect(parseHookInput('claude', input('permission_prompt'))).toEqual(ring);
-    expect(parseHookInput('claude', input('idle_prompt'))).toEqual(ring);
+    // An idle prompt comes a minute after the wait began.
+    expect(parseHookInput('claude', input('idle_prompt'))).toEqual({ ...ring, waitMs: 60_000 });
     expect(parseHookInput('claude', input('auth_success'))).toBeUndefined();
     expect(parseHookInput('claude', input('elicitation_dialog'))).toBeUndefined();
     expect(parseHookInput('claude', input())).toEqual(ring);
@@ -821,6 +854,8 @@ describe('--from-hook parsing', () => {
       reason: 'Done: 3 files changed.',
       text: 'Done: 3 files changed.',
       sessionRef: 'th_1',
+      waitMs: 120_000,
+      watch: { thread: 'th_1' },
     });
     expect(parseHookInput('codex', JSON.stringify({ type: 'other' }))).toBeUndefined();
   });

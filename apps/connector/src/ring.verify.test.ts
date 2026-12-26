@@ -10,6 +10,7 @@ import { createAdapter, type LocalAgentConfig } from './agents';
 import { saveConfig, type ConnectorConfig } from './config';
 import type { LocalAgentEvent } from './events';
 import { fakeSpawner } from './fake-child';
+import { HOOK_WAIT_ENV } from './hook-wait';
 import {
   claudeSettingsPath,
   codexConfigPath,
@@ -268,9 +269,10 @@ function runCli(
   configDir: string,
   args: string[],
   stdin: string,
+  env: NodeJS.ProcessEnv = {},
 ): Promise<{ code: number | null; stderr: string }> {
   const child = spawn(process.execPath, ['--import', 'tsx', CLI, ...args], {
-    env: { ...process.env, CORD_CONNECT_CONFIG_DIR: configDir },
+    env: { ...process.env, CORD_CONNECT_CONFIG_DIR: configDir, ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -306,8 +308,12 @@ describe('ring --from-hook always exits 0', () => {
   it('with an unreachable server', async () => {
     const dir = await tempDir();
     await saveConfig(join(dir, 'config.json'), config('http://127.0.0.1:9'));
-    const hook = JSON.stringify({ hook_event_name: 'Notification', message: 'Needs you' });
-    const res = await runCli(dir, ['ring', '--from-hook', 'claude'], hook);
+    // The waiting copy, whose time has come: the hook itself no longer talks to the server.
+    const job = { reason: 'Needs you', deadline: Date.now() };
+    const res = await runCli(dir, ['ring', '--from-hook', 'claude', '--hook-wait'], '', {
+      [HOOK_WAIT_ENV]: JSON.stringify(job),
+    });
     expect(res.code).toBe(0);
+    expect(res.stderr).toContain('Could not reach');
   }, 30_000);
 });
