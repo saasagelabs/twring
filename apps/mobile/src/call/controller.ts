@@ -436,7 +436,8 @@ export class CallController {
       },
     };
     this.decidingApproval = false;
-    this.agentName = agentName ?? 'Twring test line';
+    this.agentName =
+      agentName ?? (request.agent_id === undefined ? 'Twring test line' : 'Your agent');
     this.background = undefined;
     this.backgroundRefused = false;
     this.cleanup = undefined;

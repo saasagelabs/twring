@@ -1735,6 +1735,17 @@ describe('CallController background service (milestone 8)', () => {
     expect(background.log).toEqual(['prepare', 'start:Twring test line', 'started', 'stop']);
   });
 
+  it('names an agent with no known name plainly, never as the test line', async () => {
+    const background = new FakeBackground();
+    const ctx = setup({ background });
+    void ctx.controller.start({ agent_id: 'agt_1' });
+    await settle();
+    ctx.create.resolve(SESSION);
+    await settle();
+    await ctx.controller.hangUp();
+    expect(background.log).toContain('start:Your agent');
+  });
+
   it('stops when media fails to connect after the session was created', async () => {
     const background = new FakeBackground();
     const ctx = setup({ background });
