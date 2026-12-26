@@ -66,6 +66,7 @@ try:  # loaded by Hermes as a package
         MAX_KEPT_REPLY,
         connector_hello,
         control_command,
+        no_em_dashes,
         parse_frame,
         session_ready,
         tool_name,
@@ -119,6 +120,7 @@ except ImportError:  # loaded directly (tests)
         MAX_KEPT_REPLY,
         connector_hello,
         control_command,
+        no_em_dashes,
         parse_frame,
         session_ready,
         tool_name,
@@ -260,7 +262,9 @@ CALL_HINT = (
     "the line until your owner says goodbye or asks you to hang up; only then end that reply with "
     "⟪hangup⟫. Finishing an answer or giving your news does not end the call. A turn that starts "
     f"with {TEXT_TURN_TAG} was typed in the Twring chat: answer in normal written text; markdown, "
-    "lists and code are fine there, and the call rules do not apply. If a call ends while you are "
+    "lists and code are fine there, and the call rules do not apply. Strict rule, on calls, in the "
+    "chat, in messages and in rings: never use em dashes; use a comma, a colon, parentheses or a new "
+    "sentence. If a call ends while you are "
     "still working on something your owner asked for, keep going and finish it: your final reply "
     "reaches their Twring chat, and Twring may ring them with it. To send a photo, PDF or text file, "
     "write MEDIA:<absolute path> on its own line; on a call it goes to their Twring chat, so say you "
@@ -712,7 +716,7 @@ class TwringAdapter(BasePlatformAdapter):
         turn = self._controls.pop(key, None)
         if turn is None:
             return False
-        await self._emit(turn, [*turn.text(text), *turn.finish(status)])
+        await self._emit(turn, [*turn.text(no_em_dashes(text)), *turn.finish(status)])
         return True
 
     async def _end_quiet_control(self, key: str) -> None:
@@ -1545,7 +1549,7 @@ class TwringAdapter(BasePlatformAdapter):
         turn = self._turn_for()
         logger.info("Twring: reply of %d chars for %s", len(content), turn.turn_id if turn else "no open turn")
         if turn is not None and not turn.finished:
-            delta = turn.reply.final(content)
+            delta = turn.reply.final(content, exact=bool((metadata or {}).get("is_approval_prompt")))
             sent = await self._deliver_text(turn, delta)
             key = _turn_key(turn.channel, turn.turn_id)
             if asks and sent and turn.surface == "text" and turn.written <= MAX_KEPT_REPLY:
@@ -1576,7 +1580,8 @@ class TwringAdapter(BasePlatformAdapter):
             return SendResult(success=False, error="Twring is not connected")
         meta = metadata or {}
         ring = self._ring_on_delivery and bool(meta.get("job_id")) and meta.get("notify", True) is not False
-        result = await deliver(self._http, self._server, self._token, content, ring=ring)
+        exact = bool(meta.get("is_approval_prompt"))
+        result = await deliver(self._http, self._server, self._token, content, ring=ring, exact=exact)
         if not result.get("success"):
             return SendResult(success=False, error=str(result.get("error", "Twring refused the message")))
         return SendResult(success=True, message_id=result.get("message_id"))
@@ -1655,7 +1660,7 @@ class TwringAdapter(BasePlatformAdapter):
         # The turn may have been stopped, hung up or dropped during the upload: look again.
         turn = self._open_chat_turn(key)
         if turn is not None:
-            if words and files and await self._emit(turn, turn.paragraph(words)):
+            if words and files and await self._emit(turn, turn.paragraph(no_em_dashes(words))):
                 words = ""
             while files and turn.files < MAX_FILES and self._open_chat_turn(key) is turn:
                 if not await self._emit(turn, [turn.file(files[0].name, files[0].mime_type, files[0].id)]):
@@ -2073,11 +2078,12 @@ def _approval_wait_s() -> float:
 
 
 async def deliver(
-    http: Any, server: str, token: str, content: str, *, ring: bool, files: Optional[list[SentFile]] = None
+    http: Any, server: str, token: str, content: str, *, ring: bool, files: Optional[list[SentFile]] = None,
+    exact: bool = False,
 ) -> dict[str, Any]:
     """Posts `content`, with any uploaded `files`, to the owner's Twring chat with Hermes, then rings
     with its first sentence."""
-    text = content.strip()
+    text = content.strip() if exact else no_em_dashes(content.strip())
     if not text and not files:
         return {"success": False, "error": "empty message"}
     lost: list[SentFile] = []
@@ -2085,7 +2091,7 @@ async def deliver(
         if files:
             posted, lost = await post_files(http, server, token, text, files, delivery=uuid.uuid4())
         else:
-            posted = await post_chat_message(http, server, token, text, origin="agent")
+            posted = await post_chat_message(http, server, token, text, origin="agent", exact=exact)
     except LinkError as error:
         if not files or error.code is None:
             return {"success": False, "error": str(error)}

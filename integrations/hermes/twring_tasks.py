@@ -22,12 +22,12 @@ import httpx
 
 try:  # loaded by Hermes as a package
     from . import twring_calls, twring_outbound
-    from .twring_core import AGENT_ID
+    from .twring_core import AGENT_ID, no_em_dashes
     from .twring_link import _error_code
 except ImportError:  # loaded directly (tests)
     import twring_calls  # type: ignore[no-redef]
     import twring_outbound  # type: ignore[no-redef]
-    from twring_core import AGENT_ID  # type: ignore[no-redef]
+    from twring_core import AGENT_ID, no_em_dashes  # type: ignore[no-redef]
     from twring_link import _error_code  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ def _within(char: str, ranges: tuple[tuple[int, int], ...]) -> bool:
 
 def _clean(text: str) -> str:
     kept = (" " if _within(char, _UNSAFE) else char for char in text if not _within(char, _INVISIBLE))
-    return " ".join("".join(kept).split())
+    return no_em_dashes(" ".join("".join(kept).split()))
 
 
 def _length(text: str) -> int:

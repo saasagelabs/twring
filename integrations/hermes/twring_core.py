@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -195,6 +196,59 @@ class TurnState:
         return events
 
 
+_EM_DASH = "\u2014"
+#: A run of backticks, a line end, or em dashes with the spaces around them.
+_DASH_OR_CODE = re.compile(rf"`+|\n|[ \t]*{_EM_DASH}(?:[ \t]*{_EM_DASH})*[ \t]*")
+#: Spaces and em dashes a draft ends with, unless a sentence ended before them.
+_OPEN_END = re.compile(rf"(?<![.!?:;,\s])[ \t]*{_EM_DASH}[ \t{_EM_DASH}]*\Z|(?<![.!?:;,\s])[ \t]+\Z|{_EM_DASH}[ \t{_EM_DASH}]*\Z")
+
+
+def no_em_dashes(text: str, *, draft: bool = False) -> str:
+    """`text` with every em dash written another way; code between backticks stays as it is.
+
+    The owner never wants one, and a model told so still slips. With `draft` the text may go on: an
+    end that depends on what follows is left out, so each draft starts with the one before it."""
+    if draft:
+        text = _OPEN_END.sub("", text)
+    if _EM_DASH not in text:
+        return text
+    out: list[str] = []
+    fence = ""  # the backticks that opened the code we are in
+    end = 0
+    for found in _DASH_OR_CODE.finditer(text):
+        out.append(text[end : found.start()])
+        end = found.end()
+        token = found.group()
+        if token[0] == "`":
+            if not fence:
+                fence = token
+            elif token == fence:
+                fence = ""
+        elif token == "\n":
+            if len(fence) < 3:
+                fence = ""
+        elif not fence:
+            token = _instead_of_dash(text[: found.start()], token, text[end : end + 1])
+        out.append(token)
+    out.append(text[end:])
+    return "".join(out)
+
+
+def _instead_of_dash(before: str, dash: str, after: str) -> str:
+    last = before[-1:]
+    if last in ("", "\n", "|", "(", "[", '"'):  # a list item, an empty table cell, the sign itself
+        return dash.replace(_EM_DASH, "-")
+    ended = last in ".!?:;,"  # a draft sends the spaces after these at once, so they stay
+    spaces = dash[: dash.index(_EM_DASH)] if ended else ""
+    if after in ("", "\n"):
+        return spaces
+    if last.isdigit() and after.isdigit() and dash == _EM_DASH:
+        return "-"
+    if ended:
+        return spaces or " "
+    return ", "
+
+
 class ReplyStream:
     """Turns Hermes's streaming drafts (the whole reply so far) into only the words not yet sent.
 
@@ -216,14 +270,17 @@ class ReplyStream:
         if self._draft_id is not None and draft_id != self._draft_id:
             self._sent = ""
         self._draft_id = draft_id
-        return self._advance(content)
+        return self._advance(no_em_dashes(content, draft=True))
 
-    def final(self, content: str) -> str:
+    def final(self, content: str, *, exact: bool = False) -> str:
         """The finished answer. Words already sent are not repeated: when only the formatting
         changed (markdown removed, punctuation added), just the new words are added. An answer
         unlike what was sent (a progress note went first) is said whole as a new paragraph: losing
-        an answer is worse than repeating a few words."""
+        an answer is worse than repeating a few words. `exact` keeps em dashes: a request for the
+        owner's OK shows the command as it will run."""
         self._draft_id = None
+        if not exact:
+            content = no_em_dashes(content)
         if self._sent == "" or content.startswith(self._sent):
             return self._advance(content)
         sent, said = _words(self._sent), _words(content)

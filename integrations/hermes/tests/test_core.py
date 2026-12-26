@@ -8,6 +8,7 @@ from twring_core import (
     AGENT_ID,
     MAX_DELTA_CHARS,
     ReplyStream,
+    no_em_dashes,
     TurnState,
     approval_choice,
     approval_required,
@@ -133,6 +134,45 @@ class TestTurnState:
 
     def test_finish_without_text_is_just_done(self):
         assert [e["type"] for e in TurnState("ch_1", "t1", "call").finish("failed")] == ["done"]
+
+
+D = "\u2014"  # an em dash
+
+
+class TestNoEmDashes:
+    @pytest.mark.parametrize("text, said", [
+        (f"It passed {D} all of it", "It passed, all of it"),
+        (f"It passed{D}all of it", "It passed, all of it"),
+        (f"It passed {D}{D} all", "It passed, all"),
+        (f"Done. {D} Next one", "Done. Next one"),
+        (f"Pages 10{D}20", "Pages 10-20"),
+        (f"{D} one\n{D} two", "- one\n- two"),
+        (f"| a | {D} |", "| a | - |"),
+        (f"wait {D}\nnext {D}", "wait\nnext"),
+        (f"run `a {D} b` now {D} ok", f"run `a {D} b` now, ok"),
+        (f"```\nx {D} y\n```\nso {D} yes", f"```\nx {D} y\n```\nso, yes"),
+        (f"a ` b\nc {D} d", "a ` b\nc, d"),
+        ("A plain - line, 1\u20132", "A plain - line, 1\u20132"),
+    ])
+    def test_every_em_dash_outside_code_is_written_another_way(self, text, said):
+        assert no_em_dashes(text) == said
+        assert no_em_dashes(said) == said
+
+    @pytest.mark.parametrize("text", [
+        f"It passed {D} all of it. {D} Next{D}one {D}\n{D} item `x {D} y` {D} end {D}",
+        f"```\na {D} b\n``` {D} 10{D}20 {D}{D} (see {D} it) | {D} | \n  {D} last",
+    ])
+    def test_a_reply_streamed_letter_by_letter_reads_the_same_as_the_whole(self, text):
+        stream = ReplyStream()
+        said = "".join(stream.draft(1, text[:n]) for n in range(1, len(text) + 1)) + stream.final(text)
+        assert said == no_em_dashes(text)
+
+    def test_a_finished_sentence_is_not_held_back(self):
+        assert ReplyStream().draft(1, "On it. ") == "On it. "
+
+    def test_a_request_for_the_owners_ok_keeps_the_command_as_it_is(self):
+        text = f"May I run: rm a {D} b"
+        assert ReplyStream().final(text, exact=True) == text
 
 
 class TestReplyStream:
