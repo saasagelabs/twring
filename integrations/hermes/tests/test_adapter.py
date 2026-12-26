@@ -275,8 +275,9 @@ async def test_a_short_answer_a_tool_worked_for_still_rings(linked, hooks, monke
     assert await hang_up_then_answer(linked, monkeypatch, "Tests passed.", **{when: tool}) == "call_turn"
 
 
-async def test_a_question_back_after_the_hang_up_still_rings(linked, hooks, monkeypatch):
-    assert await hang_up_then_answer(linked, monkeypatch, "Should I go ahead?") == "call_turn"
+async def test_a_goodbye_that_ends_in_a_polite_question_is_a_message(linked, hooks, monkeypatch):
+    said = "Sounds good, no rush. Anything else you need?"
+    assert await hang_up_then_answer(linked, monkeypatch, said) == "text_turn"
 
 
 @pytest.mark.parametrize("words_first", [True, False])
