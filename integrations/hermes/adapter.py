@@ -279,9 +279,15 @@ class TwringAdapter(BasePlatformAdapter):
     _EA_CMD_BUDGET = 160
 
     def _exec_approval_cmd_budget(self, description: str, smart_denied: bool) -> int:
-        """A typed turn's card shows more. Hermes sends a command over this as a message first."""
-        turn = self._turn_for()
-        if turn is not None and turn.surface == "text":
+        """A typed turn's card shows more. Hermes sends a command over this as a message first. It may
+        ask on its agent thread, so this only reads: which turn asks is settled when the card is sent."""
+        current = self._current
+        if current is not None and not current.finished:
+            turns = [current]
+        else:
+            # Copied in one step: the loop may change it meanwhile.
+            turns = [turn for turn in dict(self._turns).values() if not turn.finished]
+        if turns and all(turn.surface == "text" for turn in turns):
             return MAX_APPROVAL_DESCRIPTION
         return super()._exec_approval_cmd_budget(description, smart_denied)
 
@@ -388,6 +394,7 @@ class TwringAdapter(BasePlatformAdapter):
         unregister_waiter(self._waiter)
         unregister_finder(self._asked_on)
         self._end_holds()
+        self._deny_lost_cards()
         self._release_call_approvals()
         self._loop = None
         with contextlib.suppress(Exception):
@@ -508,6 +515,7 @@ class TwringAdapter(BasePlatformAdapter):
         for key, turn in list(self._turns.items()):
             if not turn.finished:
                 self._orphan_text.setdefault(key, "")
+        self._deny_lost_cards()
         self._release_call_approvals()
         self._end_holds()
         self._channels.clear()
@@ -985,30 +993,39 @@ class TwringAdapter(BasePlatformAdapter):
         if entry is None:
             return
         session_key, turn_key, waiting = entry
+        turn = self._turns.get(turn_key)
         decision = "approve" if message.get("decision") == "approve" else "deny"
         if waiting is not None:
             # Asked for the phone-approval transport: it hands the choice to Hermes itself.
             try:
                 waiting.set_result(decision)
+                resolved = True
             except concurrent.futures.InvalidStateError:
-                # Timed out or released first: that path owns the card's outcome, so say nothing.
-                return
-            resolved = True
+                # The wait ran out first. A chat keeps its card, which must not go on saying Allowed;
+                # a call's card is gone with the tap, so nothing is said there.
+                if turn is None or turn.surface != "text":
+                    return
+                resolved = False
         else:
-            from tools.approval import resolve_gateway_approval_card
+            resolved = self._answer_hermes(session_key, approval_id, decision)
+        if turn is not None and not turn.finished:
+            by = "owner" if resolved else "timeout"
+            final = decision if resolved else "deny"
+            await self._emit(turn, [turn.event("approval.resolved", approval_id=approval_id, decision=final, by=by)])
 
-            resolved = resolve_gateway_approval_card(
+    def _answer_hermes(self, session_key: str, approval_id: str, decision: str) -> bool:
+        """Answers an approval Hermes itself waits on; False when it no longer does."""
+        from tools.approval import resolve_gateway_approval_card
+
+        return bool(
+            resolve_gateway_approval_card(
                 session_key,
                 approval_choice(decision),
                 approval_id,
                 actor_id=OWNER_ID,
                 extra=getattr(self.config, "extra", None),
             )
-        turn = self._turns.get(turn_key)
-        if turn is not None and not turn.finished:
-            by = "owner" if resolved else "timeout"
-            final = decision if resolved else "deny"
-            await self._emit(turn, [turn.event("approval.resolved", approval_id=approval_id, decision=final, by=by)])
+        )
 
     # ── Hermes → Twring ───────────────────────────────────────────────────────────────────────
 
@@ -1507,13 +1524,16 @@ class TwringAdapter(BasePlatformAdapter):
             return SendResult(success=False, error="Twring cannot show this approval as a card")
         if request_id in self._approvals:
             return SendResult(success=True, message_id=request_id)
+        key = _turn_key(turn.channel, turn.turn_id)
+        if self._has_card(key):
+            return SendResult(success=False, error="Another approval already waits on this Twring turn")
         kind = getattr(prompt, "kind", "command")  # not in Hermes 0.23.2
         card = typed_approval_required(
             turn, request_id, prompt.command, prompt.description, _approval_wait_s(), kind=kind
         )
         if card is None:
             return SendResult(success=False, error="The command is too long for Twring's approval card")
-        self._approvals[request_id] = (prompt.session_key, _turn_key(turn.channel, turn.turn_id), None)
+        self._approvals[request_id] = (prompt.session_key, key, None)
         if not self._watch_approval(prompt.session_key, request_id):
             self._approvals.pop(request_id, None)  # settled already: a card now could not be answered
             return SendResult(success=True)
@@ -1521,6 +1541,11 @@ class TwringAdapter(BasePlatformAdapter):
             self._approvals.pop(request_id, None)
             return SendResult(success=False, error="Twring is not connected")
         return SendResult(success=True, message_id=request_id)
+
+    def _has_card(self, key: str) -> bool:
+        """Whether the turn `key` shows an approval now. Twring takes one a turn and denies a second at
+        once, which Hermes would hear as the owner's no."""
+        return any(turn_key == key for _, turn_key, _ in self._approvals.values())
 
     def _watch_approval(self, session_key: str, request_id: str) -> bool:
         """Closes the card when Hermes stops waiting (its timeout, `/stop`, an answer given somewhere
@@ -1626,8 +1651,8 @@ class TwringAdapter(BasePlatformAdapter):
             known = self._approvals.get(request_id)
             if known is not None:
                 return known[2]  # asked already: one card, one answer
-            if any(turn_key == key for _, turn_key, _ in self._approvals.values()):
-                return None  # Twring shows one card a turn and denies a second: this one goes to the phone card
+            if self._has_card(key):
+                return None  # this one goes to the phone card
             card = typed_approval_required(turn, request_id, command, description, timeout_s)
             if card is None:
                 return None
@@ -1653,11 +1678,24 @@ class TwringAdapter(BasePlatformAdapter):
 
     def _release_call_approvals(self) -> None:
         """The call dropped: transport approvals still waiting go back to the transport (None), which
-        asks on the phone card with the time left. Gateway approvals stay as they were."""
+        asks on the phone card with the time left. Gateway approvals of a call stay as they were."""
         for approval_id, (_, _, waiting) in list(self._approvals.items()):
             if waiting is not None:
                 self._approvals.pop(approval_id, None)
                 _answer(waiting, None)
+
+    def _deny_lost_cards(self) -> None:
+        """The link dropped: Twring has expired the cards of its typed turns, so Hermes stops waiting
+        for an answer that cannot come."""
+        for approval_id, (session_key, turn_key, waiting) in list(self._approvals.items()):
+            turn = self._turns.get(turn_key)
+            if waiting is not None or turn is None or turn.surface != "text":
+                continue
+            self._approvals.pop(approval_id, None)
+            try:
+                self._answer_hermes(session_key, approval_id, "deny")
+            except Exception as error:  # Hermes's own timeout still ends it as a no
+                logger.warning("Twring: could not end a waiting approval (%s)", type(error).__name__)
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         return {"name": "Twring", "type": "dm", "chat_id": chat_id}

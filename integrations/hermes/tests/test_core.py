@@ -208,9 +208,9 @@ class TestApprovals:
 
     def test_a_typed_card_drops_the_reason_before_it_cuts_anything(self):
         turn = TurnState("ch_1", "t1", "text")
-        # 2 characters of blank line between the command and the reason.
-        assert typed_approval_required(turn, "r", "x" * 190, "y" * 8, 300)["description"] == "x" * 190 + "\n\n" + "y" * 8
-        assert typed_approval_required(turn, "r", "x" * 190, "y" * 9, 300)["description"] == "x" * 190
+        # 7 more between the command and the reason: the blank line and "Why: ".
+        assert typed_approval_required(turn, "r", "x" * 190, "y" * 3, 300)["description"] == "x" * 190 + "\n\nWhy: yyy"
+        assert typed_approval_required(turn, "r", "x" * 190, "y" * 4, 300)["description"] == "x" * 190
 
     @pytest.mark.parametrize(("wait", "sent"), [(300, 300), (57.9, 57), (3, 10), (86400, 600)])
     def test_a_typed_card_says_how_long_it_waits(self, wait, sent):

@@ -1016,7 +1016,7 @@ async def test_an_approval_in_a_typed_turn_is_a_card_on_that_turn(linked, gate, 
     (card,) = frames(fake, "approval.required")
     assert (card["turn_id"], card["approval_id"], card["action"]) == ("t40", "req1", "run_command")
     assert card["title"] == "Run a command"
-    assert card["description"] == "rm -rf build\n\nDeletes files"
+    assert card["description"] == "rm -rf build\n\nWhy: Deletes files"
     assert card["expires_in_s"] == 300
     assert gate.answers == []  # nothing is decided until the owner taps
     await decide(fake, "req1", decision)
@@ -1091,16 +1091,80 @@ async def test_a_repeated_or_settled_request_makes_no_second_card(linked, gate):
     assert len(frames(fake, "approval.required")) == 1
 
 
-async def test_two_requests_in_one_turn_are_answered_apart(linked, gate):
+async def test_one_card_waits_in_a_turn_and_the_next_can_follow(linked, gate):
+    """Twring denies a second card at once while one waits, and Hermes would take that for the
+    owner's no: it asks in its own words instead."""
     adapter, fake, _ = linked
     await typed_run(linked)
-    for request_id in ("req1", "req2"):
+    for request_id in ("req1", "req2", "req3"):
         gate.ask(request_id)
-        await adapter._send_exec_approval_prompt(approval(request_id, command=f"rm {request_id}"))
-    await decide(fake, "req2", "deny")
-    assert gate.answers == [(TWRING_SESSION, "deny", "req2")] and list(gate.waiting) == ["req1"]
-    await decide(fake, "req1", "approve")
-    assert gate.answers[1:] == [(TWRING_SESSION, "once", "req1")]
+    assert (await adapter._send_exec_approval_prompt(approval("req1", command="rm one"))).success
+    assert not (await adapter._send_exec_approval_prompt(approval("req2", command="rm two"))).success
+    await decide(fake, "req1", "deny")
+    assert (await adapter._send_exec_approval_prompt(approval("req3", command="rm three"))).success
+    await decide(fake, "req3", "approve")
+    assert gate.answers == [(TWRING_SESSION, "deny", "req1"), (TWRING_SESSION, "once", "req3")]
+    assert list(gate.waiting) == ["req2"]  # nobody answered it
+    assert [c["approval_id"] for c in frames(fake, "approval.required")] == ["req1", "req3"]
+
+
+@pytest.mark.parametrize("how", ["drop", "disconnect"])
+async def test_a_dropped_link_ends_hermes_own_wait_for_a_typed_card(linked, gate, how):
+    adapter, fake, events = linked
+    await typed_run(linked)
+    gate.ask("req1")
+    await adapter._send_exec_approval_prompt(approval())
+    if how == "drop":
+        await fake.socket.close(code=1011)
+    else:
+        await adapter.disconnect()
+    await until(lambda: gate.answers)
+    assert gate.answers == [(TWRING_SESSION, "deny", "req1")] and adapter._approvals == {}
+
+
+async def test_a_dropped_link_leaves_a_calls_own_approval_as_it_was(linked, gate):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Clean up", turn_id="t43")
+    await adapter.on_processing_start(event)
+    gate.ask("req1")
+    await adapter._send_exec_approval_prompt(approval())
+    adapter._drop_open_turns()
+    assert gate.answers == [] and "req1" in adapter._approvals
+
+
+@pytest.mark.parametrize("surface", ["text", None])
+async def test_a_tap_just_after_the_wait_ran_out_never_leaves_the_card_allowed(linked, surface):
+    """The wait ends on Hermes's thread; the tap can reach the loop before the card is closed. A
+    call's card went with the tap, so there the frames stay as they were: none."""
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Clean up", surface=surface, turn_id="t44")
+    await adapter.on_processing_start(event)
+    waiting = await adapter._open_call_approval(TWRING_SESSION, "req1", "rm x", "", 30)
+    assert waiting.cancel()
+    await adapter._on_approval_decision({"approval_id": "req1", "decision": "approve"})
+    await adapter._expire_call_approval("req1")
+    await asyncio.sleep(0.05)
+    said = [(m["decision"], m["by"]) for m in frames(fake, "approval.resolved")]
+    assert said == ([("deny", "timeout")] if surface == "text" else [])
+
+
+@pytest.mark.parametrize("surface, budget", [(None, 160), ("text", 200)])
+async def test_hermes_may_measure_the_card_on_its_own_thread(linked, monkeypatch, surface, budget):
+    """A newer Hermes asks what fits on its agent thread, which has no event loop."""
+    adapter, fake, events = linked
+
+    def measured():
+        return adapter._exec_approval_cmd_budget("", False)
+
+    assert await asyncio.to_thread(measured) == 160  # no turn at all
+    event = await turn(fake, events, "Clean up", surface=surface, turn_id="t45")
+    await adapter.on_processing_start(event)
+    assert await asyncio.to_thread(measured) == budget
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert adapter._current is None and list(adapter._awaiting) == ["ch_1/t45"]
+    adapter._awaiting["ch_1/t45"] = float("-inf")  # past its time: only the loop may give it up
+    assert await asyncio.to_thread(measured) == budget
+    assert list(adapter._awaiting) == ["ch_1/t45"]
 
 
 async def test_a_card_that_could_not_be_sent_is_not_left_waiting(linked, gate, monkeypatch):
@@ -1151,7 +1215,7 @@ async def test_with_phone_approvals_on_a_typed_turn_asks_on_its_own_card(linked,
     asking = ask_transport("req1", timeout_s=0.4 if decision is None else 45)
     await fake.wait_for(lambda m: m["type"] == "approval.required")
     (card,) = frames(fake, "approval.required")
-    assert card["description"] == "rm -rf build\n\nDeletes files"
+    assert card["description"] == "rm -rf build\n\nWhy: Deletes files"
     assert card["expires_in_s"] == (10 if decision is None else 45)
     if decision is not None:
         await decide(fake, "req1", decision)

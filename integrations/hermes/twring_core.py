@@ -280,7 +280,7 @@ def typed_approval_required(
     if not command.strip() or _js_len(command) > MAX_APPROVAL_DESCRIPTION:
         return None
     reason = str(description or "").strip()
-    whole = f"{command}\n\n{reason}"
+    whole = f"{command}\n\nWhy: {reason}"  # named, or a command with a blank line could pass for both
     shows_reason = reason not in ("", command.strip()) and _js_len(whole) <= MAX_APPROVAL_DESCRIPTION
     is_command = kind == "command"
     return turn.event(
