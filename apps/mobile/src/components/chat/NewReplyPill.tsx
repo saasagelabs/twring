@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, SlideInDown, useReducedMotion } from 'react-native-reanimated';
 import { font } from '@/theme/fonts';
 import { radius, type, usePalette } from '@/theme/tokens';
+import { STATUS_LINE_ROOM } from './StatusLine';
 import { pillLabel } from '@/threads/scroll-state';
 
 /** Sits above the message box while new replies arrive below what the reader is looking at. */
@@ -43,7 +44,13 @@ export function UnreadDivider() {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: 0, right: 0, bottom: 52, alignItems: 'center' },
+  wrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: STATUS_LINE_ROOM + 12,
+    alignItems: 'center',
+  },
   pill: {
     minHeight: 44,
     minWidth: 44,
