@@ -488,6 +488,17 @@ describe('on disk', () => {
     expect(await again.listTasks('u1', A)).toMatchObject([{ title: 'T', note: 'n' }]);
     expect(row().key_hash).not.toBe(before.key_hash);
     expect(JSON.parse(row().body)).toMatchObject({ key_version: 2 });
+    await again.close();
+
+    // The old key is retired: neither the task nor the owner's removal is forgotten.
+    const retired = new CredentialCipher(
+      messageKeys({ currentVersion: 2, keys: new Map([[2, two!]]) }),
+    );
+    const last = store(path, retired);
+    expect(await last.upsertTask('u1', A, { key: 'gone', title: 'G' })).toMatchObject({
+      kind: 'removed',
+    });
+    expect(await last.listTasks('u1', A)).toMatchObject([{ title: 'T', note: 'n' }]);
     raw.close();
   });
 
