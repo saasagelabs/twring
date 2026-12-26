@@ -87,6 +87,16 @@ Allow runs that one command once. If you do not answer, or Hermes stops waiting 
 
 A command over 500 characters, an unlinked computer, a private chat, or a Twring server that refuses or cannot be reached goes back to Hermes's own prompt at the computer.
 
+## Type a command while Hermes works
+
+In the Twring chat, these work at once, even while Hermes is still on your last message:
+
+- `/stop` stops the work. On newer Hermes versions it also ends the work this chat has going in the background, the same as the Stop button. A request that was waiting for your OK is closed and its command does not run. If the work has just ended, it says so and leaves your next message alone.
+- `/approve` allows the one command that is waiting, once. `/deny` says no to it. They work for a request that did not fit a card too, once Hermes has shown you the whole command.
+- `/status` shows what Hermes is doing, as its own message.
+
+`/approve` takes nothing after it: `/approve session` or `/approve always` is refused, and nothing is allowed. With more than one request waiting it allows none of them, so you never approve the wrong one. A request answered somewhere else, such as in Telegram, shows here as it was answered.
+
 ## What this plugin does on your computer (disclosure)
 
 - **Network:** one outbound WebSocket to your Twring server (`wss://api.twring.com/v1/connectors/socket` by default) while `hermes gateway` runs, plus HTTPS calls to the same server to link, to post messages and scheduled-job results to your chat, to ring your phone or stop a ring (`/v1/connectors/ring`), to fetch the files you attach to a chat message, to upload the files Hermes sends you (`/v1/connectors/files`), and to save and read the work list (`/v1/connectors/tasks`). Those HTTPS calls also happen outside the gateway when Hermes uses its Twring tools, when an approval at the computer waits 2 minutes, and when a scheduled job stops on an error. With phone approvals on, every approval from any Hermes process (terminal, Telegram, cron, gateway) makes up to three HTTPS calls to `/v1/connectors/approvals`: a POST to ask, a GET long-poll for your answer and a DELETE when it is settled. Nothing else is contacted. Redirects are refused, and the token only travels in an `Authorization` header to the server you linked.
@@ -96,7 +106,7 @@ A command over 500 characters, an unlinked computer, a private chat, or a Twring
 - **Tools and hooks:** four tools, `twring_message_owner`, `twring_ring_owner`, `twring_task` and `twring_tasks`, shown to Hermes only while it is linked; Hermes decides when to use them and never sees the token. Hooks on Hermes's approvals and model errors send only "Hermes is waiting for your OK in <where>." (never the command) and "A scheduled Hermes job stopped: <error type>." (never the error text). They never block, change or answer an approval.
 - **Stored credential:** one long-lived link token (`TWRING_TOKEN`), saved through Hermes's own `.env` route by `hermes twring link`. Revoke it by deleting Hermes in the Twring app.
 - **Files you send:** a photo, PDF or text file you attach in the Twring app is fetched from your Twring server and saved in Hermes's own cache folder on this computer, where Hermes deletes it after about 24 hours. The plugin writes no other files.
-- **Approvals:** answered only by you, through Hermes's approval system. In a typed conversation the card shows the whole command or is not used. With phone approvals on, the phone answers approvals from every surface with approve once or deny; a command over 500 characters, an unlinked computer, a private chat, or a refused or unreachable server goes back to Hermes's own prompt at the computer.
+- **Approvals:** answered only by you, through Hermes's approval system. In a typed conversation the card shows the whole command or is not used, and a typed `/approve` allows only the one waiting command, once. With phone approvals on, the phone answers approvals from every surface with approve once or deny; a command over 500 characters, an unlinked computer, a private chat, or a refused or unreachable server goes back to Hermes's own prompt at the computer.
 - **No shell commands, no background processes** besides the gateway's own connection, **no telemetry**, **no self-update** (updates come only through the Hermes catalog).
 
 ## How it works
@@ -112,9 +122,11 @@ Twring links agents on your own machine through one outbound WebSocket (`cord-re
 | `activity` (the phone shows "working") | the typing heartbeat |
 | `tool.start` / `tool.end` | Hermes's `pre_tool_call` / `post_tool_call` hooks |
 | `approval.required` / `approval.decision` (calls and typed turns) | native approval card / `resolve_gateway_approval_card`; with phone approvals on, the `twring` approval transport |
-| `approval.resolved` | your answer, or Hermes no longer waiting (always a no) |
+| `approval.resolved` | your answer, here or somewhere else; Hermes no longer waiting is always a no |
 | a ring and a chat message | cron delivery to `twring` |
 | the work list | the `twring_task` and `twring_tasks` tools |
+| `user.turn` with `delivery: "control"` (`/stop`, `/status`) | the same command, past the running turn; its reply ends that turn |
+| `user.turn` with `delivery: "control"` (`/approve`, `/deny`) | the one waiting request, answered by its id |
 | `turn.cancel` (your next turn replaced this one) | `/stop` for the run; a hang-up does not stop it |
 
 ## Develop
