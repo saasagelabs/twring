@@ -65,7 +65,7 @@ import type { SharedAgents } from '../agents/shared';
 
 import { supportsPlanErrors } from '../billing/client-version';
 import type { RingRefusal, RingService } from './service';
-import type { InviteRecord, RingStores } from './store';
+import { isHeld, type InviteRecord, type RingStores } from './store';
 import type { ThreadService } from '../threads/service';
 import { ThreadServiceError } from '../threads/service';
 
@@ -167,6 +167,12 @@ export const REFUSALS: Record<RingRefusal, [number, string]> = {
   ring_rate_limited: [409, 'This agent has rung 6 times in the last hour. Try again later.'],
 };
 
+/** `owner_busy` when the ring is held for after the call (ADR-063). */
+const HELD_MESSAGE =
+  "You're on another call, so your phone isn't ringing now. Twring will ring it once when that call ends. Don't ring again for this.";
+/** `owner_busy` for a ring that is not held: the owner is already with this agent. */
+const SAME_AGENT_MESSAGE = "You're on a call with this agent right now, so your phone won't ring.";
+
 const INVITE_NOT_FOUND = 'No such call invite.';
 const INVITE_EXPIRED = 'This call already stopped ringing.';
 const INVITE_HANDLED = 'This call was already answered or declined.';
@@ -252,7 +258,8 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
   };
 
   const statusOf = (invite: InviteRecord): RingStatusResponse => ({
-    status: invite.status,
+    // A ring held for after the owner's call has not ended: the agent can still cancel it.
+    status: isHeld(invite) ? 'pending' : invite.status,
     ...(invite.note !== undefined && { note: invite.note }),
   });
 
@@ -635,8 +642,25 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
             agentName: agent.name,
             reason: parsed.data.reason,
             ...(parsed.data.session_ref !== undefined && { sessionRef: parsed.data.session_ref }),
+            hold: true,
           });
     if ('refused' in result) {
+      if ('held' in result && result.held !== undefined) {
+        // Installed connectors and the Hermes plugin take any 2xx as "ringing" and know no other
+        // code, so a held ring stays the 409 they already handle.
+        const body: ErrorResponse = {
+          error: {
+            code: 'owner_busy',
+            message: HELD_MESSAGE,
+            request_id: request.id,
+            held_invite_id: result.held.id,
+          },
+        };
+        return reply.code(409).send(body);
+      }
+      if (result.refused === 'owner_busy') {
+        return sendError(reply, 409, 'owner_busy', SAME_AGENT_MESSAGE);
+      }
       const [status, message] = REFUSALS[result.refused];
       // Old connectors know no `no_minutes` and would print only "HTTP 409": they get the
       // owner_unavailable code with the no-minutes message (ADR-057).
@@ -901,7 +925,8 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
       const invite = inviteIdSchema.safeParse(request.params.id).success
         ? await service.get(userFor(request), request.params.id)
         : undefined;
-      return invite === undefined
+      // A held ring is not on any phone yet.
+      return invite === undefined || isHeld(invite)
         ? sendError(reply, 404, 'not_found', INVITE_NOT_FOUND)
         : service.toInvite(invite);
     },

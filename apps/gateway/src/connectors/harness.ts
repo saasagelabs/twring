@@ -38,6 +38,7 @@ import { RingService } from '../ring/service';
 import {
   DeviceRepository,
   InviteRepository,
+  neverRang,
   RingSettingsRepository,
   type InviteRecord,
   type RingStores,
@@ -222,6 +223,8 @@ export async function startConnectorGateway(
     selfhostStores &&
     new SharedAgents(stores, peopleSpace(selfhostStores.people), sessionScopeKey(TEST_KEYS), hub);
   let calls: ConnectorGateway['calls'];
+  let ring: ConnectorGateway['ring'];
+  let threads: ConnectorGateway['threads'];
   if (options.calls !== undefined) {
     const scheduler = new ManualScheduler();
     const transports: FakeTransport[] = [];
@@ -249,12 +252,12 @@ export async function startConnectorGateway(
       },
       voice: { stt, tts: new FakeTtsProvider() },
       history: stores.history,
+      onCallOver: ({ ownerId, agentId }) => ring?.service.callEnded(ownerId, agentId),
       scheduler,
       logger: recordingLogger(),
     });
     calls = { registry, daily, transports, scheduler, stt };
   }
-  let ring: ConnectorGateway['ring'];
   if (options.ring !== undefined) {
     const scheduler = calls?.scheduler ?? new ManualScheduler();
     const clock = { ms: Date.parse('2026-10-01T09:00:00.000Z') };
@@ -289,13 +292,21 @@ export async function startConnectorGateway(
       }),
       ...(options.ring.noMinutes !== undefined && { noMinutes: options.ring.noMinutes }),
       inCall: (userId) => registry?.hasCallInUse(userId) ?? false,
+      hasLiveCall: (userId) => registry?.hasLiveCall(userId) ?? false,
+      inCallWith: (userId, agentId) => registry?.hasLiveCallToAgent(userId, agentId) ?? false,
+      onSettled: async (invite) => {
+        if (threads === undefined || invite.status === 'pending') return;
+        const cardId = await threads.service.recordRing({ ...invite, status: invite.status });
+        if (invite.status === 'missed' && neverRang(invite))
+          await threads.service.pushMissedRing(invite, cardId);
+        await threads.service.pushSettledResult(invite);
+      },
       scheduler,
       now: () => new Date(clock.ms),
       logger: recordingLogger(),
     });
     ring = { service, stores: ringStores, scheduler, clock, pushes };
   }
-  let threads: ConnectorGateway['threads'];
   const threadFrames: ConnectorGateway['threadFrames'] = [];
   let files: FileService | undefined;
   if (options.threads) {

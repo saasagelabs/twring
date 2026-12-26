@@ -103,6 +103,7 @@ import {
   deviceRecordSchema,
   InviteRepository,
   inviteRecordSchema,
+  neverRang,
   RingSettingsRepository,
   ringSettingsRecordSchema,
   type RingStores,
@@ -595,6 +596,8 @@ const calls: LiveKitCalls | undefined =
     onCallFinished: ({ ownerId, startedAt, durationS }) =>
       dailyLimits.addCallSeconds(ownerId, utcDay(startedAt), durationS),
     onRoomUsage: (gatewayConnectedS) => livekitMonth.addCall(gatewayConnectedS),
+    // A ring held for after this call (ADR-063).
+    onCallOver: ({ ownerId, agentId }) => ringService.callEnded(ownerId, agentId),
   });
 // The owner hears when live calls near CALL_MAX_CONCURRENT: time to plan a bigger server.
 if (calls !== undefined && ownerAlert !== undefined) {
@@ -715,6 +718,8 @@ const ringService = new RingService({
   // Paid plans: no minutes, no rings (only while billing enforces for this person).
   ...(billing !== undefined && { noMinutes: (userId: string) => billing.noMinutes(userId) }),
   inCall: (userId) => calls?.registry.hasCallInUse(userId) ?? false,
+  hasLiveCall: (userId) => calls?.registry.hasLiveCall(userId) ?? false,
+  inCallWith: (userId, agentId) => calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
   scheduler: systemScheduler,
   logger: ringLogger,
   // Private chats (ADR-044): rings carry fixed words. The store is created below.
@@ -722,7 +727,9 @@ const ringService = new RingService({
     threadStore ? threadStore.isPrivate(userId, agentId) : Promise.resolve(false),
   onSettled: async (invite) => {
     if (threadService && invite.status !== 'pending') {
-      await threadService.recordRing({ ...invite, status: invite.status });
+      const cardId = await threadService.recordRing({ ...invite, status: invite.status });
+      if (invite.status === 'missed' && neverRang(invite))
+        await threadService.pushMissedRing(invite, cardId);
       await threadService.pushSettledResult(invite);
     }
   },
@@ -1235,6 +1242,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
         dropWatch?.stop();
         stopLoopLag();
         calls?.registry.drain();
+        ringService.drain();
       },
       liveCalls: () => calls?.registry.activeCount ?? 0,
       endCalls: async () => {

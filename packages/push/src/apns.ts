@@ -129,17 +129,18 @@ export function apnsRequestFor(
     };
   }
   if (data.status === 'missed') {
+    const silent = data.silent === '1';
     return {
       token: alertToken,
       pushType: 'alert',
       topic: bundleId,
-      priority: 10,
+      priority: silent ? 5 : 10,
       ttlSeconds: ALERT_TTL_SECONDS,
       collapseId: data.invite_id,
       body: {
         aps: {
           alert: { title: data.agent_name ?? 'Twring', body: 'Missed call' },
-          sound: 'default',
+          ...(silent ? { 'interruption-level': 'passive' } : { sound: 'default' }),
           'thread-id': 'missed-calls',
           'content-available': 1,
         },

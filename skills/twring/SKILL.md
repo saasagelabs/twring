@@ -246,7 +246,7 @@ With `--wait`, the exit code says what happened:
 
 If the reason for ringing goes away while the phone still rings, cancel it with `twring-connect ring --cancel`.
 
-A refusal (2) can mean do not disturb, quiet hours, they're on another call, already ringing, or the limit of six rings an hour. Don't retry in a loop; wait, or leave the result where they'll find it. When they answer, your ring message has already been spoken: don't repeat it. Carry on from there, then let them talk.
+A refusal (2) can mean do not disturb, quiet hours, they're on another call (Twring rings them once when that call ends, so don't ring again), already ringing, or the limit of six rings an hour. Don't retry in a loop; wait, or leave the result where they'll find it. When they answer, your ring message has already been spoken: don't repeat it. Carry on from there, then let them talk.
 <!-- /not -->
 <!-- only:hermes -->
 The tool answers at once. `{"delivered": "ring"}` means the phone is ringing. `{"delivered": "chat", "ring": "refused", "why": "..."}` means Twring refused the ring (do not disturb, quiet hours, they're on another call, already ringing, or the limit of six rings an hour): your news is already in their chat, so don't ring again for it. When they answer, your ring message has already been spoken: don't repeat it. Carry on from there, then let them talk.

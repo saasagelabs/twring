@@ -83,7 +83,7 @@ export const errorCodeSchema = z.enum([
   'agent_not_saved',
   /** The owner has Do Not Disturb or quiet hours on; the ring was not placed (409). */
   'owner_unavailable',
-  /** The owner is already in a call (409). */
+  /** The owner is in a call; with `held_invite_id`, the ring waits and rings after it (409). */
   'owner_busy',
   /** The owner has no phone that can ring yet (no Android phone with Twring signed in) (409). */
   'no_ring_phone',
@@ -169,6 +169,11 @@ export const errorResponseSchema = z.object({
     request_id: z.string().optional(),
     /** With `daily_limit_reached`: when the allowance renews (next UTC midnight, ISO 8601). */
     resets_at: z.iso.datetime().optional(),
+    /** With `owner_busy`: the ring that waits for the owner's call to end (ADR-063). */
+    held_invite_id: z
+      .string()
+      .regex(/^inv_[a-z2-7]{26}$/)
+      .optional(),
   }),
 });
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;

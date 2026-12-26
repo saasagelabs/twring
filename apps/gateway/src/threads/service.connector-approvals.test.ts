@@ -106,6 +106,14 @@ describe('connector approvals', () => {
     await vi.waitFor(() => expect(t.pushes).toHaveLength(1));
   });
 
+  it('pushes at once while the owner is on another call, and asks for no held ring', async () => {
+    const t = setup({ refused: 'owner_busy' });
+    await ask(t);
+    await vi.waitFor(() => expect(t.pushes).toHaveLength(1));
+    expect(t.rings).toHaveLength(1);
+    expect(t.rings[0]).not.toHaveProperty('hold');
+  });
+
   it('refuses a private chat and a fourth pending approval', async () => {
     const t = setup();
     for (const id of ['r1', 'r2', 'r3']) await ask(t, id);

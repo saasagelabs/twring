@@ -470,6 +470,8 @@ export const ringCancelPushSchema = z.object({
   agent_name: z.string().optional(),
   /** Lets a tapped missed-call alert open that agent's chat. Older apps ignore it. */
   agent_id: agentIdSchema.optional(),
+  /** The iOS missed-call alert makes no sound (Do Not Disturb, quiet hours). */
+  silent: z.literal('1').optional(),
 });
 export type RingCancelPush = z.infer<typeof ringCancelPushSchema>;
 

@@ -152,6 +152,9 @@ const refusal: Record<RingRefusal, string> = {
   ring_pending: 'The phone is already ringing. Use message_me instead.',
   ring_rate_limited: 'The ring limit of 6 per hour was reached. Use message_me instead.',
 };
+/** `ring_me` while the owner is on another call: the ring is held (ADR-063). */
+const HELD_RING_TEXT =
+  'The owner is on another call, so the phone is not ringing now. Twring will ring it once when that call ends. Do not ring again for this.';
 const result = (text: string, extra: Record<string, unknown> = {}) => ({
   content: [{ type: 'text', text }],
   ...extra,
@@ -304,13 +307,17 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
           agentId: agent.id,
           agentName: agent.name,
           reason: input.data.reason,
+          hold: true,
         });
+        const held = 'refused' in placed && placed.held !== undefined;
         output = result(
           'refused' in placed
-            ? refusal[placed.refused]
+            ? held
+              ? HELD_RING_TEXT
+              : refusal[placed.refused]
             : "Ringing now. If they answer, they'll hear your reason and can reply in your Twring chat; use check_replies later.",
         );
-        if ('refused' in placed) outcome = placed.refused;
+        if ('refused' in placed) outcome = held ? 'held' : placed.refused;
       } else if (name === 'message_me') {
         const input = messageMeInputSchema.safeParse(args);
         if (!input.success) {

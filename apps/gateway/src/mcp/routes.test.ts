@@ -264,6 +264,25 @@ describe('MCP transport and contacts', () => {
     expect(remove.headers.allow).toBe('POST');
   });
 
+  it('says a held ring will come after the call, never that the phone is ringing', async () => {
+    const { app, post, ring } = setup();
+    const info = vi.fn();
+    app.addHook('onRequest', (request, _reply, next) => {
+      request.log.info = info;
+      next();
+    });
+    ring.ring.mockResolvedValueOnce({ refused: 'owner_busy', held: { id: 'inv_test' } } as never);
+    const response = await post('tools/call', {
+      name: 'ring_me',
+      arguments: { reason: 'Help now' },
+    });
+    expect(ring.ring).toHaveBeenCalledWith(expect.objectContaining({ hold: true }));
+    expect(response.json().result.content[0].text).toBe(
+      'The owner is on another call, so the phone is not ringing now. Twring will ring it once when that call ends. Do not ring again for this.',
+    );
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'held' }), 'mcp tool');
+  });
+
   it('rings, explains refusals, and reports status', async () => {
     const { post, ring } = setup();
     expect(

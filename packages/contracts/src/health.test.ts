@@ -25,6 +25,16 @@ describe('health contracts', () => {
 });
 
 describe('error contract', () => {
+  it('carries a held ring with owner_busy, and still reads the shape without one', () => {
+    const error = { code: 'owner_busy', message: 'x' };
+    const held = { ...error, held_invite_id: `inv_${'a'.repeat(26)}` };
+    expect(errorResponseSchema.parse({ error })).toEqual({ error });
+    expect(errorResponseSchema.parse({ error: held })).toEqual({ error: held });
+    expect(
+      errorResponseSchema.safeParse({ error: { ...error, held_invite_id: 'nope' } }).success,
+    ).toBe(false);
+  });
+
   it('rejects codes outside the stable set', () => {
     const result = errorResponseSchema.safeParse({
       error: { code: 'something_new', message: 'x' },
