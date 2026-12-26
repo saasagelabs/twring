@@ -230,6 +230,15 @@ export function apiErrorCopy(
         message: 'This computer could not ask for approval. Try again from the computer.',
         retryable: false,
       });
+    case 'task_not_found':
+      return withDetail({ message: 'This is no longer on the list.', retryable: false });
+    // Answers to a computer's work list update (ADR-064); the app never receives them.
+    case 'tasks_full':
+    case 'private_chat':
+      return withDetail({
+        message: 'This computer could not save its work list.',
+        retryable: false,
+      });
     case 'file_too_large':
       return withDetail({
         message: 'That file is over 10 MB. Send a smaller one.',

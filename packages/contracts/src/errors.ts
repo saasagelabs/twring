@@ -63,8 +63,14 @@ export const errorCodeSchema = z.enum([
   'approval_private_chat',
   /** The agent already has CONNECTOR_APPROVALS_MAX_PENDING approvals waiting (409, ADR-047). */
   'approvals_full',
-  /** A shared (team) computer cannot ask the owner's phone for approvals (403, ADR-047). */
+  /** A shared (team) computer cannot ask for approvals or keep a work list (403, ADR-047, ADR-064). */
   'session_scoped',
+  /** The agent already has MAX_OPEN_TASKS_PER_AGENT tasks that are not done (409, ADR-064). */
+  'tasks_full',
+  /** No such task on the list; a computer's update to an unknown key needs a title (404, ADR-064). */
+  'task_not_found',
+  /** Not in a private chat: the server must not read what it would store (409, ADR-064). */
+  'private_chat',
   /** A file is over 10 MB (413). */
   'file_too_large',
   /** A file's bytes are not one of the stored types (415). */

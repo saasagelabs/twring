@@ -48,6 +48,7 @@ export function applyFrame(state: ChatState, agentId: string, frame: ThreadSocke
   if (frame.type === 'message.upserted')
     return frame.message.agent_id === agentId ? upsert(state, [frame.message]) : state;
   if (frame.agent_id !== agentId) return state;
+  if (frame.type === 'tasks.changed') return state;
   if (frame.type === 'thread.cleared') return { ...emptyChat(), maxRev: state.maxRev };
   if (frame.type === 'message.deleted')
     return {

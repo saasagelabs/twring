@@ -208,6 +208,8 @@ export const threadSocketFrameSchema = z.discriminatedUnion('type', [
     agent_id: agentIdSchema,
     message_id: threadMessageIdSchema,
   }),
+  /** The agent's work list changed (ADR-064): fetch it again. Older apps drop this frame. */
+  z.object({ type: z.literal('tasks.changed'), agent_id: agentIdSchema }),
 ]);
 export type ThreadSocketFrame = z.infer<typeof threadSocketFrameSchema>;
 
