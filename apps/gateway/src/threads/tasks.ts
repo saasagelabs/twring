@@ -130,6 +130,9 @@ export class TaskTable {
       input.title !== undefined &&
       input.state !== undefined &&
       isOpenTask(input.state);
+    // Its hash moves to the current key as well, or it would be forgotten when an old key goes.
+    if (row?.body === null && row.key_hash !== hash)
+      this.db.prepare('UPDATE tasks SET key_hash=? WHERE id=?').run(hash, row.id);
     if (row?.body === null && !reopen)
       return { kind: 'removed', state: taskStateSchema.catch('stopped').parse(row.state) };
     const old = row && this.read(row);

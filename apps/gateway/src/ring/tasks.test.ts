@@ -324,6 +324,22 @@ describe('the work list', () => {
     expect((await g.send('DELETE', '/v1/me/data', { user: 'alice' })).statusCode).toBe(200);
     expect(await g.threads!.store.listTasks('alice', next.agentId)).toEqual([]);
   });
+
+  it('delete my data also takes what a computer was still saving when the chats went', async () => {
+    const g = await gateway();
+    const { agentId } = await setupAgent(g);
+    const store = g.threads!.store;
+    const remove = g.stores.agents.deleteAllForUser.bind(g.stores.agents);
+    vi.spyOn(g.stores.agents, 'deleteAllForUser').mockImplementation(async (userId) => {
+      // The chats are gone already; a request that had passed its checks writes now.
+      await store.upsertTask('alice', agentId, { key: 'late', title: 'Late' });
+      expect(await store.listTasks('alice', agentId)).toHaveLength(1);
+      return remove(userId);
+    });
+    expect((await g.send('DELETE', '/v1/me/data', { user: 'alice' })).statusCode).toBe(200);
+    expect(await store.listTasks('alice', agentId)).toEqual([]);
+    expect(await store.listThreads('alice')).toEqual([]);
+  });
 });
 
 it('logs ids, state, counts and lengths, never the words or the key; the sweep tells phones', async () => {
