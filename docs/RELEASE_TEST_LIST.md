@@ -55,6 +55,21 @@ If any of these three fails, the fix is to hold `startAudioSession` until CallKi
 - [ ] Close the app fully and open it from its icon: Twring's logo is there from the first moment, one light runs through its glass and the app opens, with no jump and no black frame. With reduced motion on, it stands still.
 - [ ] Long press an agent and pin it: it goes to the top and is still there after closing and opening the app. Unpin it: it goes back.
 
+### Work list (Android and iPhone, with Hermes plugin 0.4.0 or later)
+
+- [ ] Call Hermes, ask for two things and hang up. Both appear under "Written down" on the call-ended screen (scroll down on a small phone); Call again and Done do not move when they arrive.
+- [ ] Open the chat. The bar under the header counts them, and the call's card lists them under "Written down on this call".
+- [ ] Open the list and tap a row, then "Open in chat". The chat goes to the call card and tints it. Do it for a task asked long ago too.
+- [ ] Tap "Fix this" with an empty message box, then with something already typed. The keyboard opens, the cursor is at the end, and the typed words are still there.
+- [ ] Tap "Ask to stop". The message is shown first; after a second tap it is in the chat and Hermes answers it.
+- [ ] Type a request that makes Hermes write a task and keep working. The row offers "Stop", and it stops Hermes.
+- [ ] Stop Hermes in the middle of a task and wait an hour. The row says "No update since" with the time as this phone writes it (12 or 24 hours), and Remove takes it off.
+- [ ] Change a task with the chat open on two phones. Both show the change within a few seconds.
+- [ ] Clear the chat. The bar goes at once and does not come back.
+- [ ] Make the chat private. No bar, and nothing on call cards or after a call.
+- [ ] Largest text size, a small phone, and a screen reader: nothing is cut off, and the bar, each row and each button are read with their names.
+- [ ] Export the chat. The file ends with a "Work list" part.
+
 ## Accounts
 
 - [ ] Join with a new email: the code arrives, a wrong code is refused, send-again waits, and the person lands in the app.

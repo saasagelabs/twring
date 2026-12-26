@@ -1,4 +1,4 @@
-import { isActive, type ThreadMessage } from '@twring/contracts';
+import { isActive, type Task, type ThreadMessage } from '@twring/contracts';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Clipboard from 'expo-clipboard';
@@ -47,6 +47,7 @@ import { SealedAttachments } from '@/components/chat/SealedAttachments';
 import { Bubble } from '@/components/chat/Bubble';
 import { ChatApproval, ChatSealedApproval } from '@/components/chat/ChatApproval';
 import { CallCard } from '@/components/chat/CallCard';
+import { CallTasks } from '@/components/chat/CallTasks';
 import { CallTranscript } from '@/components/chat/CallTranscript';
 import { Composer } from '@/components/chat/Composer';
 import { DateSeparator } from '@/components/chat/DateSeparator';
@@ -59,7 +60,9 @@ import { ListenButton, stopMessageSpeech } from '@/components/chat/ListenButton'
 import { Notice } from '@/components/chat/Notice';
 import { STATUS_LINE_ROOM, StatusLine } from '@/components/chat/StatusLine';
 import { latestOwn, statusLineContent } from '@/components/chat/status-line';
+import { WorkBar } from '@/components/chat/WorkBar';
 import { StreamingReply } from '@/components/chat/WorkingRow';
+import { WorkSheet, type WorkView } from '@/components/chat/WorkSheet';
 import { CallButton } from '@/components/CallButton';
 import { OnCallChip } from '@/components/OnCallChip';
 import { useOnCall } from '@/call/on-call';
@@ -84,7 +87,7 @@ import { STATUS_POLL_MS, useResource } from '@/hooks/useResource';
 import { bottomEdge } from '@/theme/edges';
 import { font } from '@/theme/fonts';
 import { type, usePalette } from '@/theme/tokens';
-import { chatController, useChat, useDraft } from '@/threads/chats';
+import { chatController, useAgentTasks, useChat, useDraft } from '@/threads/chats';
 import { canRetry } from '@/threads/outbox';
 import {
   firstUnreadSeq,
@@ -95,6 +98,7 @@ import {
   shouldAnnounce,
   type PillState,
 } from '@/threads/scroll-state';
+import { fixDraft, stopRequest, taskMessageId, tasksOfCall } from '@/threads/tasks';
 import { callDuration, dateLabel, failedSendText } from '@/threads/presentation';
 import type { PreparedFile } from '@/threads/files';
 import { File } from 'expo-file-system';
@@ -193,6 +197,10 @@ export default function ChatScreen() {
     });
   }, []);
   const [draft, setDraft] = useDraft(id);
+  // The agent's work list (ADR-064): always empty for a private chat or an older server.
+  const tasks = useAgentTasks(id);
+  const [workView, setWorkView] = useState<WorkView>();
+  const [focusRequest, setFocusRequest] = useState(0);
   const [files, setFiles] = useState<PreparedFile[]>([]);
   const unsentFiles = useRef<PreparedFile[]>([]);
   useEffect(() => {
@@ -432,6 +440,7 @@ export default function ChatScreen() {
     ? rows.findIndex((row) => row.kind === 'message' && row.message.id === highlightId)
     : -1;
   const scrolledTo = useRef<string>(undefined);
+  const jumpWords = useRef('Showing the message you searched for');
   // Found, yet no row for it (a kind the list does not draw): say it is not there to show.
   useEffect(() => {
     if (highlightId === undefined || highlightIndex >= 0) return undefined;
@@ -447,7 +456,7 @@ export default function ChatScreen() {
     // Marked done only when it runs: rows shifting before then reschedule it with the new index.
     const timer = setTimeout(() => {
       scrolledTo.current = highlightId;
-      AccessibilityInfo.announceForAccessibility('Showing the message you searched for');
+      AccessibilityInfo.announceForAccessibility(jumpWords.current);
       list.current?.scrollToIndex({ index: highlightIndex, viewPosition: 0.5, animated: false });
     }, 0);
     return () => clearTimeout(timer);
@@ -527,6 +536,38 @@ export default function ChatScreen() {
     [updatePill],
   );
   const toBottom = () => list.current?.scrollToOffset({ offset: 0, animated: true });
+  /** Goes to where the task was asked; when that is not there to show, the newest messages. */
+  const openTask = (task: Task) => {
+    const source = taskMessageId(task, messages);
+    if (source === undefined) {
+      toBottom();
+      return;
+    }
+    jumpAbort.current?.abort();
+    const abort = new AbortController();
+    jumpAbort.current = abort;
+    setHighlightId(undefined);
+    // Its place in the chat is not known: older pages load until it is found, as for a search hit.
+    void loadUntil({ id: source, seq: 0 }, abort.signal).then((result) => {
+      if (abort.signal.aborted) return;
+      if (result !== 'found') {
+        toBottom();
+        return;
+      }
+      scrolledTo.current = undefined;
+      retriedScroll.current = false;
+      jumpWords.current = 'Showing where you asked for this';
+      setHighlightId(source);
+    });
+  };
+  const fixTask = (task: Task) => {
+    setDraft(fixDraft(task.title, draft));
+    setFocusRequest((count) => count + 1);
+  };
+  const askToStop = (task: Task) => {
+    chat.send(stopRequest(task.title));
+    toBottom();
+  };
   const send = () => {
     if (draft.trim() || files.length) {
       if (files.length) chat.sendFiles(draft.trim(), files, replyTo?.id);
@@ -712,6 +753,13 @@ export default function ChatScreen() {
           callBackDisabled={offline}
           highlighted={message.id === highlightId}
         >
+          {message.kind === 'call' && (
+            <CallTasks
+              tasks={tasksOfCall(tasks, message.call_id)}
+              now={now}
+              onOpen={(task) => setWorkView({ step: 'task', taskId: task.id, fromList: false })}
+            />
+          )}
           {message.kind === 'call' && message.transcript !== undefined && (
             <CallTranscript transcript={message.transcript} name={name} />
           )}
@@ -931,6 +979,9 @@ export default function ChatScreen() {
         )}
       </View>
       {privateLabel && <PrivateBanner label={privateLabel.text} />}
+      {!removed && (
+        <WorkBar name={name} tasks={tasks} onPress={() => setWorkView({ step: 'list' })} />
+      )}
       <KeyboardAvoidingView behavior="padding" style={styles.body}>
         <View style={styles.body}>
           {(agent.loading || messagePage.loading) && (
@@ -1111,10 +1162,25 @@ export default function ChatScreen() {
                 setReplyTo(undefined);
               }}
               disabled={onCall}
+              focusRequest={focusRequest}
             />
           </View>
         )}
       </KeyboardAvoidingView>
+      <WorkSheet
+        name={name}
+        tasks={tasks}
+        now={now}
+        view={workView}
+        onView={setWorkView}
+        runningMessageId={chat.state.progress?.messageId ?? (working ? latestId : undefined)}
+        onCall={onCall}
+        onOpen={openTask}
+        onFix={fixTask}
+        onStop={(messageId) => void chat.stop(messageId)}
+        onAskToStop={askToStop}
+        onRemove={(task) => chatController()?.removeTask(id, task.id) ?? Promise.resolve()}
+      />
       <LinkSheet url={url} onClose={() => setUrl(undefined)} />
       <MessageActionSheet
         target={actionTarget}

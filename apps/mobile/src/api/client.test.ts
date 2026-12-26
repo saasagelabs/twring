@@ -1115,3 +1115,34 @@ describe('ring settings', () => {
     await expect(api.updateRingSettings(settings)).resolves.toEqual(settings);
   });
 });
+
+describe('the work list', () => {
+  const task = {
+    id: 'tsk_abcdefghij234567abcd',
+    agent_id: AGENT.id,
+    title: 'Book the train',
+    state: 'working',
+    created_at: '2026-12-26T10:00:00.000Z',
+    updated_at: '2026-12-26T10:00:00.000Z',
+  };
+
+  it('reads the tasks it knows and leaves out one it cannot read', async () => {
+    const { api, calls } = client(() =>
+      Promise.resolve(json(200, { tasks: [task, { ...task, state: 'paused' }] })),
+    );
+    await expect(api.listTasks?.(AGENT.id)).resolves.toEqual([task]);
+    expect(calls[0].url).toBe(`https://api.cord.invalid/v1/agents/${AGENT.id}/tasks`);
+  });
+
+  it('removes one, and an older server is a 404', async () => {
+    const { api, calls } = client((_url, init) =>
+      Promise.resolve(
+        init.method === 'DELETE' ? new Response(null, { status: 204 }) : json(404, {}),
+      ),
+    );
+    await expect(api.deleteTask?.(AGENT.id, task.id)).resolves.toBeUndefined();
+    expect(calls[0].init.method).toBe('DELETE');
+    expect(calls[0].url.endsWith(`/tasks/${task.id}`)).toBe(true);
+    await expect(api.listTasks?.(AGENT.id)).rejects.toMatchObject({ status: 404 });
+  });
+});

@@ -81,6 +81,7 @@ import {
 import { CallBackButton } from '@/components/call/CallBackButton';
 import { CallScreenFrame, useCallFramePadding } from '@/components/call/CallScreenFrame';
 import { CallFeedback } from '@/components/call/CallFeedback';
+import { CallWork } from '@/components/call/CallWork';
 import { RouteMenu } from '@/components/call/RouteMenu';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
 import { TranscriptToChat } from '@/components/call/TranscriptToChat';
@@ -830,6 +831,10 @@ function FinishedCall({
                   agent={agent}
                 />
               </View>
+              {/* Last, so a list that arrives late moves nothing the person is about to tap. */}
+              {agent !== undefined && callId !== undefined && view.connectedAt !== undefined && (
+                <CallWork agent={agent} callId={callId} />
+              )}
             </>
           )}
         </ScrollView>

@@ -27,6 +27,9 @@ const mocks = vi.hoisted(() => {
     chat,
     consent,
     phoneOnline: true,
+    tasks: [] as unknown[],
+    draft: '',
+    setDraft: vi.fn(),
     params: { agentId: 'agt_a' },
     agent,
   };
@@ -142,13 +145,16 @@ for (const [path, name] of [
   ['chat/Bubble', 'Bubble'],
   ['chat/ChatApproval', 'ChatApproval'],
   ['chat/CallCard', 'CallCard'],
+  ['chat/CallTasks', 'CallTasks'],
   ['chat/CallTranscript', 'CallTranscript'],
   ['chat/Composer', 'Composer'],
   ['chat/DateSeparator', 'DateSeparator'],
   ['chat/LinkSheet', 'LinkSheet'],
   ['chat/Notice', 'Notice'],
   ['chat/SealedAttachments', 'SealedAttachments'],
+  ['chat/WorkBar', 'WorkBar'],
   ['chat/WorkingRow', 'StreamingReply'],
+  ['chat/WorkSheet', 'WorkSheet'],
   ['CallButton', 'CallButton'],
   ['OnCallChip', 'OnCallChip'],
   ['ErrorNotice', 'ErrorNotice'],
@@ -205,7 +211,8 @@ vi.mock('@/theme/tokens', () => ({
 vi.mock('@/threads/chats', () => ({
   chatController: () => undefined,
   useChat: () => mocks.chat,
-  useDraft: () => ['', () => undefined],
+  useAgentTasks: () => mocks.tasks,
+  useDraft: () => [mocks.draft, mocks.setDraft],
 }));
 vi.mock('@/threads/scroll-state', () => ({
   firstUnreadSeq: () => undefined,
@@ -221,6 +228,7 @@ vi.mock('@/threads/presentation', async () => ({
   dateLabel: () => 'Today',
   messageStatus: () => '',
 }));
+vi.mock('@/threads/tasks', () => import('./tasks'));
 vi.mock('@/threads/message-actions', () => import('./message-actions'));
 vi.mock('@/threads/outbox', () => import('./outbox'));
 
@@ -301,6 +309,9 @@ beforeEach(() => {
   mocks.state = [];
   mocks.deleted = [];
   mocks.phoneOnline = true;
+  mocks.tasks = [];
+  mocks.draft = '';
+  mocks.setDraft.mockClear();
   mocks.params = { agentId: 'agt_a' };
   mocks.agent = { id: 'agt_a', name: 'Hermes', messages: [] };
   setConsent(undefined);
@@ -762,5 +773,100 @@ describe('search hits and notices', () => {
     expect(of(render().all, 'ErrorNotice')).toHaveLength(0);
     mocks.chat.privateNotice = 'Your computer was set up again, scan to continue';
     expect(of(render().all, 'ErrorNotice')).toHaveLength(1);
+  });
+});
+
+describe('the work list', () => {
+  const task = (extra: object = {}) => ({
+    id: 'tsk_a',
+    agent_id: 'agt_a',
+    title: 'Book the "8 am" train',
+    state: 'working',
+    created_at: at,
+    updated_at: at,
+    ...extra,
+  });
+  const callCard = {
+    ...base,
+    id: 'c1',
+    seq: 3,
+    rev: 3,
+    kind: 'call',
+    call_id: 'call_1',
+    duration_s: 60,
+    outcome: 'completed',
+  } as unknown as ThreadMessage;
+  type SheetProps = Record<'onOpen' | 'onFix' | 'onAskToStop', (asked: unknown) => void> & {
+    view?: unknown;
+    runningMessageId?: string;
+    onStop: (id: string) => void;
+  };
+  const sheet = (all: ReactElement<Props>[]) => of(all, 'WorkSheet')[0].props as SheetProps;
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+  beforeEach(() => setChat({ private: false, messages: [userText('m1', 1, 'hello'), callCard] }));
+
+  it('hands the tasks to the bar, and the bar opens the list', () => {
+    mocks.tasks = [task()];
+    const { all } = render();
+    const bar = of(all, 'WorkBar')[0];
+    expect(bar.props).toMatchObject({ name: 'Hermes', tasks: mocks.tasks });
+    expect(sheet(all).view).toBeUndefined();
+    (bar.props.onPress as () => void)();
+    expect(sheet(render().all).view).toEqual({ step: 'list' });
+  });
+
+  it("shows a call's own tasks on its card, and a tap opens that task", () => {
+    const mine = task({ source: { kind: 'call', call_id: 'call_1' } });
+    mocks.tasks = [mine, task({ id: 'tsk_b', source: { kind: 'call', call_id: 'call_2' } })];
+    const { items } = render();
+    const section = of(items, 'CallTasks')[0];
+    expect(section.props.tasks).toEqual([mine]);
+    (section.props.onOpen as (t: unknown) => void)(mine);
+    expect(sheet(render().all).view).toEqual({ step: 'task', taskId: 'tsk_a', fromList: false });
+  });
+
+  it('Fix this fills an empty message box, or goes in front of a draft, and asks for focus', () => {
+    mocks.tasks = [task()];
+    const first = render().all;
+    expect(of(first, 'Composer')[0].props.focusRequest).toBe(0);
+    sheet(first).onFix(task());
+    expect(mocks.setDraft).toHaveBeenLastCalledWith('About "Book the 8 am train": ');
+    mocks.draft = 'and milk';
+    const second = render().all;
+    expect(of(second, 'Composer')[0].props.focusRequest).toBe(1);
+    sheet(second).onFix(task());
+    expect(mocks.setDraft).toHaveBeenLastCalledWith('About "Book the 8 am train": and milk');
+  });
+
+  it('Ask to stop sends an ordinary chat message', () => {
+    sheet(render().all).onAskToStop(task());
+    expect(mocks.chat.send).toHaveBeenCalledWith('Please stop this: "Book the 8 am train"');
+  });
+
+  it('names the running answer, and Stop uses the existing stop', () => {
+    (mocks.chat.state as Record<string, unknown>).progress = { messageId: 'm1', text: '' };
+    const props = sheet(render().all);
+    expect(props.runningMessageId).toBe('m1');
+    props.onStop('m1');
+    expect(mocks.chat.stop).toHaveBeenCalledWith('m1');
+  });
+
+  it('Open in chat jumps to where it was asked; one that is not there gives no error', async () => {
+    const asked = task({ source: { kind: 'call', call_id: 'call_1', message_id: 'c1' } });
+    sheet(render().all).onOpen(asked);
+    await settle();
+    expect(mocks.chat.loadUntil).toHaveBeenCalledWith({ id: 'c1', seq: 0 }, expect.anything());
+    expect(of(render().items, 'CallCard')[0].props.highlighted).toBe(true);
+
+    mocks.state = [];
+    mocks.chat.loadUntil = vi.fn(() => Promise.resolve('too_far'));
+    sheet(render().all).onOpen(asked);
+    await settle();
+    const after = render();
+    expect(of(after.items, 'CallCard')[0].props.highlighted).toBe(false);
+    expect(of(after.all, 'ErrorNotice')).toHaveLength(0);
+    expect(of(after.all, 'Notice')).toHaveLength(0);
   });
 });

@@ -42,7 +42,8 @@ export function useChatExport(agent: { id: string; name: string } | undefined): 
     // A private chat is opened on this phone; there is no server export (Task 23).
     const open = (messages: ThreadMessage[]) =>
       chatController()?.openForExport(agent.id, messages) ?? Promise.resolve(undefined);
-    exportChat(api, agent, { signal: current.signal, onProgress: setProgress, open })
+    const tasks = () => chatController()?.tasksForExport(agent.id) ?? Promise.resolve([]);
+    exportChat(api, agent, { signal: current.signal, onProgress: setProgress, open, tasks })
       .then(({ capped }) => {
         if (capped && !current.signal.aborted)
           setNote(

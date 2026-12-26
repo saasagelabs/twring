@@ -1,7 +1,8 @@
-import type { ThreadMessage } from '@twring/contracts';
+import type { Task, ThreadMessage } from '@twring/contracts';
 
 import { fileMarker } from '../e2e/sealed-files';
 import type { OpenedMessage } from '../e2e/sealed-thread';
+import { STATE_LABELS, taskGroups } from './tasks';
 
 /** The most messages one export holds; the server keeps fewer per thread today. */
 export const EXPORT_MESSAGE_CAP = 20_000;
@@ -153,6 +154,20 @@ export interface MarkdownOptions {
   formatTime?: (iso: string) => string;
   /** A private chat's messages as opened on this phone, by message id. */
   opened?: ReadonlyMap<string, OpenedMessage>;
+  /** The agent's work list; left out of the export when empty. */
+  tasks?: readonly Task[];
+}
+
+/** The work list after the messages, in the order the app shows it. */
+function workList(tasks: readonly Task[], stamp: (iso: string) => string): string[] {
+  if (!tasks.length) return [];
+  const lines = taskGroups(tasks)
+    .flatMap((group) => group.tasks)
+    .map((task) => {
+      const line = `- ${STATE_LABELS[task.state]}: ${escapeInline(task.title)} (${stamp(task.updated_at)})`;
+      return task.note ? `${line}${LINE}  ${escapeInline(task.note)}` : line;
+    });
+  return ['## Work list', '', ...lines, ''];
 }
 
 export function renderChatMarkdown(messages: ThreadMessage[], options: MarkdownOptions): string {
@@ -166,7 +181,7 @@ export function renderChatMarkdown(messages: ThreadMessage[], options: MarkdownO
     lines.push('');
   }
   if (!messages.length) {
-    lines.push('No messages yet.', '');
+    lines.push('No messages yet.', '', ...workList(options.tasks ?? [], stamp));
     return lines.join('\n');
   }
   for (const message of messages) {
@@ -176,6 +191,7 @@ export function renderChatMarkdown(messages: ThreadMessage[], options: MarkdownO
     const files = attachmentLine(message);
     if (files) lines.push(files, '');
   }
+  lines.push(...workList(options.tasks ?? [], stamp));
   return lines.join('\n');
 }
 
