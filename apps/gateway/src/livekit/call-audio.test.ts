@@ -95,7 +95,7 @@ describe('OwnLiveKitAudio', () => {
           "sub": "caller-abc",
           "video": {
             "canPublish": true,
-            "canPublishData": false,
+            "canPublishData": true,
             "canPublishSources": [
               "microphone",
             ],
