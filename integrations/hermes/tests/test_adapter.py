@@ -235,6 +235,71 @@ async def test_a_reply_that_finishes_after_hang_up_goes_to_the_chat_as_the_calls
     assert posted == [(" All 40 passed.".strip(), "call_turn", "t5")]
 
 
+async def hang_up_then_answer(linked, monkeypatch, text, *, before=None, after=None, end="hangup"):
+    """One call turn cut off by `end`, answered with `text`; returns the origins Twring was posted."""
+    adapter, fake, events = linked
+    posted = []
+
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+        posted.append((text, origin))
+        return Posted(MESSAGE_ID, "push")
+
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
+    event = await turn(fake, events, "Maybe", turn_id="t60")
+    await adapter.on_processing_start(event)
+    if before is not None:
+        await before()
+    if end == "hangup":
+        await fake.agent({"type": "turn.cancel", "turn_id": "t60", "reason": "call_ended"})
+        await fake.send({"type": "channel.close", "channel": "ch_1"})
+        await asyncio.sleep(0.1)
+    else:
+        adapter._drop_open_turns()
+    if after is not None:
+        await after()
+    await adapter.send("owner", text)
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert [said for said, _ in posted] == [text]
+    return posted[0][1]
+
+
+async def test_a_short_goodbye_after_the_hang_up_is_a_message_not_a_ring(linked, hooks, monkeypatch):
+    assert await hang_up_then_answer(linked, monkeypatch, "Fair enough, no rush.") == "text_turn"
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_a_short_answer_a_tool_worked_for_still_rings(linked, hooks, monkeypatch, when):
+    async def tool():
+        await call_hook(hooks, "pre_tool_call", tool_name="terminal", args={}, tool_call_id="c1")
+
+    assert await hang_up_then_answer(linked, monkeypatch, "Tests passed.", **{when: tool}) == "call_turn"
+
+
+async def test_a_long_answer_after_the_hang_up_still_rings(linked, hooks, monkeypatch):
+    assert await hang_up_then_answer(linked, monkeypatch, "x" * twring.PARTING_CHARS) == "call_turn"
+
+
+async def test_a_late_answer_after_the_hang_up_still_rings(linked, hooks, monkeypatch):
+    monkeypatch.setattr(twring, "PARTING_S", 0.05)
+    assert await hang_up_then_answer(linked, monkeypatch, "Fair enough.") == "call_turn"
+
+
+async def test_an_answer_after_a_dropped_link_still_rings(linked, hooks, monkeypatch):
+    assert await hang_up_then_answer(linked, monkeypatch, "Fair enough.", end="drop") == "call_turn"
+
+
+async def test_a_hermes_that_reports_no_tools_still_rings(linked, monkeypatch):
+    monkeypatch.setattr(twring, "_TOOL_HOOKS", False)
+    assert await hang_up_then_answer(linked, monkeypatch, "Fair enough.") == "call_turn"
+
+
+async def test_a_turn_folded_into_running_work_still_rings(linked, hooks, monkeypatch):
+    adapter, fake, events = linked
+    first = await turn(fake, events, "Deploy it", turn_id="t61")
+    await adapter.on_processing_start(first)
+    assert await hang_up_then_answer(linked, monkeypatch, "Deployed.") == "call_turn"
+
+
 async def test_an_answer_after_hang_up_survives_one_lost_connection(linked, monkeypatch):
     adapter, fake, events = linked
     keys = []

@@ -126,6 +126,8 @@ class TurnState:
         self.posted = False  # part of the answer went to the chat as its own message
         self.finished = False
         self.asked_on: str | None = None  # the call, or typed message, it came on
+        self.worked = False  # a tool ran while it was open, or it joined a run already going
+        self.hung_up_at: float | None = None  # when the owner hung up on it (loop time)
 
     def event(self, event_type: str, /, **fields: Any) -> dict[str, Any]:
         """One event for this turn; `fields` may include Twring's own `kind` (activity events)."""
