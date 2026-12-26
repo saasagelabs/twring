@@ -783,6 +783,7 @@ threadService =
         hasLiveCallToAgent: (userId, agentId) =>
           calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
         callAgent: (userId, callId) => calls?.registry.callAgent(userId, callId),
+        sinceCutTalk: (userId, agentId) => calls?.registry.sinceCutTalk(userId, agentId),
         ring: ringService,
         isFocused: (userId, agentId) => phoneSocketHub?.isFocused(userId, agentId) ?? false,
         confirmFocused: (userId, agentId) =>

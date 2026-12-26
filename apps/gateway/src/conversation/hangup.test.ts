@@ -190,6 +190,41 @@ async function hangupReply(t: ReturnType<typeof setup>, parts: string[]) {
   await flushMicrotasks();
 }
 
+describe('what the hang-up cut off', () => {
+  it('is only talk until the agent acts', async () => {
+    const t = setup();
+    t.conversation.userTurn('maybe');
+    await flushMicrotasks();
+    t.adapter.channels[0]!.text('Fair');
+    await flushMicrotasks();
+    t.conversation.close();
+    expect(t.conversation.cutTurnActed()).toBe(false);
+  });
+
+  it.each([
+    { type: 'tool.start', tool_call_id: 't', tool_name: 'Bash' },
+    { type: 'activity', kind: 'working', label: 'Working' },
+  ] as const)('is work after $type', async (event) => {
+    const t = setup();
+    t.conversation.userTurn('run the tests');
+    await flushMicrotasks();
+    t.adapter.channels[0]!.push(event);
+    await flushMicrotasks();
+    t.conversation.close();
+    expect(t.conversation.cutTurnActed()).toBe(true);
+  });
+
+  it('is nothing when the answer was finished or no turn was open', async () => {
+    const idle = setup();
+    idle.conversation.close();
+    expect(idle.conversation.cutTurnActed()).toBeUndefined();
+    const t = setup();
+    await hangupReply(t, ['All done.']);
+    t.conversation.close();
+    expect(t.conversation.cutTurnActed()).toBeUndefined();
+  });
+});
+
 describe('hang-up marker', () => {
   it('strips markers, including one split across deltas, and keeps look-alike text', () => {
     expect(stripHangupMarkers('Bye now. ⟪hangup⟫', true)).toEqual({

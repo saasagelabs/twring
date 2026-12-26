@@ -2403,3 +2403,29 @@ The `tasks` table is new and nothing else in `threads.db` changed, so an older g
 works with the file. It answers 404 on the routes. Tasks still go with a deleted agent or person (a
 foreign key), but not with Clear chat; a chat made private meanwhile loses its tasks when the newer
 gateway starts again.
+
+## ADR-065: A short parting reply after the hang-up does not ring (2026-12-27)
+
+### Context
+
+An answer that finishes after the owner hangs up reaches the chat and rings (ADR-024). An owner who
+hung up just after saying "Maybe" was rung 1.4 seconds later to hear "Fair enough, no rush." In 14
+days of production almost every after-call answer worth a ring came more than 10 seconds after the
+hang-up, or from a turn in which the agent had used a tool. Length alone does not tell them apart:
+"Tests passed." is short too.
+
+### Decision
+
+- Such an answer does not ring when all of this holds: the owner hung up during a turn in which the
+  agent had only talked (no tool, activity or approval), the answer arrives within 10 seconds of the
+  hang-up, it is under 80 characters, and it carries no file.
+- It is saved in the chat as before, with a notification that makes no sound.
+- Everything else rings as before, as does anything Twring cannot tell: a call that ended another
+  way, a gateway restarted since, and a private chat's answer, which the server cannot read.
+- The rule is on the server, so it needs no new app, connector or plugin.
+
+### Consequences
+
+- A quick one-line result from an agent that reports no tools ("Committed.") can come as a quiet
+  notification.
+- `result_delivered` logs `parting: true` for these.

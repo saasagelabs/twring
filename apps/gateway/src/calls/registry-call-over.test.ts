@@ -1,4 +1,6 @@
+import { FakeAgentAdapter, type TwringAgentAdapter } from '@twring/agent-adapter';
 import { loadGatewayEnv } from '@twring/config/gateway';
+import type { AgentEvent } from '@twring/contracts';
 import { gatewayEnvFixture } from '@twring/test-fixtures';
 import { describe, expect, it } from 'vitest';
 
@@ -103,5 +105,72 @@ describe('onCallOver', () => {
     await flushMicrotasks();
     expect((await t.registry.end(id))?.status).toBe('ended');
     expect(t.logger.names()).toContain('call_over_failed');
+  });
+});
+
+describe('sinceCutTalk', () => {
+  /** A call whose agent said `events` in answer to its first turn and has not finished. */
+  async function cut(events: AgentEvent[], end: (r: CallRegistry, id: string) => Promise<unknown>) {
+    let now = 1_000;
+    const scheduler = new ManualScheduler();
+    const t = setup({ now: () => new Date(now), scheduler });
+    let answering = false;
+    const adapter: TwringAgentAdapter = {
+      name: 'cut',
+      capabilities: new FakeAgentAdapter().capabilities,
+      connect: () => Promise.resolve(),
+      close: () => Promise.resolve(),
+      async *sendTurn(turn, signal) {
+        answering = true;
+        for (const event of events) yield { ...event, turn_id: turn.turnId };
+        await new Promise((resolve) => signal.addEventListener('abort', resolve));
+      },
+    };
+    const { call_id: id } = await t.registry.create(
+      { ...agent, createAgent: () => Promise.resolve(adapter), openingTurn: 'maybe' },
+      'user_1',
+    );
+    await flushMicrotasks();
+    t.transports[0]!.emit({ type: 'caller_joined' });
+    await flushMicrotasks();
+    scheduler.advance(5_000);
+    await flushMicrotasks();
+    expect(answering).toBe(true);
+    expect(t.registry.sinceCutTalk('user_1', agent.agentId)).toBeUndefined();
+    await end(t.registry, id);
+    now += 1_400;
+    return t.registry;
+  }
+  const hangUp = (registry: CallRegistry, id: string) => registry.end(id);
+  const talk: AgentEvent = {
+    type: 'text.delta',
+    event_id: 'e1',
+    turn_id: 't',
+    message_id: 'm',
+    delta: 'Fair',
+  };
+  const tool: AgentEvent = {
+    type: 'tool.start',
+    event_id: 'e1',
+    turn_id: 't',
+    tool_call_id: 'c',
+    tool_name: 'Bash',
+  };
+
+  it('counts from the hang-up, for that person and agent only', async () => {
+    const registry = await cut([talk], hangUp);
+    expect(registry.sinceCutTalk('user_1', agent.agentId)).toBe(1_400);
+    expect(registry.sinceCutTalk('user_2', agent.agentId)).toBeUndefined();
+    expect(registry.sinceCutTalk('user_1', `agt_${'b'.repeat(20)}`)).toBeUndefined();
+  });
+
+  it('is nothing once the agent used a tool', async () => {
+    const registry = await cut([tool], hangUp);
+    expect(registry.sinceCutTalk('user_1', agent.agentId)).toBeUndefined();
+  });
+
+  it('is nothing when the owner did not hang up', async () => {
+    const registry = await cut([talk], (r, id) => r.end(id, 'max_duration'));
+    expect(registry.sinceCutTalk('user_1', agent.agentId)).toBeUndefined();
   });
 });

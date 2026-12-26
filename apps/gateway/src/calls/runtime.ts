@@ -174,6 +174,8 @@ export interface CallRuntimeOptions {
     usage: CallUsage;
     /** What was said (ADR-050), memory only: for the chat, never logged. */
     transcript?: CallTranscript;
+    /** Whether the agent had acted in the turn the end cut off; absent when none was open. */
+    cutTurnActed?: boolean;
   }) => void;
   /**
    * The call's first agent turn (an answered ring, ADR-024): sent once the gateway is ready and the
@@ -482,7 +484,14 @@ export class CallRuntime {
     // One line per call, counts and durations only (OBSERVABILITY_AND_SLOS §16): no transcript.
     this.log('call_usage', { reason, ...usage, ...this.diagnostics() });
     const transcript = this.conversation?.transcript();
-    this.options.onEnded?.({ reason, failed, usage, ...(transcript && { transcript }) });
+    const cutTurnActed = this.conversation?.cutTurnActed();
+    this.options.onEnded?.({
+      reason,
+      failed,
+      usage,
+      ...(transcript && { transcript }),
+      ...(cutTurnActed !== undefined && { cutTurnActed }),
+    });
   }
 
   /** Sends the opening turn once: gateway ready, conversation up, and the caller in the room. */

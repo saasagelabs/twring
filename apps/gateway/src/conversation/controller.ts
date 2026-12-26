@@ -616,6 +616,8 @@ export class ConversationController {
   private readonly timeouts: Record<keyof typeof AGENT_TIMEOUTS, number>;
   private readonly wallClock: () => number;
   private turn: Turn | undefined;
+  /** Whether the turn the hang-up cut off had acted; undefined when none was being answered. */
+  private actedWhenCut: boolean | undefined;
   private turnCount = 0;
   private userSpeaking = false;
   private speechStartedAt: number | undefined;
@@ -1997,6 +1999,11 @@ export class ConversationController {
     return this.transcriptLines.transcript();
   }
 
+  /** After `close`: did the agent act (a tool, an activity, an approval) in the turn cut off? */
+  cutTurnActed(): boolean | undefined {
+    return this.actedWhenCut;
+  }
+
   /** Test/diagnostic view of per-call state that must stay bounded however long the call runs. */
   retainedState(): { generations: number; turnTimers: number; spans: number } {
     return {
@@ -2026,6 +2033,7 @@ export class ConversationController {
     this.dropQueued('call_ended');
     const turn = this.turn;
     if (turn?.approval !== undefined) this.resolveApproval(turn.approval.id, 'deny', 'call_end');
+    if (turn !== undefined && !turn.agentDone) this.actedWhenCut = turn.mayHaveActed;
     this.turn = undefined;
     if (turn !== undefined) this.stopTurn(turn, 'call_ended');
     this.cue = undefined;

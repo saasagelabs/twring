@@ -207,6 +207,8 @@ interface CallRecord {
   status: CallRecordStatus;
   createdAt: Date;
   endedAt?: Date;
+  /** Whether the agent had acted in the turn the hang-up cut off; absent when none was open. */
+  cutTurnActed?: boolean;
   runtime?: CallRuntime;
   ended?: Promise<void>;
   /** Calling seconds the owner has left today; caps this call below CALL_MAX_DURATION_S. */
@@ -365,6 +367,21 @@ export class CallRegistry {
         return true;
     }
     return false;
+  }
+
+  /**
+   * How long ago this person's last call with the agent ended, when it cut off a turn in which the
+   * agent had only been talking (no tool, activity or approval); undefined otherwise.
+   */
+  sinceCutTalk(userId: string, agentId: string): number | undefined {
+    let last: CallRecord | undefined;
+    for (const record of this.calls.values()) {
+      if (record.agent?.userId !== userId || record.agent.agentId !== agentId) continue;
+      if (record.endedAt === undefined) continue;
+      if (last?.endedAt === undefined || record.endedAt >= last.endedAt) last = record;
+    }
+    if (last?.endedAt === undefined || last.cutTurnActed !== false) return undefined;
+    return this.now().getTime() - last.endedAt.getTime();
   }
 
   /** The saved agent of `userId`'s call, while it is live or still remembered; else undefined. */
@@ -781,9 +798,10 @@ export class CallRegistry {
           );
         });
       },
-      onEnded: ({ failed, reason, usage, transcript }) => {
+      onEnded: ({ failed, reason, usage, transcript, cutTurnActed }) => {
         record.status = failed ? 'failed' : 'ended';
         record.endedAt = this.now();
+        if (reason === 'hangup' && cutTurnActed !== undefined) record.cutTurnActed = cutTurnActed;
         this.recordHistory(record, failed, reason, usage, transcript);
         this.recordFinished(record);
         this.recordRoomUsage(record, usage.gateway_connected_s);

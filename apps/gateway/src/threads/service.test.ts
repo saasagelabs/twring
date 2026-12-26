@@ -144,6 +144,7 @@ function setup(
   const logs: unknown[] = [];
   let online = true;
   let call = false;
+  let cutTalk: number | undefined;
   const service = new ThreadService({
     store,
     agents: { get: (userId, id) => Promise.resolve(userId === 'owner' ? record(id) : undefined) },
@@ -156,6 +157,7 @@ function setup(
     },
     agentStatus: () => (online ? 'online' : 'offline'),
     hasLiveCallToAgent: () => call,
+    sinceCutTalk: () => cutTalk,
     ...(delivery && { ring: delivery.ring, isFocused: () => delivery.isFocused?.() ?? false }),
     ...(delivery?.confirmFocused && { confirmFocused: delivery.confirmFocused }),
     notify: (_user, frame) => frames.push(frame),
@@ -177,6 +179,10 @@ function setup(
     },
     setCall: (value: boolean) => {
       call = value;
+    },
+    /** Ms since a hang-up cut off a turn in which the agent only talked. */
+    setCutTalk: (value: number | undefined) => {
+      cutTalk = value;
     },
   };
 }
@@ -591,6 +597,57 @@ describe('detached results', () => {
     const retry = await f.deliver('call-one');
     expect(retry).toEqual({ messageId: first.messageId, delivery: 'none', created: false });
     expect((await f.stores.invites.list('owner')).length).toBe(1);
+  });
+
+  it('a short reply to small talk just after the hang-up is a quiet notification, not a ring', async () => {
+    const f = fixture();
+    await f.stores.devices.upsert({
+      user_id: 'owner',
+      device_id: 'phone-0001',
+      fcm_token: 'fcm-token-aaaaaaaaaaaaaaaa',
+      platform: 'android',
+      app_variant: 'beta',
+      updated_at: new Date().toISOString(),
+    });
+    const say = (key: string, text: string) =>
+      f.service.deliverResult('owner', agent, {
+        text,
+        origin: 'call_turn',
+        idempotencyKey: key,
+        target,
+      });
+    f.setCutTalk(1_400);
+    expect(await say('parting', 'Fair enough, no rush.')).toMatchObject({ delivery: 'push' });
+    expect(f.pushes).toMatchObject([
+      { type: 'cord.message', preview: 'Fair enough, no rush.', silent: '1' },
+    ]);
+    expect(await f.stores.invites.list('owner')).toEqual([]);
+    const rows = (await f.store.listMessages('owner', agent, { limit: 20 })).messages;
+    expect(rows).toMatchObject([{ kind: 'agent_text', text: 'Fair enough, no rush.' }]);
+  });
+
+  it.each([
+    ['the agent had acted, or no turn was cut off', undefined, 'Tests passed.'],
+    ['it took longer', 10_000, 'Tests passed.'],
+    ['it is not short', 1_400, 'x'.repeat(80)],
+  ])('still rings when %s', async (_why, since, text) => {
+    const f = fixture();
+    await f.stores.devices.upsert({
+      user_id: 'owner',
+      device_id: 'phone-0001',
+      fcm_token: 'fcm-token-aaaaaaaaaaaaaaaa',
+      platform: 'android',
+      app_variant: 'beta',
+      updated_at: new Date().toISOString(),
+    });
+    f.setCutTalk(since);
+    const result = await f.service.deliverResult('owner', agent, {
+      text,
+      origin: 'call_turn',
+      idempotencyKey: 'result',
+      target,
+    });
+    expect(result.delivery).toBe('ring');
   });
 
   it('falls back from DND to silent push, and message and typed results never ring', async () => {

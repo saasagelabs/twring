@@ -71,6 +71,12 @@ export const THREAD_TURN_TIMEOUTS: ThreadTurnTimeouts = {
 };
 /** How long a finished turn waits for its adapter to close before freeing the agent. */
 export const ADAPTER_CLOSE_MS = 5_000;
+/**
+ * A reply this short, this soon after the hang-up, from a turn in which the agent only talked, is
+ * the end of the conversation ("Fair enough, no rush."), not a result: it does not ring.
+ */
+const PARTING_REPLY_CHARS = 80;
+const PARTING_REPLY_MS = 10_000;
 export interface ThreadServiceOptions {
   store: SqliteThreadStore;
   files?: FileService;
@@ -79,6 +85,8 @@ export interface ThreadServiceOptions {
   agentFactory(userId: string, record: AgentRecord): AgentFactory;
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
   hasLiveCallToAgent(userId: string, agentId: string): boolean;
+  /** Ms since a hang-up cut off a turn in which the agent had only talked; undefined otherwise. */
+  sinceCutTalk?: (userId: string, agentId: string) => number | undefined;
   /** The saved agent of this person's call, live or just ended (its card may not be written yet). */
   callAgent?: (userId: string, callId: string) => string | undefined;
   ring?: RingService;
@@ -300,10 +308,16 @@ export class ThreadService {
         if (answered) this.upsert(userId, answered);
       }
     }
+    const parting =
+      input.origin === 'call_turn' &&
+      !input.fileIds?.length &&
+      text.trim().length < PARTING_REPLY_CHARS &&
+      (this.options.sinceCutTalk?.(userId, agentId) ?? Infinity) < PARTING_REPLY_MS;
     const { delivery, why } = await this.announceResult(userId, agentId, {
       messageId,
       text,
-      ring: input.origin === 'call_turn' && text.trim() !== '',
+      ring: input.origin === 'call_turn' && text.trim() !== '' && !parting,
+      quiet: parting,
       sessionRef: input.sessionRef,
       target: input.target,
     });
@@ -315,6 +329,7 @@ export class ThreadService {
         origin: input.origin,
         delivery,
         ...(why !== undefined && { why }),
+        ...(parting && { parting }),
         length: text.length,
       },
       'result_delivered',
@@ -339,6 +354,8 @@ export class ThreadService {
       messageId: string;
       text: string | undefined;
       ring: boolean;
+      /** A notification for it makes no sound. */
+      quiet?: boolean;
       sessionRef?: string;
       target: { connectorId?: string; localAgent?: string; agentName: string };
     },
@@ -382,7 +399,10 @@ export class ThreadService {
         preview: sealedChat
           ? PRIVATE_PUSH_TEXT
           : truncateRingText(sanitizeRingText((input.text ?? '').split('\n')[0] ?? ''), 120),
-        silent: ownerUnavailable(settings, this.options.ring.nowDate()) ? '1' : '0',
+        silent:
+          input.quiet === true || ownerUnavailable(settings, this.options.ring.nowDate())
+            ? '1'
+            : '0',
       });
       if (attempted > 0) delivery = 'push';
     }
