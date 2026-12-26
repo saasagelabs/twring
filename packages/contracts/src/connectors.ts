@@ -31,6 +31,9 @@ export const MAX_RELAY_CHANNELS = 8;
 /** Local agents one connector may offer. */
 export const MAX_CONNECTOR_AGENTS = 16;
 
+/** Command names one connector may declare for control turns (ADR-065). */
+export const MAX_CONTROL_COMMANDS = 16;
+
 /** Opaque server-minted connector identifier. */
 export const connectorIdSchema = z.string().regex(/^con_[a-z0-9]{20}$/);
 export type ConnectorId = z.infer<typeof connectorIdSchema>;
@@ -208,6 +211,16 @@ export const relayHelloSchema = z.object({
   version: z.string().max(32).optional(),
   /** What this computer supports, e.g. `scoped_sessions`. Older computers send none. */
   features: z.array(z.string().max(32)).max(16).optional(),
+  /**
+   * Commands this computer takes while a turn runs (`stop` for `/stop`), as control turns
+   * (ADR-065). For every agent on the link. A malformed list counts as absent: it never refuses the
+   * link.
+   */
+  control_commands: z
+    .array(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/))
+    .max(MAX_CONTROL_COMMANDS)
+    .optional()
+    .catch(undefined),
 });
 
 /** Either direction: one `cord-agent/1` frame for a channel. Checked by the receiving end. */

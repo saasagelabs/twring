@@ -59,6 +59,8 @@ export interface ThreadTurnTimeouts {
   firstEventMs: number;
   idleMs: number;
   totalMs: number;
+  /** The whole of a control turn (ADR-065). */
+  controlMs: number;
 }
 /** Past the total turn cap, how long a `sent`/`working` turn with no live run is left alone. */
 const STALE_TURN_MARGIN_MS = 5 * 60_000;
@@ -70,7 +72,10 @@ export const THREAD_TURN_TIMEOUTS: ThreadTurnTimeouts = {
   firstEventMs: 60_000,
   idleMs: 120_000,
   totalMs: 30 * 60_000,
+  controlMs: 60_000,
 };
+/** Control turns one chat may have in flight; a link carries at most 8 channels (ADR-065). */
+export const MAX_CONTROL_TURNS = 2;
 /** How long a finished turn waits for its adapter to close before freeing the agent. */
 export const ADAPTER_CLOSE_MS = 5_000;
 export interface ThreadServiceOptions {
@@ -78,8 +83,11 @@ export interface ThreadServiceOptions {
   files?: FileService;
   fileFetchEnv?: 'development' | 'staging' | 'production';
   agents: Pick<AgentRepository, 'get'>;
-  agentFactory(userId: string, record: AgentRecord): AgentFactory;
+  /** `control`: for a control turn (ADR-065), which must not start a new conversation. */
+  agentFactory(userId: string, record: AgentRecord, control?: boolean): AgentFactory;
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
+  /** Commands the agent's computer takes while a turn runs (ADR-065); absent means none. */
+  controlCommands?: (record: AgentRecord) => ReadonlySet<string>;
   hasLiveCallToAgent(userId: string, agentId: string): boolean;
   /** The saved agent of this person's call, live or just ended (its card may not be written yet). */
   callAgent?: (userId: string, callId: string) => string | undefined;
@@ -147,6 +155,13 @@ export class ThreadServiceError extends Error {
 }
 
 interface Running {
+  key: string;
+  /** A command sent while this chat's turn runs (ADR-065): in `controls`, never in `running`. */
+  control: boolean;
+  /** The agent has the turn and it has not ended: the only time a control turn may join it. */
+  open: boolean;
+  /** Sends the turn's progress again as it is now; set while an ordinary turn runs. */
+  resend?: () => void;
   userId: string;
   messageId: string;
   turnId: string;
@@ -191,6 +206,13 @@ async function boundedAdapterCall(call: Promise<void> | undefined): Promise<void
 }
 
 const keyOf = (userId: string, agentId: string) => `${userId}\0${agentId}`;
+/**
+ * The command a typed message starts with, read as Hermes reads one: spaces around it and capitals
+ * do not matter, words after it are its arguments, and `/stop@name` is `/stop` (ADR-065).
+ */
+function commandOf(text: string): string | undefined {
+  return /^\s*\/([^\s@]+)/u.exec(text)?.[1]?.toLowerCase();
+}
 const fileLabels: Record<string, string> = {
   'image/jpeg': 'JPEG image',
   'image/png': 'PNG image',
@@ -225,6 +247,8 @@ export class ThreadService {
   /** Sealed replies dropped as not this account's, not private, or not a known turn (ADR-044). */
   sealedRepliesRejected = 0;
   private readonly running = new Map<string, Running>();
+  /** Control turns in flight (ADR-065). They never count as the chat's turn. */
+  private readonly controls = new Set<Running>();
   private readonly approvalRings: ApprovalRings;
   /** Connector approvals (ADR-047): expiry timers and long-poll waiters, by message id. */
   private readonly connectorApprovalTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -662,7 +686,7 @@ export class ThreadService {
   }
 
   private async stopMessage(userId: string, messageId: string): Promise<ThreadMessage | undefined> {
-    for (const run of this.running.values()) {
+    for (const run of [...this.running.values(), ...this.controls]) {
       if (run.messageId === messageId && run.userId === userId) {
         run.stopped = true;
         this.cancel(run, 'superseded');
@@ -1224,13 +1248,22 @@ export class ThreadService {
     }
     const mcpApp = record.protocol === 'mcp-app';
     const ready = !mcpApp && (await this.canStart(userId, agentId, record));
+    const control =
+      !ready &&
+      input.voice === undefined &&
+      input.serverReadable === undefined &&
+      input.attachmentIds === undefined &&
+      // The agent would read the quote, not a command.
+      input.replyTo === undefined &&
+      this.controlSlot(userId, agentId) &&
+      this.takesCommand(userId, agentId, record, input.text);
     let result: { message: ThreadMessage; created: boolean };
     try {
       result = await this.options.store.appendUserMessage(userId, agentId, {
         ...input,
         // An AI app reads its mailbox (check_replies) and never runs a turn here: the message is
         // delivered, shown as Sent, never as Working (finding 8).
-        status: mcpApp ? 'answered' : ready ? 'sent' : 'queued',
+        status: mcpApp ? 'answered' : ready || control ? 'sent' : 'queued',
       });
     } catch (error) {
       if (error instanceof ThreadStoreError && error.code === 'queue_full')
@@ -1242,6 +1275,23 @@ export class ThreadService {
       throw error;
     }
     if (!result.created) return result;
+    if (control) {
+      // Nothing may run between this check and the launch: it is a control turn or a queued
+      // message, never both.
+      if (this.takesCommand(userId, agentId, record, input.text)) {
+        this.upsert(userId, result.message);
+        this.launchControl(userId, agentId, record, result.message);
+        return result;
+      }
+      // The turn ended while the command was being stored: it is an ordinary message.
+      const queued = await this.options.store.updateUserMessage(userId, result.message.id, {
+        status: 'queued',
+      });
+      if (queued) result = { message: queued, created: true };
+      this.upsert(userId, result.message);
+      void this.sweep();
+      return result;
+    }
     if (ready && this.options.hasLiveCallToAgent(userId, agentId)) {
       // A call went live while the message was being stored: it waits like any other queued message.
       const queued = await this.options.store.updateUserMessage(userId, result.message.id, {
@@ -1781,7 +1831,7 @@ export class ThreadService {
   private async interruptStale(): Promise<void> {
     const now = Date.now();
     const cutoff = new Date(now - this.timeouts.totalMs - STALE_TURN_MARGIN_MS).toISOString();
-    const live = new Set([...this.running.values()].map((run) => run.messageId));
+    const live = new Set([...this.running.values(), ...this.controls].map((run) => run.messageId));
     for (const { userId, agentId, message } of await this.options.store.staleInFlight(cutoff)) {
       if (live.has(message.id)) continue;
       const protocol = await this.options.agents
@@ -1826,7 +1876,8 @@ export class ThreadService {
     await this.approvalRings.endAll(userId);
     this.heldTranscripts.deleteFor(userId);
     this.taskFrames.clear(userId);
-    for (const [key, run] of this.running) if (key.startsWith(`${userId}\0`)) this.discardRun(run);
+    for (const run of [...this.running.values(), ...this.controls])
+      if (run.userId === userId) this.discardRun(run);
     const result = await this.options.store.deleteAllForUser(userId);
     await this.options.files?.deleteBlobs(result.fileIds);
     return result.messages;
@@ -1870,8 +1921,9 @@ export class ThreadService {
   }
 
   private discard(userId: string, agentId: string): void {
-    const run = this.running.get(keyOf(userId, agentId));
-    if (run) this.discardRun(run);
+    const key = keyOf(userId, agentId);
+    for (const run of [...this.running.values(), ...this.controls])
+      if (run.key === key) this.discardRun(run);
   }
 
   private discardRun(run: Running): void {
@@ -1893,17 +1945,38 @@ export class ThreadService {
     );
   }
 
-  private launch(
+  /**
+   * Whether `text` is a command this chat's agent takes now, beside the turn it is on (ADR-065).
+   * The agent must already have that turn, or `/stop` could arrive before the work it stops.
+   */
+  private takesCommand(
     userId: string,
     agentId: string,
     record: AgentRecord,
-    message: ThreadMessage,
-  ): void {
-    if (message.kind !== 'user_text') return;
+    text: string,
+  ): boolean {
+    const running = this.running.get(keyOf(userId, agentId));
+    if (running?.open !== true || running.controller.signal.aborted) return false;
+    const name = commandOf(text);
+    return (
+      name !== undefined &&
+      this.options.controlCommands?.(record).has(name) === true &&
+      !this.options.hasLiveCallToAgent(userId, agentId) &&
+      this.options.agentStatus(userId, record) === 'online'
+    );
+  }
+
+  private controlSlot(userId: string, agentId: string): boolean {
     const key = keyOf(userId, agentId);
-    if (this.running.has(key)) return;
-    const run: Running = {
-      messageId: message.id,
+    return [...this.controls].filter((run) => run.key === key).length < MAX_CONTROL_TURNS;
+  }
+
+  private newRun(key: string, userId: string, messageId: string, control: boolean): Running {
+    return {
+      key,
+      control,
+      open: false,
+      messageId,
       userId,
       turnId: `turn_${randomUUID()}`,
       controller: new AbortController(),
@@ -1913,6 +1986,39 @@ export class ThreadService {
       timedOut: false,
       requeued: false,
     };
+  }
+
+  private launchControl(
+    userId: string,
+    agentId: string,
+    record: AgentRecord,
+    message: ThreadMessage,
+  ): void {
+    if (message.kind !== 'user_text') return;
+    const key = keyOf(userId, agentId);
+    const run = this.newRun(key, userId, message.id, true);
+    this.controls.add(run);
+    // The newest message is now the command: Stop must still name the running turn.
+    this.running.get(key)?.resend?.();
+    void this.run(userId, agentId, record, message, run)
+      .catch(() => undefined)
+      .finally(() => {
+        this.controls.delete(run);
+        // It never reached the agent and waits as an ordinary message; the turn may be over by now.
+        if (run.requeued) void this.sweep();
+      });
+  }
+
+  private launch(
+    userId: string,
+    agentId: string,
+    record: AgentRecord,
+    message: ThreadMessage,
+  ): void {
+    if (message.kind !== 'user_text') return;
+    const key = keyOf(userId, agentId);
+    if (this.running.has(key)) return;
+    const run = this.newRun(key, userId, message.id, false);
     this.running.set(key, run);
     void this.run(userId, agentId, record, message, run)
       .catch(() => undefined)
@@ -1967,21 +2073,24 @@ export class ThreadService {
     let progressTimer: ReturnType<typeof setTimeout> | undefined;
     let lastProgress = 0;
     let progressPending = false;
+    const sendProgress = () =>
+      this.options.notify(userId, {
+        type: 'turn.progress',
+        agent_id: agentId,
+        message_id: message.id,
+        text: reply,
+        ...(activity ? { activity } : {}),
+      });
     const progress = () => {
-      if (run.discarded || run.stopped) return;
+      // The app has one progress line, and it belongs to the turn a command joined.
+      if (run.discarded || run.stopped || run.control) return;
       const now = Date.now();
       if (now - lastProgress >= 250) {
         clearTimeout(progressTimer);
         progressTimer = undefined;
         progressPending = false;
         lastProgress = now;
-        this.options.notify(userId, {
-          type: 'turn.progress',
-          agent_id: agentId,
-          message_id: message.id,
-          text: reply,
-          ...(activity ? { activity } : {}),
-        });
+        sendProgress();
       } else {
         progressPending = true;
         progressTimer ??= setTimeout(progress, 250 - (now - lastProgress));
@@ -2009,8 +2118,17 @@ export class ThreadService {
         clearTimeout(timer);
       }
     };
+    if (!run.control)
+      run.resend = () => {
+        if (!run.discarded && !run.stopped) sendProgress();
+      };
     this.options.log?.info(
-      { event: 'thread_turn_started', agent_id: agentId, message_id: message.id },
+      {
+        event: 'thread_turn_started',
+        agent_id: agentId,
+        message_id: message.id,
+        ...(run.control && { control: true }),
+      },
       'thread_turn_started',
     );
     try {
@@ -2021,7 +2139,7 @@ export class ThreadService {
       if (updated && !run.discarded) this.upsert(userId, updated);
       // Deleted before its turn began: nothing is left to send.
       if (!updated || run.discarded || run.stopped) return;
-      const adapterPromise = this.options.agentFactory(userId, record)(message.id);
+      const adapterPromise = this.options.agentFactory(userId, record, run.control)(message.id);
       void adapterPromise.then(
         (adapter) => {
           if (run.controller.signal.aborted) void adapter.close().catch(() => undefined);
@@ -2034,6 +2152,12 @@ export class ThreadService {
         this.timeouts.connectMs,
       );
       if (run.stopped || run.discarded) return;
+      if (run.control && !this.takesCommand(userId, agentId, record, message.text)) {
+        // The turn it was for ended before the command went out: it waits like any other message.
+        status = 'queued';
+        run.requeued = true;
+        return;
+      }
       const at = new Date().toISOString();
       const attached = message.kind === 'user_text' ? (message.attachments ?? []) : [];
       const links: TurnAttachment[] = this.options.files
@@ -2059,6 +2183,7 @@ export class ThreadService {
         .join('\n');
       // From this point the adapter may have handed the turn to the agent, even if it throws.
       sent = true;
+      run.open = true;
       const stream = run.adapter.sendTurn(
         {
           callId: message.id,
@@ -2073,11 +2198,12 @@ export class ThreadService {
           startedAt: at,
           committedAt: at,
           surface: 'text',
+          ...(run.control && { delivery: 'control' as const }),
         },
         run.controller.signal,
       );
       const events = stream[Symbol.asyncIterator]();
-      const deadline = started + this.timeouts.totalMs;
+      const deadline = started + (run.control ? this.timeouts.controlMs : this.timeouts.totalMs);
       let first = true;
       while (true) {
         const next = await timed(
@@ -2185,7 +2311,8 @@ export class ThreadService {
           activity = undefined;
           progress();
         } else if (event.type === 'approval.required') {
-          if (run.approval) {
+          // A command never asks: its request belongs to the turn it joined, or is not allowed.
+          if (run.approval || run.control) {
             void run.adapter
               .decideApproval?.(run.turnId, event.approval_id, 'deny')
               .catch(() => undefined);
@@ -2250,16 +2377,11 @@ export class ThreadService {
         run.requeued = true;
       } else errorCode = isAdapterError(error) ? error.code : 'agent_failed';
     } finally {
+      run.open = false;
+      run.resend = undefined;
       await this.expireApproval(run, agentId);
       clearTimeout(progressTimer);
-      if (progressPending && !run.discarded && !run.stopped)
-        this.options.notify(userId, {
-          type: 'turn.progress',
-          agent_id: agentId,
-          message_id: message.id,
-          text: reply,
-          ...(activity ? { activity } : {}),
-        });
+      if (progressPending && !run.discarded && !run.stopped) sendProgress();
       if (run.stopped) status = 'stopped';
       else if (run.timedOut) status = 'failed';
       // A held-back piece that never became a marker is text; in a reply cut short it is dropped.
@@ -2305,6 +2427,8 @@ export class ThreadService {
         } catch {
           // Left as is; the next start() marks anything still in flight as interrupted.
         }
+        // The command's own messages must not take the running turn's Working line and Stop away.
+        if (run.control) this.running.get(run.key)?.resend?.();
       }
       // Bounded: an adapter whose close hangs must not hold this agent's run slot forever.
       let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2319,6 +2443,7 @@ export class ThreadService {
           agent_id: agentId,
           message_id: message.id,
           status,
+          ...(run.control && { control: true }),
           ...(errorCode ? { code: errorCode } : {}),
           reply_length: reply.length,
           duration_ms: Date.now() - started,

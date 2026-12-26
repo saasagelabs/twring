@@ -213,6 +213,7 @@ export class NativeWsAdapter implements TwringAgentAdapter {
         turn_id: turn.turnId,
         text: turn.text,
         ...(turn.surface !== undefined && { surface: turn.surface }),
+        ...(turn.delivery !== undefined && { delivery: turn.delivery }),
         ...(turn.attachments?.length && { attachments: turn.attachments }),
         started_at: turn.startedAt,
         committed_at: turn.committedAt,

@@ -40,6 +40,8 @@ export interface FakeConnectorOptions {
   capabilities?: NativeSessionReady['capabilities'];
   /** Sent in `connector.hello` (e.g. `scoped_sessions`); none, like an older computer. */
   features?: string[];
+  /** Sent in `connector.hello` as is (ADR-065); none, like an older computer. */
+  controlCommands?: unknown;
 }
 
 export interface FakeConnector {
@@ -150,6 +152,9 @@ export function startFakeConnector(options: FakeConnectorOptions): FakeConnector
       agent_protocol: NATIVE_PROTOCOL,
       agents: options.agents ?? FAKE_AGENTS,
       ...(options.features !== undefined && { features: options.features }),
+      ...(options.controlCommands !== undefined && {
+        control_commands: options.controlCommands,
+      }),
     });
   });
   ws.on('message', (data: Buffer) => {
