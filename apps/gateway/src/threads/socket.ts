@@ -38,6 +38,8 @@ export interface PhoneSocketOptions {
    */
   unansweredPingMs?: number;
   lifetimeMs?: number;
+  /** What a phone needs as it opens this chat, sent to that phone only. */
+  onFocus?: (userId: string, agentId: string) => ThreadSocketFrame | undefined;
   log?: { debug(obj: Record<string, unknown>, msg: string): void };
 }
 
@@ -156,7 +158,12 @@ export class PhoneSocketHub {
             ? Buffer.concat(data).toString('utf8')
             : Buffer.from(data).toString('utf8');
         const frame = phoneSocketFrameSchema.safeParse(JSON.parse(text));
-        if (frame.success) connection.focus = frame.data.agent_id;
+        if (!frame.success) return;
+        const opened = frame.data.agent_id;
+        const changed = opened !== connection.focus;
+        connection.focus = opened;
+        const now = changed && opened !== null && this.options.onFocus?.(userId, opened);
+        if (now) this.sendTo(connection, JSON.stringify(now));
       } catch {
         /* Malformed frames do not affect the connection. */
       }
@@ -194,21 +201,23 @@ export class PhoneSocketHub {
   publish(userId: string, frame: ThreadSocketFrame): void {
     try {
       const payload = JSON.stringify(frame);
-      for (const connection of this.users.get(userId) ?? []) {
-        // A phone that stops reading is skipped, not buffered without bound; it catches up over REST.
-        if (
-          connection.ws.readyState === WebSocket.OPEN &&
-          connection.ws.bufferedAmount <= MAX_BUFFERED_BYTES
-        ) {
-          try {
-            connection.ws.send(payload, () => undefined);
-          } catch {
-            /* A closed socket catches up over REST. */
-          }
-        }
-      }
+      for (const connection of this.users.get(userId) ?? []) this.sendTo(connection, payload);
     } catch {
       /* Publishing must never disrupt the turn. */
+    }
+  }
+
+  private sendTo(connection: PhoneConnection, payload: string): void {
+    // A phone that stops reading is skipped, not buffered without bound; it catches up over REST.
+    if (
+      connection.ws.readyState !== WebSocket.OPEN ||
+      connection.ws.bufferedAmount > MAX_BUFFERED_BYTES
+    )
+      return;
+    try {
+      connection.ws.send(payload, () => undefined);
+    } catch {
+      /* A closed socket catches up over REST. */
     }
   }
 

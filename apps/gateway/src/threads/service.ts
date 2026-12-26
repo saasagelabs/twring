@@ -160,8 +160,12 @@ interface Running {
   control: boolean;
   /** The agent has the turn and it has not ended: the only time a control turn may join it. */
   open: boolean;
-  /** Sends the turn's progress again as it is now; set while an ordinary turn runs. */
-  resend?: () => void;
+  /** The turn a command was typed for; it never reaches another one. */
+  joined?: Running;
+  /** The turn's progress as it is now; set while an ordinary turn runs. */
+  progress?: () => ThreadSocketFrame;
+  /** A command was sent after this turn's message, so the message is no longer the newest. */
+  commanded: boolean;
   userId: string;
   messageId: string;
   turnId: string;
@@ -1248,15 +1252,18 @@ export class ThreadService {
     }
     const mcpApp = record.protocol === 'mcp-app';
     const ready = !mcpApp && (await this.canStart(userId, agentId, record));
+    // The turn the command is for: another may be running by the time it goes out.
+    const joined = this.running.get(keyOf(userId, agentId));
     const control =
       !ready &&
+      joined !== undefined &&
       input.voice === undefined &&
       input.serverReadable === undefined &&
       input.attachmentIds === undefined &&
       // The agent would read the quote, not a command.
       input.replyTo === undefined &&
       this.controlSlot(userId, agentId) &&
-      this.takesCommand(userId, agentId, record, input.text);
+      this.takesCommand(joined, agentId, record, input.text);
     let result: { message: ThreadMessage; created: boolean };
     try {
       result = await this.options.store.appendUserMessage(userId, agentId, {
@@ -1278,9 +1285,9 @@ export class ThreadService {
     if (control) {
       // Nothing may run between this check and the launch: it is a control turn or a queued
       // message, never both.
-      if (this.takesCommand(userId, agentId, record, input.text)) {
+      if (this.takesCommand(joined, agentId, record, input.text)) {
         this.upsert(userId, result.message);
-        this.launchControl(userId, agentId, record, result.message);
+        this.launchControl(joined, agentId, record, result.message);
         return result;
       }
       // The turn ended while the command was being stored: it is an ordinary message.
@@ -1946,17 +1953,19 @@ export class ThreadService {
   }
 
   /**
-   * Whether `text` is a command this chat's agent takes now, beside the turn it is on (ADR-065).
-   * The agent must already have that turn, or `/stop` could arrive before the work it stops.
+   * Whether `text` is a command this chat's agent takes now, beside the turn `joined` (ADR-065).
+   * That turn must still be the one running, or `/stop` could stop the next message's work, and the
+   * agent must already have it, or `/stop` could arrive before the work it stops.
    */
   private takesCommand(
-    userId: string,
+    joined: Running,
     agentId: string,
     record: AgentRecord,
     text: string,
   ): boolean {
-    const running = this.running.get(keyOf(userId, agentId));
-    if (running?.open !== true || running.controller.signal.aborted) return false;
+    if (this.running.get(joined.key) !== joined) return false;
+    if (!joined.open || joined.controller.signal.aborted) return false;
+    const { userId } = joined;
     const name = commandOf(text);
     return (
       name !== undefined &&
@@ -1976,6 +1985,7 @@ export class ThreadService {
       key,
       control,
       open: false,
+      commanded: false,
       messageId,
       userId,
       turnId: `turn_${randomUUID()}`,
@@ -1988,18 +1998,41 @@ export class ThreadService {
     };
   }
 
+  /** The running turn's progress, or undefined when none runs or it is being ended. */
+  private progressOf(key: string): ThreadSocketFrame | undefined {
+    const run = this.running.get(key);
+    return run && !run.stopped && !run.discarded ? run.progress?.() : undefined;
+  }
+
+  private resendProgress(run: Running): void {
+    const frame = this.progressOf(run.key);
+    if (frame) this.options.notify(run.userId, frame);
+  }
+
+  /**
+   * What a phone that just opened the chat needs to show the running turn (ADR-065): its newest own
+   * message may be a command, so without this it would lose Working, or its Stop would name the
+   * command, until the turn's next progress. Undefined when no command came after the turn.
+   */
+  focusProgress(userId: string, agentId: string): ThreadSocketFrame | undefined {
+    const key = keyOf(userId, agentId);
+    return this.running.get(key)?.commanded === true ? this.progressOf(key) : undefined;
+  }
+
   private launchControl(
-    userId: string,
+    joined: Running,
     agentId: string,
     record: AgentRecord,
     message: ThreadMessage,
   ): void {
     if (message.kind !== 'user_text') return;
-    const key = keyOf(userId, agentId);
+    const { key, userId } = joined;
     const run = this.newRun(key, userId, message.id, true);
+    run.joined = joined;
+    joined.commanded = true;
     this.controls.add(run);
     // The newest message is now the command: Stop must still name the running turn.
-    this.running.get(key)?.resend?.();
+    this.resendProgress(joined);
     void this.run(userId, agentId, record, message, run)
       .catch(() => undefined)
       .finally(() => {
@@ -2073,14 +2106,13 @@ export class ThreadService {
     let progressTimer: ReturnType<typeof setTimeout> | undefined;
     let lastProgress = 0;
     let progressPending = false;
-    const sendProgress = () =>
-      this.options.notify(userId, {
-        type: 'turn.progress',
-        agent_id: agentId,
-        message_id: message.id,
-        text: reply,
-        ...(activity ? { activity } : {}),
-      });
+    const progressFrame = (): ThreadSocketFrame => ({
+      type: 'turn.progress',
+      agent_id: agentId,
+      message_id: message.id,
+      text: reply,
+      ...(activity ? { activity } : {}),
+    });
     const progress = () => {
       // The app has one progress line, and it belongs to the turn a command joined.
       if (run.discarded || run.stopped || run.control) return;
@@ -2090,7 +2122,7 @@ export class ThreadService {
         progressTimer = undefined;
         progressPending = false;
         lastProgress = now;
-        sendProgress();
+        this.options.notify(userId, progressFrame());
       } else {
         progressPending = true;
         progressTimer ??= setTimeout(progress, 250 - (now - lastProgress));
@@ -2118,10 +2150,7 @@ export class ThreadService {
         clearTimeout(timer);
       }
     };
-    if (!run.control)
-      run.resend = () => {
-        if (!run.discarded && !run.stopped) sendProgress();
-      };
+    if (!run.control) run.progress = progressFrame;
     this.options.log?.info(
       {
         event: 'thread_turn_started',
@@ -2152,7 +2181,7 @@ export class ThreadService {
         this.timeouts.connectMs,
       );
       if (run.stopped || run.discarded) return;
-      if (run.control && !this.takesCommand(userId, agentId, record, message.text)) {
+      if (run.joined && !this.takesCommand(run.joined, agentId, record, message.text)) {
         // The turn it was for ended before the command went out: it waits like any other message.
         status = 'queued';
         run.requeued = true;
@@ -2288,7 +2317,8 @@ export class ThreadService {
           continue;
         }
         if (event.type === 'run.started') {
-          if (event.new_session === true) await this.noteNewSession(userId, agentId);
+          if (event.new_session === true && !run.control)
+            await this.noteNewSession(userId, agentId);
           const working = await this.options.store.updateUserMessage(userId, message.id, {
             status: 'working',
           });
@@ -2378,10 +2408,11 @@ export class ThreadService {
       } else errorCode = isAdapterError(error) ? error.code : 'agent_failed';
     } finally {
       run.open = false;
-      run.resend = undefined;
+      run.progress = undefined;
       await this.expireApproval(run, agentId);
       clearTimeout(progressTimer);
-      if (progressPending && !run.discarded && !run.stopped) sendProgress();
+      if (progressPending && !run.discarded && !run.stopped)
+        this.options.notify(userId, progressFrame());
       if (run.stopped) status = 'stopped';
       else if (run.timedOut) status = 'failed';
       // A held-back piece that never became a marker is text; in a reply cut short it is dropped.
@@ -2428,7 +2459,7 @@ export class ThreadService {
           // Left as is; the next start() marks anything still in flight as interrupted.
         }
         // The command's own messages must not take the running turn's Working line and Stop away.
-        if (run.control) this.running.get(run.key)?.resend?.();
+        if (run.control) this.resendProgress(run);
       }
       // Bounded: an adapter whose close hangs must not hold this agent's run slot forever.
       let closeTimer: ReturnType<typeof setTimeout> | undefined;

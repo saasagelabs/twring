@@ -32,6 +32,7 @@ async function setup(
     unansweredMs?: number;
     lifetimeMs?: number;
     me?: boolean;
+    onFocus?: (userId: string, agentId: string) => ThreadSocketFrame | undefined;
   } = {},
 ) {
   const auth = createRequestAuth((request) => {
@@ -47,6 +48,7 @@ async function setup(
     ...(options.pingMs !== undefined && { pingIntervalMs: options.pingMs }),
     ...(options.unansweredMs !== undefined && { unansweredPingMs: options.unansweredMs }),
     ...(options.lifetimeMs !== undefined && { lifetimeMs: options.lifetimeMs }),
+    ...(options.onFocus && { onFocus: options.onFocus }),
   });
   const stores = createMemoryStores(TEST_KEYS);
   const app = buildApp({
@@ -150,6 +152,40 @@ describe('phone socket', () => {
     expect(await attempt('alice')).toBe(101);
     expect(await attempt('bob')).toBe(101);
     expect(await attempt('alice')).toBe(429);
+  });
+
+  it('sends what a chat needs to the phone that opened it, once per opening (ADR-065)', async () => {
+    const agentId = `agt_${'a'.repeat(20)}`;
+    const asked: string[] = [];
+    const s = await setup({
+      onFocus: (userId, id) => {
+        asked.push(`${userId} ${id}`);
+        return {
+          type: 'turn.progress',
+          agent_id: id,
+          message_id: `msg_${'a'.repeat(20)}`,
+          text: '',
+        };
+      },
+    });
+    const opened = await s.connect('alice');
+    const other = await s.connect('alice');
+    const got: unknown[] = [];
+    const stray: unknown[] = [];
+    opened.on('message', (data: Buffer) => got.push(JSON.parse(data.toString('utf8'))));
+    other.on('message', (data: Buffer) => stray.push(data));
+    const focus = (agent_id: string | null) =>
+      opened.send(JSON.stringify({ type: 'focus', agent_id }));
+    focus(agentId);
+    focus(agentId);
+    focus(null);
+    focus(agentId);
+    for (let i = 0; i < 200 && got.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toEqual([`alice ${agentId}`, `alice ${agentId}`]);
+    expect(got).toHaveLength(2);
+    expect(got[0]).toMatchObject({ type: 'turn.progress', agent_id: agentId });
+    expect(stray).toEqual([]);
   });
 
   it('publishes only to the matching user and tracks focus across sockets', async () => {

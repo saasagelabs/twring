@@ -411,6 +411,40 @@ describe('control turns: beside the running turn', () => {
     expect(progressOf(t)).toHaveLength(before);
   });
 
+  it('stores no new-session notice of its own', async () => {
+    const t = setup();
+    const main = await working(t);
+    const status = await command(t, '/status');
+    status.adapter.push(ev('run.started', { new_session: true }), done());
+    await until(async () => (await statusOf(t, status.message.id)) === 'answered');
+    expect((await rows(t)).some((m) => m.kind === 'notice')).toBe(false);
+    main.adapter.push(ev('run.started', { new_session: true }));
+    await until(async () => (await rows(t)).some((m) => m.kind === 'notice'));
+  });
+
+  it('gives a phone that opens the chat the running turn, only once a command came after it', async () => {
+    const t = setup();
+    expect(t.service.focusProgress('u1', A)).toBeUndefined();
+    const main = await working(t);
+    expect(t.service.focusProgress('u1', A)).toBeUndefined();
+    const status = await command(t, '/status');
+    const now = {
+      type: 'turn.progress',
+      agent_id: A,
+      message_id: main.message.id,
+      text: 'half',
+    };
+    expect(t.service.focusProgress('u1', A)).toEqual(now);
+    status.adapter.push(done());
+    await until(async () => (await statusOf(t, status.message.id)) === 'answered');
+    expect(t.service.focusProgress('u1', A)).toEqual(now);
+    expect(t.service.focusProgress('u2', A)).toBeUndefined();
+    expect(t.service.focusProgress('u1', `agt_${'b'.repeat(20)}`)).toBeUndefined();
+    main.adapter.push(done());
+    await until(async () => (await statusOf(t, main.message.id)) === 'answered');
+    expect(t.service.focusProgress('u1', A)).toBeUndefined();
+  });
+
   it('may answer with nothing: no message, no notification', async () => {
     const pushMessage = vi.fn(() => Promise.resolve(1));
     const t = setup({ ring: fakeRing(pushMessage) });
@@ -569,6 +603,62 @@ describe('control turns: failures and races', () => {
     expect(t.adapters[2]!.control).toBe(false);
     t.adapters[2]!.push(delta('Idle.'), done());
     await until(async () => (await statusOf(t, status.id)) === 'answered');
+  });
+
+  it.each(['/stop', '/approve'])(
+    '%s typed for one turn never reaches the next one',
+    async (text) => {
+      let release!: () => void;
+      const t = setup({
+        configure: (adapter, index) => {
+          if (index === 1)
+            adapter.connectImpl = () => new Promise((resolve) => (release = resolve));
+        },
+      });
+      const main = await working(t);
+      const next = await send(t, 'next job');
+      const typed = await send(t, text);
+      expect(typed.status).toBe('sent');
+      await until(() => t.adapters.length === 2);
+      main.adapter.push(done());
+      await until(() => t.adapters[2]?.turns.length === 1);
+      const second = t.adapters[2]!;
+      second.push(
+        ev('run.started'),
+        ev('approval.required', { approval_id: 'apr-b', action: 'other', title: 'Run a command' }),
+      );
+      await until(async () => (await rows(t)).some((m) => m.kind === 'approval'));
+      const card = (await rows(t)).find((m) => m.kind === 'approval')!;
+      release();
+      await until(async () => (await statusOf(t, typed.id)) === 'queued');
+      await settle();
+      expect(sentTexts(t)).toEqual(['do the job', 'next job']);
+      expect(await row(t, card.id)).toMatchObject({ status: 'pending' });
+      expect(second.cancels).toEqual([]);
+      // Its card is gone by the time the command goes out, as an ordinary turn.
+      second.push(done());
+      await until(() => t.adapters[3]?.turns.length === 1);
+      expect(await statusOf(t, next.id)).toBe('answered');
+      expect(await row(t, card.id)).toMatchObject({ status: 'expired' });
+      expect(t.adapters[3]!.turns[0]).toMatchObject({ text });
+      expect(t.adapters[3]!.turns[0]).not.toHaveProperty('delivery');
+    },
+  );
+
+  it('does not join the next turn when the first ends while it is being stored', async () => {
+    const t = setup();
+    const main = await working(t);
+    await send(t, 'next job');
+    const append = t.store.appendUserMessage.bind(t.store);
+    vi.spyOn(t.store, 'appendUserMessage').mockImplementationOnce(async (...args) => {
+      const saved = await append(...args);
+      main.adapter.push(done());
+      await until(() => t.adapters[1]?.turns.length === 1);
+      return saved;
+    });
+    expect((await send(t, '/stop')).status).toBe('queued');
+    await settle();
+    expect(sentTexts(t)).toEqual(['do the job', 'next job']);
   });
 
   it('waits as an ordinary message when the link has no room for it', async () => {

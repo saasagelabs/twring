@@ -2442,12 +2442,13 @@ timed out. Owners of Hermes type these commands in its other chats, where they a
   and Delete my data end it. When the server stops, it ends with its link like any turn, and after
   a restart it is interrupted, not sent again.
 - It is sent at most once, whatever the phone repeats. If the running turn ends before the command
-  went out, the command becomes an ordinary message. If the link drops after it went out, it fails.
+  went out, the command becomes an ordinary message, even when the next message's turn already runs:
+  a `/stop` or `/approve` typed for one turn never reaches another. If the link drops after it went out, it fails.
 - It never holds an approval: a request made on it is denied. It never starts a new conversation the
   owner asked for: that is left for the next ordinary turn.
 - Its partial text and activity are not sent to phones, because installed apps have one progress line
   per chat. The running turn's progress is sent again when a command starts and when it ends, so its
-  Working line and Stop stay.
+  Working line and Stop stay. A phone that opens the chat after a command gets it once too.
 - Silence, timeout, disconnect and restart never approve. "Once" stays the only grant.
 
 ### Consequences
