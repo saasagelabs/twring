@@ -1244,19 +1244,32 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
   it('no word follows: the volume comes back, ramped, for the rest of the answer', async () => {
     const { transport, tts, scheduler, logger } = await answering();
     for (let i = 0; i < 3; i += 1) transport.frame(loud());
-    // Then the caller goes quiet (echo falls with the duck): the duck does not hold past 1.2 s.
-    for (let i = 0; i < 15; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
+    const released = () => logger.events.filter((e) => e.fields.event === 'duck_released');
+    const quiet = (frames: number) => {
+      for (let i = 0; i < frames; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
+    };
+    // A click, then the caller is quiet: the duck lifts on the 15th quiet frame (300 ms), no timer.
+    quiet(14);
     await flushMicrotasks();
-    scheduler.advance(1_200);
-    expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields.reason).toBe(
-      'timeout',
-    );
+    expect(released()).toEqual([]);
+    quiet(1);
+    await flushMicrotasks();
+    expect(released().map((e) => e.fields)).toMatchObject([{ reason: 'quiet', click: true }]);
     const before = transport.published.length;
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
     await flushMicrotasks();
     const after = transport.published.slice(before);
     expect(level(after.slice(0, 1))).toBeLessThan(10_000);
     expect(level(after.slice(3))).toBe(10_000);
+    // The next voice ducks again within 60 ms; so soon after, quiet does not lift it (no pumping).
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    quiet(15);
+    await flushMicrotasks();
+    expect(logger.names().filter((n) => n === 'barge_in_ducked')).toHaveLength(2);
+    scheduler.advance(1_199);
+    expect(released()).toHaveLength(1);
+    scheduler.advance(1);
+    expect(released().map((e) => e.fields.reason)).toEqual(['quiet', 'timeout']);
   });
 
   /** Frames numbered by level: frame i carries 300 * (i + 1), so order survives the gain. */
@@ -1298,12 +1311,19 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
 
   it('an onset that came to nothing is learned: the same level does not duck the answer again', async () => {
     const { transport, tts, scheduler, logger } = await answering();
+    const quiet = new Int16Array(SAMPLES_PER_FRAME);
+    // Over 200 ms of sound in all (no click), broken by a gap so it never pauses the answer.
     for (let i = 0; i < 3; i += 1) transport.frame(loud());
+    for (let i = 0; i < 4; i += 1) transport.frame(quiet);
+    for (let i = 0; i < 10; i += 1) transport.frame(loud());
+    for (let i = 0; i < 15; i += 1) transport.frame(quiet);
     await flushMicrotasks();
     scheduler.advance(1_200); // nothing followed: a false duck
+    expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields.reason).toBe(
+      'timeout',
+    );
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
     await flushMicrotasks();
-    for (let i = 0; i < 15; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
     for (let i = 0; i < 3; i += 1) transport.frame(loud());
     await flushMicrotasks();
     expect(logger.names().filter((n) => n === 'barge_in_ducked')).toHaveLength(1);

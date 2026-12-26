@@ -12,6 +12,7 @@ import {
   SEALED_FILES_FEATURE,
   SEALED_WORKING_FEATURE,
   sanitizeRingText,
+  stripHangupMarkers,
   truncateRingText,
   userRef,
   type ConnectorApproval,
@@ -26,6 +27,7 @@ import {
 } from '@twring/contracts';
 
 import type { AgentFactory } from '../calls/agents';
+import { stripHangupMarkers as stripStreamedMarkers } from '../conversation/controller';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { ownerUnavailable, type RingService } from '../ring/service';
 import { FileStoreError, ThreadStoreError, type SqliteThreadStore } from './store';
@@ -252,9 +254,12 @@ export class ThreadService {
       target: { connectorId?: string; localAgent?: string; agentName: string };
     },
   ): Promise<DeliveredResult> {
+    // The hang-up marker is for calls; a chat never shows it. Text without one is kept as sent.
+    const stripped = stripHangupMarkers(input.text);
+    const text = stripped === input.text.trim() ? input.text : stripped;
     const saved = await this.options.store.appendMessage(userId, agentId, {
       kind: 'agent_text',
-      text: input.text,
+      text,
       turn_id: input.turnId,
       partial: false,
       clientId: input.idempotencyKey,
@@ -278,8 +283,8 @@ export class ThreadService {
     }
     const { delivery, why } = await this.announceResult(userId, agentId, {
       messageId,
-      text: input.text,
-      ring: input.origin === 'call_turn' && input.text.trim() !== '',
+      text,
+      ring: input.origin === 'call_turn' && text.trim() !== '',
       sessionRef: input.sessionRef,
       target: input.target,
     });
@@ -291,7 +296,7 @@ export class ThreadService {
         origin: input.origin,
         delivery,
         ...(why !== undefined && { why }),
-        length: input.text.length,
+        length: text.length,
       },
       'result_delivered',
     );
@@ -1744,6 +1749,20 @@ export class ThreadService {
     let fileAttempts = 0;
     let fileFailure: string | undefined;
     let cut = false;
+    // The hang-up marker is for calls; a chat never shows it and it ends nothing here.
+    let markerCarry = '';
+    let markerFound = false;
+    const addReply = (text: string) => {
+      const combined = reply + text;
+      if (combined.length > MAX_STORED_AGENT_MESSAGE_CHARS) {
+        cut = true;
+        const end = MAX_STORED_AGENT_MESSAGE_CHARS;
+        const last = combined.charCodeAt(end - 1);
+        reply = combined.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end);
+      } else {
+        reply = combined;
+      }
+    };
     let activity: string | undefined;
     let status: UserMessageStatus = 'failed';
     let errorCode: string | undefined;
@@ -1952,16 +1971,13 @@ export class ThreadService {
           });
           if (working && !run.discarded) this.upsert(userId, working);
         } else if (event.type === 'text.delta') {
-          const combined = reply + event.delta;
-          if (combined.length > MAX_STORED_AGENT_MESSAGE_CHARS) {
-            cut = true;
-            const end = MAX_STORED_AGENT_MESSAGE_CHARS;
-            const last = combined.charCodeAt(end - 1);
-            reply = combined.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end);
-          } else {
-            reply = combined;
-          }
-          progress();
+          const stripped = stripStreamedMarkers(markerCarry + event.delta, false);
+          markerCarry = stripped.carry;
+          markerFound ||= stripped.found;
+          const shown = reply;
+          addReply(stripped.text);
+          // Nothing new to show (a marker, or a piece of one): no empty bubble on the phone.
+          if (reply !== shown && reply.trim() !== '') progress();
         } else if (event.type === 'tool.start' || event.type === 'activity') {
           const safe = sanitizeRingText(
             event.type === 'activity' ? event.label : (event.display_label ?? ''),
@@ -2045,6 +2061,9 @@ export class ThreadService {
         });
       if (run.stopped) status = 'stopped';
       else if (run.timedOut) status = 'failed';
+      // A held-back piece that never became a marker is text; in a reply cut short it is dropped.
+      if (status === 'answered') addReply(markerCarry);
+      if (markerFound) reply = reply.trim();
       if (!run.discarded) {
         if (fileFailure) {
           const budget = MAX_STORED_AGENT_MESSAGE_CHARS - fileFailure.length - (reply ? 1 : 0);

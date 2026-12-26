@@ -965,7 +965,8 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
         try {
           if (options.threads === undefined)
             return sendError(reply, 503, 'service_unavailable', 'Chat is unavailable.');
-          if (invite.message_id === undefined) {
+          // A reason that is only the hang-up marker would be an empty message.
+          if (invite.message_id === undefined && stripHangupMarkers(invite.reason) !== '') {
             await options.threads.deliverResult(invite.user_id, invite.agent_id, {
               text: invite.reason,
               origin: 'agent',

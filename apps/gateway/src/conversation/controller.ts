@@ -627,7 +627,8 @@ export class ConversationController {
   private utterance: Utterance | undefined;
   /**
    * The agent's speech is ducked under the caller's rising voice (ADR-015, 2026-12-05): until STT's
-   * first word that is not echo cuts it, or it lifts (echo, noise, no word in DUCK_RELEASE_MS).
+   * first word that is not echo cuts it, or it lifts (echo, noise, a click gone quiet, no word in
+   * DUCK_RELEASE_MS).
    */
   private duck:
     | {
@@ -640,6 +641,8 @@ export class ConversationController {
     | undefined;
   /** Ducks no barge-in confirmed. At DUCK_FALSE_BUDGET the call stops ducking. */
   private falseDucks = 0;
+  /** When a click's duck last lifted on quiet (`callerQuiet`). */
+  private quickReleaseAt: number | undefined;
   /** The turn's speech paused on the caller's voice, waiting for STT or a resume. */
   private voicePause: VoicePause | undefined;
   /** Voice pauses that resumed unconfirmed. At VOICE_PAUSE_FALSE_BUDGET the call stops pausing. */
@@ -811,6 +814,7 @@ export class ConversationController {
       generation_id: generationId,
       peak_dbfs: round1(onset.peakDbfs),
       floor_dbfs: round1(onset.floorDbfs),
+      ...this.sinceQuiet(),
     });
   }
 
@@ -932,6 +936,34 @@ export class ConversationController {
     if (!pause.stt) this.resumeWhenQuiet(pause, 'quiet');
   }
 
+  /**
+   * The duck detector re-armed: 300 ms of quiet since the onset. A duck on a click (under
+   * VOICE_CUT_MS of sound) lifts now instead of at DUCK_RELEASE_MS, unless STT heard a turn start.
+   * A duck that began within DUCK_RELEASE_MS of the last quick release waits for its timer, so
+   * repeated clicks never pump the volume (ADR-015, 2026-12-26).
+   */
+  callerQuiet(): void {
+    const duck = this.duck;
+    if (this.closed || duck === undefined) return;
+    if (this.pendingBargeIn !== undefined || this.userSpeaking) return;
+    const voiceMs = this.options.speech.callerVoiceMs?.();
+    if (voiceMs === undefined || voiceMs >= VOICE_CUT_MS) return;
+    if (
+      this.quickReleaseAt !== undefined &&
+      duck.startedAt - this.quickReleaseAt < DUCK_RELEASE_MS
+    ) {
+      return;
+    }
+    this.quickReleaseAt = this.options.scheduler.now();
+    this.endDuck('quiet');
+  }
+
+  /** Time since the last quick release, for telling a click from the start of an interruption. */
+  private sinceQuiet(): { since_quiet_ms?: number } {
+    if (this.quickReleaseAt === undefined) return {};
+    return { since_quiet_ms: Math.round(this.options.scheduler.now() - this.quickReleaseAt) };
+  }
+
   /** The turn's generation, if it is audible now. */
   private audibleGenerationId(): string | undefined {
     const id = this.turn?.generationId;
@@ -978,7 +1010,7 @@ export class ConversationController {
    * No barge-in within DUCK_RELEASE_MS. While STT is still judging a turn it heard start, the duck
    * holds (its words will cut or release it). While the caller stays loud it holds too, rechecked
    * often, up to DUCK_HOLD_MAX_MS (STT can report the turn 1.5 s after the onset). Otherwise
-   * nothing came of it.
+   * nothing came of it. A click usually lifted before this (`callerQuiet`).
    */
   private duckTimedOut(): void {
     const duck = this.duck;
@@ -1006,6 +1038,7 @@ export class ConversationController {
       | 'echo'
       | 'discarded'
       | 'timeout'
+      | 'quiet'
       | 'speech_ended'
       | 'call_ended'
       | 'voice_paused',
@@ -1014,7 +1047,8 @@ export class ConversationController {
     if (duck === undefined) return;
     this.duck = undefined;
     duck.cancelTimer();
-    const notTurn = reason === 'echo' || reason === 'discarded' || reason === 'timeout';
+    const notTurn =
+      reason === 'echo' || reason === 'discarded' || reason === 'timeout' || reason === 'quiet';
     // Loud under VOICE_CUT_MS since its onset: a click or bump, not echo and not a false duck.
     const voiceMs = notTurn ? this.options.speech.callerVoiceMs?.() : undefined;
     const click = voiceMs !== undefined && voiceMs < VOICE_CUT_MS;
@@ -2537,6 +2571,7 @@ export class ConversationController {
         duck_loud_frames: seen.longestLoudFrames,
         duck_false: this.falseDucks,
       }),
+      ...this.sinceQuiet(),
     });
     if (turn.inherited) {
       // The owner talked over the previous answer: only it stops. This turn's agent keeps working and
