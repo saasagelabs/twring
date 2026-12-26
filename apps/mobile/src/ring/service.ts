@@ -24,6 +24,7 @@ import { isSealedPush, openedSealedRoute } from '@/servers/sealed-push';
 import { answerWhenReady } from '@/servers/ready';
 import { createRingRegistration, selfhostRegistrationDeps } from '@/servers/ring-registration';
 import { serverChecked, setServerRingHooks } from '@/servers/switching';
+import { openCallScreen } from '@/call/call-screen';
 import { callController } from '@/call/session';
 import { startCall } from '@/call/start';
 import { autoListenTarget } from '@/threads/auto-listen';
@@ -278,15 +279,22 @@ const systemAnswering = new Set<string>();
 /** iOS: the screen for a ring answered while the app was in the background. */
 let routeWhenActive: AnsweredRoute | undefined;
 
+function openAnswered(route: AnsweredRoute): void {
+  navigate(() => {
+    if (route.pathname === '/call') openCallScreen();
+    else router.push(route);
+  });
+}
+
 function showWhenActive(route: AnsweredRoute): void {
-  if (AppState.currentState === 'active') navigate(() => router.push(route));
+  if (AppState.currentState === 'active') openAnswered(route);
   else routeWhenActive = route;
 }
 
 function showRouteWhenActive(): void {
   const route = routeWhenActive;
   routeWhenActive = undefined;
-  if (route !== undefined) navigate(() => router.push(route));
+  if (route !== undefined) openAnswered(route);
 }
 
 function systemAnswerDeps(): SystemAnswerDeps {

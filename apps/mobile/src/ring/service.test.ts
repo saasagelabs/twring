@@ -22,6 +22,8 @@ interface TestState {
   registered: string[];
   unregistered: string[];
   tokensDeleted: number;
+  /** iOS: the ring answered on the system call screen, waiting to be taken. */
+  answeredRing: unknown;
 }
 const t = vi.hoisted((): TestState => ({
   effect: undefined,
@@ -32,6 +34,7 @@ const t = vi.hoisted((): TestState => ({
   registered: [],
   unregistered: [],
   tokensDeleted: 0,
+  answeredRing: undefined,
 }));
 
 vi.mock('react', async (importOriginal) => {
@@ -66,6 +69,11 @@ vi.mock('@/platform/ring', () => ({
     onRingCancel: off,
     onRingDeclined: off,
     onPushToken: off,
+    takeAnsweredRing: () => {
+      const ring = t.answeredRing;
+      t.answeredRing = undefined;
+      return ring;
+    },
   },
 }));
 vi.mock('./hosted-seal', () => ({
@@ -124,14 +132,28 @@ vi.mock('@/servers/sealed-push', () => ({
   isSealedPush: () => false,
   openedSealedRoute: () => Promise.resolve(undefined),
 }));
-vi.mock('@/servers/ready', () => ({ answerWhenReady: () => Promise.resolve() }));
+vi.mock('@/servers/ready', () => ({
+  answerWhenReady: (_: unknown, run: () => Promise<void>) => run(),
+}));
+const app = vi.hoisted(() => ({
+  currentState: 'active',
+  listeners: new Set<(state: string) => void>(),
+}));
 vi.mock('react-native', () => ({
   Alert: { alert: () => undefined },
-  AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+  AppState: {
+    get currentState() {
+      return app.currentState;
+    },
+    addEventListener: (_: string, listener: (state: string) => void) => {
+      app.listeners.add(listener);
+      return { remove: () => app.listeners.delete(listener) };
+    },
+  },
   Platform: { OS: 'android' },
 }));
 vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: {} } } }));
-const nav = vi.hoisted(() => ({ push: vi.fn() }));
+const nav = vi.hoisted(() => ({ push: vi.fn(), openCallScreen: vi.fn() }));
 vi.mock('expo-router', () => ({ router: { push: nav.push } }));
 vi.mock('@twring/config/mobile', () => ({ relayUrl: () => '' }));
 vi.mock('@/api', () => ({ twringApi: () => undefined }));
@@ -150,8 +172,17 @@ vi.mock('@/observability/sentry', () => ({
 vi.mock('@/platform/seal-keys', () => ({ sealKeys: { selfTest: () => Promise.resolve(true) } }));
 vi.mock('@/call/session', () => ({ callController: () => undefined }));
 vi.mock('@/call/start', () => ({ startCall: () => Promise.resolve() }));
+vi.mock('@/call/call-screen', () => ({ openCallScreen: nav.openCallScreen }));
 vi.mock('@/threads/auto-listen', () => ({ autoListenTarget: () => undefined }));
-vi.mock('./system-answer', () => ({ answerSystemRing: () => Promise.resolve() }));
+/** What the answered ring opens. */
+const answered = vi.hoisted((): { route: object } => ({ route: { pathname: '/call' } }));
+vi.mock('./system-answer', () => ({
+  answerSystemRing: async (_: unknown, deps: { showWhenActive: (route: object) => void }) => {
+    // The server answers a moment later.
+    await Promise.resolve();
+    deps.showWhenActive(answered.route);
+  },
+}));
 
 /** The facts the root layout has on each render (_layout.tsx). */
 interface Layout {
@@ -339,5 +370,56 @@ describe('a ring screen opened before the navigator has mounted', () => {
     expect(nav.push.mock.calls[0]?.[0]).toMatchObject({
       params: { inviteId: 'new', receivedAt: '20' },
     });
+  });
+});
+
+describe('the screen of a ring answered on the system call screen (iPhone)', () => {
+  const answerRing = async () => {
+    const render = await start();
+    const ring = await import('./service');
+    ring.setRingNavigatorReady(true);
+    t.auth = { status: 'signed_in', userId: 'user-1' };
+    t.answeredRing = {
+      type: 'cord.ring',
+      invite_id: 'inv1',
+      agent_id: 'agt_1',
+      agent_name: 'Hermes',
+      reason: 'Build done',
+      expires_at: '2026-01-01T00:00:30Z',
+      server_time: '2026-01-01T00:00:00Z',
+    };
+    render(MEMBER);
+    await settle();
+  };
+  beforeEach(() => {
+    nav.push.mockReset();
+    nav.openCallScreen.mockReset();
+    app.currentState = 'active';
+    app.listeners.clear();
+    answered.route = { pathname: '/call' };
+  });
+
+  it('opens the one call screen, at once when the app is in front', async () => {
+    await answerRing();
+    expect(nav.openCallScreen.mock.calls).toEqual([[]]);
+    expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it('opens the one call screen when the app comes to the front', async () => {
+    app.currentState = 'background';
+    await answerRing();
+    expect(nav.openCallScreen).not.toHaveBeenCalled();
+    app.currentState = 'active';
+    app.listeners.forEach((listener) => listener('active'));
+    expect(nav.openCallScreen.mock.calls).toEqual([[]]);
+    app.listeners.forEach((listener) => listener('active'));
+    expect(nav.openCallScreen).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a chat as before', async () => {
+    answered.route = { pathname: '/chats/[agentId]', params: { agentId: 'agt_1' } };
+    await answerRing();
+    expect(nav.push.mock.calls).toEqual([[answered.route]]);
+    expect(nav.openCallScreen).not.toHaveBeenCalled();
   });
 });

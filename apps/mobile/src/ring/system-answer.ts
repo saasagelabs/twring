@@ -15,7 +15,7 @@ import type { RingPush } from './protocol';
  */
 
 export type AnsweredRoute =
-  | { pathname: '/call'; params: { agentId?: string; name?: string } }
+  | { pathname: '/call' }
   | { pathname: '/chats/[agentId]'; params: { agentId: string; listen?: '1' } };
 
 export interface SystemAnswerDeps {
@@ -59,7 +59,7 @@ export async function answerSystemRing(push: RingPush, deps: SystemAnswerDeps): 
       ...(push.agent_name !== undefined && { name: push.agent_name }),
     };
     if (deps.joinCall(target, answer.session)) {
-      deps.showWhenActive({ pathname: '/call', params: target });
+      deps.showWhenActive({ pathname: '/call' });
     }
     return;
   }

@@ -15,6 +15,11 @@ Run this on one Android phone and one iPhone before every build that goes to use
 - [ ] Talk over the agent while it speaks (barge-in). It stops within about half a second and answers the new words.
 - [ ] Hang up from the phone. The call ends on the agent's side.
 - [ ] Let the agent end the call. The phone shows the call ended.
+- [ ] Open another agent's chat during a call, on iPhone and on Android. The chat fills the screen and the call goes on.
+- [ ] From that chat, tap "On a call". The call screen comes back with the right agent's name.
+- [ ] Lose a call (airplane mode until it says "Call lost"), go back online and tap Call again. It calls the same agent.
+- [ ] On iPhone, answer a ring on the lock screen while a chat or a finished call was open in the app. One call screen shows, with the right name.
+- [ ] On Android, answer a ring while a finished call is still on screen, then go back from the call. No ring screen is left behind.
 
 ## Rings
 

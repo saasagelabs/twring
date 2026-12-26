@@ -74,3 +74,12 @@ describe('root layout route guards', () => {
     expect([...listed].filter((name) => !known.has(name))).toEqual([]);
   });
 });
+
+// The native stack turns every screen opened after a modal into a page sheet on iPhone (and one set
+// to stay a card would land hidden underneath). A chat opened during a call has to be a full screen,
+// so the call and the ring stay cards too.
+describe('root layout presentation', () => {
+  it('no root screen is a modal', () => {
+    expect(layout).not.toMatch(/\bpresentation\s*[:=]/);
+  });
+});

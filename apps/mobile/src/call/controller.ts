@@ -46,9 +46,17 @@ import {
   type TransportEvent,
 } from './transport';
 
+/** Who a call is with. No agent means the development test line. */
+export interface CallTarget {
+  agentId?: string;
+  name?: string;
+}
+
 /** What the UI renders. Derived from the state machine, never from loose flags (§12). */
 export interface CallView {
   call: CallState;
+  /** Who this call is with, from its start until the finished call is left. */
+  target?: CallTarget;
   /** Latest proof that the gateway hears the phone's microphone. */
   inbound?: { peakDbfs: number; framesReceived: number; at: number };
   /** Latest caption of what the caller said; `final` once the turn is committed. */
@@ -406,7 +414,7 @@ export class CallController {
    */
   async start(
     request: CreateCallRequest = {},
-    agentName = 'Twring test line',
+    agentName?: string,
     answered?: CreateCallResponse,
   ): Promise<void> {
     if (isActive(this.view.call)) {
@@ -419,9 +427,17 @@ export class CallController {
         return;
       }
     }
-    this.view = { call: INITIAL_CALL_STATE, muted: false };
+    this.view = {
+      call: INITIAL_CALL_STATE,
+      muted: false,
+      target: {
+        ...(request.agent_id !== undefined && { agentId: request.agent_id }),
+        ...(agentName !== undefined && { name: agentName }),
+      },
+    };
     this.decidingApproval = false;
-    this.agentName = agentName;
+    this.agentName =
+      agentName ?? (request.agent_id === undefined ? 'Twring test line' : 'Your agent');
     this.background = undefined;
     this.backgroundRefused = false;
     this.cleanup = undefined;

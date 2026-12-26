@@ -367,11 +367,13 @@ function RootLayout() {
                 {/*
             The active call resists accidental dismissal: no swipe-to-close. It fades in over a dark
             background (the call is always dark); other pushes keep the platform default.
+            The call and the ring are plain cards, never modals: on iPhone the native stack turns
+            every screen opened after a modal into a page sheet, so a chat opened during a call
+            would sit pushed down the screen.
           */}
                 <Stack.Screen
                   name="call"
                   options={{
-                    presentation: 'fullScreenModal',
                     animation: 'fade',
                     gestureEnabled: false,
                     contentStyle: { backgroundColor: callPalette.background },
@@ -381,7 +383,6 @@ function RootLayout() {
                 <Stack.Screen
                   name="incoming/[inviteId]"
                   options={{
-                    presentation: 'fullScreenModal',
                     animation: 'fade',
                     gestureEnabled: false,
                     contentStyle: { backgroundColor: callPalette.background },
