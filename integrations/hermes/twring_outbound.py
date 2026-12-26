@@ -21,13 +21,17 @@ import httpx
 try:  # loaded by Hermes as a package
     from .twring_core import DEFAULT_SERVER, PLUGIN_VERSION
     from .twring_files import FILE_TIMEOUT_S, FileRefused, not_sent_line, post_files, read_outbound, upload_file
-    from .twring_link import LinkError, check_server, post_message, post_message_delivery, post_ring
+    from .twring_link import (
+        LinkError, cancel_ring, check_server, post_message, post_message_delivery, post_ring,
+    )
 except ImportError:  # loaded directly (tests)
     from twring_core import DEFAULT_SERVER, PLUGIN_VERSION  # type: ignore[no-redef]
     from twring_files import (  # type: ignore[no-redef]
         FILE_TIMEOUT_S, FileRefused, not_sent_line, post_files, read_outbound, upload_file,
     )
-    from twring_link import LinkError, check_server, post_message, post_message_delivery, post_ring  # type: ignore[no-redef]
+    from twring_link import (  # type: ignore[no-redef]
+        LinkError, cancel_ring, check_server, post_message, post_message_delivery, post_ring,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +39,13 @@ logger = logging.getLogger(__name__)
 HTTP_TIMEOUT_S = 8.0
 #: Twring keeps at most 140 characters of a ring reason (it shows on the lock screen).
 RING_REASON_MAX = 140
+#: What Hermes hears when its ring waits for the owner's call to end. It can still end as a missed
+#: call, so it never promises that the owner will be reached.
+WAITING_SAY = (
+    "Your owner is on another call, so their phone is not ringing now. Your news is in their Twring "
+    "chat. Twring rings them once when that call ends, but they may still miss it. Do not ring again "
+    "for this."
+)
 USER_AGENT = f"twring-hermes/{PLUGIN_VERSION}"
 
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -164,32 +175,57 @@ def _send_with_file(server: str, token: str, text: str, path: str) -> tuple[str,
 
 def ring_owner(reason: str, details: Optional[str] = None) -> dict[str, Any]:
     """Posts `details` (or `reason`) to the owner's Hermes chat, then rings with the clean reason.
-    A refused ring still leaves the news in the chat. Never raises."""
+    A refused ring still leaves the news in the chat; one that comes while the owner is on another
+    call waits, and `say` tells Hermes so. Never raises."""
+    return place_ring(reason, details)[0]
+
+
+def place_ring(reason: str, details: Optional[str] = None) -> tuple[dict[str, Any], Optional[str]]:
+    """`ring_owner`, also returning the id of the ring that is ringing or waiting, for `stop_ring`."""
     line = clean_reason(reason)
     if not line:
-        return {"delivered": "none", "why": "empty"}
+        return {"delivered": "none", "why": "empty"}, None
     found = settings()
     if found is None:
-        return {"delivered": "none", "why": "not_linked"}
+        return {"delivered": "none", "why": "not_linked"}, None
     server, token = found
     chat_text = str(details).strip() if details is not None and str(details).strip() else str(reason).strip()
 
-    async def chat_then_ring(http: httpx.AsyncClient) -> Optional[str]:
+    async def chat_then_ring(http: httpx.AsyncClient) -> tuple[dict[str, Any], Optional[str]]:
         await post_message(http, server, token, chat_text)
         try:
-            await post_ring(http, server, token, line)
+            return {"delivered": "ring"}, await post_ring(http, server, token, line)
         except LinkError as error:
-            return _why(error)
-        return None
+            if error.held_invite_id is not None:
+                return {"delivered": "chat", "ring": "waiting", "say": WAITING_SAY}, error.held_invite_id
+            return {"delivered": "chat", "ring": "refused", "why": _why(error)}, None
 
     try:
-        refused = _run(chat_then_ring)
+        return _run(chat_then_ring)
     except Exception as error:
         logger.debug("Twring: ring not delivered (%s)", _why(error))
-        return {"delivered": "none", "why": _why(error)}
-    if refused is not None:
-        return {"delivered": "chat", "ring": "refused", "why": refused}
-    return {"delivered": "ring"}
+        return {"delivered": "none", "why": _why(error)}, None
+
+
+def stop_ring(invite_id: str) -> bool:
+    """Stops a ring placed by `place_ring`, ringing or waiting; tried twice. Never raises."""
+    found = settings()
+    if found is None:
+        return False
+    server, token = found
+
+    async def twice(http: httpx.AsyncClient) -> None:
+        try:
+            await cancel_ring(http, server, token, invite_id)
+        except LinkError:
+            await cancel_ring(http, server, token, invite_id)
+
+    try:
+        _run(twice)
+    except Exception as error:
+        logger.debug("Twring: ring not stopped (%s)", _why(error))
+        return False
+    return True
 
 
 def run_in_background(fn: Callable[[], Any], *, name: str = "twring-outbound") -> threading.Thread:

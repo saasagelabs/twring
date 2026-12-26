@@ -1320,9 +1320,36 @@ async def test_a_file_waits_with_the_words_when_they_cannot_be_posted(linked, se
         down[0] = False
 
     await run(adapter, event, answer)
-    [post] = sending.posts
-    assert post["text"] == "Here you go.\n\nI could not send chart.png: it did not reach Twring."
-    assert "file_ids" not in post
+    assert [p["text"] for p in sending.posts] == [
+        "Here you go.", "I could not send chart.png: it did not reach Twring."]
+    assert not any("file_ids" in p for p in sending.posts)
+
+
+async def test_words_whose_answers_were_lost_are_shown_once(linked, sending):
+    """Twring saved the words, but both answers got lost: they go again as the same message."""
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+    lost = [True]
+    chat: dict[str, str] = {}  # what the owner sees: one message per idempotency key
+
+    def server(request):
+        if not request.url.path.endswith("/messages"):
+            return None
+        chat.setdefault(request.headers["idempotency-key"], json.loads(request.content)["text"])
+        if lost[0]:
+            raise httpx.ReadError("the answer was lost", request=request)
+        return None
+
+    sending.refuse = server
+
+    async def answer(event):
+        adapter._drop_open_turns()
+        await streamed(adapter, event, f"Here you go.\nMEDIA:{sending.make('chart.png')}")
+        lost[0] = False
+
+    await run(adapter, event, answer)
+    assert list(chat.values()) == ["Here you go.", "I could not send chart.png: it did not reach Twring."]
+    assert not adapter._unsure and not adapter._orphan_text
 
 
 async def test_a_sixth_file_in_a_turn_is_posted_as_its_own_message(linked, sending):

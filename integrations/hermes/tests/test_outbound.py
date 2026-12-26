@@ -8,22 +8,29 @@ import httpx
 import pytest
 
 import twring_outbound
-from twring_outbound import clean_reason, ring_owner, run_in_background, send_message, settings
+from twring_outbound import (
+    clean_reason, place_ring, ring_owner, run_in_background, send_message, settings, stop_ring,
+)
 
 SERVER = "https://api.twring.com"
 TOKEN = "cct_" + "a" * 43
 UPLOAD = "/v1/connectors/files"
 FILE_ID = "fil_" + "a" * 20
+INVITE = "inv_" + "a2" * 13
 
 
 @pytest.fixture
 def fake(monkeypatch):
     """A fake Twring server behind httpx.MockTransport; records every request in order."""
-    state = SimpleNamespace(calls=[], ring=lambda: httpx.Response(201, json={"invite_id": "inv_1"}),
+    state = SimpleNamespace(calls=[], ring=lambda: httpx.Response(201, json={"invite_id": INVITE}),
+                            stop=lambda: httpx.Response(200, json={"status": "cancelled"}),
                             message=lambda: httpx.Response(201, json={"delivery": "push"}),
                             upload=lambda: httpx.Response(201, json={"file": {"id": FILE_ID}}))
 
     def handler(request):
+        if request.method == "DELETE":
+            state.calls.append({"path": request.url.path, "auth": request.headers.get("authorization")})
+            return state.stop()
         state.calls.append(
             {
                 "path": request.url.path,
@@ -167,6 +174,55 @@ def test_ring_without_details_puts_the_reason_in_the_chat(fake):
 def test_a_refused_ring_says_the_news_is_in_the_chat(fake):
     fake.ring = refused("owner_unavailable")
     assert ring_owner("Build failed") == {"delivered": "chat", "ring": "refused", "why": "owner_unavailable"}
+
+
+def held(**extra):
+    error = {"code": "owner_busy", "message": "On another call.", "request_id": "r", **extra}
+    return lambda: httpx.Response(409, json={"error": error})
+
+
+def test_a_ring_during_another_call_is_waiting_and_promises_nothing(fake):
+    fake.ring = held(held_invite_id=INVITE)
+    result = ring_owner("Build failed")
+    say = result.pop("say")
+    assert result == {"delivered": "chat", "ring": "waiting"}
+    assert "in their Twring chat" in say and "once when that call ends" in say
+    assert "may still miss it" in say and "Do not ring again" in say
+    assert INVITE not in say
+
+
+@pytest.mark.parametrize("extra", [{}, {"held_invite_id": "inv_1"}, {"held_invite_id": None}])
+def test_a_busy_owner_without_a_waiting_ring_is_refused_as_before(fake, extra):
+    fake.ring = held(**extra)
+    assert ring_owner("Build failed") == {"delivered": "chat", "ring": "refused", "why": "owner_busy"}
+
+
+def test_place_ring_gives_the_id_of_a_ringing_and_of_a_waiting_ring(fake):
+    assert place_ring("Build failed") == ({"delivered": "ring"}, INVITE)
+    fake.ring = held(held_invite_id=INVITE)
+    result, invite_id = place_ring("Build failed")
+    assert (result["ring"], invite_id) == ("waiting", INVITE)
+    fake.ring = refused("owner_unavailable")
+    assert place_ring("Build failed")[1] is None
+
+
+def test_stop_ring_cancels_it_with_the_token_in_a_header(fake):
+    assert stop_ring(INVITE) is True
+    assert fake.calls == [{"path": f"/v1/connectors/ring/{INVITE}", "auth": f"Bearer {TOKEN}"}]
+
+
+def test_stop_ring_is_tried_twice_never_raises_and_logs_no_secret(fake, caplog):
+    caplog.set_level("DEBUG")
+    fake.stop = lambda: httpx.Response(500, text="boom")
+    assert stop_ring(INVITE) is False
+    assert len(fake.calls) == 2
+    assert TOKEN not in caplog.text
+
+
+def test_stop_ring_without_a_link_calls_nothing(fake, monkeypatch):
+    monkeypatch.delenv("TWRING_TOKEN")
+    assert stop_ring(INVITE) is False
+    assert fake.calls == []
 
 
 def test_a_failed_chat_post_does_not_ring(fake):

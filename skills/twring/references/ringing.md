@@ -47,8 +47,9 @@ The phone rings for 30 seconds. The tool answers at once:
 | --- | --- | --- |
 | `{"delivered": "ring"}` | The phone is ringing | If they answer, you're on a call and your message was already spoken. Continue from there. |
 | `{"delivered": "chat", "ring": "refused", "why": "..."}` | Twring refused the ring; your news is in their chat | Don't ring again for it. |
+| `{"delivered": "chat", "ring": "waiting", "say": "..."}` | They're on another call; your news is in their chat, and Twring rings them once when that call ends | Don't ring again for it. They may still miss that ring, so don't promise they'll be reached. |
 
-A refusal means do not disturb or quiet hours, another call, a ring already going, or six rings in the last hour. Never retry in a loop.
+A refusal means do not disturb or quiet hours, a call going on, a ring already going, or six rings in the last hour. Never retry in a loop.
 <!-- /only -->
 
 ## Writing the ring message

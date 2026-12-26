@@ -241,6 +241,9 @@ class TwringAdapter(BasePlatformAdapter):
         # from the phone-approval transport, which waits on it instead of Hermes's gateway card.
         self._approvals: dict[str, tuple[str, str, Optional[concurrent.futures.Future]]] = {}
         self._orphan_text: dict[str, str] = {}  # turn key -> reply text after its call hung up
+        # turn key -> the start of that text already sent to the chat without an answer, and its
+        # idempotency key: Twring may have it, so it only ever goes again as the same message.
+        self._unsure: dict[str, tuple[str, str]] = {}
         self._started: set[str] = set()  # turn keys Hermes has begun working on
         self._runs: dict[asyncio.Task, str] = {}  # Hermes's task for a turn -> the turn's key
         self._stopped: set[str] = set()  # turn keys the owner cancelled, so Hermes was stopped
@@ -721,6 +724,7 @@ class TwringAdapter(BasePlatformAdapter):
                 self._awaiting.pop(key, None)
                 turn = self._turns.pop(key, None)
                 self._orphan_text.pop(key, None)
+                self._unsure.pop(key, None)
                 self._started.discard(key)
                 if turn is not None and not turn.finished and turn.channel in self._channels:
                     self._spawn(self._emit(turn, turn.finish("failed")))
@@ -784,9 +788,10 @@ class TwringAdapter(BasePlatformAdapter):
         self._joined.pop(key, None)
         status = {ProcessingOutcome.SUCCESS: "completed", ProcessingOutcome.CANCELLED: "cancelled"}.get(outcome, "failed")
         if key in self._orphan_text:
-            text = self._orphan_text.pop(key).strip()
-            if text and status == "completed":
-                await self._post_result(turn, text)
+            text = self._orphan_text.pop(key)
+            if text.strip() and status == "completed":
+                await self._post_kept(key, turn, text)
+            self._unsure.pop(key, None)
         else:
             await self._emit(turn, turn.finish(status))
         await self._close_joined(key, status)
@@ -820,13 +825,25 @@ class TwringAdapter(BasePlatformAdapter):
             return
         await self._emit(turn, turn.text(delta))
 
-    async def _post_result(self, turn: TurnState, text: str) -> Optional[Posted]:
+    async def _post_kept(self, key: str, turn: TurnState, kept: str) -> tuple[Optional[Posted], str]:
+        """Posts reply text kept for the turn `key`; returns the message and the text still to post
+        (all of `kept`, or what follows the part Twring confirmed). Text whose first try got no
+        answer goes again under its own idempotency key, apart from what was added since, so the
+        owner never reads it twice."""
+        start, sent_as = self._unsure.pop(key, None) or (kept, uuid.uuid4().hex)
+        posted = await self._post_result(turn, start.strip(), sent_as)
+        if posted is None:
+            self._unsure[key] = (start, sent_as)
+            return None, kept
+        rest = kept[len(start):]
+        return await self._post_kept(key, turn, rest) if rest.strip() else (posted, "")
+
+    async def _post_result(self, turn: TurnState, text: str, key: str) -> Optional[Posted]:
         """A reply finished after its call hung up: Twring saves it in the chat and may ring with it.
-        None when it could not be saved."""
+        None when it could not be saved, or Twring's answer never came."""
         if self._http is None or self._server is None:
             return None
         # Asked twice, so one dropped connection never loses the answer; the same key keeps it one message.
-        key = uuid.uuid4().hex
         for last in (False, True):
             try:
                 return await post_chat_message(
@@ -875,8 +892,9 @@ class TwringAdapter(BasePlatformAdapter):
                 self._turns.pop(key, None)
                 self._started.discard(key)
                 if key in self._orphan_text:  # the call hung up meanwhile: the answer goes to the chat
-                    text = self._orphan_text.pop(key).strip()
-                    posted = await self._post_result(turn, text) if text else None
+                    text = self._orphan_text.pop(key)
+                    posted = (await self._post_kept(key, turn, text))[0] if text.strip() else None
+                    self._unsure.pop(key, None)
                     message_id = posted.message_id if posted is not None else None
                 else:
                     await self._emit(turn, turn.finish("completed"))
@@ -1004,8 +1022,9 @@ class TwringAdapter(BasePlatformAdapter):
         if turn is not None and said.strip():
             # The call or link is gone and this answer waits for its run to end: it goes first.
             self._orphan_text[key] = ""
-            if await self._post_result(turn, said.strip()) is None:
-                self._orphan_text[key] = said + self._orphan_text[key]
+            posted, left = await self._post_kept(key, turn, said)
+            if posted is None:
+                self._orphan_text[key] = left + self._orphan_text[key]
                 return None, files
             turn.posted = True
         try:

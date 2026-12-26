@@ -75,6 +75,11 @@ def test_ring_hands_reason_and_details_to_twring(ctx, monkeypatch):
     assert seen == {"reason": "Deploy blocked", "details": "Needs your OK."}
 
 
+def test_the_ring_tool_explains_a_waiting_ring_without_promising_the_owner(ctx):
+    assert "ring: waiting means the owner is on another call" in tools.RING_DESCRIPTION
+    assert "may still miss: do not ring again" in tools.RING_DESCRIPTION
+
+
 def test_message_hands_text_to_twring(ctx, monkeypatch):
     monkeypatch.setattr(twring_outbound, "send_message", lambda text: {"delivered": "chat", "push": "push", "t": text})
     out = ctx.tools["twring_message_owner"]["handler"]({"text": "Backup done."}, task_id="t1")

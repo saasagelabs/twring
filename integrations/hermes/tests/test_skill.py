@@ -37,6 +37,12 @@ def test_the_bundled_skill_is_the_hermes_build():
             assert banned not in body, (file.name, banned)
 
 
+def test_the_bundled_skill_explains_a_waiting_ring():
+    for name in ("SKILL.md", "references/ringing.md"):
+        text = (twring_skill.SKILL_DIR / name).read_text(encoding="utf-8")
+        assert '"ring": "waiting"' in text and "may still miss" in text, name
+
+
 def test_a_refused_registration_does_not_stop_the_plugin(caplog):
     twring_skill.register_skill(FakeContext(error=ValueError("already registered")))
     assert "Twring skill not registered" in caplog.text

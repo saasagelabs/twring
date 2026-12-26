@@ -35,6 +35,8 @@ RING_DESCRIPTION = (
     "shows and says: plain words, at most 140 characters, no markdown or links. `details`, if given, "
     "goes to their Twring chat first. If the result says delivered: chat with ring: refused (quiet "
     "hours, Do Not Disturb, the hourly limit), the news is already in their chat: do not retry. "
+    "ring: waiting means the owner is on another call and Twring rings once when it ends, which they "
+    "may still miss: do not ring again. "
     "Answering opens a call with you. " + _NO_SHELL
 )
 
