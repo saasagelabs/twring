@@ -172,6 +172,9 @@ ACTIVITY_EVERY_S = 10.0
 READY_TIMEOUT_S = 20.0
 #: How long a turn Hermes returned from unanswered waits for the answer Hermes owes it.
 AWAIT_ANSWER_S = 600.0
+#: A reply this short, this soon after the hang-up, that no tool worked for is the end of the talk.
+PARTING_CHARS = 80
+PARTING_S = 10.0
 #: How long fetching all the files of one turn may take before Hermes gets the turn without the rest.
 OPEN_FILES_S = 150.0
 #: How long a scheduled job sent without the gateway may spend uploading its files: Hermes gives the
@@ -235,7 +238,7 @@ def _socket_url(server: str) -> str:
 
 
 def _turn_key(channel: str, turn_id: str) -> str:
-    """Twring numbers turns per call (turn_1, turn_2...), so a turn is unique only within its channel;
+    """A Twring server before 2026-12-27 numbers turns per call, so a turn is unique only within its channel;
     Hermes refuses a repeated message id, so the key names both."""
     return f"{channel}/{turn_id}"
 
@@ -500,7 +503,7 @@ class TwringAdapter(BasePlatformAdapter):
             for key, turn in self._turns.items():
                 if turn.channel == channel and not turn.finished:
                     # Hung up mid-answer: the rest of the reply goes to the chat (and may ring).
-                    self._orphan_text.setdefault(key, "")
+                    self._hung_up(key, turn)
             return
         if kind != "channel.message" or channel not in self._channels:
             return
@@ -526,6 +529,11 @@ class TwringAdapter(BasePlatformAdapter):
         elif kind == "approval.decision":
             await self._on_approval_decision(message)
 
+    def _hung_up(self, key: str, turn: TurnState) -> None:
+        if key not in self._orphan_text:  # not after a dropped link, or a second time
+            self._orphan_text[key] = ""
+            turn.hung_up_at = asyncio.get_running_loop().time()
+
     async def _on_turn_cancel(self, channel: str, message: dict[str, Any]) -> None:
         """Twring cancels a running turn only when the owner's next turn replaces it (`superseded`;
         ADR-015: talking over the agent or saying "stop" cuts its speech, not its work, ADR-017),
@@ -537,7 +545,7 @@ class TwringAdapter(BasePlatformAdapter):
         if turn is None or turn.finished:
             return
         if message.get("reason") == "call_ended":
-            self._orphan_text.setdefault(key, "")
+            self._hung_up(key, turn)
             return
         opening = self._opening.pop(key, None)
         if opening is not None:  # its files are still being fetched: Hermes never sees it
@@ -890,10 +898,13 @@ class TwringAdapter(BasePlatformAdapter):
     async def _hand_to_hermes(
         self, key: str, turn: TurnState, text: str, media: Optional[dict[str, list]] = None
     ) -> None:
+        if self._hermes_busy(but=key):
+            turn.worked = True  # its answer may be about the work already going
         running = self._current
         if running is not None and not running.finished:
             # Hermes folds a message sent while it works into that run (its default busy mode).
             self._joined[key] = _turn_key(running.channel, running.turn_id)
+            turn.worked = running.worked = True  # one run answers both: neither is only talk
         source = self._owner_source()
         # Typed turns carry the tag so Hermes writes rather than speaks; a slash command such as
         # `/approve` reaches Hermes as typed, or the gateway would not see the command.
@@ -1053,6 +1064,7 @@ class TwringAdapter(BasePlatformAdapter):
         ):
             # Busy with other work, Hermes took the turn and returned at once; its answer follows
             # as its own message. The turn stays open so that answer is spoken, not posted.
+            turn.worked = True  # the other work may be what answers it
             self._awaiting[key] = asyncio.get_running_loop().time()
             self._spawn(self._keep_awaiting_alive(key, turn))
             logger.info("Twring: %s has no answer yet; keeping it open for Hermes's reply", key)
@@ -1101,12 +1113,24 @@ class TwringAdapter(BasePlatformAdapter):
             return
         await self._emit(turn, turn.text(delta))
 
+    def _is_parting(self, turn: TurnState, text: str) -> bool:
+        """Whether an answer after the hang-up only ends the talk ("Fair enough, no rush."): a
+        message in the chat, not worth a ring. Anything Hermes worked on, or that is not certain, rings."""
+        return (
+            _TOOL_HOOKS
+            and not turn.worked
+            and turn.hung_up_at is not None
+            and asyncio.get_running_loop().time() - turn.hung_up_at < PARTING_S
+            and len(text.strip()) < PARTING_CHARS
+            and not text.rstrip().endswith("?")  # Hermes waits for an answer
+        )
+
     async def _post_kept(self, key: str, turn: TurnState, kept: str) -> tuple[Optional[Posted], str]:
         """Posts reply text kept for the turn `key`; returns the message and the text still to post
         (all of `kept`, or what follows the part Twring confirmed). Text whose first try got no
         answer goes again under its own idempotency key, apart from what was added since, so the
         owner never reads it twice."""
-        origin = "call_turn" if turn.surface == "call" else "text_turn"
+        origin = "call_turn" if turn.surface == "call" and not self._is_parting(turn, kept) else "text_turn"
         start, sent_as, origin = self._unsure.pop(key, None) or (kept, uuid.uuid4().hex, origin)
         posted = await self._post_result(turn, start.strip(), sent_as, origin)
         if posted is None:
@@ -1252,6 +1276,7 @@ class TwringAdapter(BasePlatformAdapter):
         words, once, about each file that could not go."""
         if self._http is None or self._server is None:
             return SendResult(success=False, error="Twring is not connected")
+        self._mark_worked()
         key = self._runs.get(asyncio.current_task(), "")
         stopped = SendResult(success=False, error="The owner stopped this turn")
         if self._was_stopped(key):
@@ -1379,9 +1404,16 @@ class TwringAdapter(BasePlatformAdapter):
                 return None
         return turn.asked_on
 
+    def _mark_worked(self) -> None:
+        """Every open turn may be the one Hermes is doing this for: an answer to it is a result."""
+        for turn in self._turns.values():
+            turn.worked = True
+
     def _tool_started(self, call_id: str, name: str) -> None:
         # Hooks are global across Hermes's platforms, so a tool run for another chat may be reported
-        # on this call. That is the safe direction: Twring then never merges this turn with the next.
+        # on this call. That is the safe direction: Twring then never merges this turn with the next,
+        # and an answer after the hang-up rings.
+        self._mark_worked()
         turn = self._running_turn()
         if turn is None:
             return
