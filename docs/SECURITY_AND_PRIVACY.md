@@ -173,7 +173,7 @@ Status (ADR-021):
 
 ## 13. LiveKit security
 
-Mobile receives short-lived, minimum-grant token.
+Mobile receives short-lived, minimum-grant token: one room, one microphone track, and data packets, which it needs for the device report on `cord.phone`. The gateway checks the topic, the sender and the size (1 KB) before it reads a packet, and ignores everything else. LiveKit drops data from a token without the grant and reports no error to either side: until 2026-12-26 the caller token lacked it, so no device report ever arrived.
 
 Room metadata/names contain no secrets.
 
