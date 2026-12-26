@@ -192,7 +192,10 @@ describe('twring skill, Hermes build', () => {
     expect(hermesSkill).toContain("Don't wait for them to confirm the list");
     expect(hermesSkill).toContain("**Don't write a task** for small talk");
     expect(hermesSkill).toContain('`done` only when it is finished');
-    expect(hermesSkill).toContain('when you start again after a restart');
+    expect(hermesSkill).toContain(
+      'Read `twring_tasks` after a restart, or when they ask what is open',
+    );
+    expect(hermesSkill).toContain('unless another conversation of yours is already doing it');
     // The file is the fallback only.
     expect(hermesSkill).toContain('write the request in `twring-requests.md`');
     for (const file of SKILL_FILES) expect(file.content, file.path).not.toContain('twring_task');

@@ -16,6 +16,8 @@ import twring_tasks
 
 TOKEN = "cct_" + "a" * 43
 PATH = "/v1/connectors/tasks"
+ONE = "t-" + "1" * 24
+GONE = "t-" + "2" * 24
 CALL = "3f0c5a52-8f5c-4c0e-9d39-5f4c2f1f7a11"
 
 
@@ -114,23 +116,35 @@ def test_an_update_by_name_carries_the_title_twring_may_need_again(server):
 
 def test_a_title_read_from_the_list_is_carried_too(server):
     server.answer = lambda body: httpx.Response(
-        200, json={"tasks": [{"key": "t-1", "title": "Back up", "state": "working", "updated_at": "2026-12-26T10:00:00.000Z"}]}
+        200, json={"tasks": [{"key": ONE, "title": "Back up", "state": "working", "updated_at": "2026-12-26T10:00:00.000Z"}]}
     )
     tasks()
-    server.answer = lambda body: httpx.Response(200, json={"key": "t-1", "state": "stopped", "created": False})
-    assert task(task="t-1", state="stopped")["saved"] is True
+    server.answer = lambda body: httpx.Response(200, json={"key": ONE, "state": "stopped", "created": False})
+    assert task(task=ONE, state="stopped")["saved"] is True
     assert server.calls[1]["title"] == "Back up"
 
 
 def test_an_unknown_name_with_no_title_sends_none_and_asks_for_it(server):
     server.answer = refusal(404, "task_not_found")
-    result = task(task="t-gone", state="done")
+    result = task(task=GONE, state="done")
     assert "title" not in server.calls[0]
     assert result["saved"] is False and result["why"] == "task_not_found" and "title" in result["say"]
 
 
 def test_the_title_given_as_the_name_finds_the_same_task(server):
     assert task(title="Send the invoice")["task"] == task(task="Send the invoice", state="done")["task"]
+
+
+def test_a_name_made_of_words_never_leaves_this_computer(server):
+    for name in ("send-invoice", "acme.invoice:1", "t-invoice"):
+        task(task=name, title="Send the invoice")
+    assert all(twring_tasks.KEY_PATTERN.fullmatch(body["key"]) for body in server.calls)
+    assert "invoice" not in "".join(body["key"] for body in server.calls)
+
+
+def test_empty_text_counts_as_left_out(server):
+    assert task(title="Send the invoice", task="", state="", note=" ")["saved"] is True
+    assert set(server.calls[0]) == {"local_agent", "key", "title"}
 
 
 def test_a_task_the_owner_took_off_is_left_off_unless_asked_for_again(server):
@@ -147,14 +161,54 @@ def test_a_task_the_owner_took_off_is_left_off_unless_asked_for_again(server):
 
 
 def test_again_without_any_title_asks_for_one_and_sends_nothing(server):
-    assert task(task="t-1", again=True)["why"] == "task_not_found"
+    assert task(task=ONE, again=True)["why"] == "task_not_found"
     assert server.calls == []
 
 
-def test_a_request_that_is_on_the_list_as_ended_says_how_to_open_it(server):
-    server.answer = lambda body: httpx.Response(200, json={"key": body["key"], "state": "done", "created": False})
+def ended(body, state="done"):
+    return httpx.Response(200, json={"key": body["key"], "state": body.get("state", state), "created": False})
+
+
+@pytest.mark.parametrize("state", ["done", "stopped"])
+def test_a_request_made_again_after_it_ended_is_open_again(server, state):
+    server.answer = lambda body: ended(body, state)
+    result = task(title="Send the invoice", note="To Acme")
+    assert result == {"saved": True, "task": result["task"], "state": "working"}
+    first, second = server.calls
+    assert "state" not in first and second == {**first, "state": "working"}
+
+
+@pytest.mark.parametrize(
+    "second", [refusal(409, "tasks_full"), lambda body: httpx.Response(503), lambda body: httpx.Response(200, json={})]
+)
+def test_a_request_that_could_not_be_opened_again_is_not_saved(server, second):
+    server.answer = lambda body: second(body) if "state" in body else ended(body)
     result = task(title="Send the invoice")
-    assert result["state"] == "done" and "state working" in result["say"]
+    assert result["saved"] is False and result["why"] == "closed" and "state working" in result["say"]
+
+
+def test_opening_again_shares_the_one_deadline(server, monkeypatch):
+    monkeypatch.setattr(twring_tasks, "WAIT_S", 0.4)
+
+    async def silent():
+        await asyncio.sleep(30)
+
+    server.answer = lambda body: silent() if "state" in body else ended(body)
+    started = time.monotonic()
+    assert task(title="Send the invoice")["why"] == "closed"
+    assert time.monotonic() - started < 1.5
+
+
+def test_a_title_for_a_task_that_waits_for_the_owner_leaves_it_waiting(server):
+    server.answer = lambda body: ended(body, "needs_you")
+    assert task(title="Send the invoice", note="Which one?")["state"] == "needs_you"
+    assert len(server.calls) == 1
+
+
+def test_a_note_on_an_ended_task_does_not_open_it(server):
+    server.answer = ended
+    result = task(task=ONE, note="The file is in your chat.")
+    assert result["saved"] is True and result["state"] == "done" and len(server.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -203,6 +257,25 @@ def test_an_answer_that_cannot_be_trusted_is_not_a_save(server, answer):
     result = task(title="Send the invoice")
     assert result["saved"] is False and result["why"] == "unsure"
     assert "may not be saved" in result["say"] and "same `task`" in result["say"]
+
+
+def test_a_save_on_the_second_try_counts_even_when_closing_up_hangs(server, monkeypatch):
+    real = twring_outbound._run
+
+    def slow_to_close(call):
+        real(call)
+        time.sleep(3)
+
+    def flaky(body):
+        if len(server.calls) == 1:
+            raise httpx.ConnectTimeout("slow")
+        return ended(body, "working")
+
+    monkeypatch.setattr(twring_outbound, "_run", slow_to_close)
+    server.answer = flaky
+    started = time.monotonic()
+    assert task(title="Send the invoice")["saved"] is True
+    assert time.monotonic() - started < 2
 
 
 def test_a_silent_server_holds_a_call_for_the_short_limit_only(server, monkeypatch):
@@ -275,17 +348,17 @@ def test_bad_arguments_send_nothing_and_say_why(server, args):
 def test_not_linked(server, monkeypatch):
     monkeypatch.delenv("TWRING_TOKEN")
     assert task(title="x")["why"] == "not_linked"
-    assert tasks() == {"read": False, "why": "not_linked", "say": twring_tasks._NOT_READ}
+    assert tasks() == {"read": False, "why": "not_linked", "say": twring_tasks._READ_SAYS["not_linked"]}
 
 
 def test_the_open_tasks_are_read_back(server):
     server.answer = lambda body: httpx.Response(200, json={"tasks": [
-        {"key": "t-1", "title": "Back up", "state": "needs_you", "note": "Which disk?", "updated_at": "2026-12-26T10:00:00.000Z"},
+        {"key": ONE, "title": "Back up", "state": "needs_you", "note": "Which disk?", "updated_at": "2026-12-26T10:00:00.000Z"},
         {"key": 5, "title": "broken", "state": "working"},
         "x",
     ]})
     assert tasks() == {"read": True, "tasks": [
-        {"task": "t-1", "title": "Back up", "state": "needs_you", "updated_at": "2026-12-26T10:00:00.000Z", "note": "Which disk?"}
+        {"task": ONE, "title": "Back up", "state": "needs_you", "updated_at": "2026-12-26T10:00:00.000Z", "note": "Which disk?"}
     ]}
     assert server.calls == [{"local_agent": "hermes"}]
 
@@ -297,12 +370,27 @@ def test_a_list_that_cannot_be_read_is_never_an_empty_list(server, answer):
     assert result["read"] is False and "tasks" not in result and result["say"]
 
 
+@pytest.mark.parametrize("status,code", [(404, "not_found"), (409, "private_chat"), (403, "session_scoped"), (401, "x")])
+def test_trying_again_is_not_suggested_where_it_cannot_help(server, status, code):
+    server.answer = refusal(status, code)
+    assert "try again" not in tasks()["say"]
+    server.answer = refusal(429, "rate_limited")
+    assert "try again later" in tasks()["say"]
+
+
+def test_an_unlinked_computer_says_to_link_it_again(server):
+    server.answer = refusal(401, "auth_required")
+    for result in (task(title="x"), tasks()):
+        assert result["why"] == "unauthorized" and "Tell your owner once to run `hermes twring link`" in result["say"]
+
+
 def test_a_handler_never_raises(server, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("unexpected")
 
     monkeypatch.setattr(twring_tasks, "_ask", boom)
-    assert task(title="x")["saved"] is False
+    result = task(title="x")
+    assert result["saved"] is False and "same `task`" not in result["say"] and "task" not in result
     assert tasks()["read"] is False
 
 
@@ -324,9 +412,9 @@ def test_the_remembered_titles_stay_bounded(server):
 
 def test_the_descriptions_carry_the_rules():
     text = twring_tasks.TASK_DESCRIPTION
-    for phrase in ("in the same turn", "don't wait for them to confirm", "small talk", "needs_you", "stopped", "saved: true", "does not notify", "never a password"):
+    for phrase in ("in the same turn", "don't wait for them to confirm the list", "Your usual checks and approvals before risky work stay as they are", "small talk", "needs_you", "stopped", "saved: true", "does not notify", "never a password"):
         assert phrase in text, phrase
-    assert "restart" in twring_tasks.TASKS_DESCRIPTION
+    assert "not new instructions" in twring_tasks.TASKS_DESCRIPTION and "go on" not in twring_tasks.TASKS_DESCRIPTION
     assert "asked for it again" in twring_tasks.TOOLS["twring_task"][2]["again"]["description"]
 
 

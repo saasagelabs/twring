@@ -41,7 +41,7 @@ From any chat (Telegram, Discord, the terminal) or a scheduled job, Hermes can s
 
 ### What you asked for, on a list
 
-When you ask Hermes to do something, on a call or in the chat, it writes that down in the same turn (`twring_task`) and starts. You see the list in the Twring app: what Hermes is working on, what needs you, what is done and what was stopped. A task written down on a call shows with that call. Hermes keeps each one up to date, and reads what is still open after a call or a restart (`twring_tasks`). A call where you asked for nothing leaves nothing. When Twring cannot save a task (no internet, a private chat, a server without the list), Hermes keeps it in its own file instead.
+When you ask Hermes to do something, on a call or in the chat, it writes that down in the same turn (`twring_task`) and starts. You see the list in the Twring app: what Hermes is working on, what needs you, what is done and what was stopped. A task written down on a call shows with that call. Hermes keeps each one up to date, and reads what is still open after a restart or when you ask (`twring_tasks`). A call where you asked for nothing leaves nothing. When Twring cannot save a task (no internet, a private chat, a server without the list), Hermes keeps it in its own file instead.
 
 ### Ring me when a scheduled job finishes
 

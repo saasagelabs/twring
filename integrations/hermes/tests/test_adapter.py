@@ -1873,11 +1873,15 @@ async def test_after_the_link_closes_no_call_is_named(linked):
     assert on_a_tool_thread(event) is None
 
 
-async def test_a_hermes_that_does_not_say_whose_turn_it_is_names_no_call(linked, monkeypatch):
+async def test_a_hermes_that_does_not_say_whose_turn_it_is_names_no_call(linked, monkeypatch, caplog):
     import gateway.session_context
 
     adapter, fake, events = linked
     event = await turn(fake, events)
     await adapter.on_processing_start(event)
     monkeypatch.delattr(gateway.session_context, "_SESSION_TURN_EVENT")
-    assert adapter._asked_on(TOKEN) is None
+    monkeypatch.setattr(twring, "_told_no_turn", False)
+    caplog.set_level("INFO")
+    assert adapter._asked_on(TOKEN) is None and adapter._asked_on(TOKEN) is None
+    told = [r.getMessage() for r in caplog.records if "does not say which turn" in r.getMessage()]
+    assert len(told) == 1 and event.message_id not in told[0]

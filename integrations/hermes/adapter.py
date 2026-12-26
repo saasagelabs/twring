@@ -1369,6 +1369,9 @@ def _hand_to_adapters(method: str, *args: Any) -> None:
             pass
 
 
+_told_no_turn = False
+
+
 def _running_message_id() -> Optional[str]:
     """The id of the Twring message whose turn this thread runs in. Hermes binds the turn's event in a
     context variable and copies it to the threads tools run on; other platforms bind their own event,
@@ -1377,8 +1380,12 @@ def _running_message_id() -> Optional[str]:
     try:
         from agent.delegation_context import is_delegated_child_context
         from gateway.session_context import _SESSION_TURN_EVENT
-    except ImportError:
-        return None  # a Hermes that does not say
+    except ImportError:  # a Hermes that does not say
+        global _told_no_turn
+        if not _told_no_turn:
+            _told_no_turn = True
+            logger.info("Twring: this Hermes does not say which turn a tool runs for; tasks will not name their call")
+        return None
     event = _SESSION_TURN_EVENT.get()
     if event is None or is_delegated_child_context():
         return None

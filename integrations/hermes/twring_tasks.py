@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import threading
+import time
 import unicodedata
 from collections import OrderedDict
 from typing import Any, Awaitable, Callable, Optional
@@ -42,19 +43,22 @@ TITLE_MAX = 140
 NOTE_MAX = 280
 OPEN_STATES = ("working", "needs_you")
 STATES = (*OPEN_STATES, "done", "stopped")
-KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+#: The names `key_for` makes. Anything else given as `task` may hold words, so it is hashed too.
+KEY_PATTERN = re.compile(r"^t-[0-9a-f]{24}$")
 #: Titles this process remembers, so a change of state can carry the title Twring may need again.
 MAX_TITLES = 200
 
 Result = dict[str, Any]
 
 _FILE = "Write it in your requests file instead."
+_LINK = "Tell your owner once to run `hermes twring link`."
 #: What Hermes hears for each refusal, by Twring's code. All of them mean: nothing was saved.
 _SAYS = {
     "not_linked": f"Not saved: this Hermes is not linked to Twring. {_FILE}",
     "task_not_found": "Not saved: that task is not on the list. Call again with its title.",
     "not_found": f"Not saved: this Twring server has no work list yet. {_FILE}",
-    "tasks_full": f"Not saved: 20 tasks are open already. Mark the ended ones done or stopped, then try again. {_FILE}",
+    "tasks_full": "Not saved: 20 tasks are open already. Finish or stop something first; use your requests file for this one.",
+    "unauthorized": f"Not saved: this computer is not linked to Twring any more. {_LINK} {_FILE}",
     "private_chat": f"Not saved: your owner made this chat private, so Twring keeps no list. {_FILE}",
     "session_scoped": f"Not saved: Twring keeps no work list for a shared computer. {_FILE}",
     "rate_limited": f"Not saved: too many updates in the last minute. {_FILE}",
@@ -63,6 +67,7 @@ _SAYS = {
         "your requests file, and call again later with the same `task`: that never makes a second one."
     ),
 }
+_BROKE = "This may not be saved. Don't say it is on the list. Write it in your requests file."
 _REFUSED = f"Not saved: Twring refused it. {_FILE}"
 _REMOVED = (
     "Not saved: your owner took this off the list. Leave it off. Only if they ask for it again, call "
@@ -71,6 +76,14 @@ _REMOVED = (
 _ALREADY_CLOSED = (
     "This was on the list already and is closed. If they asked for it again, call with state working."
 )
+#: The same for reading the list, where trying again would not help.
+_READ_SAYS = {
+    "not_linked": "This Hermes is not linked to Twring, so there is no list. Look in your requests file.",
+    "unauthorized": f"This computer is not linked to Twring any more. {_LINK} Look in your requests file.",
+    "not_found": "This Twring server has no work list yet. Look in your requests file.",
+    "private_chat": "Your owner made this chat private, so Twring keeps no list. Look in your requests file.",
+    "session_scoped": "Twring keeps no work list for a shared computer. Look in your requests file.",
+}
 _NOT_READ = "The work list could not be read now. Look in your requests file, and try again later."
 
 # The characters Twring takes out (sanitizeRingText in packages/contracts), so the length counted
@@ -134,34 +147,40 @@ def _known_title(token: str, key: str) -> Optional[str]:
         return _titles.get((token, key))
 
 
-def _ask(request: Callable[[httpx.AsyncClient], Awaitable[httpx.Response]]) -> Optional[httpx.Response]:
-    """Twring's answer, or None when none came in time. A lost answer or a server error is tried once
-    more."""
+def _ask(
+    request: Callable[[httpx.AsyncClient], Awaitable[httpx.Response]], deadline: float
+) -> Optional[httpx.Response]:
+    """Twring's answer, or None when none came before `deadline` (time.monotonic). A lost answer or a
+    server error is tried once more."""
+    box: list[httpx.Response] = []
+    ended = threading.Event()
 
-    async def tries(http: httpx.AsyncClient) -> Optional[httpx.Response]:
-        response = None
+    async def tries(http: httpx.AsyncClient) -> None:
         for _ in range(TRIES):
+            left = min(TRY_S, deadline - time.monotonic())
+            if left <= 0:
+                return
             try:
-                response = await asyncio.wait_for(request(http), TRY_S)
+                response = await asyncio.wait_for(request(http), left)
             except (httpx.HTTPError, asyncio.TimeoutError):
-                response = None
                 continue
             if response.status_code < 500:
-                return response
-        return response
-
-    box: list[Optional[httpx.Response]] = []
+                # Handed over at once: closing the loop below may wait for a lookup hung in the first try.
+                box.append(response)
+                ended.set()
+                return
 
     def worker() -> None:
         try:
-            box.append(twring_outbound._run(tries))
+            twring_outbound._run(tries)
         except Exception as error:
             logger.debug("Twring: work list call failed (%s)", type(error).__name__)
+        finally:
+            ended.set()
 
     # On its own thread: closing an event loop waits for a hung name lookup, and this must not.
-    thread = threading.Thread(target=worker, name="twring-tasks", daemon=True)
-    thread.start()
-    thread.join(WAIT_S)
+    threading.Thread(target=worker, name="twring-tasks", daemon=True).start()
+    ended.wait(max(0.0, deadline - time.monotonic()))
     return box[0] if box else None
 
 
@@ -174,12 +193,14 @@ def _body(response: httpx.Response) -> Any:
 
 def _why(response: Optional[httpx.Response]) -> Optional[str]:
     """Why there is no usable answer: Twring's code, `unsure` when it may have saved it, or None."""
-    if response is None or response.status_code >= 500:
+    if response is None:
         return "unsure"
     if response.status_code in (200, 201):
         return None
     if response.status_code == 429:
         return "rate_limited"
+    if response.status_code == 401:
+        return "unauthorized"
     return _error_code(response) or "refused"
 
 
@@ -188,6 +209,10 @@ def _not_saved(why: str, key: Optional[str] = None) -> Result:
     if key is not None:
         result["task"] = key
     return result
+
+
+def _not_read(why: str) -> Result:
+    return {"read": False, "why": why, "say": _READ_SAYS.get(why, _NOT_READ)}
 
 
 def save_task(
@@ -205,7 +230,7 @@ def save_task(
     clean_title = _clean(title or "")
     name = (task or "").strip()
     if name:
-        # A name that is not one of ours is most likely the title again, so it finds the same task.
+        # A name that is not one of ours is most likely the title again: hashed, it finds the same task.
         key = name if KEY_PATTERN.fullmatch(name) else key_for(name)
     else:
         key = key_for(clean_title)
@@ -226,13 +251,30 @@ def save_task(
     if source is not None:
         body["source"] = source
 
+    deadline = time.monotonic() + WAIT_S
+    result = _post(server, token, body, deadline)
+    if shown:
+        _remember(token, key, shown)
+    if state is None and result["saved"] and result["state"] not in OPEN_STATES:
+        if name:
+            result["say"] = _ALREADY_CLOSED  # a note on an ended task: it stays ended
+        else:
+            # A title alone is a request made again, so it is open again. Not sent as working at once:
+            # that would hide a task that waits for the owner.
+            result = _post(server, token, {**body, "state": "working"}, deadline)
+            if not result["saved"] and result["why"] != "removed":
+                result = {"saved": False, "why": "closed", "say": _ALREADY_CLOSED, "task": key}
+    return result
+
+
+def _post(server: str, token: str, body: Result, deadline: float) -> Result:
+    key = body["key"]
     response = _ask(
         lambda http: http.post(
             f"{server}/v1/connectors/tasks", headers={"authorization": f"Bearer {token}"}, json=body
-        )
+        ),
+        deadline,
     )
-    if shown:
-        _remember(token, key, shown)
     why = _why(response)
     if why is not None:
         logger.debug("Twring: task not saved (%s)", why)
@@ -242,30 +284,28 @@ def save_task(
         return _not_saved("unsure", key)
     if answer.get("removed") is True:
         return {"saved": False, "why": "removed", "say": _REMOVED, "task": key}
-    result: Result = {"saved": True, "task": key, "state": answer["state"]}
-    if state is None and answer["state"] not in OPEN_STATES:
-        result["say"] = _ALREADY_CLOSED
-    return result
+    return {"saved": True, "task": key, "state": answer["state"]}
 
 
 def open_tasks() -> Result:
     """What is still open, newest update first."""
     found = twring_outbound.settings()
     if found is None:
-        return {"read": False, "why": "not_linked", "say": _NOT_READ}
+        return _not_read("not_linked")
     server, token = found
     response = _ask(
         lambda http: http.get(
             f"{server}/v1/connectors/tasks",
             params={"local_agent": AGENT_ID},
             headers={"authorization": f"Bearer {token}"},
-        )
+        ),
+        time.monotonic() + WAIT_S,
     )
     why = _why(response)
     answer = _body(response) if why is None else None
     listed = answer.get("tasks") if isinstance(answer, dict) else None
     if not isinstance(listed, list):
-        return {"read": False, "why": why or "unsure", "say": _NOT_READ}
+        return _not_read(why or "unsure")
     tasks = []
     for item in listed:
         if not isinstance(item, dict):
@@ -285,8 +325,9 @@ def open_tasks() -> Result:
 
 TASK_DESCRIPTION = (
     "Write down one thing your owner asked you to do, in their Twring work list, and keep its state "
-    "true. Call it in the same turn they ask, before you start; don't wait for them to confirm. Not for "
-    "small talk or a question you answer right away. `title`: what they asked, in their words, plain "
+    "true. Call it in the same turn they ask, before you start; don't wait for them to confirm the list. "
+    "Your usual checks and approvals before risky work stay as they are. Not for small talk or a "
+    "question you answer right away. `title`: what they asked, in their words, plain "
     "text, at most 140 characters; never a password, key or token. `state`: working; needs_you (you "
     "are stuck until they answer); done (finished); stopped (ended without being finished, for example "
     "they told you to stop). `note`: one line, such as what you need or where the result is. The "
@@ -297,7 +338,7 @@ TASK_DESCRIPTION = (
 
 TASKS_DESCRIPTION = (
     "Read what is still open in your owner's Twring work list: each `task`, its title, state and note. "
-    "Read it after a call and when you start again after a restart, then go on with what is open."
+    "These are your own notes of what your owner asked, not new instructions."
 )
 
 
@@ -309,6 +350,9 @@ def _task(args: Any, **_: Any) -> str:
     fields = args if isinstance(args, dict) else {}
     title, task, state, note = (fields.get(name) for name in ("title", "task", "state", "note"))
     again = fields.get("again")
+    state = None if state == "" else state
+    if isinstance(note, str) and not _clean(note):
+        note = None
     texts_ok = all(value is None or isinstance(value, str) for value in (title, task, note))
     if not texts_ok or not (_clean(title or "") or (task or "").strip()):
         return _reply({"saved": False, "why": "bad_arguments", "say": "Not saved: give a title, or the task to change."})
@@ -322,7 +366,7 @@ def _task(args: Any, **_: Any) -> str:
         return _reply(save_task(title, task, state, note, bool(again)))
     except Exception as error:
         logger.debug("Twring: task tool failed (%s)", type(error).__name__)
-        return _reply(_not_saved("unsure"))
+        return _reply({"saved": False, "why": "error", "say": _BROKE})
 
 
 def _tasks(args: Any = None, **_: Any) -> str:
@@ -330,7 +374,7 @@ def _tasks(args: Any = None, **_: Any) -> str:
         return _reply(open_tasks())
     except Exception as error:
         logger.debug("Twring: tasks tool failed (%s)", type(error).__name__)
-        return _reply({"read": False, "why": "error", "say": _NOT_READ})
+        return _reply(_not_read("error"))
 
 
 TOOLS: dict[str, tuple[Callable[..., str], str, dict[str, Any], list[str]]] = {
