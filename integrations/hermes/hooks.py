@@ -3,8 +3,8 @@
 - An approval Hermes asks for at the computer (terminal, Telegram, Discord...) that nobody answers
   for 60 s rings the owner once: "Hermes is waiting for your OK in Telegram." The command is never
   in the ring (it shows on the lock screen). Approvals on a Twring call, or shown by Twring's
-  approval transport, are skipped: those already reached the phone. Answering the approval stops
-  that ring, whether it is ringing or waiting for the owner's call to end.
+  approval transport, are skipped: those already reached the phone. Once the approval is answered or
+  times out that ring stops, whether it is ringing or waiting for the owner's call to end.
 - Every approval's request_id is remembered with its session for 15 minutes, so the approval
   transport can tell whether it belongs to a live Twring call.
 - A scheduled job (platform `cron`) that stops on a model error posts the error type to the owner's
@@ -63,11 +63,12 @@ _clock: Callable[[], float] = time.monotonic
 
 @dataclass
 class _DeskRing:
-    """The ring for one approval: `invite_id` is None until Twring has answered."""
+    """The ring for one approval: `invite_id` is None until Twring has answered. `settled`: Hermes
+    no longer waits for that approval."""
 
     at: float
     invite_id: Optional[str] = None
-    answered: bool = False
+    settled: bool = False
 
 
 _lock = threading.Lock()
@@ -170,28 +171,27 @@ def _desk_timer_fired(key: str, line: str) -> None:
 
 
 def _ring_for_approval(key: str, ring: _DeskRing, line: str) -> None:
-    if ring.answered:
+    if ring.settled:  # read without the lock: one that settles right after this is caught below
         return
     _, invite_id = twring_outbound.place_ring(line)
     with _lock:
         ring.invite_id = invite_id
-        answered = ring.answered
+        settled = ring.settled
         if invite_id is None and _rings.get(key) is ring:
+            # Refused, or Twring's answer was lost: such a ring may still come, and without its id
+            # nothing here can stop it.
             del _rings[key]
-    if answered and invite_id is not None:  # answered while the ring was being placed
+    if settled and invite_id is not None:  # settled while the ring was being placed
         twring_outbound.stop_ring(invite_id)
 
 
-def _settle_ring(key: str, choice: Any, coalesced: bool) -> None:
-    """An approval's wait ended: its ring stops, unless nobody answered in time (the owner may still
-    pick up and ask Hermes to try again)."""
-    if coalesced and choice in ("timeout", "cancelled"):
-        return  # a second wait on the same approval gave up; the first still asks
+def _settle_ring(key: str) -> None:
+    """Hermes stopped waiting for an approval (answered, timed out or interrupted): its ring stops."""
     with _lock:
         ring = _rings.pop(key, None)
-        if ring is None or choice == "timeout":
+        if ring is None:
             return
-        ring.answered = True
+        ring.settled = True
         invite_id = ring.invite_id
     if invite_id is not None:
         twring_outbound.run_in_background(lambda: twring_outbound.stop_ring(invite_id), name="twring-stop-ring")
@@ -207,6 +207,8 @@ def _on_pre_approval_request(**kwargs: Any) -> None:
             _remember(request_id, session_key)
         if surface.startswith("transport:") or _is_twring_session(session_key):
             return None
+        if kwargs.get("coalesced") is True:
+            return None  # a second wait on an approval already asked for: the first one rings
         if twring_outbound.settings() is None:
             return None
         key = _approval_key(kwargs)
@@ -222,6 +224,8 @@ def _on_pre_approval_request(**kwargs: Any) -> None:
 
 def _on_post_approval_response(**kwargs: Any) -> None:
     try:
+        if kwargs.get("coalesced") is True and kwargs.get("choice") in ("timeout", "cancelled"):
+            return None  # a second wait on the same approval gave up; the first still asks
         key = _approval_key(kwargs)
         with _lock:
             handle = _timers.pop(key, None)
@@ -231,7 +235,7 @@ def _on_post_approval_response(**kwargs: Any) -> None:
         cancel = getattr(handle, "cancel", None)
         if callable(cancel):
             cancel()
-        _settle_ring(key, kwargs.get("choice"), kwargs.get("coalesced") is True)
+        _settle_ring(key)
     except Exception:
         logger.debug("Twring: approval hook failed", exc_info=True)
     return None

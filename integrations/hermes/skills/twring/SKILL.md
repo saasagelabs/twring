@@ -133,7 +133,7 @@ Use the `twring_ring_owner` tool. Its `reason` is at most 140 characters: Twring
 
 **Don't ring** for routine progress, things that can wait for their next call, the same news twice, or just to say hello.
 
-The tool answers at once. `{"delivered": "ring"}` means the phone is ringing. `{"delivered": "chat", "ring": "refused", "why": "..."}` means Twring refused the ring (do not disturb, quiet hours, they're already on a call, already ringing, or the limit of six rings an hour): your news is already in their chat, so don't ring again for it. `{"delivered": "chat", "ring": "waiting", "say": "..."}` means they're on another call: Twring rings them once when it ends, which they may still miss, so don't ring again and don't promise they'll be reached. When they answer, your ring message has already been spoken: don't repeat it. Carry on from there, then let them talk.
+The tool answers at once. `{"delivered": "ring"}` means the phone is ringing. `{"delivered": "chat", "ring": "refused", "why": "..."}` means Twring refused the ring (do not disturb, quiet hours, they're already on a call, already ringing, or the limit of six rings an hour): your news is already in their chat, so don't ring again for it. `{"delivered": "chat", "ring": "waiting", "say": "..."}` means they're on another call: Twring will try to ring them once when it ends, and if it can't, they see a missed call. Don't ring again for it, and don't promise they'll be reached. When they answer, your ring message has already been spoken: don't repeat it. Carry on from there, then let them talk.
 
 Details, good and bad ring messages, and how to treat a decline: [references/ringing.md](references/ringing.md).
 

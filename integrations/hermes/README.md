@@ -37,7 +37,7 @@ That's it: **Hermes** now appears in the Twring app. Press Call.
 
 ### Hermes can message you or ring you from anywhere
 
-From any chat (Telegram, Discord, the terminal) or a scheduled job, Hermes can send a message to your Twring chat with it (`twring_message_owner`, with a file if it helps) or ring your phone (`twring_ring_owner`) when it is blocked on you, finished something long, or hit a failure. If the ring is refused (quiet hours, Do Not Disturb, the hourly limit), the news is still in your Twring chat. If you are on a call with another agent, the ring waits and your phone rings once when that call ends. When Hermes asks for your OK at the computer and nobody answers for 60 seconds, your phone rings once: "Hermes is waiting for your OK in Telegram." Answer it at the computer and that ring stops. A scheduled job that stops on an error tells you too.
+From any chat (Telegram, Discord, the terminal) or a scheduled job, Hermes can send a message to your Twring chat with it (`twring_message_owner`, with a file if it helps) or ring your phone (`twring_ring_owner`) when it is blocked on you, finished something long, or hit a failure. If the ring is refused (quiet hours, Do Not Disturb, the hourly limit), the news is still in your Twring chat. If you are on a call with another agent, the ring waits: Twring tries to ring you once when that call ends, and if it cannot you see a missed call. When Hermes asks for your OK at the computer and nobody answers for 60 seconds, your phone rings once: "Hermes is waiting for your OK in Telegram." That ring stops once you answer at the computer or the request times out. A scheduled job that stops on an error tells you too.
 
 ### Ring me when a scheduled job finishes
 

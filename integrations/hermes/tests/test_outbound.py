@@ -186,8 +186,8 @@ def test_a_ring_during_another_call_is_waiting_and_promises_nothing(fake):
     result = ring_owner("Build failed")
     say = result.pop("say")
     assert result == {"delivered": "chat", "ring": "waiting"}
-    assert "in their Twring chat" in say and "once when that call ends" in say
-    assert "may still miss it" in say and "Do not ring again" in say
+    assert "in their Twring chat" in say and "will try to ring them once when that call ends" in say
+    assert "if it cannot, they see a missed call" in say and "Do not ring again" in say
     assert INVITE not in say
 
 

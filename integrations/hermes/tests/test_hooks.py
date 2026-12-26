@@ -117,18 +117,13 @@ class TestAnsweredApprovalStopsItsRing:
         hooks._on_pre_approval_request(**ask(**kwargs))
         env.timers[-1].fire()
 
-    @pytest.mark.parametrize("choice", ["once", "session", "always", "deny", "cancelled", None])
+    @pytest.mark.parametrize("choice", ["once", "session", "always", "deny", "timeout", "cancelled", None])
     def test_the_ring_stops_once_when_the_approval_is_settled(self, env, choice):
         self.rung(env, request_id="req_1")
         for _ in range(2):
             assert hooks._on_post_approval_response(**ask(request_id="req_1", choice=choice)) is None
         assert env.sent == [self.RING, ("stop", INVITE)]
         assert not hooks._rings
-
-    def test_a_timeout_is_no_answer_so_the_ring_goes_on(self, env):
-        self.rung(env)
-        hooks._on_post_approval_response(**ask(choice="timeout"))
-        assert env.sent == [self.RING] and not hooks._rings
 
     @pytest.mark.parametrize("choice", ["timeout", "cancelled"])
     def test_a_second_wait_giving_up_leaves_the_ring_to_the_first(self, env, choice):
@@ -138,18 +133,32 @@ class TestAnsweredApprovalStopsItsRing:
         hooks._on_post_approval_response(**ask(choice="once"))
         assert env.sent[-1] == ("stop", INVITE)
 
+    @pytest.mark.parametrize("choice", ["timeout", "cancelled"])
+    def test_a_second_wait_giving_up_leaves_the_timer_of_the_first(self, env, choice):
+        hooks._on_pre_approval_request(**ask())
+        hooks._on_post_approval_response(**ask(choice=choice, coalesced=True))
+        env.timers[0].fire()
+        assert env.sent == [self.RING]
+
+    def test_a_second_wait_never_starts_a_timer_of_its_own(self, env):
+        self.rung(env, request_id="req_1")
+        hooks._on_pre_approval_request(**ask(request_id="req_1", coalesced=True))  # after the ring
+        hooks._on_pre_approval_request(**ask(request_id="req_2", coalesced=True))  # with its own id
+        assert len(env.timers) == 1 and env.sent == [self.RING]
+
     def test_another_approvals_answer_leaves_the_ring_alone(self, env):
         self.rung(env, request_id="req_1")
         hooks._on_post_approval_response(**ask(request_id="req_2", choice="once"))
         assert env.sent == [self.RING]
 
-    def test_an_answer_while_the_ring_is_being_placed_stops_it_when_its_id_comes(self, env, monkeypatch):
-        def answered_meanwhile(reason):
-            hooks._on_post_approval_response(**ask(choice="once"))
+    @pytest.mark.parametrize("choice", ["once", "timeout"])
+    def test_a_ring_settled_while_it_is_being_placed_stops_when_its_id_comes(self, env, monkeypatch, choice):
+        def settled_meanwhile(reason):
+            hooks._on_post_approval_response(**ask(choice=choice))
             assert env.sent == []  # no id to stop yet
             return {"delivered": "chat", "ring": "waiting"}, INVITE
 
-        monkeypatch.setattr(twring_outbound, "place_ring", answered_meanwhile)
+        monkeypatch.setattr(twring_outbound, "place_ring", settled_meanwhile)
         self.rung(env)
         assert env.sent == [("stop", INVITE)] and not hooks._rings
 

@@ -39,12 +39,12 @@ logger = logging.getLogger(__name__)
 HTTP_TIMEOUT_S = 8.0
 #: Twring keeps at most 140 characters of a ring reason (it shows on the lock screen).
 RING_REASON_MAX = 140
-#: What Hermes hears when its ring waits for the owner's call to end. It can still end as a missed
-#: call, so it never promises that the owner will be reached.
+#: What Hermes hears when its ring waits for the owner's call to end. That ring may never come (too
+#: old, Do Not Disturb by then, another ring), so nothing here promises it.
 WAITING_SAY = (
     "Your owner is on another call, so their phone is not ringing now. Your news is in their Twring "
-    "chat. Twring rings them once when that call ends, but they may still miss it. Do not ring again "
-    "for this."
+    "chat. Twring will try to ring them once when that call ends; if it cannot, they see a missed "
+    "call. Do not ring again for this."
 )
 USER_AGENT = f"twring-hermes/{PLUGIN_VERSION}"
 

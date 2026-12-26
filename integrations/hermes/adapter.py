@@ -241,9 +241,10 @@ class TwringAdapter(BasePlatformAdapter):
         # from the phone-approval transport, which waits on it instead of Hermes's gateway card.
         self._approvals: dict[str, tuple[str, str, Optional[concurrent.futures.Future]]] = {}
         self._orphan_text: dict[str, str] = {}  # turn key -> reply text after its call hung up
-        # turn key -> the start of that text already sent to the chat without an answer, and its
-        # idempotency key: Twring may have it, so it only ever goes again as the same message.
-        self._unsure: dict[str, tuple[str, str]] = {}
+        # turn key -> the start of that text already sent to the chat without an answer, its
+        # idempotency key and its origin: Twring may have it, so it only ever goes again as the
+        # same message.
+        self._unsure: dict[str, tuple[str, str, str]] = {}
         self._started: set[str] = set()  # turn keys Hermes has begun working on
         self._runs: dict[asyncio.Task, str] = {}  # Hermes's task for a turn -> the turn's key
         self._stopped: set[str] = set()  # turn keys the owner cancelled, so Hermes was stopped
@@ -830,16 +831,22 @@ class TwringAdapter(BasePlatformAdapter):
         (all of `kept`, or what follows the part Twring confirmed). Text whose first try got no
         answer goes again under its own idempotency key, apart from what was added since, so the
         owner never reads it twice."""
-        start, sent_as = self._unsure.pop(key, None) or (kept, uuid.uuid4().hex)
-        posted = await self._post_result(turn, start.strip(), sent_as)
+        origin = "call_turn" if turn.surface == "call" else "text_turn"
+        start, sent_as, origin = self._unsure.pop(key, None) or (kept, uuid.uuid4().hex, origin)
+        posted = await self._post_result(turn, start.strip(), sent_as, origin)
         if posted is None:
-            self._unsure[key] = (start, sent_as)
+            self._unsure[key] = (start, sent_as, origin)
             return None, kept
         rest = kept[len(start):]
-        return await self._post_kept(key, turn, rest) if rest.strip() else (posted, "")
+        if not rest.strip():
+            return posted, ""
+        # The start may have rung already: what follows it is a notification, never a second ring.
+        self._unsure[key] = (rest, uuid.uuid4().hex, "text_turn")
+        return await self._post_kept(key, turn, rest)
 
-    async def _post_result(self, turn: TurnState, text: str, key: str) -> Optional[Posted]:
-        """A reply finished after its call hung up: Twring saves it in the chat and may ring with it.
+    async def _post_result(self, turn: TurnState, text: str, key: str, origin: str) -> Optional[Posted]:
+        """A reply finished after its call hung up: Twring saves it in the chat and, for the origin
+        `call_turn`, may ring with it.
         None when it could not be saved, or Twring's answer never came."""
         if self._http is None or self._server is None:
             return None
@@ -851,7 +858,7 @@ class TwringAdapter(BasePlatformAdapter):
                     self._server,
                     self._token,
                     text,
-                    origin="call_turn" if turn.surface == "call" else "text_turn",
+                    origin=origin,
                     turn_id=turn.turn_id,
                     idempotency_key=key,
                 )

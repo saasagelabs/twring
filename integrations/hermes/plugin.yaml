@@ -27,7 +27,7 @@ provides_tools:
   - twring_message_owner
 # pre_tool_call / post_tool_call tell Twring when Hermes starts and ends a tool (name and success
 # only). pre_approval_request / post_approval_response ring the owner once when an approval at the
-# computer waits 60 s (never the command text), and stop that ring once it is answered.
+# computer waits 60 s (never the command text), and stop that ring once it is answered or times out.
 # api_request_error tells the owner when a scheduled job stops on an error (the error type only).
 # The hooks never block or change anything.
 provides_hooks:

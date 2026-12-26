@@ -77,7 +77,8 @@ def test_ring_hands_reason_and_details_to_twring(ctx, monkeypatch):
 
 def test_the_ring_tool_explains_a_waiting_ring_without_promising_the_owner(ctx):
     assert "ring: waiting means the owner is on another call" in tools.RING_DESCRIPTION
-    assert "may still miss: do not ring again" in tools.RING_DESCRIPTION
+    assert "will try to ring them once" in tools.RING_DESCRIPTION
+    assert "if it cannot they see a missed call. Do not ring again" in tools.RING_DESCRIPTION
 
 
 def test_message_hands_text_to_twring(ctx, monkeypatch):

@@ -40,7 +40,8 @@ def test_the_bundled_skill_is_the_hermes_build():
 def test_the_bundled_skill_explains_a_waiting_ring():
     for name in ("SKILL.md", "references/ringing.md"):
         text = (twring_skill.SKILL_DIR / name).read_text(encoding="utf-8")
-        assert '"ring": "waiting"' in text and "may still miss" in text, name
+        assert '"ring": "waiting"' in text and "will try to ring them once" in text, name
+        assert "they see a missed call" in text and "don't promise they'll be reached" in text, name
 
 
 def test_a_refused_registration_does_not_stop_the_plugin(caplog):
