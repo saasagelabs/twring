@@ -168,6 +168,11 @@ export function savedAgentFactory(
   resumeRef?: string,
   /** Self-hosted shared agents: someone other than the owner (`userId`), in their own session. */
   caller?: { scope: string },
+  /**
+   * A control turn (ADR-065): a new conversation the owner asked for is left for the next ordinary
+   * turn, or this one would start it under the turn still running.
+   */
+  control = false,
 ): AgentFactory {
   const unchanged = (record: AgentRecord | undefined): record is AgentRecord =>
     record !== undefined &&
@@ -193,8 +198,10 @@ export function savedAgentFactory(
       ...(token !== undefined && { token }),
       ...(resumeRef !== undefined && { resumeRef }),
       ...(current.protocol === 'cord-connector' && {
-        consumeFreshSession: () =>
-          stores.agents.consumeFreshSession(userId, agent.id, caller?.scope),
+        ...(!control && {
+          consumeFreshSession: () =>
+            stores.agents.consumeFreshSession(userId, agent.id, caller?.scope),
+        }),
         ...(caller !== undefined && { sessionScope: caller.scope }),
       }),
     };

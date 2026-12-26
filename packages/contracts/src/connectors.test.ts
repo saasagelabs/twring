@@ -6,6 +6,7 @@ import {
   ringRequestSchema,
   connectorMessageRequestSchema,
   errorCodeSchema,
+  nativeClientMessageSchema,
   relayConnectorMessageSchema,
   relayGatewayMessageSchema,
   sessionScopeSchema,
@@ -136,6 +137,54 @@ describe('per-person sessions on shared agents', () => {
     expect(
       relayConnectorMessageSchema.parse({ ...hello, features: ['scoped_sessions'] }),
     ).toMatchObject({ features: ['scoped_sessions'] });
+  });
+  it('connector.hello declares control commands; a malformed list counts as absent (ADR-065)', () => {
+    const hello = {
+      type: 'connector.hello',
+      protocol: 'cord-relay/1',
+      agent_protocol: 'cord-agent/1',
+      agents: [{ id: 'hermes', label: 'Hermes', kind: 'command' }],
+    };
+    const commands = (control_commands: unknown) => {
+      const parsed = relayConnectorMessageSchema.parse({ ...hello, control_commands });
+      return parsed.type === 'connector.hello' ? parsed.control_commands : 'wrong';
+    };
+    expect(commands(['stop', 'set_home2'])).toEqual(['stop', 'set_home2']);
+    expect(commands([])).toEqual([]);
+    const names = Array.from({ length: 17 }, (_, i) => `c${i}`);
+    expect(commands(names.slice(1))).toHaveLength(16);
+    expect(commands(['a'.repeat(32)])).toHaveLength(1);
+    for (const bad of [
+      undefined,
+      null,
+      'stop',
+      { stop: true },
+      names,
+      ['stop', 1],
+      ['Stop'],
+      ['/stop'],
+      ['1st'],
+      ['set-home'],
+      [''],
+      ['a'.repeat(33)],
+    ])
+      expect(commands(bad)).toBeUndefined();
+  });
+  it('user.turn carries only the control delivery (ADR-065)', () => {
+    const turn = {
+      type: 'user.turn',
+      session_id: 's',
+      turn_id: 't',
+      text: '/stop',
+      surface: 'text',
+      started_at: 'now',
+      committed_at: 'now',
+    };
+    expect(nativeClientMessageSchema.parse(turn)).not.toHaveProperty('delivery');
+    expect(nativeClientMessageSchema.parse({ ...turn, delivery: 'control' })).toMatchObject({
+      delivery: 'control',
+    });
+    expect(nativeClientMessageSchema.safeParse({ ...turn, delivery: 'later' }).success).toBe(false);
   });
   it('parses a working frame and refuses extra fields', () => {
     const ok = { type: 'sealed.working', agent: 'claude-code', turn_id: `msg_${'a'.repeat(20)}` };

@@ -185,18 +185,26 @@ export function visibleAgents(
 export function threadAgentAccess(
   stores: Stores,
   policy: EndpointPolicy,
-  hub: Pick<ConnectorHub, 'agentStatus' | 'supports'>,
+  hub: Pick<ConnectorHub, 'agentStatus' | 'supports' | 'controlCommands'>,
   shared: SharedAgents | undefined,
 ): {
   agents: Pick<AgentRepository, 'get'>;
-  agentFactory(userId: string, record: AgentRecord): AgentFactory;
+  agentFactory(userId: string, record: AgentRecord, control?: boolean): AgentFactory;
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
+  controlCommands(record: AgentRecord): ReadonlySet<string>;
 } {
   return {
     agents: visibleAgents(stores.agents, shared),
-    agentFactory: (userId, record) => {
+    agentFactory: (userId, record, control) => {
       const caller = shared?.callerFor(userId, record);
-      return savedAgentFactory(record.user_id, record, stores, policy, undefined, caller);
+      return savedAgentFactory(record.user_id, record, stores, policy, undefined, caller, control);
+    },
+    controlCommands: (record) => {
+      const endpoint =
+        record.protocol === 'cord-connector'
+          ? parseConnectorEndpoint(record.endpoint_url)
+          : undefined;
+      return endpoint === undefined ? new Set() : hub.controlCommands(endpoint.connectorId);
     },
     agentStatus: (userId, record) => {
       if (record.protocol !== 'cord-connector') return 'online';

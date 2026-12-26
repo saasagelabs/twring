@@ -46,6 +46,11 @@ export const nativeUserTurnSchema = z.object({
   turn_id: id,
   text: z.string().max(8192),
   surface: z.enum(['call', 'text']).optional(),
+  /**
+   * A command sent while another typed turn of this chat runs (ADR-065). Only to an agent whose
+   * computer declared the command; it does not replace or end the running turn.
+   */
+  delivery: z.literal('control').optional(),
   /** Files the owner attached, as signed links; agents that predate it ignore it (AGENT_ADAPTER_SPEC §20–22). */
   attachments: turnAttachmentsSchema.optional(),
   started_at: z.string().max(64),

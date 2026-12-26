@@ -144,6 +144,8 @@ export interface UserTurn {
   text: string;
   /** Absent means a spoken call turn. */
   surface?: 'call' | 'text';
+  /** A command sent while another turn of this chat runs (ADR-065); typed turns only. */
+  delivery?: 'control';
   /** Files the owner attached (typed turns only), as signed links. */
   attachments?: TurnAttachment[];
   /** ISO 8601. */

@@ -770,6 +770,7 @@ const phoneSocketHub = threadStore
       auth,
       ratePerMinute: env.PHONE_SOCKET_RATE_PER_MINUTE,
       trustProxy: env.TRUST_PROXY,
+      onFocus: (userId, agentId) => threadService?.focusProgress(userId, agentId),
       log: pino(createLoggerOptions(env)).child({ component: 'phone_socket' }),
     })
   : undefined;

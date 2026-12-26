@@ -243,6 +243,21 @@ describe('NativeWsAdapter', () => {
     expect(turns[0]).not.toHaveProperty('surface');
     expect(turns[1]).toHaveProperty('surface', 'text');
   });
+  it('sends delivery only when set', async () => {
+    server = await startFakeNativeServer({ token: TOKEN, script: frames((id) => answer(id, [])) });
+    adapter = new NativeWsAdapter({ url: server.url, token: TOKEN });
+    await adapter.connect(ctx, signal());
+    await collect(adapter.sendTurn({ ...conformanceTurn('t_1'), surface: 'text' }, signal()));
+    await collect(
+      adapter.sendTurn(
+        { ...conformanceTurn('t_2'), surface: 'text', delivery: 'control' },
+        signal(),
+      ),
+    );
+    const turns = server.received.filter((m) => m.type === 'user.turn');
+    expect(turns[0]).not.toHaveProperty('delivery');
+    expect(turns[1]).toHaveProperty('delivery', 'control');
+  });
   let server: FakeNativeServer | null = null;
   let adapter: NativeWsAdapter | null = null;
   afterEach(async () => {

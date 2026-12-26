@@ -835,7 +835,7 @@ Twring becomes a permanent channel per agent: you type to an agent, call it from
 - One chat (thread) per user and saved agent. Typed messages and the agent's written replies are stored, sealed with AES-256-GCM under a key derived from the credential key, in `threads.db` (SQLite through `node:sqlite`) on the gateway host.
 - Calls appear in the chat as a card only (length, outcome): no call transcript and no audio are stored (owner decision). Amended by ADR-050: a person who turns call transcripts on gets what was said on the card.
 - Messages are kept until the owner clears the chat, deletes the agent, or deletes their data; at most 2,000 per agent.
-- A typed message runs as one turn with `surface: 'text'` in the same agent session calls use (the connector pool, ADR-030). The gateway is the only entry for typed turns, at most one turn per agent; a turn that may have reached the agent is never resent (a restart marks it interrupted).
+- A typed message runs as one turn with `surface: 'text'` in the same agent session calls use (the connector pool, ADR-030). The gateway is the only entry for typed turns, at most one turn per agent (a declared command may run beside it, ADR-065); a turn that may have reached the agent is never resent (a restart marks it interrupted).
 - Behind `THREADS_ENABLED` (default off) until the owner turns it on in production.
 
 ### Alternatives
@@ -2407,3 +2407,57 @@ The `tasks` table is new and nothing else in `threads.db` changed, so an older g
 works with the file. It answers 404 on the routes. Tasks still go with a deleted agent or person (a
 foreign key), but not with Clear chat; a chat made private meanwhile loses its tasks when the newer
 gateway starts again.
+
+## ADR-065: Approve and stop from the chat (2026-12-27)
+
+**Status:** Accepted (owner: "yes to all", 2026-12-27)
+**Amends:** ADR-029, ADR-047 (when a card rings is recorded there)
+
+### Context
+
+One typed turn runs per chat and every other message waits behind it. So `/stop` waited for the work
+it was meant to stop, and `/approve` waited for the turn that was waiting for it, until the request
+timed out. Owners of Hermes type these commands in its other chats, where they act at once.
+
+### Decision
+
+- An agent may ask for an approval during a typed turn, not only on a call; Hermes now does. The card
+  is the existing chat approval card. One waits per turn, and it ends with the turn.
+- When the computer settles a request itself it says so (`approval.resolved`), and the card shows that
+  outcome.
+- A linked computer may declare command names (`connector.hello.control_commands`). A typed message
+  that starts with one, sent while a turn of that chat runs, is delivered at once as its own turn
+  (`user.turn.delivery: 'control'`) and answered as its own message. The answer may be empty.
+- All other text waits, one turn at a time, as before. Never a control turn: on a live call, in a
+  private chat, with a file, as a voice note, as a reply to a message (the quote sent before the text
+  hides the command), for an offline computer, or before the running turn has reached the agent (the
+  stop could arrive before the work). At most 2 are in flight per chat; a third waits.
+- The command is read the way Hermes reads one (first word, any capitals, spaces before it allowed,
+  `@name` dropped), and the text goes out as typed. The server never interprets it: it does not know
+  what `stop` means, and the list is the agent's own.
+- `/stop` stops only the running turn, like the Stop button. Waiting messages stay and run next
+  (owner decision).
+- A control turn is kept apart from the chat's turn: it does not count as the turn that runs, holds
+  up nothing, and its failure is its own. It ends after 60 seconds. Stop, Clear chat, Delete agent
+  and Delete my data end it. When the server stops, it ends with its link like any turn, and after
+  a restart it is interrupted, not sent again.
+- It is sent at most once, whatever the phone repeats. If the running turn ends before the command
+  went out, the command becomes an ordinary message, even when the next message's turn already runs:
+  a `/stop` or `/approve` typed for one turn never reaches another. If the link drops after it went out, it fails.
+- It never holds an approval: a request made on it is denied. It never starts a new conversation the
+  owner asked for: that is left for the next ordinary turn.
+- Its partial text and activity are not sent to phones, because installed apps have one progress line
+  per chat. The running turn's progress is sent again when a command starts and when it ends, so its
+  Working line and Stop stay. A phone that opens the chat after a command gets it once too.
+- Silence, timeout, disconnect and restart never approve. "Once" stays the only grant.
+
+### Consequences
+
+- No app change: the installed apps already send `/stop` as text and show the reply.
+- Claude Code and Codex declare nothing, so nothing changes for them. An older Hermes plugin declares
+  nothing either; an older gateway drops the declaration, and commands wait as before.
+- An answer to a command that finishes while the chat is off screen notifies like any other reply.
+
+### Rollback
+
+Stop reading `control_commands`: every command waits its turn again. Nothing is stored for it.

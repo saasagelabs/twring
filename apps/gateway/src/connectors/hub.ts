@@ -267,6 +267,8 @@ export class OfflineSocket extends EventEmitter {
   }
 }
 
+const NO_COMMANDS: ReadonlySet<string> = new Set();
+
 interface LiveConnector extends ConnectorIdentity {
   ws: WebSocket;
   ready: boolean;
@@ -285,6 +287,8 @@ interface LiveConnector extends ConnectorIdentity {
   agents: LocalAgent[];
   /** What the computer said it supports in its latest hello. */
   features: ReadonlySet<string>;
+  /** Commands it takes while a turn runs (ADR-065), from its latest hello. */
+  controlCommands: ReadonlySet<string>;
   channels: Map<string, RelayChannelSocket>;
   heartbeat?: ReturnType<typeof setInterval>;
   helloTimer?: ReturnType<typeof setTimeout>;
@@ -490,6 +494,7 @@ export class ConnectorHub {
       persisting: false,
       agents: [],
       features: new Set(),
+      controlCommands: new Set(),
       channels: new Map(),
       awaitingPong: false,
       missedPongs: 0,
@@ -554,6 +559,12 @@ export class ConnectorHub {
   supports(connectorId: string, feature: string): boolean | undefined {
     const entry = this.live.get(connectorId);
     return entry === undefined || !entry.ready ? undefined : entry.features.has(feature);
+  }
+
+  /** The commands a connected computer takes while a turn runs (ADR-065); empty when none. */
+  controlCommands(connectorId: string): ReadonlySet<string> {
+    const entry = this.live.get(connectorId);
+    return entry === undefined || !entry.ready ? NO_COMMANDS : entry.controlCommands;
   }
 
   isOnline(userId: string, connectorId: string): boolean {
@@ -687,6 +698,7 @@ export class ConnectorHub {
       clearTimeout(entry.helloTimer);
       entry.agents = message.agents;
       entry.features = new Set(message.features ?? []);
+      entry.controlCommands = new Set(message.control_commands ?? []);
       if (version !== undefined) entry.version = version;
       entry.greeting = true;
       entry.persistedAgents = JSON.stringify(message.agents);
@@ -704,6 +716,7 @@ export class ConnectorHub {
         // sees it) and changes nothing else.
         entry.agents = message.agents;
         entry.features = new Set(message.features ?? []);
+        entry.controlCommands = new Set(message.control_commands ?? []);
         this.queuePersist(entry, message.agents);
         return;
       case 'channel.message':
