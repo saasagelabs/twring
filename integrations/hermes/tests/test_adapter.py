@@ -275,6 +275,33 @@ async def test_a_short_answer_a_tool_worked_for_still_rings(linked, hooks, monke
     assert await hang_up_then_answer(linked, monkeypatch, "Tests passed.", **{when: tool}) == "call_turn"
 
 
+async def test_a_question_back_after_the_hang_up_still_rings(linked, hooks, monkeypatch):
+    assert await hang_up_then_answer(linked, monkeypatch, "Should I go ahead?") == "call_turn"
+
+
+@pytest.mark.parametrize("words_first", [True, False])
+async def test_short_words_with_a_file_after_the_hang_up_still_ring(linked, hooks, sending, lossy, words_first):
+    adapter, fake, events = linked
+    lossy.lost = lambda body: False
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    if words_first:
+        await adapter.send_draft("owner", 1, "Here it is.")
+    assert (await adapter.send_document("owner", sending.make("report.csv"))).success
+    await adapter.send("owner", "Here it is.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert ("Here it is.", "call_turn") in lossy.seen()
+    assert ("Here it is.", "text_turn") not in lossy.seen()
+
+
+async def test_an_owed_answer_after_the_hang_up_still_rings(linked, hooks, monkeypatch):
+    adapter, fake, events = linked
+
+    async def returned_at_once():
+        await adapter.on_processing_complete(events[-1], ProcessingOutcome.SUCCESS)
+
+    assert await hang_up_then_answer(linked, monkeypatch, "Yes, at 9.", before=returned_at_once) == "call_turn"
+
+
 async def test_a_long_answer_after_the_hang_up_still_rings(linked, hooks, monkeypatch):
     assert await hang_up_then_answer(linked, monkeypatch, "x" * twring.PARTING_CHARS) == "call_turn"
 

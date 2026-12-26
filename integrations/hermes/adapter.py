@@ -238,7 +238,7 @@ def _socket_url(server: str) -> str:
 
 
 def _turn_key(channel: str, turn_id: str) -> str:
-    """Twring numbers turns per call (turn_1, turn_2...), so a turn is unique only within its channel;
+    """A Twring server before 2026-12-27 numbers turns per call, so a turn is unique only within its channel;
     Hermes refuses a repeated message id, so the key names both."""
     return f"{channel}/{turn_id}"
 
@@ -898,6 +898,8 @@ class TwringAdapter(BasePlatformAdapter):
     async def _hand_to_hermes(
         self, key: str, turn: TurnState, text: str, media: Optional[dict[str, list]] = None
     ) -> None:
+        if self._hermes_busy(but=key):
+            turn.worked = True  # its answer may be about the work already going
         running = self._current
         if running is not None and not running.finished:
             # Hermes folds a message sent while it works into that run (its default busy mode).
@@ -1117,10 +1119,10 @@ class TwringAdapter(BasePlatformAdapter):
         return (
             _TOOL_HOOKS
             and not turn.worked
-            and not turn.files
             and turn.hung_up_at is not None
             and asyncio.get_running_loop().time() - turn.hung_up_at < PARTING_S
             and len(text.strip()) < PARTING_CHARS
+            and not text.rstrip().endswith("?")  # Hermes waits for an answer
         )
 
     async def _post_kept(self, key: str, turn: TurnState, kept: str) -> tuple[Optional[Posted], str]:
@@ -1274,6 +1276,7 @@ class TwringAdapter(BasePlatformAdapter):
         words, once, about each file that could not go."""
         if self._http is None or self._server is None:
             return SendResult(success=False, error="Twring is not connected")
+        self._mark_worked()
         key = self._runs.get(asyncio.current_task(), "")
         stopped = SendResult(success=False, error="The owner stopped this turn")
         if self._was_stopped(key):
@@ -1401,12 +1404,16 @@ class TwringAdapter(BasePlatformAdapter):
                 return None
         return turn.asked_on
 
+    def _mark_worked(self) -> None:
+        """Every open turn may be the one Hermes is doing this for: an answer to it is a result."""
+        for turn in self._turns.values():
+            turn.worked = True
+
     def _tool_started(self, call_id: str, name: str) -> None:
         # Hooks are global across Hermes's platforms, so a tool run for another chat may be reported
         # on this call. That is the safe direction: Twring then never merges this turn with the next,
         # and an answer after the hang-up rings.
-        for open_turn in self._turns.values():
-            open_turn.worked = True
+        self._mark_worked()
         turn = self._running_turn()
         if turn is None:
             return
