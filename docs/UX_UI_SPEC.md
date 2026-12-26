@@ -249,6 +249,30 @@ If no specific event exists:
 
 Raw tool names belong in diagnostics, not primary call UI.
 
+### Work list (ADR-064)
+
+An agent on the owner's computer writes down what it was asked to do. The app shows it and never
+changes it; the owner can only take a line off. An agent that writes nothing shows nothing. There
+is no tab, setting or notification for it, and private chats never show it.
+
+- **Bar** under the chat header, only while there are tasks: "1 needs you · 2 working · 3 done",
+  zero groups left out. "Needs you" is in the accent colour; finished work alone is in the quiet
+  secondary colour. Stopped tasks count as done. A tap opens the sheet.
+- **Sheet** titled "Hermes's work", grouped Needs you, Working, Done. A stopped row says "Stopped".
+  A row has the title (2 lines), the agent's note (2 lines) and the time. An open task the agent
+  said nothing about for 60 minutes says "No update since 14:05", with the date when it was not
+  today, in the phone's own time format. Nothing left: "Nothing here now."
+- **A row's actions** replace the list in the same sheet. "Open in chat" is the main button: it goes
+  to the message or call card that asked for it, or to the newest messages when that is not there,
+  without an error. "Fix this" puts `About "<title>": ` in the message box, in front of any draft,
+  with the keyboard open. "Ask to stop" (working tasks) shows the exact message first, then sends it
+  as an ordinary chat message; it is "Stop" when the message that asked is being answered now.
+  "Remove" is for done, stopped and stale tasks. During a call with the agent, Fix this and Ask to
+  stop are left out, because the message box is off.
+- **Call card**: "Written down on this call" with that call's tasks, each with its state in words. A
+  tap opens the same actions.
+- The agent's words are plain text everywhere, never markdown or links.
+
 ## 13. Approval
 
 If supported:
@@ -312,6 +336,12 @@ Ring me when it's done           [switch]
 Put call transcripts in chat     [switch]
 Activity
 ```
+
+When the agent wrote work down on the call (section 12), one tappable line sits right under the
+call's length, above the rating: "Written down: Book the 8 am train", or "3 things written down". It
+opens the chat. It shows only when the list is there within 1 second of this screen appearing, and
+then stays as it is, so it never moves the rating under a finger. Later than that it is left out: the
+call's card in the chat has it. Not for a call that never connected, nor the demo.
 
 The transcripts switch is the `call_transcripts` ring setting (ADR-050): on, every call's
 transcript goes on its card in the agent's chat. The app can also send the call just

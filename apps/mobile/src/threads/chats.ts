@@ -1,5 +1,6 @@
 import {
   threadSummarySchema,
+  type Task,
   type ThreadMessage,
   type ThreadSocketFrame,
   type ThreadSummary,
@@ -59,6 +60,7 @@ import {
 import { SearchIndex, memorySearchStore, type SearchRow } from './search-index';
 import { deleteSearchDatabase, sqliteSearchStore } from './search-store';
 import { connectThreadSocket } from './socket';
+import { NO_TASKS, TaskStore } from './task-store';
 
 /** After a 404 (chats off), the list is asked again after 20 s, doubling up to 5 min. */
 const OFF_RETRY_MIN_MS = 20_000;
@@ -120,6 +122,7 @@ export class ChatController {
   private readonly privacy?: PrivateChats;
   private shareHistory?: (privateAgentIds: string[]) => void;
   private readonly sealedFiles: SealedFiles;
+  private readonly tasks: TaskStore;
   /** Opened private messages per chat, in memory only, for the messages list they came from. */
   private readonly opened = new Map<
     string,
@@ -146,6 +149,12 @@ export class ChatController {
     timers: OutboxTimers = systemTimers,
   ) {
     this.timers = timers;
+    this.tasks = new TaskStore(
+      api,
+      timers,
+      () => this.emit(),
+      (agentId) => (this.listLoaded ? this.isPrivate(agentId) : undefined),
+    );
     this.privacy = stores.privacy;
     this.privacy?.onRemoved(() => void this.dropOpenedPrivate());
     // A device trusted or removed elsewhere: those chats open their messages again with the list.
@@ -527,6 +536,7 @@ export class ChatController {
   forgetAgent(agentId: string): Promise<void> {
     this.chats.delete(agentId);
     this.opened.delete(agentId);
+    this.tasks.forget(agentId);
     return this.search.forgetAgent(agentId);
   }
 
@@ -542,6 +552,7 @@ export class ChatController {
     // are dropped (epoch), so no old message comes back.
     this.epoch++;
     this.chats.clear();
+    this.tasks.forgetAll();
     this.emit();
     void this.refreshList();
     return this.search.wipe();
@@ -558,7 +569,10 @@ export class ChatController {
         if (state !== 'connected') return;
         for (const agentId of this.focusCounts.keys()) void this.catchUp(agentId);
         // The first connection follows open(), which just loaded the newest page.
-        if (this.socketConnectedBefore) this.reloadFocused();
+        if (this.socketConnectedBefore) {
+          this.reloadFocused();
+          this.reloadTasks();
+        }
         this.socketConnectedBefore = true;
       },
     });
@@ -579,6 +593,7 @@ export class ChatController {
       this.socket?.setFocus([...this.focusCounts.keys()].at(-1) ?? null);
       for (const agentId of this.focusCounts.keys()) void this.catchUp(agentId);
       this.reloadFocused();
+      this.reloadTasks();
     });
     this.stopNetInfo?.();
     const epoch = this.epoch;
@@ -628,6 +643,7 @@ export class ChatController {
         // Plain summaries only: a private chat's last message is still sealed here.
         void this.summaryStore?.save(threads).catch(() => undefined);
         this.drafts.privacyChanged();
+        this.tasks.privacyKnown();
         // Older private messages for a phone approved here: once, when the app opens.
         const share = this.shareHistory;
         this.shareHistory = undefined;
@@ -864,6 +880,29 @@ export class ChatController {
   private reloadFocused(): void {
     for (const agentId of this.focusCounts.keys()) void this.reloadLatest(agentId);
   }
+  /** An agent's work list (ADR-064); always empty for a private chat. */
+  getTasks = (agentId: string): readonly Task[] => this.tasks.get(agentId);
+  /** Loads an agent's work list and keeps it fresh until the returned function is called. */
+  watchTasks(agentId: string): () => void {
+    const stop = this.tasks.watch(agentId);
+    // Whether the chat is private comes with the chat list; the work list waits for it.
+    if (!this.listLoaded) void this.refreshList();
+    return stop;
+  }
+  removeTask(agentId: string, taskId: string): Promise<void> {
+    return this.tasks.remove(agentId, taskId);
+  }
+  /** The work list for "Export chat": never asked for a private chat, empty when it can't be read. */
+  async tasksForExport(agentId: string): Promise<readonly Task[]> {
+    if (!this.listLoaded) await this.refreshList();
+    if (!this.listLoaded || this.isPrivate(agentId) || !this.api.listTasks) return NO_TASKS;
+    return this.api.listTasks(agentId).catch(() => NO_TASKS);
+  }
+  private reloadTasks(): void {
+    if (this.listLoaded) this.tasks.reloadWatched();
+    // The list that failed to load starts the waiting work lists when it arrives.
+    else void this.refreshList();
+  }
   discard(clientId: string): void {
     this.outbox.discard(clientId);
   }
@@ -922,11 +961,20 @@ export class ChatController {
 
   frame(frame: ThreadSocketFrame): void {
     // The work list (ADR-064) is not part of the messages or the chat list.
-    if (frame.type === 'tasks.changed') return;
+    if (frame.type === 'tasks.changed') {
+      this.tasks.changed(frame.agent_id);
+      return;
+    }
     const agentId = frame.type === 'message.upserted' ? frame.message.agent_id : frame.agent_id;
-    if (frame.type === 'message.upserted') this.outbox.reconcile(frame.message);
+    if (frame.type === 'message.upserted') {
+      this.outbox.reconcile(frame.message);
+      // A call just ended: what was written down on it now belongs to its card.
+      if (frame.message.kind === 'call') this.tasks.changed(agentId);
+    }
     if (frame.type === 'thread.cleared') {
       void this.search.forgetAgent(agentId);
+      // The server clears the work list with the chat, here or elsewhere.
+      this.tasks.forget(agentId);
       // Cleared elsewhere: the same as Clear chat here, so no old send, draft or preview remains.
       // The echo of this phone's own clear is skipped: what was typed since then is new.
       const clearedHere = this.clearedHere.get(agentId);
@@ -972,6 +1020,7 @@ export class ChatController {
     for (const timer of this.reads.values()) clearTimeout(timer);
     this.reads.clear();
     this.focusCounts.clear();
+    this.tasks.clear();
     this.chats.clear();
     this.opened.clear();
     this.previews.clear();
@@ -1008,6 +1057,7 @@ export class ChatController {
   /** After "Clear chat": unsent messages are dropped and the composer starts empty too. */
   forgetChat(agentId: string): void {
     this.clearedHere.set(agentId, Date.now());
+    this.tasks.forget(agentId);
     this.dropChatData(agentId);
   }
   /** Unsent messages, draft and list preview of one chat: gone after a clear, here or elsewhere. */
@@ -1217,6 +1267,16 @@ export function useChat(agentId: string) {
     available: active?.getAvailability() ?? false,
     filesAvailable: active?.getFilesAvailable() ?? false,
   };
+}
+
+/** An agent's work list, kept fresh while the screen is up. Empty when there is none to show. */
+export function useAgentTasks(agentId: string | undefined): readonly Task[] {
+  // Reads a mutable controller after subscribing: the React Compiler must not cache those reads.
+  'use no memo';
+  const active = chatController();
+  useEffect(() => (agentId ? active?.watchTasks(agentId) : undefined), [active, agentId]);
+  useSyncExternalStore(active?.subscribe ?? noopSubscribe, active?.getRevision ?? zero);
+  return (agentId ? active?.getTasks(agentId) : undefined) ?? NO_TASKS;
 }
 
 const EMPTY_CHAT = emptyChat();

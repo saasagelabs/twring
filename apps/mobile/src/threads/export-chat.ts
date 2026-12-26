@@ -1,4 +1,4 @@
-import type { ThreadMessage } from '@twring/contracts';
+import type { Task, ThreadMessage } from '@twring/contracts';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
@@ -30,6 +30,8 @@ export async function exportChat(
     onProgress: (count: number) => void;
     /** A private chat: opens its sealed messages on this phone (never a server export). */
     open?: (messages: ThreadMessage[]) => Promise<OpenedMessage[] | undefined>;
+    /** The agent's work list; an export goes on without it when it can't be read. */
+    tasks?: () => Promise<readonly Task[]>;
   },
 ): Promise<{ capped: boolean }> {
   if (!(await Sharing.isAvailableAsync())) throw new SharingUnavailableError();
@@ -37,11 +39,13 @@ export async function exportChat(
   const now = new Date();
   const open = messages.some((message) => message.kind === 'sealed') ? options.open : undefined;
   const opened = open ? await open(messages).catch(() => undefined) : undefined;
+  const tasks = options.tasks ? await options.tasks().catch(() => []) : [];
   if (options.signal.aborted) return { capped };
   const markdown = renderChatMarkdown(messages, {
     agentName: agent.name,
     exportedAt: now,
     capped,
+    tasks,
     ...(open && {
       opened: new Map((opened ?? []).map((message) => [message.id, message])),
     }),

@@ -54,6 +54,7 @@ function removeRecording(uri: string | null): void {
       /* Already removed. */
     }
 }
+const FOCUS_AFTER_SHEET_MS = 300;
 /** Thrown inside a start that the chat was left during: not an error to report. */
 const LEFT = new Error('left the chat while the voice note was starting');
 
@@ -70,6 +71,7 @@ export function Composer({
   disabled,
   askBeforeVoice,
   onVoiceConsent,
+  focusRequest = 0,
 }: {
   name: string;
   value: string;
@@ -85,6 +87,8 @@ export function Composer({
   askBeforeVoice?: boolean;
   /** "Record" on that card: the chat stores the consent. */
   onVoiceConsent?: () => void;
+  /** Raised when code filled the box for the person to finish: opens the keyboard at the end. */
+  focusRequest?: number;
 }) {
   const palette = usePalette();
   const { fontScale } = useWindowDimensions();
@@ -97,6 +101,19 @@ export function Composer({
     typed.current = value;
     setRemeasure((count) => count + 1);
   }, [value]);
+  const input = useRef<TextInput>(null);
+  // A box drawn again must not open the keyboard for a request it already answered.
+  const focusHandled = useRef(focusRequest);
+  useEffect(() => {
+    if (focusRequest === focusHandled.current) return undefined;
+    focusHandled.current = focusRequest;
+    // The sheet that asked is still closing; a keyboard asked for under it would not open.
+    const timer = setTimeout(() => {
+      input.current?.focus();
+      input.current?.setSelection(typed.current.length, typed.current.length);
+    }, FOCUS_AFTER_SHEET_MS);
+    return () => clearTimeout(timer);
+  }, [focusRequest]);
   const box = composerBox(height, {
     empty: value === '',
     fontScale,
@@ -331,6 +348,7 @@ export function Composer({
           )}
           <View style={[styles.field, !filesAvailable && styles.fieldAlone]}>
             <TextInput
+              ref={input}
               accessibilityLabel={`Message ${name}`}
               multiline
               editable={!disabled}

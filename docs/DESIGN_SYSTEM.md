@@ -167,6 +167,7 @@ Use sheets for:
 
 - transcript;
 - approval;
+- the agent's work list;
 - advanced diagnostics.
 
 Critical approvals must remain prominent.

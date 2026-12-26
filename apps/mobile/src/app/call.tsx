@@ -81,6 +81,7 @@ import {
 import { CallBackButton } from '@/components/call/CallBackButton';
 import { CallScreenFrame, useCallFramePadding } from '@/components/call/CallScreenFrame';
 import { CallFeedback } from '@/components/call/CallFeedback';
+import { CallWork } from '@/components/call/CallWork';
 import { RouteMenu } from '@/components/call/RouteMenu';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
 import { TranscriptToChat } from '@/components/call/TranscriptToChat';
@@ -668,6 +669,8 @@ function FinishedCall({
       ? formatDuration(view.finishedAt - view.connectedAt)
       : undefined;
   const failed = call.status === 'FAILED' ? call.error : undefined;
+  // From the call, not the loaded agent: CallWork's second counts from this screen appearing.
+  const workAgentId = view.target?.agentId;
   const needsSettings = failed?.code === 'MIC_PERMISSION_DENIED';
   const [waveWidth, setWaveWidth] = useState(0);
   const [report, setReport] = useState<ReportTarget>();
@@ -781,6 +784,12 @@ function FinishedCall({
                 style={[type.mono, styles.outcomeDetail]}
               >{`Call lasted ${duration}`}</Text>
             )}
+            {!demo &&
+              workAgentId !== undefined &&
+              callId !== undefined &&
+              view.connectedAt !== undefined && (
+                <CallWork key={callId} agentId={workAgentId} name={title} callId={callId} />
+              )}
             {failed !== undefined && (
               <>
                 <Text style={[type.body, styles.outcomeDetail]}>{failed.message}</Text>

@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => {
     latest: { current: undefined as boolean | undefined },
     give: vi.fn(),
   };
+  const call: unknown = undefined;
   return {
     state: [] as unknown[],
     cursor: 0,
@@ -27,6 +28,12 @@ const mocks = vi.hoisted(() => {
     chat,
     consent,
     phoneOnline: true,
+    tasks: [] as unknown[],
+    draft: '',
+    setDraft: vi.fn(),
+    effects: [] as (() => unknown)[],
+    focusEffects: [] as (() => unknown)[],
+    call,
     params: { agentId: 'agt_a' },
     agent,
   };
@@ -43,7 +50,7 @@ vi.mock('react', async (importOriginal) => {
       if (!(slot in mocks.state)) mocks.state[slot] = { current };
       return mocks.state[slot];
     },
-    useEffect: () => undefined,
+    useEffect: (run: () => unknown) => void mocks.effects.push(run),
     useState: (initial: unknown) => {
       const slot = mocks.cursor++;
       if (!(slot in mocks.state))
@@ -61,6 +68,7 @@ vi.mock('react', async (importOriginal) => {
   };
 });
 vi.mock('react-native', () => ({
+  AppState: { currentState: 'active', addEventListener: () => ({ remove: vi.fn() }) },
   StyleSheet: { create: (styles: unknown) => styles },
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: vi.fn(),
@@ -91,7 +99,7 @@ vi.mock('expo-router', () => ({
     setParams: vi.fn(),
   },
   useLocalSearchParams: () => mocks.params,
-  useFocusEffect: () => undefined,
+  useFocusEffect: (run: () => unknown) => void mocks.focusEffects.push(run),
 }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
 vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(() => Promise.resolve()) }));
@@ -129,12 +137,12 @@ vi.mock('@/api/errors', () => ({
 vi.mock('@/call/call-agent', () => ({ callAgent: vi.fn() }));
 vi.mock('@/call/session', () => ({
   callController: () => undefined,
-  useCallView: () => ({ call: undefined }),
+  useCallView: () => ({ call: mocks.call }),
 }));
 vi.mock('@/call/on-call', () => ({ useOnCall: () => ({ active: false }) }));
 vi.mock('@twring/contracts', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  isActive: () => false,
+  isActive: (call: unknown) => call !== undefined,
 }));
 for (const [path, name] of [
   ['Avatar', 'Avatar'],
@@ -142,13 +150,16 @@ for (const [path, name] of [
   ['chat/Bubble', 'Bubble'],
   ['chat/ChatApproval', 'ChatApproval'],
   ['chat/CallCard', 'CallCard'],
+  ['chat/CallTasks', 'CallTasks'],
   ['chat/CallTranscript', 'CallTranscript'],
   ['chat/Composer', 'Composer'],
   ['chat/DateSeparator', 'DateSeparator'],
   ['chat/LinkSheet', 'LinkSheet'],
   ['chat/Notice', 'Notice'],
   ['chat/SealedAttachments', 'SealedAttachments'],
+  ['chat/WorkBar', 'WorkBar'],
   ['chat/WorkingRow', 'StreamingReply'],
+  ['chat/WorkSheet', 'WorkSheet'],
   ['CallButton', 'CallButton'],
   ['OnCallChip', 'OnCallChip'],
   ['ErrorNotice', 'ErrorNotice'],
@@ -187,7 +198,9 @@ vi.mock('@/e2e/private-state', () => import('../e2e/private-state'));
 vi.mock('@/e2e/devices', () => import('../e2e/devices'));
 vi.mock('@/hooks/useVoiceConsent', () => ({ useVoiceConsent: () => mocks.consent }));
 vi.mock('@/hooks/useNow', () => ({ useNow: () => Date.parse('2026-11-25T12:00:00Z') }));
-vi.mock('@/platform/ring', () => ({ ringPlatform: { clearMessages: vi.fn() } }));
+vi.mock('@/platform/ring', () => ({
+  ringPlatform: { clearMessages: vi.fn(), setVisibleChat: vi.fn() },
+}));
 vi.mock('@/hooks/useResource', () => ({
   STATUS_POLL_MS: 1,
   useResource: () => ({
@@ -205,7 +218,8 @@ vi.mock('@/theme/tokens', () => ({
 vi.mock('@/threads/chats', () => ({
   chatController: () => undefined,
   useChat: () => mocks.chat,
-  useDraft: () => ['', () => undefined],
+  useAgentTasks: () => mocks.tasks,
+  useDraft: () => [mocks.draft, mocks.setDraft],
 }));
 vi.mock('@/threads/scroll-state', () => ({
   firstUnreadSeq: () => undefined,
@@ -221,6 +235,7 @@ vi.mock('@/threads/presentation', async () => ({
   dateLabel: () => 'Today',
   messageStatus: () => '',
 }));
+vi.mock('@/threads/tasks', () => import('./tasks'));
 vi.mock('@/threads/message-actions', () => import('./message-actions'));
 vi.mock('@/threads/outbox', () => import('./outbox'));
 
@@ -277,6 +292,8 @@ function setChat(input: { private: boolean; messages: ThreadMessage[]; opened?: 
 }
 function render() {
   mocks.cursor = 0;
+  mocks.effects = [];
+  mocks.focusEffects = [];
   const all = elements(ChatScreen());
   const list = all.find((e) => e.type === 'FlatList');
   const rows = (list?.props.data ?? []) as { kind: string }[];
@@ -301,6 +318,10 @@ beforeEach(() => {
   mocks.state = [];
   mocks.deleted = [];
   mocks.phoneOnline = true;
+  mocks.tasks = [];
+  mocks.call = undefined;
+  mocks.draft = '';
+  mocks.setDraft.mockClear();
   mocks.params = { agentId: 'agt_a' };
   mocks.agent = { id: 'agt_a', name: 'Hermes', messages: [] };
   setConsent(undefined);
@@ -762,5 +783,158 @@ describe('search hits and notices', () => {
     expect(of(render().all, 'ErrorNotice')).toHaveLength(0);
     mocks.chat.privateNotice = 'Your computer was set up again, scan to continue';
     expect(of(render().all, 'ErrorNotice')).toHaveLength(1);
+  });
+});
+
+describe('the work list', () => {
+  const task = (extra: object = {}) => ({
+    id: 'tsk_a',
+    agent_id: 'agt_a',
+    title: 'Book the "8 am" train',
+    state: 'working',
+    created_at: at,
+    updated_at: at,
+    ...extra,
+  });
+  const callCard = {
+    ...base,
+    id: 'c1',
+    seq: 3,
+    rev: 3,
+    kind: 'call',
+    call_id: 'call_1',
+    duration_s: 60,
+    outcome: 'completed',
+  } as unknown as ThreadMessage;
+  type SheetProps = Record<'onOpen' | 'onFix' | 'onAskToStop', (asked: unknown) => void> & {
+    view?: unknown;
+    runningMessageId?: string;
+    onCall?: boolean;
+    onStop: (id: string) => void;
+  };
+  const sheet = (all: ReactElement<Props>[]) => of(all, 'WorkSheet')[0].props as SheetProps;
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+  let announce: Mock;
+  beforeEach(async () => {
+    const { AccessibilityInfo } = await import('react-native');
+    announce = vi.mocked(AccessibilityInfo.announceForAccessibility);
+    announce.mockClear();
+    setChat({ private: false, messages: [userText('m1', 1, 'hello'), callCard] });
+  });
+
+  it('hands the tasks to the bar, and the bar opens the list', () => {
+    mocks.tasks = [task()];
+    const { all } = render();
+    const bar = of(all, 'WorkBar')[0];
+    expect(bar.props).toMatchObject({ name: 'Hermes', tasks: mocks.tasks });
+    expect(sheet(all).view).toBeUndefined();
+    (bar.props.onPress as () => void)();
+    expect(sheet(render().all).view).toEqual({ step: 'list' });
+  });
+
+  it("shows a call's own tasks on its card, and a tap opens that task", () => {
+    const mine = task({ source: { kind: 'call', call_id: 'call_1' } });
+    mocks.tasks = [mine, task({ id: 'tsk_b', source: { kind: 'call', call_id: 'call_2' } })];
+    const { items } = render();
+    const section = of(items, 'CallTasks')[0];
+    expect(section.props.tasks).toEqual([mine]);
+    (section.props.onOpen as (t: unknown) => void)(mine);
+    expect(sheet(render().all).view).toEqual({ step: 'task', taskId: 'tsk_a', fromList: false });
+  });
+
+  it('Fix this fills an empty message box, or goes in front of a draft, and asks for focus', () => {
+    mocks.tasks = [task()];
+    const first = render().all;
+    expect(of(first, 'Composer')[0].props.focusRequest).toBe(0);
+    sheet(first).onFix(task());
+    expect(mocks.setDraft).toHaveBeenLastCalledWith('About "Book the 8 am train": ');
+    mocks.draft = 'and milk';
+    const second = render().all;
+    expect(of(second, 'Composer')[0].props.focusRequest).toBe(1);
+    sheet(second).onFix(task());
+    expect(mocks.setDraft).toHaveBeenLastCalledWith('About "Book the 8 am train": and milk');
+  });
+
+  it('Ask to stop sends an ordinary chat message', () => {
+    sheet(render().all).onAskToStop(task());
+    expect(mocks.chat.send).toHaveBeenCalledWith('Please stop this: "Book the 8 am train"');
+  });
+
+  it('sends no stop message once a call with the agent is on', () => {
+    const first = render().all;
+    (of(first, 'CallButton')[0].props.onPress as () => void)();
+    mocks.call = { status: 'LISTENING' };
+    const props = sheet(render().all);
+    expect(props.onCall).toBe(true);
+    props.onAskToStop(task());
+    expect(mocks.chat.send).not.toHaveBeenCalled();
+  });
+
+  it('closes when another screen comes in front', () => {
+    mocks.tasks = [task()];
+    (of(render().all, 'WorkBar')[0].props.onPress as () => void)();
+    expect(sheet(render().all).view).toEqual({ step: 'list' });
+    for (const run of mocks.focusEffects) (run() as (() => void) | undefined)?.();
+    expect(sheet(render().all).view).toBeUndefined();
+  });
+
+  it('names the running answer, and Stop uses the existing stop', () => {
+    (mocks.chat.state as Record<string, unknown>).progress = { messageId: 'm1', text: '' };
+    const props = sheet(render().all);
+    expect(props.runningMessageId).toBe('m1');
+    props.onStop('m1');
+    expect(mocks.chat.stop).toHaveBeenCalledWith('m1');
+  });
+
+  it('Open in chat jumps to where it was asked; one that is not there gives no error', async () => {
+    const asked = task({ source: { kind: 'call', call_id: 'call_1', message_id: 'c1' } });
+    sheet(render().all).onOpen(asked);
+    await settle();
+    expect(mocks.chat.loadUntil).toHaveBeenCalledWith({ id: 'c1', seq: 0 }, expect.anything());
+    expect(of(render().items, 'CallCard')[0].props.highlighted).toBe(true);
+
+    mocks.state = [];
+    mocks.chat.loadUntil = vi.fn(() => Promise.resolve('too_far'));
+    sheet(render().all).onOpen(asked);
+    await settle();
+    const after = render();
+    expect(of(after.items, 'CallCard')[0].props.highlighted).toBe(false);
+    expect(of(after.all, 'ErrorNotice')).toHaveLength(0);
+    expect(of(after.all, 'Notice')).toHaveLength(0);
+    expect(announce).toHaveBeenLastCalledWith('Showing the newest messages');
+  });
+
+  it('says where the jump went, and a search keeps its own words', async () => {
+    vi.useFakeTimers();
+    const runEffects = async () => {
+      const cleanups = mocks.effects.map((run) => run());
+      await vi.advanceTimersByTimeAsync(0);
+      return cleanups;
+    };
+    try {
+      mocks.params = { agentId: 'agt_a', messageId: 'm1', seq: '1' } as typeof mocks.params;
+      render();
+      await runEffects();
+      render();
+      await runEffects();
+      expect(announce).toHaveBeenLastCalledWith('Showing the message you searched for');
+      sheet(render().all).onOpen(task({ source: { kind: 'message', message_id: 'm1' } }));
+      await vi.advanceTimersByTimeAsync(0);
+      render();
+      await runEffects();
+      expect(announce).toHaveBeenLastCalledWith('Showing where you asked for this');
+      // Found, but the list draws no row for it.
+      sheet(render().all).onOpen(task({ source: { kind: 'message', message_id: 'hidden' } }));
+      await vi.advanceTimersByTimeAsync(0);
+      render();
+      await runEffects();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(announce).toHaveBeenLastCalledWith('Showing the newest messages');
+      expect(of(render().all, 'Notice')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

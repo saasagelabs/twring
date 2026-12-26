@@ -1,4 +1,4 @@
-import type { ThreadMessage } from '@twring/contracts';
+import type { Task, ThreadMessage } from '@twring/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -89,6 +89,35 @@ describe('renderChatMarkdown', () => {
 
   it('says so when the chat is empty', () => {
     expect(renderChatMarkdown([], opts)).toContain('No messages yet.');
+  });
+
+  it('ends with the work list, only when there is one', () => {
+    const task = (title: string, extra: Partial<Task> = {}): Task => ({
+      id: 'tsk_aaaaaaaaaaaaaaaaaaaa',
+      agent_id: AGENT,
+      title,
+      state: 'working',
+      created_at: time(5),
+      updated_at: time(5),
+      ...extra,
+    });
+    const tasks = [
+      task('Old one', { state: 'stopped' }),
+      task('# Book *it*', { note: 'line [x](y)' }),
+      task('Pick a seat', { state: 'needs_you' }),
+    ];
+    const list = [
+      '## Work list',
+      '',
+      '- Needs you: Pick a seat (10:05)',
+      '- Working: \\# Book \\*it\\* (10:05)',
+      '  line \\[x\\](y)',
+      '- Stopped: Old one (10:05)',
+      '',
+    ].join('\n');
+    expect(renderChatMarkdown([user(1, 'hi')], { ...opts, tasks }).endsWith(list)).toBe(true);
+    expect(renderChatMarkdown([], { ...opts, tasks }).endsWith(list)).toBe(true);
+    expect(renderChatMarkdown([user(1, 'hi')], { ...opts, tasks: [] })).not.toContain('Work list');
   });
 
   it('notes the cap', () => {

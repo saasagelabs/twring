@@ -143,6 +143,7 @@ vi.mock('@/components/call/audio-menu-layout', () => ({ CONTROLS_PAD: 0 }));
 vi.mock('@/components/call/CallBackButton', () => ({ CallBackButton: 'CallBackButton' }));
 vi.mock('@/components/call/CallScreenFrame', () => ({ CallScreenFrame: 'CallScreenFrame' }));
 vi.mock('@/components/call/CallFeedback', () => ({ CallFeedback: 'CallFeedback' }));
+vi.mock('@/components/call/CallWork', () => ({ CallWork: 'CallWork' }));
 vi.mock('@/components/call/RouteMenu', () => ({ RouteMenu: 'RouteMenu' }));
 vi.mock('@/components/call/RingMeWhenDone', () => ({ RingMeWhenDone: 'RingMeWhenDone' }));
 vi.mock('@/components/call/TranscriptToChat', () => ({ TranscriptToChat: 'TranscriptToChat' }));

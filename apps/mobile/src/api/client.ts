@@ -76,6 +76,8 @@ import {
   type DeviceRegistrationResponse,
   type AccessVia,
   type StartTrialRequest,
+  taskListResponseSchema,
+  type Task,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -203,6 +205,10 @@ export interface TwringApi {
   ): Promise<ThreadMessage>;
   /** Deletes one message from Twring (the agent may still remember it). Idempotent. */
   deleteMessage?(agentId: string, messageId: string, signal?: AbortSignal): Promise<void>;
+  /** The agent's work list (ADR-064), newest update first; 404 on a server from before it. */
+  listTasks?(agentId: string, signal?: AbortSignal): Promise<Task[]>;
+  /** Takes one task off the list; one already gone is a success too. */
+  deleteTask?(agentId: string, taskId: string, signal?: AbortSignal): Promise<void>;
   /** Files sent and received with this agent, newest first. */
   listMedia?(
     agentId: string,
@@ -880,6 +886,17 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
     },
     async deleteMessage(agentId, messageId, signal) {
       await request('DELETE', `${agentPath(agentId)}/messages/${encodeURIComponent(messageId)}`, {
+        signal,
+      });
+    },
+    async listTasks(agentId, signal) {
+      return parse(
+        taskListResponseSchema,
+        await request('GET', `${agentPath(agentId)}/tasks`, { signal }),
+      ).tasks;
+    },
+    async deleteTask(agentId, taskId, signal) {
+      await request('DELETE', `${agentPath(agentId)}/tasks/${encodeURIComponent(taskId)}`, {
         signal,
       });
     },
