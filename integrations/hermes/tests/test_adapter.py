@@ -76,6 +76,20 @@ class FakeTwring:
         await asyncio.wait_for(poll(), timeout)
 
 
+class Store:
+    """Hermes's session store, as far as TASKS_NOTE reads it."""
+
+    def __init__(self, session, prompt):
+        self.session, self.prompts, self._db = session, {session: prompt}, self
+
+    def peek_session_id(self, key):
+        assert key == "agent:main:twring:dm:owner"
+        return self.session
+
+    def get_session(self, session):
+        return {"system_prompt": self.prompts[session]} if session in self.prompts else None
+
+
 @pytest.fixture
 async def linked(monkeypatch):
     fake = FakeTwring()
@@ -91,6 +105,8 @@ async def linked(monkeypatch):
 
         monkeypatch.setattr(adapter, "handle_message", capture)
         monkeypatch.setattr(adapter, "_message_handler", capture)  # the gateway attaches one in real runs
+        # Its conversation knows the work list; the TASKS_NOTE tests give it other stores.
+        adapter.set_session_store(Store("s", "... twring_task ..."))
         monkeypatch.setattr(adapter, "_acquire_platform_lock", lambda *a, **k: True)
         monkeypatch.setattr(adapter, "_release_platform_lock", lambda *a, **k: None)
         assert await adapter.connect()
@@ -1885,3 +1901,275 @@ async def test_a_hermes_that_does_not_say_whose_turn_it_is_names_no_call(linked,
     assert adapter._asked_on(TOKEN) is None and adapter._asked_on(TOKEN) is None
     told = [r.getMessage() for r in caplog.records if "does not say which turn" in r.getMessage()]
     assert len(told) == 1 and event.message_id not in told[0]
+
+
+# ── A new conversation (fresh_session) ───────────────────────────────────────────────────────────
+
+
+class New:
+    """Hermes's message handler for `/new`: counts them, and can hold or fail one."""
+
+    def __init__(self):
+        self.asked, self.running, self.go, self.error = [], 0, asyncio.Event(), None
+        self.go.set()
+
+    async def __call__(self, event):
+        assert event.text == "/new"
+        self.asked.append(event.message_id)
+        self.running += 1
+        assert self.running == 1
+        try:
+            await self.go.wait()
+            if self.error is not None:
+                raise self.error
+            return twring.EphemeralReply("Session reset! Starting fresh.")
+        finally:
+            self.running -= 1
+
+
+@pytest.fixture
+def new(linked, monkeypatch):
+    handler = New()
+    monkeypatch.setattr(linked[0], "_message_handler", handler)
+    return handler
+
+
+async def open_fresh(fake, channel):
+    await fake.send({"type": "channel.open", "channel": channel, "agent": "hermes", "fresh_session": True})
+
+
+async def say(fake, channel, text="Hello", turn_id="t1", **more):
+    message = {"type": "user.turn", "session_id": "s1", "turn_id": turn_id, "text": text, **more}
+    await fake.send({"type": "channel.message", "channel": channel, "message": message})
+
+
+async def until(check, timeout=3.0):
+    async def poll():
+        while not check():
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(poll(), timeout)
+
+
+def ids(events):
+    return [event.message_id for event in events]
+
+
+@pytest.mark.parametrize("surface", ["call", "text"])
+async def test_a_new_conversation_starts_before_the_first_turn_and_says_nothing(linked, new, surface):
+    adapter, fake, events = linked
+    before = len(fake.received)
+    new.go.clear()
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2", surface=surface)
+    await say(fake, "ch_2", turn_id="t2", surface=surface)
+    await until(lambda: len(adapter._opening) == 2 and new.asked)
+    await asyncio.sleep(0.05)
+    assert events == []
+    new.go.set()
+    await until(lambda: len(events) == 2)
+    assert ids(events) == ["ch_2/t1", "ch_2/t2"] and new.asked == ["ch_2#new"]
+    # Only the "Working…" a typed turn shows while it waits: no notice, no chat message, no ring.
+    assert all(f["message"]["type"] == "activity" for f in fake.received[before:])
+    assert surface == "text" or len(fake.received) == before
+
+
+async def test_a_plain_open_starts_no_new_conversation(linked, new):
+    _, fake, events = linked
+    await turn(fake, events)
+    assert new.asked == []
+
+
+async def test_two_new_conversations_opened_together_start_one_after_the_other(linked, new):
+    adapter, fake, events = linked
+    new.go.clear()
+    await open_fresh(fake, "ch_2")
+    await open_fresh(fake, "ch_3")
+    await say(fake, "ch_3")
+    await until(lambda: new.asked)
+    await say(fake, "ch_1", turn_id="t9")  # an open call that asked for nothing new
+    await until(lambda: len(adapter._opening) == 2)
+    assert new.asked == ["ch_2#new"] and events == []  # nothing goes in while Hermes changes session
+    new.go.set()
+    await until(lambda: len(events) == 2)
+    # Each once, never at the same time (New checks), and before any turn that waited.
+    assert new.asked == ["ch_2#new", "ch_3#new"] and set(ids(events)) == {"ch_3/t1", "ch_1/t9"}
+
+
+async def test_work_that_outlives_its_call_is_not_stopped_by_a_new_conversation(linked, new, monkeypatch):
+    adapter, fake, events = linked
+    kept = []
+
+    async def post(key, turn, text):
+        kept.append(text)
+        return None, ""
+
+    monkeypatch.setattr(adapter, "_post_kept", post)
+    old = await turn(fake, events, "Write the report")
+    await adapter.on_processing_start(old)
+    await fake.send({"type": "channel.close", "channel": "ch_1"})
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2")
+    await until(lambda: "ch_2/t1" in adapter._opening)
+    await asyncio.sleep(0.25)
+    assert new.asked == [] and ids(events) == ["ch_1/t1"]
+    await adapter.send("owner", "The report is ready.")
+    await adapter.on_processing_complete(old, ProcessingOutcome.SUCCESS)
+    await until(lambda: len(events) == 2)
+    assert new.asked == ["ch_2#new"] and kept == ["The report is ready."]
+
+
+async def test_work_that_takes_too_long_keeps_the_old_conversation(linked, new, monkeypatch, caplog):
+    adapter, fake, events = linked
+    monkeypatch.setattr(twring, "FRESH_WAIT_S", 0.2)
+    await adapter.on_processing_start(await turn(fake, events, "Write the report"))
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2")
+    await until(lambda: len(events) == 2)
+    assert new.asked == [] and ids(events) == ["ch_1/t1", "ch_2/t1"]
+    assert sum("still working" in r.getMessage() for r in caplog.records) == 1
+
+
+async def refuse(event):
+    return "Hermes is paused."
+
+
+@pytest.mark.parametrize("how", ["raises", "hangs", "refuses", "older"])
+async def test_a_new_conversation_that_fails_goes_on_in_the_old_one(linked, new, monkeypatch, caplog, how):
+    adapter, fake, events = linked
+    if how == "raises":
+        new.error = RuntimeError("secret detail")
+    elif how == "hangs":
+        new.go.clear()
+        monkeypatch.setattr(twring, "FRESH_RESET_S", 0.1)
+    elif how == "refuses":
+        monkeypatch.setattr(adapter, "_message_handler", refuse)
+    else:
+        monkeypatch.setattr(twring, "EphemeralReply", None)
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2")
+    await until(lambda: events)
+    assert ids(events) == ["ch_2/t1"]
+    told = [r.getMessage() for r in caplog.records if "no new conversation" in r.getMessage()]
+    assert len(told) == 1 and "secret" not in told[0]
+    await say(fake, "ch_2", turn_id="t2")
+    await until(lambda: len(events) == 2)
+    assert len(new.asked) <= 1  # not tried again
+
+
+async def test_a_turn_cancelled_while_it_waits_never_reaches_hermes(linked, new):
+    adapter, fake, events = linked
+    new.go.clear()
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2")
+    await until(lambda: "ch_2/t1" in adapter._opening)
+    cancel = {"type": "turn.cancel", "turn_id": "t1", "reason": "superseded"}
+    await fake.send({"type": "channel.message", "channel": "ch_2", "message": cancel})
+    await say(fake, "ch_2", turn_id="t2")
+    await until(lambda: "ch_2/t2" in adapter._opening)
+    new.go.set()
+    await until(lambda: events)
+    assert ids(events) == ["ch_2/t2"]
+
+
+async def test_only_the_plugins_own_new_is_confirmed_without_asking(linked, monkeypatch):
+    adapter, fake, events = linked
+    from tools import slash_confirm
+
+    ran = []
+
+    async def reset(choice):
+        ran.append(choice)
+        return twring.EphemeralReply("Session reset!")
+
+    async def ask_first(event):
+        slash_confirm.register("sk", "7", "new", reset)
+        shown = await adapter.send_slash_confirm("owner", "/new", "Sure?", "sk", "7", metadata=None)
+        return None if shown.success else "Sure? Reply /approve"
+
+    assert await ask_first(None) == "Sure? Reply /approve" and ran == []  # the owner typed it
+    slash_confirm.clear("sk")
+    monkeypatch.setattr(adapter, "_message_handler", ask_first)
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2")
+    await until(lambda: events)
+    assert ran == ["once"] and slash_confirm.get_pending("sk") is None
+
+
+async def test_hermes_itself_starts_the_new_conversation(linked, monkeypatch, tmp_path, caplog):
+    """The real gateway runner and session store: `/new` as shipped, its question before it included."""
+    adapter, fake, events = linked
+    from gateway.config import GatewayConfig, Platform
+    from gateway.run import GatewayRunner
+
+    monkeypatch.setenv("TWRING_ALLOWED_USERS", "owner")
+    monkeypatch.setenv("GATEWAY_ALLOW_ALL_USERS", "true")
+    config = GatewayConfig(platforms={Platform("twring"): PlatformConfig(enabled=True)}, sessions_dir=tmp_path)
+    runner = GatewayRunner(config)
+    runner.adapters[Platform("twring")] = adapter
+    adapter.gateway_runner = runner
+    adapter.set_session_store(runner.session_store)
+    monkeypatch.setattr(adapter, "_message_handler", runner._handle_message)
+    key = "agent:main:twring:dm:owner"
+    caplog.set_level("INFO")
+    old = runner.session_store.get_or_create_session(adapter._owner_source()).session_id
+    before = len(fake.received)
+    await open_fresh(fake, "ch_2")
+    await say(fake, "ch_2")
+    await until(lambda: events, timeout=60)
+    assert runner.session_store.peek_session_id(key) not in (None, old)
+    assert len(fake.received) == before and events[0].text == "Hello"
+    assert any("started a new conversation" in r.getMessage() for r in caplog.records)
+
+
+# ── The work list, for conversations that began before it ───────────────────────────────────────
+
+
+async def test_an_older_conversation_is_told_of_the_work_list_once_on_a_call(linked):
+    adapter, fake, events = linked
+    adapter.set_session_store(Store("old", "Twring, before the work list"))
+    command = await turn(fake, events, "/status", surface="text", turn_id="t1")
+    await adapter.on_processing_complete(command, ProcessingOutcome.CANCELLED)
+    first = await turn(fake, events, "Send the invoice", turn_id="t2")
+    await adapter.on_processing_complete(first, ProcessingOutcome.CANCELLED)
+    second = await turn(fake, events, "Thanks", turn_id="t3")
+    assert [e.text for e in (command, first, second)] == [
+        "/status", f"Send the invoice\n{twring.TASKS_NOTE}", "Thanks"
+    ]
+    assert "twring_task" in twring.TASKS_NOTE and "same turn" in twring.TASKS_NOTE
+
+
+async def test_each_older_conversation_is_told(linked):
+    adapter, fake, events = linked
+    store = Store("old", "before")
+    store.prompts["older"] = "before too"
+    adapter.set_session_store(store)
+    first = await turn(fake, events, "One", turn_id="t1")
+    await adapter.on_processing_complete(first, ProcessingOutcome.CANCELLED)
+    store.session = "older"
+    assert twring.TASKS_NOTE in (await turn(fake, events, "Two", turn_id="t2")).text
+
+
+@pytest.mark.parametrize("store", [Store(None, None), Store("new", None), Store("new", "use twring_task")])
+async def test_a_conversation_that_has_the_hint_is_not_told(linked, store):
+    adapter, fake, events = linked
+    adapter.set_session_store(store)
+    assert (await turn(fake, events, "Hello")).text == "Hello"
+
+
+async def test_a_hermes_that_does_not_show_its_instructions_is_told_once(linked):
+    adapter, fake, events = linked
+    adapter.set_session_store(None)
+    first = await turn(fake, events, "One", turn_id="t1")
+    await adapter.on_processing_complete(first, ProcessingOutcome.CANCELLED)
+    second = await turn(fake, events, "Two", turn_id="t2")
+    assert first.text == f"One\n{twring.TASKS_NOTE}" and second.text == "Two"
+
+
+async def test_words_hermes_takes_whole_carry_no_note(linked):
+    adapter, fake, events = linked
+    adapter.set_session_store(Store("old", "before"))
+    restart = await turn(fake, events, "restart gateway", turn_id="t1")
+    await adapter.on_processing_start(restart)
+    answer = await turn(fake, events, "2", turn_id="t2")  # may answer what the running turn asked
+    assert (restart.text, answer.text) == ("/restart", "2")

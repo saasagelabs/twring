@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import contextvars
 import datetime
 import hashlib
 import json
@@ -38,6 +39,11 @@ try:
     from gateway.platforms.base import cache_document_from_bytes_async, cache_image_from_bytes_async
 except ImportError:  # a Hermes that cannot save files: each one is reported as not opened
     cache_document_from_bytes_async = cache_image_from_bytes_async = None  # type: ignore[assignment]
+
+try:
+    from gateway.platforms.base import EphemeralReply, coerce_plaintext_gateway_command
+except ImportError:  # a Hermes whose /new cannot be checked: conversations go on as they were
+    EphemeralReply = coerce_plaintext_gateway_command = None  # type: ignore[assignment,misc]
 
 try:  # loaded by Hermes as a package
     from .twring_core import (
@@ -131,6 +137,17 @@ FILES_NOTE = (
     "[Twring: this chat carries files now. To send your owner a photo, PDF or text file, write "
     "MEDIA:<absolute path> on its own line in your reply.]"
 )
+# The same for the work list, on calls too: most owners update the plugin and then just call.
+TASKS_NOTE = (
+    "[Twring: you have a work list now. When your owner asks for something that takes more than your "
+    "reply, write it down with twring_task in the same turn, then start. Don't mention this note.]"
+)
+#: How long a new conversation waits for work still running in the old one before it is given up.
+FRESH_WAIT_S = 20.0
+#: How long Hermes may take to start one (it gives its own cleanup steps up to 30 and 10 s).
+FRESH_RESET_S = 60.0
+#: Set while the plugin itself runs `/new`: Hermes's answers to it land here, not on the phone.
+_FRESH_ANSWERS: "contextvars.ContextVar[Optional[list]]" = contextvars.ContextVar("twring_fresh", default=None)
 #: Twring ends a quiet turn after 30 s; a working Hermes says so at least this often.
 ACTIVITY_EVERY_S = 10.0
 #: How long `connect()` waits for Twring to accept the link before reporting a failure.
@@ -254,6 +271,9 @@ class TwringAdapter(BasePlatformAdapter):
         self._stopped: set[str] = set()  # turn keys the owner cancelled, so Hermes was stopped
         self._own_ids: set[str] = set()  # message ids of the plugin's own `/stop` commands
         self._files_noted = False  # FILES_NOTE goes out once per start
+        self._tasks_told: set[str] = set()  # session ids looked at for TASKS_NOTE since this start
+        self._fresh: dict[str, asyncio.Task] = {}  # channel -> the new conversation it waits for
+        self._reset_lock = asyncio.Lock()  # held while Hermes changes session: no turn goes in
         self._joined: dict[str, str] = {}  # turn key -> key of the run it arrived during
         self._awaiting: dict[str, float] = {}  # turn key -> when Hermes returned from it unanswered
         self._tasks: set[asyncio.Task] = set()  # background tasks, kept so they are not collected
@@ -449,6 +469,9 @@ class TwringAdapter(BasePlatformAdapter):
                 await self._send({"type": "channel.close", "channel": channel})
                 return
             self._channels[channel] = ""
+            if frame.get("fresh_session") is True:
+                self._fresh[channel] = task = self._spawn(self._start_fresh(channel))
+                task.add_done_callback(lambda _: self._fresh.pop(channel, None))
             return
         if kind == "channel.close":
             self._channels.pop(channel, None)
@@ -526,6 +549,107 @@ class TwringAdapter(BasePlatformAdapter):
             )
         )
 
+    # ── A new conversation (`fresh_session` on channel.open) ──────────────────────────────────
+
+    def _hermes_busy(self, but: str = "") -> bool:
+        """Whether Hermes has a turn of this chat (other than `but`), or work of its own in it."""
+        return bool(self._runs) or any(
+            key != but and key not in self._opening and (key in self._started or not turn.finished)
+            for key, turn in list(self._turns.items())
+        )
+
+    async def _start_fresh(self, channel: str) -> None:
+        """Starts the new conversation the owner asked for. Hermes runs one turn at a time in this
+        chat and `/new` stops it, so work left from another call or message is given FRESH_WAIT_S to
+        end; if it needs longer, it is not stopped and the conversation goes on as it was."""
+        clock = asyncio.get_running_loop().time
+        give_up = clock() + FRESH_WAIT_S
+        try:
+            while True:
+                async with self._reset_lock:
+                    if not self._hermes_busy():
+                        await asyncio.wait_for(self._reset_hermes(channel), FRESH_RESET_S)
+                        logger.info("Twring: started a new conversation for %s", channel)
+                        return
+                if clock() >= give_up:
+                    logger.warning("Twring: Hermes is still working; %s goes on in the old conversation", channel)
+                    return
+                await asyncio.sleep(0.1)
+        except Exception as error:
+            logger.warning(
+                "Twring: no new conversation (%s); %s goes on in the old one", type(error).__name__, channel
+            )
+
+    async def _reset_hermes(self, channel: str) -> None:
+        """Runs Hermes's own `/new`. Given to the message handler itself, which returns the reply
+        instead of sending it, once the new session is there."""
+        if not self._message_handler or EphemeralReply is None:
+            raise RuntimeError("this Hermes cannot start one")
+        event = MessageEvent(
+            text="/new",
+            message_type=MessageType.TEXT,
+            source=self._owner_source(),
+            message_id=f"{channel}#new",
+            timestamp=datetime.datetime.now(),
+        )
+        self._own_ids.add(event.message_id)
+        answers: list = []
+        token = _FRESH_ANSWERS.set(answers)
+        try:
+            answers.append(await self._message_handler(event))
+        finally:
+            _FRESH_ANSWERS.reset(token)
+        if not isinstance(answers[0], EphemeralReply):  # its notice of a done `/new`; else a refusal
+            raise RuntimeError("Hermes did not start one")
+        self._tasks_told.add(self._session_id() or "")  # it begins with today's instructions
+
+    async def send_slash_confirm(self, chat_id: str, title: str, message: str, session_key: str,
+                                 confirm_id: str, metadata=None, **kwargs) -> SendResult:
+        """Hermes asks before `/new` unless told not to. The owner already chose it in the app, so
+        the plugin's own `/new` is confirmed here, once; any other question goes out as text."""
+        answers = _FRESH_ANSWERS.get()
+        if answers is None:
+            return SendResult(success=False, error="Not supported")
+        from tools import slash_confirm
+
+        answers.append(await slash_confirm.resolve(session_key, confirm_id, "once"))
+        return SendResult(success=True)
+
+    async def _wait_for_reset(self) -> None:
+        while self._reset_lock.locked():
+            async with self._reset_lock:
+                pass
+
+    def _must_hold(self, channel: str) -> bool:
+        """Whether a turn on `channel` waits: for a new conversation, or behind one that does."""
+        return (
+            channel in self._fresh
+            or self._reset_lock.locked()
+            or any(key in self._turns and self._turns[key].channel == channel for key in self._opening)
+        )
+
+    def _session_id(self) -> Optional[str]:
+        """Hermes's session for this chat: None before its first one, "" when Hermes does not say."""
+        try:
+            event = MessageEvent(text="", source=self._owner_source())
+            return self._session_store.peek_session_id(self._event_session_key(event))
+        except Exception:
+            return ""
+
+    def _needs_tasks_note(self) -> bool:
+        """Whether this conversation began on a plugin without a work list and was not told since
+        this start. Hermes stores the instructions a session began with: one indexed read, once per
+        session. Where they cannot be read, the session is told once."""
+        session = self._session_id()
+        if session is None or session in self._tasks_told:
+            return False
+        self._tasks_told.add(session)
+        try:
+            prompt = (self._session_store._db.get_session(session) or {}).get("system_prompt")
+        except Exception:
+            return True
+        return bool(prompt) and "twring_task" not in prompt
+
     def _owner_source(self):
         return self.build_source(chat_id=CHAT_ID, chat_name="Twring", chat_type="dm", user_id=OWNER_ID, user_name="Owner")
 
@@ -548,11 +672,14 @@ class TwringAdapter(BasePlatformAdapter):
         if surface == "text":
             files, unreadable = parse_attachments(message.get("attachments"))
             command = text.lstrip().startswith("/")
-            if files or unreadable or command or self._intakes:
+            if files or unreadable or command or self._intakes or self._must_hold(channel):
                 # On its own task: a download must not hold up pings, calls or a cancel on this link,
                 # nor may a command Hermes runs at once and answers with a file (`/save`).
                 self._start_intake(key, turn, text, files, unreadable)
                 return
+        elif self._must_hold(channel):
+            self._start_intake(key, turn, text, [], 0)
+            return
         await self._hand_to_hermes(key, turn, text)
 
     def _start_intake(self, key: str, turn: TurnState, text: str, files: list[TurnFile], unreadable: int) -> None:
@@ -570,16 +697,24 @@ class TwringAdapter(BasePlatformAdapter):
         task.add_done_callback(ended)
 
     async def _intake(self, key: str, turn: TurnState, text: str, files: list[TurnFile], unreadable: int) -> None:
-        """Fetches a typed turn's files, then gives Hermes the turn, after every turn typed before it."""
+        """Fetches a typed turn's files, then gives Hermes the turn, after every turn typed before it.
+        A turn on a channel that asked for a new conversation waits for that first."""
         media: dict[str, list] = {"media_urls": [], "media_types": [], "media_filenames": []}
         handed = False
-        beat = asyncio.create_task(self._keep_turn_alive(turn, "Opening your files…" if files else "Working…"))
+        typed = turn.surface == "text"
+        label = "Opening your files…" if files else "Working…"
+        # On a call an early activity would tell Twring that Hermes acted on a turn it never saw.
+        beat = asyncio.create_task(self._keep_turn_alive(turn, label, after=0 if typed else ACTIVITY_EVERY_S))
         try:
-            async with self._intake_lock:
+            fresh = self._fresh.get(turn.channel)
+            if fresh is not None:
+                await asyncio.wait({fresh})
+            async with self._intake_lock if typed else contextlib.nullcontext():
                 missing = await self._open_files(files, media)
                 if unreadable:
                     count = "1 attached file" if unreadable == 1 else f"{unreadable} attached files"
                     missing.append(f"[Twring: {count} could not be opened.]")
+                await self._wait_for_reset()
                 if turn.finished:  # cancelled as the last file landed: Hermes must not start on it
                     raise asyncio.CancelledError
                 self._opening.pop(key, None)  # from here a cancel stops Hermes, as for any turn
@@ -627,9 +762,10 @@ class TwringAdapter(BasePlatformAdapter):
             return await cache_image_from_bytes_async(data, EXTS_BY_MIME[file.mime_type][0])
         return await cache_document_from_bytes_async(data, saved_name(file.name, file.mime_type))
 
-    async def _keep_turn_alive(self, turn: TurnState, label: str) -> None:
+    async def _keep_turn_alive(self, turn: TurnState, label: str, after: float = 0) -> None:
         """Twring gives up on a typed turn that says nothing for a minute, so one waiting for files
         to come or go says it is being worked on."""
+        await asyncio.sleep(after)
         while not turn.finished and turn.channel in self._channels:
             await self._emit(turn, [turn.event("activity", label=label, kind="working")])
             await asyncio.sleep(ACTIVITY_EVERY_S)
@@ -656,6 +792,12 @@ class TwringAdapter(BasePlatformAdapter):
             message_id=key,
             timestamp=datetime.datetime.now(),
         )
+        if coerce_plaintext_gateway_command is not None:
+            coerce_plaintext_gateway_command(event)  # "restart gateway" is a command only word for word
+        # Never on words Hermes may take whole: a command, or an answer to what a running turn asked.
+        command = event.text.lstrip().startswith("/")
+        if not command and not self._hermes_busy(but=key) and self._needs_tasks_note():
+            event.text = f"{event.text}\n{TASKS_NOTE}"
         if media and media["media_urls"]:
             event.media_urls, event.media_types = media["media_urls"], media["media_types"]
             event.media_text_inlined = [False] * len(event.media_urls)
