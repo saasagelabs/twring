@@ -76,6 +76,13 @@ it alive only while the pairing file exists; the Windows launcher stops on 78).
 
 Build the file with `pnpm --filter ./apps/connector bundle` (writes `dist/twring-connect.mjs`).
 
+## Let Claude Code or Codex ring you
+
+`node twring-connect.mjs hooks install claude` rings your phone when Claude Code needs permission or
+input and you have not responded at the computer within about 2 minutes (`--message` sends a message
+instead). `hooks install codex --on-turn-complete` does the same after each Codex turn. `hooks
+uninstall claude|codex` removes it.
+
 ## Agents and their safe defaults
 
 The connector only carries your words in and the agent's own answer and activity out. It never runs

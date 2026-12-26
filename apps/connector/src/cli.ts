@@ -51,6 +51,15 @@ import {
   type HookSource,
   type HookTarget,
 } from './hooks';
+import {
+  HOOK_WAIT_CAP_MS,
+  runHookWait,
+  sessionSize,
+  startHookWait,
+  takeHookJob,
+  watchedFile,
+  type HookJob,
+} from './hook-wait';
 import { computerName, linkComputer, linkedLines, serverConflict } from './link';
 import { currentLaunch, relaunchFlags } from './preamble';
 import { uploadFile, UploadError } from './upload';
@@ -172,7 +181,7 @@ Teach Twring words it mishears in calls and voice notes (names, people, projects
   node ${CONNECTOR_CLI_NAME}.mjs words "Gowri" "Lightsail" [--agent <id>]
   Up to 40 per agent; your owner can change them on the agent's Words page in the app.
 
-Let Claude Code or Codex ring you by themselves:
+Let Claude Code or Codex ring you by themselves, if you have not answered within about 2 minutes:
   node ${CONNECTOR_CLI_NAME}.mjs hooks install claude       (when Claude needs permission or input)
   node ${CONNECTOR_CLI_NAME}.mjs hooks install claude --message
   node ${CONNECTOR_CLI_NAME}.mjs hooks install codex --on-turn-complete   (after every Codex turn)
@@ -728,7 +737,10 @@ function readStdin(): Promise<string> {
 
 const HOOK_AGENT_KIND: Record<HookSource, string> = { claude: 'claude-code', codex: 'codex' };
 
-/** A hook's ring or message. Its errors are the caller's to swallow: a hook must never fail. */
+/**
+ * A hook's ring or message. Its errors are the caller's to swallow: a hook must never fail. The
+ * hook itself only starts the wait and returns; the copy it starts (`--hook-wait`) rings.
+ */
 async function fromHook(
   mode: 'ring' | 'message',
   source: string,
@@ -739,20 +751,55 @@ async function fromHook(
     process.stderr.write('--from-hook takes claude or codex.\n');
     return;
   }
+  if (values['hook-wait'] === true) {
+    const job = takeHookJob();
+    if (job === undefined) return;
+    // A ring stuck on a slow server ends here too: this copy never stays behind.
+    setTimeout(() => process.exit(0), HOOK_WAIT_CAP_MS).unref();
+    await runHookWait(source, job, () => ringFromHook(mode, source, job));
+    return;
+  }
   // Codex passes the JSON as the last argument; Claude Code on stdin.
   const raw = args.length > 0 ? args[args.length - 1]! : await readStdin();
   const hook = parseHookInput(source, raw);
   if (hook === undefined) return;
+  // Not linked: nothing to wait for. Read again before ringing, as it may change meanwhile.
+  if ((await loadConfig(configPath())) === undefined) return;
+  const deadline = Date.now() + hook.waitMs;
+  const file = await watchedFile(hook);
+  const baseline = file === undefined ? undefined : await sessionSize(file);
+  try {
+    await startHookWait(currentLaunch(), mode, source, {
+      reason: hook.reason,
+      ...(mode === 'message' && { text: hook.text }),
+      ...(hook.sessionRef !== undefined && { sessionRef: hook.sessionRef }),
+      ...(typeof values.agent === 'string' && { agent: values.agent }),
+      deadline,
+      ...(file !== undefined && { file }),
+      ...(baseline !== undefined && { baseline }),
+    });
+  } catch (error) {
+    // Ringing now would disturb an owner who may be right here.
+    const why = error instanceof Error ? error.message : 'unknown error';
+    process.stderr.write(
+      `${CONNECTOR_CLI_NAME}: could not wait to ring you, so not rung: ${why}\n`,
+    );
+  }
+}
+
+async function ringFromHook(
+  mode: 'ring' | 'message',
+  source: HookSource,
+  job: HookJob,
+): Promise<void> {
   const config = await loadConfig(configPath());
   if (config === undefined) return;
-  const agent =
-    (values.agent as string | undefined) ??
-    config.agents.find((a) => a.kind === HOOK_AGENT_KIND[source])?.id;
+  const agent = job.agent ?? config.agents.find((a) => a.kind === HOOK_AGENT_KIND[source])?.id;
   const print = (line: string) => process.stderr.write(`${CONNECTOR_CLI_NAME}: ${line}\n`);
   if (mode === 'message') {
     await sendMessage(
       config,
-      { text: hook.text, ...(agent !== undefined && { agent }) },
+      { text: job.text ?? job.reason, ...(agent !== undefined && { agent }) },
       { print, store: (change) => updateE2e(configPath(), change) },
     );
     return;
@@ -760,9 +807,9 @@ async function fromHook(
   await ringOwner(
     config,
     {
-      reason: hook.reason,
+      reason: job.reason,
       ...(agent !== undefined && { agent }),
-      ...(hook.sessionRef !== undefined && { session: hook.sessionRef }),
+      ...(job.sessionRef !== undefined && { session: job.sessionRef }),
       wait: false,
     },
     { print },
@@ -1214,6 +1261,8 @@ async function main(): Promise<void> {
         cancel: { type: 'boolean' },
         message: { type: 'boolean' },
         'from-hook': { type: 'string' },
+        // Set only by a hook, on the copy of itself that waits (hook-wait.ts).
+        'hook-wait': { type: 'boolean' },
         'on-turn-complete': { type: 'boolean' },
         code: { type: 'string' },
         server: { type: 'string' },
