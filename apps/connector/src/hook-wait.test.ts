@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -16,8 +16,10 @@ import {
   sessionSize,
   startHookWait,
   takeHookJob,
+  waitFolder,
   waitThenRing,
 } from './hook-wait';
+import { parseHookInput } from './hooks';
 
 const CLI = fileURLToPath(new URL('./cli.ts', import.meta.url));
 
@@ -129,6 +131,19 @@ describe('waitThenRing', () => {
     expect(answered.result).toBe('moved_on');
   });
 
+  it('settle: tried again while the size cannot be read', async () => {
+    const sizeAt = (ms: number) => (ms < 12_000 ? undefined : ms > 60_000 ? 30 : 20);
+    const answered = await fakeWait({ waitMs: 120_000, baseline: 10, settle: true, sizeAt });
+    expect(answered).toMatchObject({ result: 'moved_on', ended: 65_000 });
+    const quiet = await fakeWait({
+      waitMs: 60_000,
+      baseline: 10,
+      settle: true,
+      sizeAt,
+    });
+    expect(quiet.result).toBe('rang');
+  });
+
   it('a ring that fails is not tried again and does not throw', async () => {
     const out = await fakeWait({ waitMs: 60_000, ring: () => Promise.reject(new Error('down')) });
     expect(out).toEqual({ result: 'ring_failed', rungAt: [60_000], ended: 60_000 });
@@ -146,15 +161,44 @@ describe('what is watched', () => {
   it('counts the transcript and its subagents; a missing file is 0', async () => {
     const dir = await tempDir();
     const transcript = join(dir, 'abc.jsonl');
-    expect(await sessionSize(transcript)).toBe(0);
+    expect(await sessionSize(transcript, true)).toBe(0);
     await writeFile(transcript, '12345');
-    expect(await sessionSize(transcript)).toBe(5);
+    expect(await sessionSize(transcript, true)).toBe(5);
     await mkdir(join(dir, 'abc', 'subagents'), { recursive: true });
     await writeFile(join(dir, 'abc', 'subagents', 'agent-1.jsonl'), '123');
     await writeFile(join(dir, 'abc', 'subagents', 'agent-1.meta.json'), 'ignored');
-    expect(await sessionSize(transcript)).toBe(8);
+    expect(await sessionSize(transcript, true)).toBe(8);
     await appendFile(join(dir, 'abc', 'subagents', 'agent-1.jsonl'), '45');
-    expect(await sessionSize(transcript)).toBe(10);
+    expect(await sessionSize(transcript, true)).toBe(10);
+    expect(await sessionSize(transcript, false)).toBe(5);
+  });
+
+  it.each([
+    ['permission_prompt', 'rang'],
+    ['idle_prompt', 'moved_on'],
+  ])('a subagent writing while the main session stays quiet: %s %s', async (type, outcome) => {
+    const dir = await tempDir();
+    const transcript = join(dir, 'abc.jsonl');
+    const subagents = join(dir, 'abc', 'subagents');
+    await mkdir(subagents, { recursive: true });
+    await writeFile(transcript, '12345');
+    await writeFile(join(subagents, 'agent-1.jsonl'), '123');
+    const hook = parseHookInput(
+      'claude',
+      JSON.stringify({ notification_type: type, transcript_path: transcript }),
+    )!;
+    const watch = hook.watch as { transcript: string; subagents: boolean };
+    const size = () => sessionSize(watch.transcript, watch.subagents);
+    const baseline = await size();
+    await appendFile(join(subagents, 'agent-1.jsonl'), '45');
+    let now = 0;
+    const ring = vi.fn(() => Promise.resolve());
+    const result = await waitThenRing(
+      { deadline: hook.waitMs, baseline },
+      { now: () => now, sleep: (ms) => Promise.resolve(void (now += ms)), size, ring },
+    );
+    expect(result).toBe(outcome);
+    expect(ring).toHaveBeenCalledTimes(outcome === 'rang' ? 1 : 0);
   });
 
   it("finds a Codex thread's file, in any day's folder", async () => {
@@ -183,6 +227,10 @@ describe('the job handed to the waiting copy', () => {
     expect(read).toMatchObject({ reason: 'Done', deadline: 5, file: '/t.jsonl' });
     expect(read.text!.endsWith('…')).toBe(true);
     expect(env).toEqual({});
+  });
+
+  it("the copy never runs in the installed connector's folder", () => {
+    expect(waitFolder(join(tmpdir(), 'cord-connect', 'twring-connect.mjs'))).toBe(homedir());
   });
 
   it('nothing, or junk, is no job', () => {

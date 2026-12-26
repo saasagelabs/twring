@@ -770,14 +770,24 @@ describe('--from-hook parsing', () => {
       text: 'Claude needs your permission to use Bash',
       sessionRef: 'abc-123',
       waitMs: 114_000,
-      watch: { transcript: TRANSCRIPT },
+      watch: { transcript: TRANSCRIPT, subagents: false },
     });
+  });
+
+  it("claude: subagents' files count for an idle prompt, not for a permission prompt", () => {
+    const watch = (type: string) =>
+      parseHookInput(
+        'claude',
+        JSON.stringify({ notification_type: type, transcript_path: TRANSCRIPT }),
+      )?.watch;
+    expect(watch('idle_prompt')).toEqual({ transcript: TRANSCRIPT, subagents: true });
+    expect(watch('permission_prompt')).toEqual({ transcript: TRANSCRIPT, subagents: false });
   });
 
   it('claude: a transcript path that is not a plain local file is not watched', () => {
     const watch = (path: string) =>
       parseHookInput('claude', JSON.stringify({ message: 'x', transcript_path: path }))?.watch;
-    expect(watch(TRANSCRIPT)).toEqual({ transcript: TRANSCRIPT });
+    expect(watch(TRANSCRIPT)).toEqual({ transcript: TRANSCRIPT, subagents: false });
     for (const path of [
       't.jsonl',
       '../t.jsonl',

@@ -41,7 +41,7 @@ export interface HookRing {
   /** How long to give the owner to answer at the computer before ringing. */
   waitMs: number;
   /** What grows when someone goes on: Claude Code's transcript, or a Codex thread's file. */
-  watch?: { transcript: string } | { thread: string };
+  watch?: { transcript: string; subagents: boolean } | { thread: string };
 }
 
 const claudeHookSchema = z
@@ -122,7 +122,11 @@ export function parseHookInput(source: HookSource, raw: string): HookRing | unde
       text: input.data.message?.trim() || 'Claude Code is waiting for you',
       ...(ref !== undefined && { sessionRef: ref }),
       waitMs: type === 'idle_prompt' ? IDLE_WAIT_MS : PERMISSION_WAIT_MS,
-      ...(transcript !== undefined && { watch: { transcript } }),
+      // A permission prompt blocks only the main session: a subagent still at work in the background
+      // says nothing about the owner, and Claude Code does not ask twice.
+      ...(transcript !== undefined && {
+        watch: { transcript, subagents: type === 'idle_prompt' },
+      }),
     };
   }
   const input = codexNotifySchema.safeParse(json);

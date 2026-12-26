@@ -767,7 +767,8 @@ async function fromHook(
   if ((await loadConfig(configPath())) === undefined) return;
   const deadline = Date.now() + hook.waitMs;
   const file = await watchedFile(hook);
-  const baseline = file === undefined ? undefined : await sessionSize(file);
+  const subagents = hook.watch !== undefined && 'subagents' in hook.watch && hook.watch.subagents;
+  const baseline = file === undefined ? undefined : await sessionSize(file, subagents);
   try {
     await startHookWait(currentLaunch(), mode, source, {
       reason: hook.reason,
@@ -777,6 +778,7 @@ async function fromHook(
       deadline,
       ...(file !== undefined && { file }),
       ...(baseline !== undefined && { baseline }),
+      subagents,
     });
   } catch (error) {
     // Ringing now would disturb an owner who may be right here.

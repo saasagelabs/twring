@@ -57,11 +57,13 @@ export async function waitThenRing(
   for (let tick = 0; tick < HOOK_WAIT_CAP_MS / TICK_MS; tick += 1) {
     const left = options.deadline - deps.now();
     if (left < -OVERSLEPT_MS) return 'overslept';
-    if (baseline !== undefined && tick > 0) {
+    if ((baseline !== undefined || settling) && tick > 0) {
       const size = await deps.size();
-      if (settling) baseline = size ?? baseline;
-      else if (size !== undefined && size !== baseline) return 'moved_on';
-      settling = false;
+      if (size !== undefined) {
+        if (!settling && size !== baseline) return 'moved_on';
+        baseline = size;
+        settling = false;
+      }
     }
     if (left <= 0) {
       try {
@@ -85,8 +87,12 @@ async function fileSize(path: string): Promise<number | undefined> {
   }
 }
 
-/** The size of a session's transcript plus its subagents' (`<session>/subagents/*.jsonl`). */
-export async function sessionSize(transcript: string): Promise<number | undefined> {
+/** A session file's size, with its subagents' (`<session>/subagents/*.jsonl`) when asked for. */
+export async function sessionSize(
+  transcript: string,
+  withSubagents: boolean,
+): Promise<number | undefined> {
+  if (!withSubagents) return fileSize(transcript);
   const subagents = join(transcript.replace(/\.jsonl$/, ''), 'subagents');
   const names = await readdir(subagents).catch(() => [] as string[]);
   const sizes = await Promise.all([
@@ -151,6 +157,8 @@ const hookJobSchema = z.object({
   deadline: z.number(),
   file: z.string().optional(),
   baseline: z.number().optional(),
+  /** Whether the subagents' files count too. */
+  subagents: z.boolean().optional(),
 });
 export type HookJob = z.infer<typeof hookJobSchema>;
 
@@ -180,6 +188,15 @@ export function takeHookJob(env: NodeJS.ProcessEnv = process.env): HookJob | und
   }
 }
 
+/**
+ * Where the waiting copy runs: the home folder. Windows cannot delete or rename a folder a process
+ * runs in, so never the agent's folder, nor the connector's own (an update or uninstall replaces
+ * it). From source, next to the script, where Node finds the TypeScript loader.
+ */
+export function waitFolder(script: string): string {
+  return /\.[cm]?ts$/i.test(script) ? dirname(script) : homedir();
+}
+
 /** Starts this program again as the waiting copy, on its own. Rejects when it cannot be started. */
 export function startHookWait(
   launch: Launch,
@@ -195,8 +212,7 @@ export function startHookWait(
       launch.execPath,
       [...launch.execArgv, launch.script, mode, '--from-hook', source, '--hook-wait'],
       {
-        // Not the agent's folder: Windows cannot delete or rename a folder a process runs in.
-        cwd: dirname(launch.script),
+        cwd: waitFolder(launch.script),
         env: { ...process.env, [HOOK_WAIT_ENV]: encodeHookJob(job) },
         detached: true,
         stdio: 'ignore',
@@ -228,7 +244,8 @@ export function runHookWait(
     {
       now: Date.now,
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      size: () => (file === undefined ? Promise.resolve(undefined) : sessionSize(file)),
+      size: () =>
+        file === undefined ? Promise.resolve(undefined) : sessionSize(file, job.subagents === true),
       ring,
     },
   );
