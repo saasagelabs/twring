@@ -21,7 +21,9 @@ Run this on one Android phone and one iPhone before every build that goes to use
 - [ ] Ring a locked phone. The phone rings; answering connects.
 - [ ] Ring with the app closed. The phone rings; answering connects.
 - [ ] Ring with the app open. The ring shows in the app; answering connects.
-- [ ] Ring while already on a call. The ring does not cut the call; the agent hears that the owner was busy.
+- [ ] Ring from another agent while on a call. The call is not cut and the phone does not ring; the agent is told Twring will ring when the call ends. About five seconds after hanging up the phone rings once; answering connects.
+- [ ] Same, with Do Not Disturb turned on during the call. No ring; a missed call shows in Recents and the chat.
+- [ ] Ring from the agent you are on a call with. Nothing rings afterwards.
 - [ ] Decline a ring. The agent hears it was declined.
 - [ ] Let a ring go unanswered. A missed-call notification appears; Recents shows it.
 - [ ] Ring, then cancel it from the agent. The phone stops ringing.

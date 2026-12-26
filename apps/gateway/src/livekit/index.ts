@@ -30,6 +30,7 @@ export function createLiveKitCalls(
     | 'history'
     | 'onCallFinished'
     | 'onRoomUsage'
+    | 'onCallOver'
     | 'speechDetector'
   >,
 ): LiveKitCalls {

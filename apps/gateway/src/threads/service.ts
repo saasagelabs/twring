@@ -428,7 +428,7 @@ export class ThreadService {
     reason: string;
     status: 'answered' | 'declined' | 'missed' | 'cancelled';
     note?: string;
-  }): Promise<void> {
+  }): Promise<string> {
     const sealedChat = await this.options.store.isPrivate(invite.user_id, invite.agent_id);
     const message = await this.options.store.appendMessage(invite.user_id, invite.agent_id, {
       kind: 'ring',
@@ -438,6 +438,34 @@ export class ThreadService {
       note: invite.note,
     });
     this.upsert(invite.user_id, message);
+    return message.id;
+  }
+
+  /**
+   * The missed-call notification for a ring that never rang (ADR-063), on Android only: the
+   * installed app shows its own only for a ring it showed. iPhones get theirs from
+   * `cord.ring_cancel`. `messageId` is the ring's card, whose chat has Call back.
+   */
+  async pushMissedRing(
+    invite: { user_id: string; agent_id: string; agent_name: string },
+    messageId: string,
+  ): Promise<void> {
+    const ring = this.options.ring;
+    if (!ring || (await this.focused(invite.user_id, invite.agent_id))) return;
+    const settings = await ring.settings(invite.user_id);
+    await ring.pushMessage(
+      invite.user_id,
+      {
+        type: 'cord.message',
+        user_ref: userRef(invite.user_id),
+        agent_id: invite.agent_id,
+        agent_name: invite.agent_name,
+        message_id: messageId,
+        preview: 'Missed call',
+        silent: ownerUnavailable(settings, ring.nowDate()) ? '1' : '0',
+      },
+      'android',
+    );
   }
 
   /**

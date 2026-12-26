@@ -99,6 +99,16 @@ call_ended
 call_failed
 ```
 
+Rings held during another call (ADR-063), never with the agent's words:
+
+- `ring_held` (`invite_id`, `agent_id`): a ring waits for the owner's call to end.
+- `ring_released` (`held_ms`, `others`: how many more were waiting): it rings now.
+- `ring_held_missed` (`held_ms`, `why`: `stale` after 10 minutes, `superseded` by a newer one, or the refusal code): a missed call without ringing.
+- `ring_held_dropped` (`why: called_agent`): the owner was on a call with that agent in the meantime.
+- `ring_release_failed`, `ring_held_expiry_failed`: a store error; the ring still becomes a missed call when its time runs out, tried again each minute.
+
+Watch the ratio of `ring_released` to `ring_held`, and `held_ms`.
+
 ## 6. Correlation fields
 
 Where applicable:

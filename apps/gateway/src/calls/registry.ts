@@ -106,6 +106,11 @@ export interface CallRegistryOptions {
    * its LiveKit room, for the monthly LiveKit minutes alert. Never blocks or fails the hang-up.
    */
   onRoomUsage?: (gatewayConnectedS: number) => Promise<void>;
+  /**
+   * Told once when a call with an owner no longer holds their line, however it ended (one that
+   * never started included). `agentId` only when the owner was on the call. Must return at once.
+   */
+  onCallOver?: (call: { ownerId: string; agentId?: string }) => void;
   scheduler: Scheduler;
   logger: CallLogger;
   /** The voice pause's speech gate per call (ADR-015); absent keeps the level-only rule. */
@@ -424,6 +429,7 @@ export class CallRegistry {
         'could not mint call tokens',
       );
       this.pruneFinished();
+      this.callOver(record);
       throw new CallCreateError(error instanceof CallAudioError ? error.code : 'provider');
     }
     record.ids = { ...ids, room: session.room, callerIdentity: session.callerIdentity };
@@ -437,6 +443,7 @@ export class CallRegistry {
       record.endedAt = this.now();
       void audio.end(session.room).catch(() => undefined);
       this.pruneFinished();
+      this.callOver(record);
       throw new CallCreateError('disabled');
     }
 
@@ -793,10 +800,28 @@ export class CallRegistry {
         const tracked: Promise<void> = ended.finally(() => this.pendingHistory.delete(tracked));
         this.pendingHistory.add(tracked);
         this.pruneFinished();
+        this.callOver(record);
       },
     });
     record.runtime = runtime;
     void runtime.start();
+  }
+
+  /** Never fails the hang-up. */
+  private callOver(record: CallRecord): void {
+    const { ownerId, agent } = record;
+    if (ownerId === undefined) return;
+    try {
+      this.options.onCallOver?.({
+        ownerId,
+        ...(agent !== undefined && record.callerJoined === true && { agentId: agent.agentId }),
+      });
+    } catch (error) {
+      this.options.logger.warn(
+        { event: 'call_over_failed', call_id: record.ids.callId, err: toSafeError(error) },
+        'could not report the end of a call',
+      );
+    }
   }
 
   /** Summary only: no transcript, no audio (DATA_MODEL §5). Never blocks or fails the hang-up. */

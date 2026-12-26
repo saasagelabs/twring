@@ -503,7 +503,7 @@ describe('detached results', () => {
       stores,
       scheduler: new ManualScheduler(),
       now: () => new Date('2026-10-01T09:00:00.000Z'),
-      inCall: () => false,
+      inCall: () => onAnotherCall,
       push: {
         send: (_target, data) => {
           pushes.push(data);
@@ -513,6 +513,7 @@ describe('detached results', () => {
       logger: recordingLogger(),
     });
     let focused = false;
+    let onAnotherCall = false;
     const probes: number[] = [];
     // With `probe`, the sync check says focused and only the async liveness probe decides.
     const app = setup(
@@ -549,8 +550,27 @@ describe('detached results', () => {
       setFocused: (value: boolean) => {
         focused = value;
       },
+      setOnAnotherCall: (value: boolean) => {
+        onAnotherCall = value;
+      },
     };
   }
+
+  it('pushes a result at once during another call and holds no ring for it', async () => {
+    const f = fixture();
+    await f.stores.devices.upsert({
+      user_id: 'owner',
+      device_id: 'phone-0001',
+      fcm_token: 'fcm-token-aaaaaaaaaaaaaaaa',
+      platform: 'android',
+      app_variant: 'beta',
+      updated_at: new Date().toISOString(),
+    });
+    f.setOnAnotherCall(true);
+    expect((await f.deliver('busy')).delivery).toBe('push');
+    expect(f.pushes).toMatchObject([{ type: 'cord.message' }]);
+    expect(await f.stores.invites.list('owner')).toEqual([]);
+  });
 
   it('stores before ringing and suppresses a repeated delivery', async () => {
     const f = fixture();

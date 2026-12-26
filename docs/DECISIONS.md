@@ -410,7 +410,7 @@ Decided 2026-10-07: `com.twring.app` (owner).
 
 - **Context:** Owner goal: "WhatsApp but with agents". A coding agent on the owner's computer needs them (permission, a question, a finished job) and should ring their phone; the owner answers and talks to the same agent session. References for the feel: Callhome's protocol (ring burst, a missed call leaves a voicemail, quick-decline with a reason the agent sees, DND, hang-up marker with a lingering window) and OpenLive's session resume.
 - **Decision:**
-  1. **Ring:** the connector (connector token, the same Bearer as its socket) calls `POST /v1/connectors/ring` with `{local_agent, reason (1–140, control/bidi characters stripped, never HTML-rendered), session_ref?}`. The gateway resolves the user's saved `cord-connector` agent for that connector and local agent (else 404 `agent_not_saved`) and refuses with 409 `owner_unavailable` (DND or quiet hours), `owner_busy` (in a call), `ring_pending` (one invite at a time per user), or `ring_rate_limited` (over 6 rings per agent per hour). Success is `201 {invite_id, expires_at}`; invite ids are `inv_` + 130 random bits.
+  1. **Ring:** the connector (connector token, the same Bearer as its socket) calls `POST /v1/connectors/ring` with `{local_agent, reason (1–140, control/bidi characters stripped, never HTML-rendered), session_ref?}`. The gateway resolves the user's saved `cord-connector` agent for that connector and local agent (else 404 `agent_not_saved`) and refuses with 409 `owner_unavailable` (DND or quiet hours), `owner_busy` (in a call), `ring_pending` (one invite at a time per user), or `ring_rate_limited` (over 6 rings per agent per hour). A ring refused with `owner_busy` can wait and ring once after the call (ADR-063). Success is `201 {invite_id, expires_at}`; invite ids are `inv_` + 130 random bits.
   2. **Invites** ring for 30 s and live in a file collection (`ring-invites.json`), so a restart keeps them; on start, stale pending invites become missed. An unanswered invite becomes `missed`, writes a `missed_invite` call-history item with the reason (the phone shows "Missed call · agent: reason"), and sends `cord.ring_cancel`. The connector follows the outcome by long-poll (`GET /v1/connectors/ring/:id?wait=25`) and may cancel (`DELETE`).
   3. **The phone** registers push tokens (`PUT`/`DELETE /v1/me/devices/:deviceId`, at most 5 per user; a token re-registered by another user moves to them), sets `GET`/`PUT /v1/me/ring-settings` (`dnd`, `quiet_hours` with an IANA time zone), and reads, answers, or declines invites (`/v1/invites…`). Answer returns the same body as `POST /v1/calls` and goes through the same rules (one call at a time, daily allowance, computer online); exactly one answer wins (409 `invite_already_handled`), and an answer after expiry is 410 `invite_expired`. A decline stores a short note (`busy`, `outside`, `text`, or ≤ 60 characters) that the connector's long-poll returns.
   4. **The agent speaks first:** the answered call's first user turn is `[The owner answered your call. You rang because: <reason>. Tell them, then let them talk. <STAY_ON_CALL_RULE>]` (every agent learns the hang-up marker this way; Claude Code's voice system prompt and the connector's call preamble say it on every call). `STAY_ON_CALL_RULE` (contracts) lets an agent hang up only after the owner says goodbye or asks it to: delivering its news is not the end of the call (amended 2026-10-08, after Hermes hung up right after giving its result), and `channel.open` carries `resume_ref` so the connector resumes that session (Claude Code `--resume`, `codex exec resume`, ACP `session/load` when advertised). A resume that fails falls back to a new session; the reason line is still sent.
@@ -2293,3 +2293,45 @@ lost call was made while offline.
   throughout.
 - The 8 s limit also applies to the first connection of a call.
 - No gateway or contract change. The remembered calls are lost if the app is killed.
+
+## ADR-063: A ring during another call waits and rings once after it (2026-12-26)
+
+### Context
+
+A ring that arrived while the owner was on a call was refused with `owner_busy`. Nothing was
+recorded, no missed call showed, and it was never tried again.
+
+### Decision
+
+- A ring asked for by an agent (`POST /v1/connectors/ring`, MCP `ring_me`) while the owner is on a
+  call with another agent is kept as a held invite in `ring-invites.json`: never sent to a phone,
+  never counted as pending.
+- A held row has `held: true` and status `missed` until it rings. The contract's statuses do not
+  change, and an older gateway reads the row as a ring that is over. A new status would make every
+  held row unreadable to it, and it does not start when no row in the file can be read.
+- The answer stays `409 owner_busy`, with a message saying Twring will ring when the call ends, and
+  `held_invite_id`. A new code or a 2xx would break installed connectors and the Hermes plugin.
+- Five seconds after the owner's call ends, and only if they have no other live call, the newest
+  held ring rings once as a normal 30 s ring. Every other held ring becomes a missed call.
+- A held ring also becomes a missed call when Do Not Disturb or quiet hours is on by then, there
+  are no minutes or no ring phone, another ring is going, or it is 10 minutes old (even while the
+  call goes on).
+- A missed call that never rang gets the usual history entry and chat card. iPhones get the usual
+  alert. Android phones get a message push with the fixed text "Missed call", because the installed
+  app shows a missed call only for a ring it showed.
+- Not held: a ring from the agent the owner is on the call with (hooks ring during their own call),
+  finished-call results and approvals (they already push at once), and the test ring.
+- A held ring from an agent is dropped as cancelled when the owner has been on a call with that
+  agent in the meantime. A call to it that nobody joined does not count.
+- The hourly limit counts a held ring once, when it is asked for.
+- After a restart, held rings under 10 minutes old ring after the delay.
+
+### Consequences
+
+- The reason can be up to 10 minutes old when the phone rings.
+- Old clients cannot cancel a held ring. Hermes learns that a ring will follow only with a plugin
+  release. No app change.
+
+### Rollback
+
+Stop passing `hold`. An older build treats held rings as over: they never ring.

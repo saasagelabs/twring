@@ -17,7 +17,7 @@ import { toSafeError } from '../redact';
 import type { CallHistoryRepository } from '../store/repositories';
 
 import type { PushPayload, PushSender, PushTarget } from '@twring/push';
-import type { InviteRecord, RingStores } from './store';
+import { isHeld, neverRang, type InviteRecord, type RingStores } from './store';
 
 /**
  * The agent rings the owner (ADR-024). Owns invites from the ring to their end: the 30 s expiry
@@ -25,6 +25,9 @@ import type { InviteRecord, RingStores } from './store';
  * cancels, the connector's long-poll, and the pushes that make the phone ring and stop ringing.
  * Invites live in a file collection, so a restart keeps them; `recover` settles what expired
  * while the gateway was down.
+ *
+ * A ring that comes while the owner is on another call can be held (ADR-063): nothing is sent, and
+ * after that call it rings once, or becomes a missed call.
  */
 
 export interface RingLogger {
@@ -68,6 +71,13 @@ export interface RingServiceOptions {
   ringPlatforms?: readonly ('android' | 'ios')[];
   /** Whether the owner is on a call right now (a call nobody is on does not count). */
   inCall: (userId: string) => boolean;
+  /**
+   * Whether the owner has any call that is not over, one still connecting included (default
+   * `inCall`). A held ring never rings during one.
+   */
+  hasLiveCall?: (userId: string) => boolean;
+  /** Whether the owner's call is with this agent: its rings are then refused, never held. */
+  inCallWith?: (userId: string, agentId: string) => boolean;
   scheduler: Pick<Scheduler, 'setTimeout'>;
   now?: () => Date;
   logger: RingLogger;
@@ -96,7 +106,24 @@ export interface RingTarget {
   messageId?: string;
   /** Set only by `POST /v1/ring/test`: the one caller allowed to ring as the demo line. */
   testRing?: true;
+  /** While the owner is on a call with another agent, keep the ring and ring after that call. */
+  hold?: true;
 }
+
+/** `held`: refused now, but it rings once after the owner's call (ADR-063). */
+export type RingResult = { invite: InviteRecord } | { refused: RingRefusal; held?: InviteRecord };
+
+/** A held ring older than this is a missed call: its reason is out of date. */
+export const HELD_RING_MAX_AGE_MS = 10 * 60_000;
+
+/**
+ * From the end of the owner's call to a held ring: time for the phone to leave the room, give the
+ * audio back and end the system call.
+ */
+export const HELD_RING_DELAY_MS = 5_000;
+
+/** How soon a held ring whose missed call could not be saved is tried again. */
+export const HELD_RING_RETRY_MS = 60_000;
 
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
@@ -182,6 +209,10 @@ export class RingService {
   /** The connector cancelled while an answer was starting: applied if that answer fails. */
   private readonly cancelledWhileAnswering = new Set<string>();
   private readonly background = new Set<Promise<void>>();
+  /** Per user: the wait between the end of their call and their held ring. */
+  private readonly releases = new Map<string, () => void>();
+  /** Shutting down: held rings stay held for `recover`. */
+  private draining = false;
 
   constructor(private readonly options: RingServiceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -191,8 +222,17 @@ export class RingService {
   async recover(): Promise<void> {
     const now = this.now().getTime();
     for (const invite of await this.options.stores.invites.all()) {
-      if (invite.status !== 'pending') continue;
       const left = Date.parse(invite.expires_at) - now;
+      if (isHeld(invite)) {
+        if (left <= 0) await this.expireHeld(invite);
+        else {
+          this.armHeld(invite, left);
+          // No call survives a restart, so nothing else would release it.
+          this.scheduleRelease(invite.user_id);
+        }
+        continue;
+      }
+      if (invite.status !== 'pending') continue;
       if (left <= 0) await this.expire(invite.id);
       else this.arm(invite.id, left);
     }
@@ -246,7 +286,7 @@ export class RingService {
   }
 
   /** Places a ring, or says why not. Owner availability comes first, then limits. */
-  async ring(target: RingTarget): Promise<{ invite: InviteRecord } | { refused: RingRefusal }> {
+  async ring(target: RingTarget): Promise<RingResult> {
     const { stores } = this.options;
     const now = this.now();
     // The demo line is not a saved agent: only the test-ring route may ring as it.
@@ -254,8 +294,36 @@ export class RingService {
       return { refused: 'agent_not_saved' };
     }
     const unavailable = await this.unavailability(target.userId, now, target.testRing === true);
+    if (
+      unavailable === 'owner_busy' &&
+      target.hold === true &&
+      this.options.inCallWith?.(target.userId, target.agentId) !== true
+    ) {
+      return this.hold(target, now);
+    }
     if (unavailable !== undefined) return { refused: unavailable };
     const invite: InviteRecord = {
+      ...(await this.newInvite(target, now)),
+      status: 'pending',
+      expires_at: new Date(now.getTime() + RING_INVITE_TTL_MS).toISOString(),
+    };
+    const refused = await stores.invites.create<RingRefusal>(invite, now, (mine) =>
+      this.anotherRings(mine) ? 'ring_pending' : this.overRate(mine, target.agentId, now),
+    );
+    if (refused !== undefined) return { refused };
+    this.options.logger.info(
+      { event: 'ring_created', invite_id: invite.id, agent_id: invite.agent_id },
+      'agent rang its owner',
+    );
+    this.startRinging(invite, now);
+    return { invite };
+  }
+
+  private async newInvite(
+    target: RingTarget,
+    now: Date,
+  ): Promise<Omit<InviteRecord, 'status' | 'expires_at'>> {
+    return {
       id: (this.options.newInviteId ?? newInviteId)(),
       user_id: target.userId,
       ...(target.connectorId !== undefined && { connector_id: target.connectorId }),
@@ -265,28 +333,30 @@ export class RingService {
       reason: await this.ringReason(target.userId, target.agentId, target.reason),
       ...(target.sessionRef !== undefined && { session_ref: target.sessionRef }),
       ...(target.messageId !== undefined && { message_id: target.messageId }),
-      status: 'pending',
       created_at: now.toISOString(),
-      expires_at: new Date(now.getTime() + RING_INVITE_TTL_MS).toISOString(),
     };
+  }
+
+  private anotherRings(mine: readonly InviteRecord[]): boolean {
+    const now = this.now().getTime();
+    return mine.some((row) => row.status === 'pending' && Date.parse(row.expires_at) > now);
+  }
+
+  private overRate(
+    mine: readonly InviteRecord[],
+    agentId: string,
+    now: Date,
+  ): 'ring_rate_limited' | undefined {
     const hourAgo = now.getTime() - 60 * 60_000;
-    const refused = await stores.invites.create<RingRefusal>(invite, now, (mine) => {
-      if (
-        mine.some((row) => row.status === 'pending' && Date.parse(row.expires_at) > now.getTime())
-      ) {
-        return 'ring_pending';
-      }
-      const recent = mine.filter(
-        (row) => row.agent_id === target.agentId && Date.parse(row.created_at) > hourAgo,
-      );
-      return recent.length >= RING_RATE_PER_AGENT_PER_HOUR ? 'ring_rate_limited' : undefined;
-    });
-    if (refused !== undefined) return { refused };
-    this.arm(invite.id, RING_INVITE_TTL_MS);
-    this.options.logger.info(
-      { event: 'ring_created', invite_id: invite.id, agent_id: invite.agent_id },
-      'agent rang its owner',
+    const recent = mine.filter(
+      (row) => row.agent_id === agentId && Date.parse(row.created_at) > hourAgo,
     );
+    return recent.length >= RING_RATE_PER_AGENT_PER_HOUR ? 'ring_rate_limited' : undefined;
+  }
+
+  /** Arms the ring's end and pushes it to the phones: a new ring, or a held one after the call. */
+  private startRinging(invite: InviteRecord, now: Date): void {
+    this.arm(invite.id, RING_INVITE_TTL_MS);
     this.track(
       this.ringPhones(invite, {
         type: 'cord.ring',
@@ -299,7 +369,174 @@ export class RingService {
         server_time: now.toISOString(),
       }),
     );
-    return { invite };
+  }
+
+  /** Keeps a ring for after the owner's call. Only the hourly limit can still refuse it. */
+  private async hold(target: RingTarget, now: Date): Promise<RingResult> {
+    const held: InviteRecord = {
+      ...(await this.newInvite(target, now)),
+      status: 'missed',
+      held: true,
+      expires_at: new Date(now.getTime() + HELD_RING_MAX_AGE_MS).toISOString(),
+    };
+    const refused = await this.options.stores.invites.create<RingRefusal>(held, now, (mine) =>
+      this.overRate(mine, target.agentId, now),
+    );
+    if (refused !== undefined) return { refused };
+    this.armHeld(held, HELD_RING_MAX_AGE_MS);
+    this.options.logger.info(
+      { event: 'ring_held', invite_id: held.id, agent_id: held.agent_id },
+      'ring waits for the end of a call',
+    );
+    // The call ended while the row was being written: its end may have found nothing to release.
+    if (!this.onLiveCall(target.userId)) this.scheduleRelease(target.userId);
+    return { refused: 'owner_busy', held };
+  }
+
+  /**
+   * One of this person's calls is over. Their held ring rings shortly, unless they are on another
+   * call by then. `agentId` is the agent they were on the call with, if they were: rings it had
+   * waiting are dropped, since the owner has just been with it. Returns at once and never throws.
+   */
+  callEnded(userId: string, agentId?: string): void {
+    if (agentId !== undefined) this.track(this.dropCalled(userId, agentId));
+    this.scheduleRelease(userId);
+  }
+
+  /** No held ring starts from now on (shutdown); `recover` takes them up after the restart. */
+  drain(): void {
+    this.draining = true;
+    for (const cancel of this.releases.values()) cancel();
+    this.releases.clear();
+  }
+
+  private onLiveCall(userId: string): boolean {
+    return (this.options.hasLiveCall ?? this.options.inCall)(userId);
+  }
+
+  private scheduleRelease(userId: string): void {
+    if (this.draining) return;
+    this.releases.get(userId)?.();
+    this.releases.set(
+      userId,
+      this.options.scheduler.setTimeout(() => {
+        this.releases.delete(userId);
+        this.track(this.releaseHeld(userId));
+      }, HELD_RING_DELAY_MS),
+    );
+  }
+
+  /** Rings the newest held ring that may ring; the others become missed calls. */
+  private async releaseHeld(userId: string): Promise<void> {
+    // That call's end comes back here.
+    if (this.onLiveCall(userId)) return;
+    try {
+      const held = await this.options.stores.invites.listHeld(userId);
+      let rang = false;
+      for (const invite of held) {
+        const outcome = rang ? 'superseded' : await this.release(invite, held.length - 1);
+        if (outcome === 'owner_busy') return;
+        if (outcome === 'rang') rang = true;
+        else if (outcome !== 'gone') await this.settleHeld(invite, 'missed', outcome);
+      }
+    } catch (error) {
+      // What is still held becomes a missed call when its time runs out.
+      this.options.logger.warn(
+        { event: 'ring_release_failed', err: toSafeError(error) },
+        'could not release a held ring',
+      );
+    }
+  }
+
+  /** Starts one held ring, or says why it must not ring (`owner_busy`: it stays held). */
+  private async release(
+    invite: InviteRecord,
+    others: number,
+  ): Promise<'rang' | 'gone' | 'stale' | RingRefusal> {
+    if (Date.parse(invite.expires_at) <= this.now().getTime()) return 'stale';
+    const unavailable = await this.unavailability(invite.user_id, this.now(), false);
+    if (unavailable !== undefined) return unavailable;
+    const reason = await this.ringReason(invite.user_id, invite.agent_id, invite.reason);
+    const now = this.now();
+    const released = await this.options.stores.invites.release<RingRefusal>(
+      invite.id,
+      { now, expiresAt: new Date(now.getTime() + RING_INVITE_TTL_MS), reason },
+      (mine) => {
+        if (this.draining || this.onLiveCall(invite.user_id)) return 'owner_busy';
+        return this.anotherRings(mine) ? 'ring_pending' : undefined;
+      },
+    );
+    if (released === undefined) return 'gone';
+    if ('refused' in released) return released.refused;
+    this.options.logger.info(
+      {
+        event: 'ring_released',
+        invite_id: invite.id,
+        agent_id: invite.agent_id,
+        held_ms: this.heldMs(invite),
+        others,
+      },
+      'held ring rings now',
+    );
+    this.startRinging(released.invite, now);
+    return 'rang';
+  }
+
+  private async dropCalled(userId: string, agentId: string): Promise<void> {
+    for (const invite of await this.options.stores.invites.listHeld(userId)) {
+      if (invite.agent_id !== agentId) continue;
+      if ((await this.settleHeld(invite, 'cancelled')) === undefined) continue;
+      this.options.logger.info(
+        { event: 'ring_held_dropped', invite_id: invite.id, why: 'called_agent' },
+        'held ring dropped',
+      );
+    }
+  }
+
+  /** Ends a ring that is still held; undefined when it no longer is. */
+  private async settleHeld(
+    invite: InviteRecord,
+    status: 'missed' | 'cancelled',
+    why?: string,
+  ): Promise<InviteRecord | undefined> {
+    // Again: the chat may have become private while the ring waited.
+    const reason = await this.ringReason(invite.user_id, invite.agent_id, invite.reason);
+    const settled = await this.finish(invite.id, status, undefined, undefined, { reason });
+    if (settled === undefined || status !== 'missed') return settled;
+    this.options.logger.info(
+      { event: 'ring_held_missed', invite_id: invite.id, why, held_ms: this.heldMs(invite) },
+      'held ring became a missed call',
+    );
+    await this.recordMissed(settled);
+    return settled;
+  }
+
+  private heldMs(invite: InviteRecord): number {
+    return this.now().getTime() - Date.parse(invite.created_at);
+  }
+
+  private armHeld(invite: InviteRecord, ms: number): void {
+    this.timers.get(invite.id)?.();
+    this.timers.set(
+      invite.id,
+      this.options.scheduler.setTimeout(() => {
+        this.timers.delete(invite.id);
+        this.track(this.expireHeld(invite));
+      }, ms),
+    );
+  }
+
+  /** A held ring whose time ran out. Tried again if it cannot be saved: it must not wait for ever. */
+  private async expireHeld(invite: InviteRecord): Promise<void> {
+    try {
+      await this.settleHeld(invite, 'missed', 'stale');
+    } catch (error) {
+      this.options.logger.warn(
+        { event: 'ring_held_expiry_failed', invite_id: invite.id, err: toSafeError(error) },
+        'could not end a held ring',
+      );
+      if (!this.draining) this.armHeld(invite, HELD_RING_RETRY_MS);
+    }
   }
 
   async settings(userId: string): Promise<RingSettings> {
@@ -310,11 +547,18 @@ export class RingService {
     return this.now();
   }
 
-  async pushMessage(userId: string, payload: MessagePush): Promise<number> {
-    const { devices } = await this.sendPush(userId, payload, {
-      priority: 'normal',
-      ttlSeconds: 86400,
-    });
+  /** `platform`: only that platform's phones. */
+  async pushMessage(
+    userId: string,
+    payload: MessagePush,
+    platform?: 'android' | 'ios',
+  ): Promise<number> {
+    const { devices } = await this.sendPush(
+      userId,
+      payload,
+      { priority: 'normal', ttlSeconds: 86400 },
+      platform,
+    );
     return devices;
   }
 
@@ -379,7 +623,7 @@ export class RingService {
   }
 
   /**
-   * The invite once it is no longer pending, or after `waitMs` (then still pending). Undefined
+   * The invite once it is over, or after `waitMs` (then still pending or held). Undefined
    * when it is not this user's. Ends early when `signal` aborts (the connector went away).
    */
   async waitForOutcome(
@@ -388,8 +632,10 @@ export class RingService {
     waitMs: number,
     signal?: AbortSignal,
   ): Promise<InviteRecord | undefined> {
+    const open = (row: InviteRecord | undefined) =>
+      row !== undefined && (row.status === 'pending' || isHeld(row));
     const first = await this.get(userId, id);
-    if (first === undefined || first.status !== 'pending' || waitMs <= 0) return first;
+    if (!open(first) || waitMs <= 0) return first;
     // Gone before the wait began: 'abort' never fires again, so don't hold a waiter for nothing.
     if (signal?.aborted === true) return first;
     await new Promise<void>((resolve) => {
@@ -407,7 +653,7 @@ export class RingService {
       signal?.addEventListener('abort', done, { once: true });
       // Settled between the first read and now: no wake-up will come for it.
       void this.get(userId, id).then((now) => {
-        if (now?.status !== 'pending') done();
+        if (!open(now)) done();
       });
     });
     return this.get(userId, id);
@@ -415,7 +661,13 @@ export class RingService {
 
   /** The agent changed its mind. Resolves the invite as it now stands. */
   async cancel(userId: string, id: string): Promise<InviteRecord | undefined> {
-    const invite = await this.get(userId, id);
+    let invite = await this.get(userId, id);
+    if (invite !== undefined && isHeld(invite)) {
+      const settled = await this.settleHeld(invite, 'cancelled');
+      if (settled !== undefined) return settled;
+      // It started ringing (or ended) just now.
+      invite = await this.get(userId, id);
+    }
     if (invite === undefined || invite.status !== 'pending') return invite;
     if (this.answering.has(id)) {
       // An answer is starting the call: if that call is refused, the ring ends cancelled rather
@@ -552,6 +804,8 @@ export class RingService {
     // Delete first, then wake: a long-poll that wakes must find the invite gone (404), not
     // still pending.
     const deleted = await this.options.stores.invites.deleteAllForUser(userId);
+    this.releases.get(userId)?.();
+    this.releases.delete(userId);
     for (const invite of mine) {
       this.timers.get(invite.id)?.();
       this.timers.delete(invite.id);
@@ -566,8 +820,9 @@ export class RingService {
     while (this.background.size > 0) await Promise.allSettled([...this.background]);
   }
 
-  /** Stops every timer (shutdown). Pending invites are settled by `recover` on the next start. */
+  /** Stops every timer (shutdown). Open invites are settled by `recover` on the next start. */
   close(): void {
+    this.drain();
     for (const cancel of this.timers.values()) cancel();
     this.timers.clear();
   }
@@ -614,12 +869,16 @@ export class RingService {
     }
   }
 
-  /** Settles a pending invite, wakes long-polls, and tells the phones to stop ringing. */
+  /**
+   * Settles a pending invite (with `held`, one still held), wakes long-polls, and tells the phones
+   * to stop ringing.
+   */
   private async finish(
     id: string,
     status: Exclude<InviteStatus, 'pending'>,
     note?: string,
     answeredBy?: AnsweredBy,
+    held?: { reason: string },
   ): Promise<InviteRecord | undefined> {
     const settled = await this.options.stores.invites.settle(
       id,
@@ -627,20 +886,24 @@ export class RingService {
       this.now(),
       note,
       answeredBy,
+      held,
     );
     if (settled === undefined) return undefined;
     this.timers.get(id)?.();
     this.timers.delete(id);
     this.wake(id);
     this.options.logger.info({ event: 'ring_settled', invite_id: id, status }, `ring ${status}`);
-    this.pushToUser(settled.user_id, {
-      type: 'cord.ring_cancel',
-      user_ref: userRef(settled.user_id),
-      invite_id: id,
-      status,
-      agent_name: settled.agent_name,
-      agent_id: settled.agent_id,
-    });
+    // A ring no phone rang for has nothing to stop; only its missed call is news.
+    if (!neverRang(settled) || status === 'missed') {
+      this.pushToUser(settled.user_id, {
+        type: 'cord.ring_cancel',
+        user_ref: userRef(settled.user_id),
+        invite_id: id,
+        status,
+        agent_name: settled.agent_name,
+        agent_id: settled.agent_id,
+      });
+    }
     if (this.options.onSettled) {
       try {
         await this.options.onSettled(settled);
@@ -695,6 +958,7 @@ export class RingService {
     userId: string,
     payload: PushPayload,
     options?: { priority: 'high' | 'normal'; ttlSeconds: number },
+    platform?: 'android' | 'ios',
   ): Promise<{ devices: number; sent: number; skipped: number }> {
     const { push, logger } = this.options;
     if (push === undefined) {
@@ -710,7 +974,9 @@ export class RingService {
       );
       return { devices: 0, sent: 0, skipped: 0 };
     }
-    const devices = await this.phones(userId);
+    const devices = (await this.phones(userId)).filter(
+      ({ target }) => platform === undefined || target.platform === platform,
+    );
     const results = await Promise.all(
       devices.map(async (phone) => {
         const outcome = await push

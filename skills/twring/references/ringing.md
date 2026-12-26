@@ -28,7 +28,7 @@ The phone rings for 30 seconds.
 
 **Refusals (2)** say why:
 - Do Not Disturb or quiet hours is on;
-- they're on another call;
+- they're on another call: Twring rings them once when that call ends, so don't ring again;
 - the phone is already ringing for another call;
 - this agent has rung six times in the last hour.
 

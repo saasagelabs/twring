@@ -228,8 +228,26 @@ export const inviteRecordSchema = z.object({
   answered_by: deviceIdSchema.optional(),
   /** The call the answer started, so the same phone can repeat a lost answer. */
   call_id: z.string().max(100).optional(),
+  /**
+   * The ring came while the owner was on another call and waits for its end (ADR-063). While it
+   * waits (`isHeld`) its status is already `missed`: every reader that does not know held rings,
+   * a rolled-back gateway included, then sees a ring that is over, never one that is ringing.
+   */
+  held: z.literal(true).optional(),
+  /** When a held ring started ringing. */
+  released_at: z.iso.datetime().optional(),
 });
 export type InviteRecord = z.infer<typeof inviteRecordSchema>;
+
+/** A held ring that no phone has rung for. */
+export function neverRang(invite: InviteRecord): boolean {
+  return invite.held === true && invite.released_at === undefined;
+}
+
+/** A held ring still waiting for the owner's call to end. */
+export function isHeld(invite: InviteRecord): boolean {
+  return neverRang(invite) && invite.handled_at === undefined;
+}
 
 /** Invites older than this are pruned (the hourly ring limit only needs the last hour). */
 const INVITE_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -249,6 +267,11 @@ export class InviteRepository {
     return (await this.rows.read())
       .filter((row) => row.user_id === userId && (status === undefined || row.status === status))
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  /** The user's rings waiting for their call to end, newest first. */
+  async listHeld(userId: string): Promise<InviteRecord[]> {
+    return (await this.list(userId)).filter(isHeld);
   }
 
   /**
@@ -272,8 +295,35 @@ export class InviteRepository {
   }
 
   /**
+   * Starts a held ring: it becomes an ordinary pending invite, unless `refuse` (run under the
+   * collection lock, against the user's current invites) names a reason not to. Undefined when it
+   * is no longer held.
+   */
+  release<R extends string>(
+    id: string,
+    changes: { now: Date; expiresAt: Date; reason: string },
+    refuse: (mine: readonly InviteRecord[]) => R | undefined,
+  ): Promise<{ invite: InviteRecord } | { refused: R } | undefined> {
+    return this.rows.update<{ invite: InviteRecord } | { refused: R } | undefined>((items) => {
+      const row = items.find((item) => item.id === id);
+      if (row === undefined || !isHeld(row)) return { items, result: undefined };
+      const refused = refuse(items.filter((item) => item.user_id === row.user_id));
+      if (refused !== undefined) return { items, result: { refused } };
+      const invite: InviteRecord = {
+        ...row,
+        status: 'pending',
+        reason: changes.reason,
+        released_at: changes.now.toISOString(),
+        expires_at: changes.expiresAt.toISOString(),
+      };
+      return { items: items.map((item) => (item === row ? invite : item)), result: { invite } };
+    });
+  }
+
+  /**
    * Moves a pending invite to `status`, atomically. Resolves the updated row, or undefined when
-   * the invite is gone or no longer pending (someone else handled it first).
+   * the invite is gone or no longer pending (someone else handled it first). With `held`, moves a
+   * ring that is still held instead, with that reason.
    */
   settle(
     id: string,
@@ -281,11 +331,13 @@ export class InviteRepository {
     now: Date,
     note?: string,
     answeredBy?: { deviceId?: string; callId?: string },
+    held?: { reason: string },
   ): Promise<InviteRecord | undefined> {
     return this.rows.update((items) => {
       let updated: InviteRecord | undefined;
       const next = items.map((row) => {
-        if (row.id !== id || row.status !== 'pending') return row;
+        if (row.id !== id || !(held === undefined ? row.status === 'pending' : isHeld(row)))
+          return row;
         updated = {
           ...row,
           status,
@@ -293,6 +345,7 @@ export class InviteRepository {
           ...(note !== undefined && note !== '' && { note }),
           ...(answeredBy?.deviceId !== undefined && { answered_by: answeredBy.deviceId }),
           ...(answeredBy?.callId !== undefined && { call_id: answeredBy.callId }),
+          ...(held !== undefined && { reason: held.reason }),
         };
         return updated;
       });
