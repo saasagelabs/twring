@@ -116,3 +116,8 @@ export function messageKeys(config: CredentialKeys): CredentialKeys {
 export function messageAad(userId: string, threadId: string, messageId: string): string {
   return `cord-message:v1:${userId}:${threadId}:${messageId}`;
 }
+
+/** The additional authenticated data for one work list task's text (ADR-064). */
+export function taskAad(userId: string, threadId: string, taskId: string): string {
+  return `cord-task:v1:${userId}:${threadId}:${taskId}`;
+}

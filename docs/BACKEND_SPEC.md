@@ -83,6 +83,14 @@ Server-side connection test.
 
 Delete profile + credential material.
 
+### `GET /v1/agents/:agentId/tasks`
+
+The agent's work list (ADR-064), newest update first: `{tasks: [{id, agent_id, title, state, note?, source?, created_at, updated_at}]}`. `source` is `{kind: "call", call_id, message_id?}` (`message_id` is the call's card, once the call has ended) or `{kind: "message", message_id}`. Empty for a private chat. The agent writes the list with `POST /v1/connectors/tasks` (AGENT_ADAPTER_SPEC). Every change sends `{type: "tasks.changed", agent_id}` to the person's phones.
+
+### `DELETE /v1/agents/:agentId/tasks/:taskId`
+
+Takes one task off the list (204; 404 `task_not_found`). The agent is not told and its work goes on.
+
 ## 4. Authentication
 
 Use Supabase Auth initially if it remains the shortest reliable path.

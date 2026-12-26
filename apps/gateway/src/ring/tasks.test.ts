@@ -1,0 +1,324 @@
+import {
+  connectorTaskListSchema,
+  errorResponseSchema,
+  TASK_DONE_TTL_MS,
+  taskListResponseSchema,
+  type ThreadSocketFrame,
+} from '@twring/contracts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { startConnectorGateway, type ConnectorGateway } from '../connectors/harness';
+import { CredentialCipher, messageKeys } from '../store/cipher';
+import { ThreadService } from '../threads/service';
+import { SqliteThreadStore } from '../threads/store';
+
+const gateways: ConnectorGateway[] = [];
+afterEach(async () => {
+  await Promise.all(gateways.splice(0).map((g) => g.close()));
+});
+async function gateway(options: Parameters<typeof startConnectorGateway>[0] = {}) {
+  const g = await startConnectorGateway({ ring: { push: () => 'sent' }, threads: {}, ...options });
+  gateways.push(g);
+  return g;
+}
+async function setupAgent(g: ConnectorGateway, user = 'alice') {
+  const paired = await g.pair(user);
+  const agentId = await g.createAgent(user, paired.connectorId);
+  return { ...paired, agentId };
+}
+const cp = (value: number) => String.fromCodePoint(value);
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+const code = (res: { json(): unknown }) => errorResponseSchema.parse(res.json()).error.code;
+const save = (g: ConnectorGateway, token: string, task: Record<string, unknown> = {}) =>
+  g.send('POST', '/v1/connectors/tasks', {
+    headers: bearer(token),
+    body: { local_agent: 'claude-code', key: 'report', ...task },
+  });
+const list = async (g: ConnectorGateway, agentId: string, user = 'alice') => {
+  const res = await g.send('GET', `/v1/agents/${agentId}/tasks`, { user });
+  expect(res.statusCode).toBe(200);
+  return taskListResponseSchema.parse(res.json()).tasks;
+};
+const changed = (g: ConnectorGateway) =>
+  g.threadFrames.filter(({ frame }) => frame.type === 'tasks.changed');
+
+describe('the work list', () => {
+  it('is written by the computer, read by the phone, and announced to the phones', async () => {
+    const g = await gateway();
+    const { token, agentId } = await setupAgent(g);
+    const first = await save(g, token, { title: 'Send the report' });
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual({ key: 'report', state: 'working', created: true });
+    const second = await save(g, token, { state: 'needs_you', note: 'Which month?' });
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toEqual({ key: 'report', state: 'needs_you', created: false });
+    const tasks = await list(g, agentId);
+    expect(tasks).toMatchObject([
+      { agent_id: agentId, title: 'Send the report', state: 'needs_you', note: 'Which month?' },
+    ]);
+    expect(tasks[0]).not.toHaveProperty('source');
+    const open = await g.send('GET', '/v1/connectors/tasks?local_agent=claude-code', {
+      headers: bearer(token),
+    });
+    expect(connectorTaskListSchema.parse(open.json()).tasks).toMatchObject([
+      { key: 'report', title: 'Send the report', state: 'needs_you', note: 'Which month?' },
+    ]);
+    expect(changed(g)).toEqual([
+      { userId: 'alice', frame: { type: 'tasks.changed', agent_id: agentId } },
+      { userId: 'alice', frame: { type: 'tasks.changed', agent_id: agentId } },
+    ]);
+  });
+
+  it('sends no frame for an unchanged update, and never a message, ring or push', async () => {
+    const g = await gateway();
+    const { token, agentId } = await setupAgent(g);
+    await save(g, token, { title: 'T' });
+    const again = await save(g, token, { title: 'T', state: 'working' });
+    expect([again.statusCode, again.json()]).toEqual([
+      200,
+      { key: 'report', state: 'working', created: false },
+    ]);
+    await save(g, token, { state: 'needs_you' });
+    expect(changed(g)).toHaveLength(2);
+    expect(g.threadFrames).toHaveLength(2);
+    expect(g.ring!.pushes).toEqual([]);
+    const page = await g.send('GET', `/v1/agents/${agentId}/messages`, { user: 'alice' });
+    expect(page.json()).toEqual({ messages: [], has_more: false });
+  });
+
+  it('the owner removes a task; a late done does not bring it back, a new start does', async () => {
+    const g = await gateway();
+    const { token, agentId } = await setupAgent(g);
+    await save(g, token, { title: 'T' });
+    const [task] = await list(g, agentId);
+    const path = `/v1/agents/${agentId}/tasks/${task!.id}`;
+    expect((await g.send('DELETE', path, { user: 'alice' })).statusCode).toBe(204);
+    expect(await list(g, agentId)).toEqual([]);
+    expect(changed(g)).toHaveLength(2);
+    const gone = await g.send('DELETE', path, { user: 'alice' });
+    expect([gone.statusCode, code(gone)]).toEqual([404, 'task_not_found']);
+    const late = await save(g, token, { title: 'T', state: 'done' });
+    expect([late.statusCode, late.json()]).toEqual([
+      200,
+      { key: 'report', state: 'working', created: false, removed: true },
+    ]);
+    expect(changed(g)).toHaveLength(2);
+    expect((await save(g, token, { title: 'T', state: 'working' })).statusCode).toBe(201);
+    expect(await list(g, agentId)).toHaveLength(1);
+  });
+
+  it("answers 404 for another person's or agent's task and agent", async () => {
+    const g = await gateway();
+    const { token, agentId, connectorId } = await setupAgent(g);
+    const bob = await setupAgent(g, 'bob');
+    const gemini = await g.createAgent('alice', connectorId, 'gemini');
+    await save(g, token, { title: 'T' });
+    const [task] = await list(g, agentId);
+    for (const [user, agent] of [
+      ['bob', agentId],
+      ['bob', bob.agentId],
+      ['alice', gemini],
+    ] as const) {
+      const res = await g.send('DELETE', `/v1/agents/${agent}/tasks/${task!.id}`, { user });
+      expect(res.statusCode).toBe(404);
+    }
+    expect((await g.send('GET', `/v1/agents/${agentId}/tasks`, { user: 'bob' })).statusCode).toBe(
+      404,
+    );
+    const theirs = await save(g, bob.token, { state: 'done' });
+    expect([theirs.statusCode, code(theirs)]).toEqual([404, 'task_not_found']);
+    expect(await list(g, agentId)).toMatchObject([{ state: 'working' }]);
+    expect(
+      (await g.send('DELETE', `/v1/agents/${agentId}/tasks/nope`, { user: 'alice' })).statusCode,
+    ).toBe(404);
+  });
+
+  it('refuses a private chat, and empties the list of one that becomes private', async () => {
+    const g = await gateway();
+    const { token, agentId } = await setupAgent(g);
+    await save(g, token, { title: 'T' });
+    await g.threads!.store.setPrivate('alice', agentId);
+    expect(await list(g, agentId)).toEqual([]);
+    const saved = await save(g, token, { title: 'T' });
+    expect([saved.statusCode, code(saved)]).toEqual([409, 'private_chat']);
+    const read = await g.send('GET', '/v1/connectors/tasks?local_agent=claude-code', {
+      headers: bearer(token),
+    });
+    expect([read.statusCode, code(read)]).toEqual([409, 'private_chat']);
+  });
+
+  it('refuses a shared computer and a scoped session', async () => {
+    const g = await gateway();
+    const { token, agentId } = await setupAgent(g);
+    expect((await save(g, token, { title: 'T', session_scope: 'someone' })).statusCode).toBe(400);
+    const find = g.stores.connectors.findByTokenHash.bind(g.stores.connectors);
+    vi.spyOn(g.stores.connectors, 'findByTokenHash').mockImplementation(async (hash) => {
+      const record = await find(hash);
+      return record && { ...record, shared: true };
+    });
+    for (const res of [
+      await save(g, token, { title: 'T' }),
+      await g.send('GET', '/v1/connectors/tasks?local_agent=claude-code', {
+        headers: bearer(token),
+      }),
+    ])
+      expect([res.statusCode, code(res)]).toEqual([403, 'session_scoped']);
+    expect(await list(g, agentId)).toEqual([]);
+  });
+
+  it('refuses the 21st open task, an unsaved agent, a bad token and too many requests', async () => {
+    const g = await gateway();
+    const { token } = await setupAgent(g);
+    for (let i = 0; i < 20; i++)
+      expect((await save(g, token, { key: `k${i}`, title: 'T' })).statusCode).toBe(201);
+    const full = await save(g, token, { title: 'T' });
+    expect([full.statusCode, code(full)]).toEqual([409, 'tasks_full']);
+    const unsaved = await save(g, token, { local_agent: 'gemini', title: 'T' });
+    expect([unsaved.statusCode, code(unsaved)]).toEqual([404, 'agent_not_saved']);
+    expect((await save(g, `cct_${'z'.repeat(43)}`, { title: 'T' })).statusCode).toBe(401);
+    let last = 0;
+    for (let i = 0; i < 10; i++) last = (await save(g, token, { key: 'k0' })).statusCode;
+    expect(last).toBe(429);
+  });
+
+  it('cleans hostile text and refuses what is too long', async () => {
+    const g = await gateway();
+    const { token, agentId } = await setupAgent(g);
+    await save(g, token, {
+      title: `Pay\r\n${cp(0x202e)}<b>[now](https://x.example)</b>${cp(0)}`,
+      note: `line one\nline two${cp(0x2066)}`,
+    });
+    expect(await list(g, agentId)).toMatchObject([
+      { title: 'Pay <b>[now](https://x.example)</b>', note: 'line one line two' },
+    ]);
+    expect((await save(g, token, { title: 'x'.repeat(141) })).statusCode).toBe(400);
+    const huge = await save(g, token, { title: 'x'.repeat(1024 * 1024) });
+    expect(huge.statusCode).toBeGreaterThanOrEqual(400);
+    expect(huge.statusCode).toBeLessThan(500);
+    expect((await save(g, token, { title: '\n' })).statusCode).toBe(400);
+  });
+
+  it("keeps a typed message as the source, and drops anyone else's", async () => {
+    const g = await gateway();
+    const { token, agentId } = await setupAgent(g);
+    const bob = await setupAgent(g, 'bob');
+    const typed = (user: string, agent: string) =>
+      g.threads!.store.appendUserMessage(user, agent, {
+        clientId: '123e4567-e89b-42d3-a456-426614174000',
+        text: 'Send it',
+        status: 'answered',
+      });
+    const mine = await typed('alice', agentId);
+    const theirs = await typed('bob', bob.agentId);
+    const dropped = [theirs.message.id, `call_${'z'.repeat(20)}`, 'not-an-id', ''];
+    for (const [index, source] of dropped.entries())
+      expect((await save(g, token, { key: `x${index}`, title: 'X', source })).statusCode).toBe(201);
+    for (const task of await list(g, agentId)) expect(task).not.toHaveProperty('source');
+    await save(g, token, { title: 'T', source: mine.message.id });
+    expect((await list(g, agentId)).find((task) => task.title === 'T')?.source).toEqual({
+      kind: 'message',
+      message_id: mine.message.id,
+    });
+  });
+
+  it('keeps a live call as the source, and shows its card after the call', async () => {
+    const g = await gateway({ calls: {} });
+    const alice = await g.connect('alice');
+    const agentId = await g.createAgent('alice', alice.connectorId);
+    const bob = await g.connect('bob');
+    const bobAgent = await g.createAgent('bob', bob.connectorId);
+    const started = await g.send('POST', '/v1/calls', {
+      user: 'alice',
+      body: { agent_id: agentId },
+    });
+    expect(started.statusCode).toBe(201);
+    const callId = started.json<{ call_id: string }>().call_id;
+    await save(g, alice.token, { title: 'T', source: callId });
+    expect((await list(g, agentId))[0]!.source).toEqual({ kind: 'call', call_id: callId });
+    await save(g, bob.token, { title: 'T', source: callId });
+    expect((await list(g, bobAgent, 'bob'))[0]).not.toHaveProperty('source');
+
+    await g.threads!.service.recordCall('alice', {
+      kind: 'call',
+      call_id: callId,
+      agent_id: agentId,
+      agent_name: 'Laptop Claude',
+      started_at: '2026-12-26T10:00:00.000Z',
+      duration_s: 30,
+      outcome: 'completed',
+      end_reason: 'hangup',
+    });
+    const card = await g.threads!.store.findCall('alice', callId);
+    expect((await list(g, agentId))[0]!.source).toEqual({
+      kind: 'call',
+      call_id: callId,
+      message_id: card!.message.id,
+    });
+  });
+
+  it('goes with clear chat, delete agent and delete my data, over the routes', async () => {
+    const g = await gateway();
+    const { token, agentId } = await setupAgent(g);
+    await save(g, token, { title: 'T' });
+    await g.send('DELETE', `/v1/agents/${agentId}/messages`, { user: 'alice' });
+    expect(await list(g, agentId)).toEqual([]);
+    expect(g.threadFrames.slice(-2).map(({ frame }) => frame.type)).toEqual([
+      'thread.cleared',
+      'tasks.changed',
+    ]);
+    await save(g, token, { title: 'T' });
+    await g.send('DELETE', `/v1/agents/${agentId}`, { user: 'alice' });
+    expect(await g.threads!.store.listTasks('alice', agentId)).toEqual([]);
+    const next = await setupAgent(g);
+    await save(g, next.token, { title: 'T' });
+    expect((await g.send('DELETE', '/v1/me/data', { user: 'alice' })).statusCode).toBe(200);
+    expect(await g.threads!.store.listTasks('alice', next.agentId)).toEqual([]);
+  });
+});
+
+it('logs ids, state, counts and lengths, never the words or the key; the sweep tells phones', async () => {
+  let ms = Date.parse('2026-12-26T10:00:00.000Z');
+  const keys = { currentVersion: 1, keys: new Map([[1, Buffer.alloc(32, 7).toString('base64')]]) };
+  const store = new SqliteThreadStore(
+    ':memory:',
+    new CredentialCipher(messageKeys(keys)),
+    () => new Date(ms),
+  );
+  const logs: Record<string, unknown>[] = [];
+  const frames: ThreadSocketFrame[] = [];
+  const service = new ThreadService({
+    store,
+    agents: { get: () => Promise.resolve(undefined) },
+    agentFactory: () => () => Promise.reject(new Error('unused')),
+    agentStatus: () => 'offline',
+    hasLiveCallToAgent: () => false,
+    notify: (_user, frame) => frames.push(frame),
+    log: { info: (obj) => logs.push(obj), warn: (obj) => logs.push(obj) },
+  });
+  const agent = `agt_${'a'.repeat(20)}`;
+  await service.saveTask('u1', agent, { key: 'hush-key', title: 'Hush title', note: 'Hush note' });
+  await service.saveTask('u1', agent, { key: 'hush-key' });
+  await service.saveTask('u1', agent, { key: 'other', title: 'Hush two', state: 'done' });
+  const [first] = (await store.listTasks('u1', agent)).filter((task) => task.state === 'working');
+  await service.removeTask('u1', agent, first!.id);
+  ms += TASK_DONE_TTL_MS + 1;
+  await service.sweep();
+  expect(logs.map((entry) => entry.event)).toEqual([
+    'task_saved',
+    'task_saved',
+    'task_removed',
+    'tasks_expired',
+  ]);
+  expect(logs[0]).toEqual({
+    event: 'task_saved',
+    agent_id: agent,
+    task_id: first!.id,
+    state: 'working',
+    created: true,
+    title_length: 10,
+    note_length: 9,
+  });
+  expect(JSON.stringify(logs)).not.toMatch(/hush/i);
+  expect(frames).toEqual(Array(4).fill({ type: 'tasks.changed', agent_id: agent }));
+  await store.close();
+});

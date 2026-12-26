@@ -18,11 +18,14 @@ import {
   type ThreadSummary,
   type UserMessageStatus,
   type CallTranscript,
+  type ConnectorTaskList,
+  type Task,
 } from '@twring/contracts';
 
 import { messageAad, sealedSecretSchema, type CredentialCipher } from '../store/cipher';
 import { fileAad } from '../files/cipher';
 import { quoteOf, type Quote } from './quote';
+import { TaskTable, type TaskInput, type TaskSaved } from './tasks';
 
 /** A reply chunk's place in its reply; an envelope without one is a whole reply (chunk 0). */
 const chunkIndex = (envelope: SealedEnvelopeV1) => envelope.chunk?.index ?? 0;
@@ -144,7 +147,7 @@ export class ThreadStoreError extends Error {
 }
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
-function newId(prefix: 'thr' | 'msg'): string {
+function newId(prefix: 'thr' | 'msg' | 'tsk'): string {
   return `${prefix}_${[...randomBytes(20)].map((byte) => ALPHABET[byte & 31]).join('')}`;
 }
 
@@ -158,6 +161,7 @@ function cutText(text: string): { text: string; cut: boolean } {
 
 export class SqliteThreadStore {
   private readonly db: DatabaseSync;
+  private readonly tasks: TaskTable;
 
   constructor(
     path: string,
@@ -209,6 +213,7 @@ export class SqliteThreadStore {
       CREATE INDEX IF NOT EXISTS e2e_rewraps_for ON e2e_sealed_rewraps(user_id, agent_id, for_device);
       CREATE INDEX IF NOT EXISTS e2e_rewraps_by ON e2e_sealed_rewraps(user_id, by_device);
     `);
+    this.tasks = new TaskTable(this.db, cipher, now, () => newId('tsk'));
   }
 
   /**
@@ -723,13 +728,17 @@ export class SqliteThreadStore {
     return this.thread(userId, agentId)?.private === 1;
   }
 
-  /** Makes the chat private. One way: nothing turns a private chat back. */
-  async setPrivate(userId: string, agentId: string): Promise<void> {
-    this.transaction(() => {
+  /**
+   * Makes the chat private. One way: nothing turns a private chat back. Its work list goes, as the
+   * server can read it (ADR-064).
+   */
+  async setPrivate(userId: string, agentId: string): Promise<{ tasksGone: boolean }> {
+    return this.transaction(() => {
       const thread = this.ensureThread(userId, agentId);
       this.db
         .prepare('UPDATE threads SET private=1 WHERE id=? AND user_id=?')
         .run(thread.id, userId);
+      return { tasksGone: this.tasks.clear(thread.id) };
     });
   }
 
@@ -1500,7 +1509,7 @@ export class SqliteThreadStore {
   async clearThread(
     userId: string,
     agentId: string,
-  ): Promise<{ messages: number; fileIds: string[] }> {
+  ): Promise<{ messages: number; fileIds: string[]; tasksGone?: true }> {
     return this.transaction(() => {
       const thread = this.thread(userId, agentId);
       const fileIds = (
@@ -1516,7 +1525,8 @@ export class SqliteThreadStore {
       this.db
         .prepare('UPDATE threads SET last_message_at=NULL WHERE id=? AND user_id=?')
         .run(thread.id, userId);
-      return { messages: Number(count), fileIds };
+      const tasksGone = this.tasks.clear(thread.id);
+      return { messages: Number(count), fileIds, ...(tasksGone && { tasksGone }) };
     });
   }
 
@@ -1555,6 +1565,54 @@ export class SqliteThreadStore {
       this.db.prepare('DELETE FROM threads WHERE user_id=?').run(userId);
       return { messages: count.n, fileIds };
     });
+  }
+
+  /** The thread whose work list may be read or written: none for a private chat (ADR-064). */
+  private taskThread(userId: string, agentId: string): ThreadRow | undefined {
+    const thread = this.thread(userId, agentId);
+    return thread?.private === 1 ? undefined : thread;
+  }
+
+  /** Writes down or updates an agent's task (ADR-064). `private` for a private chat. */
+  async upsertTask(
+    userId: string,
+    agentId: string,
+    input: TaskInput,
+  ): Promise<TaskSaved | { kind: 'private' }> {
+    return this.transaction(() => {
+      if (this.thread(userId, agentId)?.private === 1) return { kind: 'private' };
+      // An update to a task that was never written down must not start a chat.
+      if (input.title === undefined && !this.thread(userId, agentId)) return { kind: 'not_found' };
+      return this.tasks.upsert(userId, this.ensureThread(userId, agentId).id, input);
+    });
+  }
+
+  /** Whether `source` is a call card, or a message the owner typed, in this chat. */
+  async hasTaskSource(userId: string, agentId: string, source: string): Promise<boolean> {
+    const thread = this.thread(userId, agentId);
+    return thread !== undefined && this.tasks.hasSource(thread.id, source);
+  }
+
+  async listTasks(userId: string, agentId: string): Promise<Task[]> {
+    const thread = this.taskThread(userId, agentId);
+    return thread ? this.tasks.list(userId, agentId, thread.id) : [];
+  }
+
+  async openTasks(userId: string, agentId: string): Promise<ConnectorTaskList['tasks']> {
+    const thread = this.taskThread(userId, agentId);
+    return thread ? this.tasks.openTasks(userId, thread.id) : [];
+  }
+
+  async removeTask(userId: string, agentId: string, taskId: string): Promise<boolean> {
+    return this.transaction(() => {
+      const thread = this.taskThread(userId, agentId);
+      return thread !== undefined && this.tasks.remove(userId, thread.id, taskId);
+    });
+  }
+
+  /** Drops tasks past their retention; returns whose list changed. */
+  async sweepTasks(): Promise<{ userId: string; agentId: string; count: number }[]> {
+    return this.transaction(() => this.tasks.sweep());
   }
 
   /** Sets `status` on every matching message; returns them as changed. */

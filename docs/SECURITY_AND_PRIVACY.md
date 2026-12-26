@@ -118,6 +118,8 @@ Calls keep a transcript only when the person asks (ADR-050): the `call_transcrip
 - deletion: Clear chat, Delete agent, and Delete my data (a running turn is stopped first); SQLite `secure_delete` is on;
 - limits: 4,000 characters in, 20,000 stored out, 5 queued, 30 writes a minute, 500 messages a day.
 
+The work list (ADR-064) is agent text and is treated the same: only a paired, unshared connector can write it, for an agent its owner saved, never in a private chat, at most 30 requests a minute; every read and delete is scoped to the owner, and another user's task is 404. Titles (140) and notes (280) are one line with control, bidi-override and invisible characters removed, drawn as plain text, never as markdown or links. Title, note and the agent's key are sealed at rest; logs carry agent id, task id, state, counts and lengths, never the words or the key. A `source` id is kept only when it is this owner's call or typed message with this agent, so it cannot point at anyone else's. A task is never an approval. The list goes with Clear chat, Delete agent, Delete my data and a chat turned private; a task the owner removes loses its words at once, and its key's hash, state and times stay up to 30 days so that a late "done" does not bring it back.
+
 ### 9.1 The phone socket
 
 `/v1/me/socket` carries chat updates to the signed-in phone. The Supabase JWT is checked on the HTTP upgrade (401 before any socket exists), upgrades are rate limited per address, a user has at most 3 sockets, frames from the phone are 4 KiB at most and only `focus` is accepted, a socket lives 55 minutes (the phone reconnects with a fresh token), and Delete my data closes it. It is a speed-up only: the phone catches up over REST.

@@ -14,6 +14,8 @@ import {
   setPrivateRequestSchema,
   CLIENT_FEATURES_HEADER,
   SEALED_CHAT_FEATURE,
+  taskIdSchema,
+  taskListResponseSchema,
   threadListResponseSchema,
   threadMessageIdSchema,
   threadMessageSchema,
@@ -745,6 +747,33 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         })),
         next_cursor: page.hasMore && last ? mediaCursor.encode(last.createdAt, last.id) : null,
       });
+    },
+  );
+
+  // The agent's work list (ADR-064): the agent writes it, the owner reads it and removes lines.
+  app.get<{ Params: { agentId: string } }>('/v1/agents/:agentId/tasks', async (request, reply) => {
+    const userId = userFor(request);
+    if (!(await agentFor(userId, request.params.agentId)))
+      return error(reply, 404, 'not_found', 'No such agent.');
+    if (!reads.tryAcquire(userId)) return limited(reply);
+    return taskListResponseSchema.parse({
+      tasks: await options.store.listTasks(userId, request.params.agentId),
+    });
+  });
+
+  app.delete<{ Params: { agentId: string; taskId: string } }>(
+    '/v1/agents/:agentId/tasks/:taskId',
+    async (request, reply) => {
+      const userId = userFor(request);
+      if (!(await agentFor(userId, request.params.agentId)))
+        return error(reply, 404, 'not_found', 'No such agent.');
+      if (!writes.tryAcquire(userId)) return limited(reply);
+      const removed =
+        taskIdSchema.safeParse(request.params.taskId).success &&
+        (await options.service.removeTask(userId, request.params.agentId, request.params.taskId));
+      return removed
+        ? reply.code(204).send()
+        : error(reply, 404, 'task_not_found', 'This is no longer on the list.');
     },
   );
 

@@ -24,6 +24,9 @@ import {
   type CallHistoryItem,
   type TurnAttachment,
   type CallTranscript,
+  type ConnectorTaskList,
+  type ConnectorTaskSaved,
+  type Task,
 } from '@twring/contracts';
 
 import type { AgentFactory } from '../calls/agents';
@@ -72,6 +75,8 @@ export interface ThreadServiceOptions {
   agentFactory(userId: string, record: AgentRecord): AgentFactory;
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
   hasLiveCallToAgent(userId: string, agentId: string): boolean;
+  /** The saved agent of this person's call, live or just ended (its card may not be written yet). */
+  callAgent?: (userId: string, callId: string) => string | undefined;
   ring?: RingService;
   isFocused?: (userId: string, agentId: string) => boolean;
   /** Checks that a focused phone still answers before a push is skipped; falls back to `isFocused`. */
@@ -123,6 +128,8 @@ export class ThreadServiceError extends Error {
       | 'private_thread'
       | 'not_private'
       | 'approvals_full'
+      | 'tasks_full'
+      | 'task_not_found'
       | 'computer_offline',
     readonly current?: ThreadMessage,
   ) {
@@ -945,6 +952,83 @@ export class ThreadService {
     for (const wake of [...(this.connectorApprovalWaiters.get(message.id) ?? [])]) wake();
   }
 
+  /** An agent writes down or updates a task on its work list (ADR-064). Makes no notification. */
+  async saveTask(
+    userId: string,
+    agentId: string,
+    input: {
+      key: string;
+      title?: string;
+      state?: Task['state'];
+      note?: string;
+      source?: string;
+    },
+  ): Promise<ConnectorTaskSaved> {
+    const { source, ...task } = input;
+    const known = source !== undefined && (await this.isTaskSource(userId, agentId, source));
+    const saved = await this.options.store.upsertTask(userId, agentId, {
+      ...task,
+      ...(known && { source }),
+    });
+    switch (saved.kind) {
+      case 'private':
+        throw new ThreadServiceError('private_thread');
+      case 'full':
+        throw new ThreadServiceError('tasks_full');
+      case 'not_found':
+        throw new ThreadServiceError('task_not_found');
+      case 'removed':
+        return { key: input.key, state: saved.state, created: false, removed: true };
+      case 'saved':
+        if (saved.changed) {
+          this.tasksChanged(userId, agentId);
+          this.options.log?.info(
+            {
+              event: 'task_saved',
+              agent_id: agentId,
+              task_id: saved.id,
+              state: saved.state,
+              created: saved.created,
+              title_length: input.title?.length ?? 0,
+              note_length: input.note?.length ?? 0,
+            },
+            'task_saved',
+          );
+        }
+        return { key: input.key, state: saved.state, created: saved.created };
+    }
+  }
+
+  /** Whether `source` is this person's call or typed message with this agent. */
+  private async isTaskSource(userId: string, agentId: string, source: string): Promise<boolean> {
+    return (
+      this.options.callAgent?.(userId, source) === agentId ||
+      (await this.options.store.hasTaskSource(userId, agentId, source))
+    );
+  }
+
+  /** What is not done, for the agent. */
+  async openTasks(userId: string, agentId: string): Promise<ConnectorTaskList> {
+    if (await this.options.store.isPrivate(userId, agentId))
+      throw new ThreadServiceError('private_thread');
+    return { tasks: await this.options.store.openTasks(userId, agentId) };
+  }
+
+  /** The owner takes a task off the list. The agent is not told, and its work goes on. */
+  async removeTask(userId: string, agentId: string, taskId: string): Promise<boolean> {
+    if (!(await this.options.store.removeTask(userId, agentId, taskId))) return false;
+    this.tasksChanged(userId, agentId);
+    this.options.log?.info(
+      { event: 'task_removed', agent_id: agentId, task_id: taskId },
+      'task_removed',
+    );
+    return true;
+  }
+
+  private tasksChanged(userId: string, agentId: string): void {
+    this.options.notify(userId, { type: 'tasks.changed', agent_id: agentId });
+  }
+
   /**
    * A chat ring (answering opens the chat, never a call) with the title only; a refused ring, a
    * live call with this agent or a ring error leaves the push. Never throws.
@@ -1126,7 +1210,8 @@ export class ThreadService {
     )
       throw new ThreadServiceError('private_unsupported');
     if (await this.options.store.isPrivate(userId, agentId)) return;
-    await this.options.store.setPrivate(userId, agentId);
+    const { tasksGone } = await this.options.store.setPrivate(userId, agentId);
+    if (tasksGone) this.tasksChanged(userId, agentId);
     this.options.log?.info(
       { event: 'thread_made_private', agent_id: agentId },
       'thread_made_private',
@@ -1592,6 +1677,13 @@ export class ThreadService {
         );
       }
       await this.interruptStale();
+      for (const { userId, agentId, count } of await this.options.store.sweepTasks()) {
+        this.tasksChanged(userId, agentId);
+        this.options.log?.info(
+          { event: 'tasks_expired', agent_id: agentId, count },
+          'tasks_expired',
+        );
+      }
     }
   }
 
@@ -1697,6 +1789,7 @@ export class ThreadService {
     const result = await this.options.store.clearThread(userId, agentId);
     await this.options.files?.deleteBlobs(result.fileIds);
     this.options.notify(userId, { type: 'thread.cleared', agent_id: agentId });
+    if (result.tasksGone) this.tasksChanged(userId, agentId);
     return result.messages;
   }
 
