@@ -11,6 +11,7 @@ from twring_core import (
     TurnState,
     approval_choice,
     approval_required,
+    typed_approval_required,
     RESTART_CLOSE_CODES,
     backoff_delays,
     channel_message,
@@ -175,6 +176,46 @@ class TestApprovals:
         event = approval_required(turn, "req1", "x" * 500, "y" * 500)
         assert len(event["title"]) <= 80 and event["title"].endswith("…")
         assert len(event["description"]) <= 200
+
+    def test_a_calls_card_is_pinned(self):
+        event = approval_required(TurnState("ch_1", "t1", "call"), "req1", "rm -rf\n build", "Deletes  files")
+        assert json.dumps(event) == (
+            '{"type": "approval.required", "event_id": "t1-0", "turn_id": "t1", "seq": 0, "approval_id": "req1", '
+            '"action": "run_command", "title": "Run: rm -rf build", "description": "Deletes files"}'
+        )
+
+    @pytest.mark.parametrize(
+        ("command", "fits"),
+        [
+            ("x" * 200, True),
+            ("x" * 201, False),
+            # The server counts UTF-16 units: one character outside the BMP is two.
+            ("\U0001f5d1" * 100, True),
+            ("x" + "\U0001f5d1" * 100, False),
+            ("é" * 200, True),
+            ("echo 1\n" * 28 + "ls\n\n", True),
+            ("echo 1\n" * 28 + "ls -l\n", False),
+            ("", False),
+            (" \n", False),
+        ],
+    )
+    def test_a_typed_card_holds_the_whole_command_or_is_not_used(self, command, fits):
+        event = typed_approval_required(TurnState("ch_1", "t1", "text"), "req1", command, "", 300)
+        assert (event is not None) is fits
+        if fits:
+            assert event["description"] == command
+            assert len(event["description"].encode("utf-16-le")) // 2 <= 200
+
+    def test_a_typed_card_drops_the_reason_before_it_cuts_anything(self):
+        turn = TurnState("ch_1", "t1", "text")
+        # 2 characters of blank line between the command and the reason.
+        assert typed_approval_required(turn, "r", "x" * 190, "y" * 8, 300)["description"] == "x" * 190 + "\n\n" + "y" * 8
+        assert typed_approval_required(turn, "r", "x" * 190, "y" * 9, 300)["description"] == "x" * 190
+
+    @pytest.mark.parametrize(("wait", "sent"), [(300, 300), (57.9, 57), (3, 10), (86400, 600)])
+    def test_a_typed_card_says_how_long_it_waits(self, wait, sent):
+        event = typed_approval_required(TurnState("ch_1", "t1", "text"), "req1", "ls", "", wait)
+        assert event["expires_in_s"] == sent and type(event["expires_in_s"]) is int
 
     @pytest.mark.parametrize(("decision", "choice"), [("approve", "once"), ("deny", "deny")])
     def test_a_decision_maps_to_a_hermes_choice(self, decision, choice):

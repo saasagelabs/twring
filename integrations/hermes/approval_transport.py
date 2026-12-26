@@ -1,8 +1,9 @@
 """Hermes's command approvals answered from the Twring app (opt-in: `hermes twring approvals on`).
 
 Hermes calls `present()` on its approval worker thread for every command or code approval once
-`security.approval.transport: twring` is set. On a live Twring call the owner is asked on the call;
-otherwise a card in the owner's Hermes chat in Twring asks and the phone rings. Only "once" is ever
+`security.approval.transport: twring` is set. On a live Twring call the owner is asked on the call,
+and in a typed turn on that turn when the whole command fits its card; otherwise a card in the
+owner's Hermes chat in Twring asks and the phone rings. Only "once" is ever
 granted. Anything this transport cannot do raises, and `transport_fallback: builtin` puts Hermes's
 own prompt back where it asked. Silence, errors and a server restart never approve.
 """
@@ -20,12 +21,12 @@ import httpx
 
 try:  # loaded by Hermes as a package
     from .hooks import session_for_request
-    from .twring_calls import ask_in_call
+    from .twring_calls import ask_in_call, hold_turn, release_turn, request_settled
     from .twring_link import LinkError, cancel_approval, create_approval, wait_approval
     from .twring_outbound import USER_AGENT, settings
 except ImportError:  # loaded directly (tests)
     from hooks import session_for_request  # type: ignore[no-redef]
-    from twring_calls import ask_in_call  # type: ignore[no-redef]
+    from twring_calls import ask_in_call, hold_turn, release_turn, request_settled  # type: ignore[no-redef]
     from twring_link import LinkError, cancel_approval, create_approval, wait_approval  # type: ignore[no-redef]
     from twring_outbound import USER_AGENT, settings  # type: ignore[no-redef]
 
@@ -114,6 +115,7 @@ def _on_post_approval_response(**kwargs: Any) -> None:
                 while len(_cancelled) >= MAX_CANCELLED:
                     _cancelled.pop(next(iter(_cancelled)))
                 _cancelled[request_id] = None
+            request_settled(request_id, "timeout" if choice == "transport_timeout" else "cancelled")
     except Exception:
         pass
     return None
@@ -159,6 +161,8 @@ async def present(request: Any):
                 raise TransportDeclined(str(error)) from error
             approval_id = approval["approval_id"]
             status = approval["status"]
+            if session_key and status == "pending":
+                hold_turn(session_key, request.request_id)  # Twring ends a typed turn that says nothing
             while status == "pending" and not _is_cancelled(request.request_id):
                 left = deadline - _now()
                 if left <= 0:
@@ -174,6 +178,7 @@ async def present(request: Any):
                     await cancel_approval(client, server, token, approval_id)
             return request.respond("deny")
     finally:
+        release_turn(request.request_id)
         with _lock:
             _cancelled.pop(request.request_id, None)
 

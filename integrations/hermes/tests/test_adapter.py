@@ -402,22 +402,6 @@ async def test_turn_numbers_restart_each_call_so_a_second_call_still_reaches_her
     assert first.message_id != events[1].message_id
 
 
-async def test_a_typed_chat_approval_falls_back_to_hermes_text_prompt(linked):
-    """The Twring app shows approval prompts on calls only; in a typed chat Hermes's own
-    `/approve` text prompt is the way to answer, so the card is declined there."""
-    adapter, fake, events = linked
-    event = await turn(fake, events, "Clean up", surface="text", turn_id="t7")
-    await adapter.on_processing_start(event)
-    prompt = ExecApprovalPrompt(
-        chat_id="owner", session_key="sk1", text="", actions=[("Allow", "once", "primary"), ("Deny", "deny", "danger")],
-        command="rm -rf build", description="", smart_denied=False, request_id="req7",
-    )
-    result = await adapter._send_exec_approval_prompt(prompt)
-    assert not result.success
-    await asyncio.sleep(0.1)
-    assert not any(m["type"] == "approval.required" for m in fake.agent_frames())
-
-
 async def test_a_typed_slash_command_reaches_hermes_untagged(linked):
     _, fake, events = linked
     event = await turn(fake, events, "/approve", surface="text", turn_id="t8")
@@ -875,12 +859,12 @@ async def test_a_phone_approval_with_no_answer_on_the_call_is_denied(linked):
     await fake.wait_for(lambda m: m["type"] == "approval.resolved" and m.get("by") == "timeout")
 
 
-async def test_a_typed_chat_or_another_platform_is_not_asked_on_a_call(linked):
+async def test_another_platform_is_not_asked_on_a_twring_turn(linked):
     adapter, fake, events = linked
-    event = await turn(fake, events, "Clean up", surface="text", turn_id="t22")
-    await adapter.on_processing_start(event)
-    assert await asyncio.to_thread(twring_calls.ask_in_call, TWRING_SESSION, "req22", "rm x", "", 1) is None
-    assert await asyncio.to_thread(twring_calls.ask_in_call, "agent:main:telegram:dm:42", "req23", "rm x", "", 1) is None
+    for surface, turn_id in ((None, "t22"), ("text", "t23")):
+        event = await turn(fake, events, "Clean up", surface=surface, turn_id=turn_id)
+        await adapter.on_processing_start(event)
+        assert await asyncio.to_thread(twring_calls.ask_in_call, "agent:main:telegram:dm:42", "req23", "rm x", "", 1) is None
     assert not any(m["type"] == "approval.required" for m in fake.agent_frames())
 
 
@@ -945,6 +929,427 @@ async def test_a_card_that_opens_too_late_is_closed_not_left_waiting(linked, mon
     await asyncio.sleep(0.4)
     assert "req27" not in adapter._approvals
     assert not any(m["type"] == "approval.required" and m["approval_id"] == "req27" for m in fake.agent_frames())
+
+
+# ── Approvals in a typed turn ─────────────────────────────────────────────────────────────────
+
+
+class Gate:
+    """Hermes's approval queue, as far as a card uses it: who waits, and who is told when it ends."""
+
+    def __init__(self, monkeypatch):
+        import tools.approval
+
+        self.waiting: dict[str, list] = {}
+        self.answers: list[tuple] = []
+        monkeypatch.setattr(tools.approval, "observe_gateway_settle", self._observe, raising=False)
+        monkeypatch.setattr(tools.approval, "resolve_gateway_approval_card", self._resolve)
+
+    def ask(self, request_id):
+        self.waiting[request_id] = []
+
+    def _observe(self, session_key, request_id, observer):
+        if request_id not in self.waiting:
+            return False
+        self.waiting[request_id].append(observer)
+        return True
+
+    def _resolve(self, session_key, choice, request_id, **kwargs):
+        if request_id not in self.waiting:
+            return 0
+        self.answers.append((session_key, choice, request_id))
+        self.end(request_id, "resolved")
+        return 1
+
+    def end(self, request_id, reason):
+        """Hermes stops waiting; it says so on the agent's thread."""
+        for observer in self.waiting.pop(request_id):
+            thread = concurrent.futures.ThreadPoolExecutor(1)
+            thread.submit(observer, reason).result()
+            thread.shutdown()
+
+
+@pytest.fixture
+def gate(monkeypatch):
+    return Gate(monkeypatch)
+
+
+def approval(request_id="req1", command="rm -rf build", description="Deletes files", choices=("once", "session", "deny")):
+    return ExecApprovalPrompt(
+        chat_id="owner", session_key=TWRING_SESSION, text="", actions=[(c, c, "") for c in choices],
+        command=command, description=description, smart_denied=False, request_id=request_id,
+    )
+
+
+async def typed_run(linked, turn_id="t40"):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Clean up", surface="text", turn_id=turn_id)
+    await adapter.on_processing_start(event)
+    return event
+
+
+def frames(fake, kind, turn_id=None):
+    return [m for m in fake.agent_frames() if m["type"] == kind and turn_id in (None, m.get("turn_id"))]
+
+
+def ask_transport(request_id, command="rm -rf build", timeout_s=5):
+    """The phone-approval transport asking first on the open turn, from Hermes's worker thread."""
+    return asyncio.create_task(
+        asyncio.to_thread(twring_calls.ask_in_call, TWRING_SESSION, request_id, command, "Deletes files", timeout_s)
+    )
+
+
+async def decide(fake, request_id, decision, turn_id="t40"):
+    await fake.agent({"type": "approval.decision", "turn_id": turn_id, "approval_id": request_id, "decision": decision})
+    await fake.wait_for(lambda m: m["type"] == "approval.resolved" and m["approval_id"] == request_id)
+
+
+@pytest.mark.parametrize("decision, choice", [("approve", "once"), ("deny", "deny")])
+async def test_an_approval_in_a_typed_turn_is_a_card_on_that_turn(linked, gate, monkeypatch, decision, choice):
+    adapter, fake, _ = linked
+    monkeypatch.setattr(twring, "_approval_wait_s", lambda: 300)
+    await typed_run(linked)
+    gate.ask("req1")
+    result = await adapter._send_exec_approval_prompt(approval())
+    assert result.success
+    await fake.wait_for(lambda m: m["type"] == "approval.required")
+    (card,) = frames(fake, "approval.required")
+    assert (card["turn_id"], card["approval_id"], card["action"]) == ("t40", "req1", "run_command")
+    assert card["title"] == "Run a command"
+    assert card["description"] == "rm -rf build\n\nDeletes files"
+    assert card["expires_in_s"] == 300
+    assert gate.answers == []  # nothing is decided until the owner taps
+    await decide(fake, "req1", decision)
+    assert gate.answers == [(TWRING_SESSION, choice, "req1")]
+    await asyncio.sleep(0.05)
+    (closed,) = frames(fake, "approval.resolved")
+    assert (closed["decision"], closed["by"]) == (decision, "owner")
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        approval(command="x" * 201),
+        approval(command="\U0001f5d1" * 101),
+        approval(choices=("deny",)),
+        approval(request_id=None),
+    ],
+    ids=["long", "long-emoji", "deny-only", "no-id"],
+)
+async def test_a_command_the_card_cannot_show_whole_goes_to_hermes_own_prompt(linked, gate, prompt):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    gate.ask("req1")
+    assert not (await adapter._send_exec_approval_prompt(prompt)).success
+    await asyncio.sleep(0.05)
+    assert frames(fake, "approval.required") == [] and frames(fake, "text.delta") == []
+    assert adapter._approvals == {}
+
+
+@pytest.mark.parametrize("length, messages", [(200, 0), (201, 1)])
+async def test_hermes_sends_a_command_apart_only_when_the_card_cannot_hold_it(linked, gate, monkeypatch, length, messages):
+    """Hermes's own template, up to the card: over the budget it sends the command as a message, and
+    still offers "once", so the card has to check the length itself."""
+    adapter, fake, _ = linked
+    import tools.approval
+
+    monkeypatch.setattr(tools.approval, "restrict_gateway_approval_card_to_deny", lambda *a, **k: None)
+    await typed_run(linked)
+    gate.ask("req1")
+    result = await adapter.send_exec_approval("owner", "x" * length, TWRING_SESSION, description="", request_id="req1")
+    await asyncio.sleep(0.05)
+    assert result.success is (messages == 0)
+    assert len(frames(fake, "text.delta")) == messages
+    assert [c["description"] for c in frames(fake, "approval.required")] == (["x" * length] if messages == 0 else [])
+
+
+@pytest.mark.parametrize("reason, by", [("timeout", "timeout"), ("interrupted", "cancelled"), ("resolved", "cancelled")])
+async def test_a_request_hermes_settles_itself_closes_its_card_as_denied(linked, gate, reason, by):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    gate.ask("req1")
+    await adapter._send_exec_approval_prompt(approval())
+    gate.end("req1", reason)
+    await fake.wait_for(lambda m: m["type"] == "approval.resolved")
+    # A tap that comes after it grants nothing and says nothing more.
+    await fake.agent({"type": "approval.decision", "turn_id": "t40", "approval_id": "req1", "decision": "approve"})
+    await asyncio.sleep(0.05)
+    (closed,) = frames(fake, "approval.resolved")
+    assert (closed["approval_id"], closed["decision"], closed["by"]) == ("req1", "deny", by)
+    assert gate.answers == [] and adapter._approvals == {}
+
+
+async def test_a_repeated_or_settled_request_makes_no_second_card(linked, gate):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    gate.ask("req1")
+    assert (await adapter._send_exec_approval_prompt(approval())).success
+    assert (await adapter._send_exec_approval_prompt(approval())).success
+    await decide(fake, "req1", "deny")
+    assert (await adapter._send_exec_approval_prompt(approval())).success
+    await asyncio.sleep(0.05)
+    assert len(frames(fake, "approval.required")) == 1
+
+
+async def test_two_requests_in_one_turn_are_answered_apart(linked, gate):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    for request_id in ("req1", "req2"):
+        gate.ask(request_id)
+        await adapter._send_exec_approval_prompt(approval(request_id, command=f"rm {request_id}"))
+    await decide(fake, "req2", "deny")
+    assert gate.answers == [(TWRING_SESSION, "deny", "req2")] and list(gate.waiting) == ["req1"]
+    await decide(fake, "req1", "approve")
+    assert gate.answers[1:] == [(TWRING_SESSION, "once", "req1")]
+
+
+async def test_a_card_that_could_not_be_sent_is_not_left_waiting(linked, gate, monkeypatch):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    gate.ask("req1")
+
+    async def lost(turn, events):
+        return False
+
+    monkeypatch.setattr(adapter, "_emit", lost)
+    assert not (await adapter._send_exec_approval_prompt(approval())).success
+    assert await ask_transport("req2") is None
+    assert adapter._approvals == {}
+
+
+async def test_a_hermes_without_the_newer_pieces_still_shows_the_card(linked, gate, monkeypatch):
+    adapter, fake, _ = linked
+    import gateway.platforms.base_exec_approval as shared
+    import tools.approval
+
+    monkeypatch.delattr(tools.approval, "observe_gateway_settle")
+    monkeypatch.delattr(shared, "approval_timeout_seconds")
+    await typed_run(linked)
+    gate.ask("req1")
+    assert (await adapter._send_exec_approval_prompt(approval())).success
+    await decide(fake, "req1", "approve")
+    assert frames(fake, "approval.required")[0]["expires_in_s"] == 300
+
+
+async def test_a_card_about_something_else_than_a_command_does_not_call_it_one(linked, gate):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    gate.ask("req1")
+    prompt = approval(command="Every day at 9: check the build", description="Every day at 9: check the build")
+    prompt.kind = "schedule"  # a newer Hermes sets it; here it is only an attribute
+    await adapter._send_exec_approval_prompt(prompt)
+    await fake.wait_for(lambda m: m["type"] == "approval.required")
+    (card,) = frames(fake, "approval.required")
+    assert (card["title"], card["action"]) == ("Hermes needs your OK", "other")
+    assert card["description"] == "Every day at 9: check the build"
+
+
+@pytest.mark.parametrize("decision, answer", [("approve", "approve"), ("deny", "deny"), (None, "deny")])
+async def test_with_phone_approvals_on_a_typed_turn_asks_on_its_own_card(linked, monkeypatch, decision, answer):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    asking = ask_transport("req1", timeout_s=0.4 if decision is None else 45)
+    await fake.wait_for(lambda m: m["type"] == "approval.required")
+    (card,) = frames(fake, "approval.required")
+    assert card["description"] == "rm -rf build\n\nDeletes files"
+    assert card["expires_in_s"] == (10 if decision is None else 45)
+    if decision is not None:
+        await decide(fake, "req1", decision)
+    assert await asking == answer
+    await fake.wait_for(lambda m: m["type"] == "approval.resolved")
+    (closed,) = frames(fake, "approval.resolved")
+    assert (closed["decision"], closed["by"]) == (answer, "timeout" if decision is None else "owner")
+
+
+async def test_with_phone_approvals_on_a_long_or_second_request_goes_to_the_phone_card(linked):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    assert await ask_transport("req1", command="x" * 201) is None
+    first = ask_transport("req2")
+    await fake.wait_for(lambda m: m["type"] == "approval.required")
+    again = ask_transport("req2")  # the same request: the same card and answer
+    assert await ask_transport("req3") is None
+    await decide(fake, "req2", "approve")
+    assert [await first, await again] == ["approve", "approve"]
+    assert [c["approval_id"] for c in frames(fake, "approval.required")] == ["req2"]
+
+
+async def test_hermes_giving_up_on_a_transport_request_closes_its_typed_card(linked):
+    import approval_transport
+
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    asking = ask_transport("req1", timeout_s=30)
+    await fake.wait_for(lambda m: m["type"] == "approval.required")
+    approval_transport._on_post_approval_response(request_id="req1", choice="transport_interrupted")
+    assert await asyncio.wait_for(asking, 2) == "deny"
+    await fake.wait_for(lambda m: m["type"] == "approval.resolved")
+    (closed,) = frames(fake, "approval.resolved")
+    assert (closed["decision"], closed["by"]) == ("deny", "cancelled")
+    approval_transport._cancelled.clear()
+
+
+async def test_a_dropped_link_hands_a_typed_transport_request_to_the_phone_card(linked):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    asking = ask_transport("req1", timeout_s=30)
+    await fake.wait_for(lambda m: m["type"] == "approval.required")
+    adapter._drop_open_turns()
+    assert await asyncio.wait_for(asking, 2) is None
+
+
+async def test_a_cancelled_typed_turn_denies_what_it_asked(linked):
+    adapter, fake, _ = linked
+    await typed_run(linked)
+    asking = ask_transport("req1", timeout_s=30)
+    await fake.wait_for(lambda m: m["type"] == "approval.required")
+    await fake.agent({"type": "turn.cancel", "turn_id": "t40", "reason": "superseded"})
+    assert await asyncio.wait_for(asking, 2) == "deny"
+    assert adapter._approvals == {}
+
+
+def waits(fake, turn_id="t40"):
+    return [m for m in frames(fake, "activity", turn_id) if m.get("kind") == "waiting"]
+
+
+async def hold(linked, monkeypatch, request_id="req1"):
+    """A phone card for the typed turn starts waiting; returns the task that keeps the turn open."""
+    adapter, fake, _ = linked
+    monkeypatch.setattr(twring, "ACTIVITY_EVERY_S", 0.05)
+    await typed_run(linked)
+    await asyncio.to_thread(twring_calls.hold_turn, TWRING_SESSION, request_id)
+    await until(lambda: len(waits(fake)) >= 2)
+    return adapter._holds[request_id][1]
+
+
+async def stays_quiet(fake, beat):
+    await until(beat.done)
+    before = len(waits(fake))
+    await asyncio.sleep(0.2)
+    assert len(waits(fake)) == before
+
+
+async def test_a_phone_card_keeps_its_typed_turn_open_until_it_is_settled(linked, monkeypatch):
+    adapter, fake, _ = linked
+    beat = await hold(linked, monkeypatch)
+    assert {m["label"] for m in waits(fake)} == {"Waiting for your OK"}
+    adapter._last_activity["ch_1/t40"] = 0
+    await adapter.send_typing("owner")  # "Working…" would hide what it waits for
+    assert all(m["kind"] == "waiting" for m in frames(fake, "activity"))
+    await asyncio.to_thread(twring_calls.release_turn, "req1")
+    await stays_quiet(fake, beat)
+    assert adapter._holds == {} and beat not in adapter._tasks
+    await adapter.send_typing("owner")
+    await fake.wait_for(lambda m: m["type"] == "activity" and m.get("kind") == "working")
+
+
+@pytest.mark.parametrize("end", ["cancel", "close", "drop", "settled", "disconnect"])
+async def test_a_turn_that_ends_leaves_nothing_saying_it_waits(linked, monkeypatch, end):
+    adapter, fake, _ = linked
+    beat = await hold(linked, monkeypatch)
+    if end == "cancel":
+        await fake.agent({"type": "turn.cancel", "turn_id": "t40", "reason": "superseded"})
+    elif end == "close":
+        await fake.send({"type": "channel.close", "channel": "ch_1"})
+    elif end == "drop":
+        await fake.socket.close(code=1011)
+    elif end == "settled":
+        await asyncio.to_thread(twring_calls.request_settled, "req1", "cancelled")
+    else:
+        await adapter.disconnect()
+    await stays_quiet(fake, beat)
+    assert adapter._holds == {} and beat not in adapter._tasks
+
+
+async def test_a_call_or_another_platform_is_never_held(linked, monkeypatch):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Clean up", turn_id="t41")
+    await adapter.on_processing_start(event)
+    twring_calls.hold_turn(TWRING_SESSION, "req1")
+    await asyncio.sleep(0.05)
+    await typed_run(linked)
+    twring_calls.hold_turn("agent:main:telegram:dm:42", "req2")
+    await asyncio.sleep(0.05)
+    assert adapter._holds == {} and frames(fake, "activity") == []
+
+
+async def test_a_calls_approval_frames_are_exactly_as_before(linked, gate):
+    """Only typed turns changed: every frame a call's approval sends is pinned here, both ways."""
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Clean up", turn_id="t42")
+    await adapter.on_processing_start(event)
+    long = "x" * 100
+    for request_id in ("req1", "req2", "req3"):
+        gate.ask(request_id)
+    await adapter._send_exec_approval_prompt(approval("req1"))
+    await decide(fake, "req1", "approve", "t42")
+    await adapter._send_exec_approval_prompt(approval("req2", command=long, description=""))
+    assert gate.waiting["req2"] == []  # nothing watches it: a call says nothing when Hermes gives up
+    await adapter._send_exec_approval_prompt(approval("req3", command="x" * 900, choices=("deny",)))
+    asking = ask_transport("req4", command=long)
+    await fake.wait_for(lambda m: m.get("approval_id") == "req4")
+    twring_calls.hold_turn(TWRING_SESSION, "req4")
+    twring_calls.request_settled("req4", "cancelled")
+    await decide(fake, "req4", "deny", "t42")
+    assert await asking == "deny"
+    assert await ask_transport("req5", timeout_s=0.1) == "deny"
+    await fake.wait_for(lambda m: m["type"] == "approval.resolved" and m["approval_id"] == "req5")
+    ids = [{"event_id": f"t42-{n}", "turn_id": "t42", "seq": n} for n in range(10)]
+    cut = "Run: " + "x" * 74 + "…"
+    assert [m for m in fake.agent_frames() if m.get("turn_id") == "t42"] == [
+        {"type": "approval.required", **ids[0], "approval_id": "req1", "action": "run_command",
+         "title": "Run: rm -rf build", "description": "Deletes files"},
+        {"type": "approval.resolved", **ids[1], "approval_id": "req1", "decision": "approve", "by": "owner"},
+        {"type": "approval.required", **ids[2], "approval_id": "req2", "action": "run_command", "title": cut},
+        {"type": "text.start", **ids[3], "message_id": "t42-m"},
+        {"type": "text.delta", **ids[4], "message_id": "t42-m",
+         "delta": "\n\nHermes wants to run a command that is too long to show here, so it can only be "
+                  "declined from the phone. Approve it at the computer if you want it to run."},
+        {"type": "approval.required", **ids[5], "approval_id": "req4", "action": "run_command",
+         "title": cut, "description": "Deletes files"},
+        {"type": "approval.resolved", **ids[6], "approval_id": "req4", "decision": "deny", "by": "owner"},
+        {"type": "approval.required", **ids[7], "approval_id": "req5", "action": "run_command",
+         "title": "Run: rm -rf build", "description": "Deletes files"},
+        {"type": "approval.resolved", **ids[8], "approval_id": "req5", "decision": "deny", "by": "timeout"},
+    ]
+    assert adapter._exec_approval_cmd_budget("", False) == 160
+
+
+@pytest.mark.parametrize("outcome", ["approve", "deny", "timeout"])
+async def test_hermes_itself_waits_for_the_typed_card(linked, monkeypatch, outcome):
+    """Hermes's real approval wait and card template: only the tap grants, and only once."""
+    try:
+        from tools import approval_context as context
+        from tools.approval_gateway_wait import _await_gateway_decision
+    except ImportError:  # moved in newer Hermes
+        from approval import context
+        from approval.gateway_wait import _await_gateway_decision
+
+    adapter, fake, _ = linked
+    monkeypatch.setattr(context, "_get_approval_timeout", lambda: 1 if outcome == "timeout" else 20)
+    await typed_run(linked)
+    loop = asyncio.get_running_loop()
+
+    def notify(data):
+        sending = adapter.send_exec_approval(
+            "owner", data["command"], TWRING_SESSION, description=data["description"], request_id=data["request_id"]
+        )
+        assert asyncio.run_coroutine_threadsafe(sending, loop).result(5).success
+
+    data = {"command": "rm -rf build", "description": "Deletes files", "pattern_key": "rm", "pattern_keys": ["rm"]}
+    waiting = asyncio.create_task(asyncio.to_thread(_await_gateway_decision, TWRING_SESSION, notify, data))
+    await fake.wait_for(lambda m: m["type"] == "approval.required")
+    (card,) = frames(fake, "approval.required")
+    assert card["expires_in_s"] == (10 if outcome == "timeout" else 20)
+    if outcome != "timeout":
+        await decide(fake, card["approval_id"], outcome)
+    decision = await asyncio.wait_for(waiting, 10)
+    assert decision["choice"] == {"approve": "once", "deny": "deny", "timeout": None}[outcome]
+    await fake.wait_for(lambda m: m["type"] == "approval.resolved")
+    await asyncio.sleep(0.05)
+    (closed,) = frames(fake, "approval.resolved")
+    assert closed["decision"] == ("approve" if outcome == "approve" else "deny")
+    assert closed["by"] == ("timeout" if outcome == "timeout" else "owner")
 
 
 def answer_http(monkeypatch, adapter, handler):

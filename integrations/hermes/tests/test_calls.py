@@ -60,3 +60,34 @@ def test_registering_twice_asks_once_and_unregister_removes():
     twring_calls.unregister_asker(asker)
     twring_calls.ask_in_call("sk", "r1", "ls", "", 5)
     assert len(calls) == 1
+
+
+def test_waiting_turns_are_told_and_a_broken_one_stops_nobody():
+    told = []
+
+    class Broken:
+        def hold(self, *args):
+            raise RuntimeError("boom")
+
+        release = settled = hold
+
+    class Told:
+        def hold(self, *args):
+            told.append(("hold", *args))
+
+        def release(self, *args):
+            told.append(("release", *args))
+
+        def settled(self, *args):
+            told.append(("settled", *args))
+
+    waiters = [Broken(), Told()]
+    for waiter in (*waiters, waiters[1]):
+        twring_calls.register_waiter(waiter)
+    twring_calls.hold_turn("sk", "r1")
+    twring_calls.release_turn("r1")
+    twring_calls.request_settled("r1", "timeout")
+    for waiter in waiters:
+        twring_calls.unregister_waiter(waiter)
+    twring_calls.hold_turn("sk", "r2")
+    assert told == [("hold", "sk", "r1"), ("release", "r1"), ("settled", "r1", "timeout")]

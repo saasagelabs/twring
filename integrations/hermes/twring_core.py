@@ -35,6 +35,8 @@ MAX_FRAME_BYTES = 64 * 1024 + 4096
 #: Twring's approval card limits.
 MAX_APPROVAL_TITLE = 80
 MAX_APPROVAL_DESCRIPTION = 200
+#: How long an approval card may say it waits (`expires_in_s` in packages/contracts/src/agent.ts).
+APPROVAL_EXPIRES_MIN_S, APPROVAL_EXPIRES_MAX_S = 10, 600
 
 #: Reconnect waits, as the Twring connector does it: random up to 1, 2, 4, 8, then 15 s (full jitter).
 _BACKOFF_S = (1, 2, 4, 8, 15)
@@ -262,6 +264,33 @@ def approval_required(turn: TurnState, approval_id: str, command: str, descripti
     if reason:
         fields["description"] = reason
     return turn.event("approval.required", **fields)
+
+
+def _js_len(text: str) -> int:
+    """The length Twring's server counts: UTF-16 units, so one emoji is two."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def typed_approval_required(
+    turn: TurnState, approval_id: str, command: str, description: str, expires_in_s: float, *, kind: str = "command"
+) -> dict[str, Any] | None:
+    """The approval card of a typed turn: the whole command, exactly as Hermes gave it, then Hermes's
+    reason where both fit. None when the command does not fit: nobody approves what they cannot
+    read. `kind` is Hermes's: a new Hermes also asks about scheduled jobs and file writes."""
+    if not command.strip() or _js_len(command) > MAX_APPROVAL_DESCRIPTION:
+        return None
+    reason = str(description or "").strip()
+    whole = f"{command}\n\n{reason}"
+    shows_reason = reason not in ("", command.strip()) and _js_len(whole) <= MAX_APPROVAL_DESCRIPTION
+    is_command = kind == "command"
+    return turn.event(
+        "approval.required",
+        approval_id=approval_id,
+        action="run_command" if is_command else "other",
+        title="Run a command" if is_command else "Hermes needs your OK",
+        description=whole if shows_reason else command,
+        expires_in_s=max(APPROVAL_EXPIRES_MIN_S, min(APPROVAL_EXPIRES_MAX_S, int(expires_in_s))),
+    )
 
 
 def approval_choice(decision: str) -> str:
