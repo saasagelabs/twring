@@ -60,7 +60,13 @@ afterEach(async () => {
   await Promise.all(gateways.splice(0).map((g) => g.close()));
 });
 
-function setup(options: { rows?: Collection<InviteRecord>; stores?: RingStores } = {}) {
+function setup(
+  options: {
+    rows?: Collection<InviteRecord>;
+    stores?: RingStores;
+    newInviteId?: () => string;
+  } = {},
+) {
   const scheduler = new ManualScheduler();
   const logger = recordingLogger();
   const pushes: { userId: string; data: PushPayload }[] = [];
@@ -130,6 +136,7 @@ function setup(options: { rows?: Collection<InviteRecord>; stores?: RingStores }
     scheduler,
     logger,
     now: () => new Date(state.ms),
+    ...(options.newInviteId && { newInviteId: options.newInviteId }),
   });
   services.push(service);
   const target = (agentId: string, extra: Partial<RingTarget> = {}): RingTarget => ({
@@ -288,12 +295,19 @@ describe('when it cannot wait or need not', () => {
     expect(t.history).toEqual([]);
   });
 
-  it('two rings from one agent at the same moment never replace each other', async () => {
-    const t = setup();
+  it.each([
+    ['the higher id is written last', 'a', 'b'],
+    ['the higher id is written first', 'b', 'a'],
+  ])('of two rings asked at the same moment one stays: %s', async (_, first, second) => {
+    const ids = [first, second].map((letter) => `inv_${letter.repeat(26)}`);
+    const t = setup({ newInviteId: () => ids.shift()! });
     t.calls.set('alice', agentA);
     await Promise.all([t.service.ring(t.target(agentB)), t.service.ring(t.target(agentB))]);
     await t.service.idle();
-    expect(await t.stores.invites.listHeld('alice')).toHaveLength(1);
+    expect(await t.stores.invites.listHeld('alice')).toMatchObject([
+      { id: `inv_${'b'.repeat(26)}` },
+    ]);
+    expect(t.history).toEqual([]);
     t.end();
     await t.pass(HELD_RING_DELAY_MS);
     expect(t.rings()).toHaveLength(1);
@@ -308,6 +322,17 @@ describe('when it cannot wait or need not', () => {
     expect((await t.row(held.id)).status).toBe('cancelled');
     expect(t.history).toEqual([]);
     expect(t.pushes).toEqual([]);
+  });
+
+  it('a call to that agent that nobody joined does not swallow the missed call', async () => {
+    const t = setup();
+    t.calls.set('alice', agentA);
+    const held = await t.hold(agentB);
+    t.calls.set('alice', agentB);
+    t.connecting.add('alice');
+    await t.pass(HELD_RING_MAX_AGE_MS);
+    expect((await t.row(held.id)).status).toBe('missed');
+    expect(t.history).toHaveLength(1);
   });
 });
 
@@ -721,6 +746,21 @@ describe('through the gateway', () => {
     const answer = await t.g.send('POST', `/v1/invites/${id}/answer`, { user: 'alice' });
     expect(answer.statusCode).toBe(201);
     expect(answer.json()).toMatchObject({ mode: 'call' });
+  });
+
+  it("holds another agent's ring while the call is still connecting", async () => {
+    const t = await onCall();
+    await t.g.calls!.registry.end(t.callId);
+    const res = await t.g.send('POST', '/v1/calls', {
+      user: 'alice',
+      body: { agent_id: t.callee },
+    });
+    expect(res.statusCode).toBe(201);
+    const rung = await t.ring('gemini');
+    expect(rung.statusCode).toBe(409);
+    expect(errorResponseSchema.parse(rung.json()).error.held_invite_id).toMatch(/^inv_/);
+    await t.g.ring!.service.idle();
+    expect(t.g.ring!.pushes).toEqual([]);
   });
 
   it('says nothing will ring when the agent is the one on the call', async () => {

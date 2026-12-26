@@ -399,22 +399,27 @@ export class RingService {
       { event: 'ring_held', invite_id: held.id, agent_id: held.agent_id },
       'ring waits for the end of a call',
     );
-    this.track(this.replaceOlder(held));
+    this.track(this.keepNewest(held.user_id, held.agent_id));
     // The call ended while the row was being written: its end may have found nothing to release.
     if (!this.onLiveCall(target.userId)) this.scheduleRelease(target.userId);
     return { refused: 'owner_busy', held };
   }
 
-  /** One waiting ring per agent: a newer one takes the place of the older, quietly. */
-  private async replaceOlder(newest: InviteRecord): Promise<void> {
-    for (const invite of await this.options.stores.invites.listHeld(newest.user_id)) {
-      if (invite.agent_id !== newest.agent_id) continue;
-      // Two asked at the same moment must not replace each other.
-      const older =
-        invite.created_at < newest.created_at ||
-        (invite.created_at === newest.created_at && invite.id < newest.id);
-      if (older) await this.dropHeld(invite, 'replaced');
-    }
+  /**
+   * One waiting ring per agent: the newest takes the place of the others, quietly. Runs after each
+   * write, so of two rings asked at once the later write sees both, and both agree which one stays.
+   */
+  private async keepNewest(userId: string, agentId: string): Promise<void> {
+    const waiting = (await this.options.stores.invites.listHeld(userId)).filter(
+      (invite) => invite.agent_id === agentId,
+    );
+    const newer = (a: InviteRecord, b: InviteRecord) =>
+      a.created_at === b.created_at ? a.id > b.id : a.created_at > b.created_at;
+    const kept = waiting.reduce<InviteRecord | undefined>(
+      (best, invite) => (best === undefined || newer(invite, best) ? invite : best),
+      undefined,
+    );
+    for (const invite of waiting) if (invite !== kept) await this.dropHeld(invite, 'replaced');
   }
 
   /**
@@ -460,11 +465,16 @@ export class RingService {
     if (this.onLiveCall(userId)) return;
     try {
       const held = await this.options.stores.invites.listHeld(userId);
-      let rang = false;
+      let rang: InviteRecord | undefined;
       for (const invite of held) {
+        if (invite.agent_id === rang?.agent_id) {
+          // Normally replaced when the newer one was asked for; this one was missed then.
+          await this.dropHeld(invite, 'replaced');
+          continue;
+        }
         const outcome = rang ? 'superseded' : await this.release(invite, held.length - 1);
         if (outcome === 'owner_busy') return;
-        if (outcome === 'rang') rang = true;
+        if (outcome === 'rang') rang = invite;
         else if (outcome !== 'gone') await this.settleHeld(invite, 'missed', outcome);
       }
     } catch (error) {
@@ -562,7 +572,7 @@ export class RingService {
   private async expireHeld(invite: InviteRecord): Promise<void> {
     try {
       // Talking to that agent right now: it is not a missed call.
-      if (this.onCallWith(invite.user_id, invite.agent_id)) {
+      if (this.options.inCall(invite.user_id) && this.onCallWith(invite.user_id, invite.agent_id)) {
         await this.dropHeld(invite, 'called_agent');
         return;
       }
