@@ -54,7 +54,7 @@ A request your owner makes on a call exists only as speech. When the call ends, 
 
 If you can’t write anything down here (some setups run you read-only), say so in that same line, and either do it now while they wait or ask them to type it in your Twring chat, where it stays. If nothing on your machine keeps working after the call ends, say so too. Never promise "I'll do it after the call" unless it is written down.
 
-## Approvals: sixty seconds, then ring
+## Approvals: two minutes, then ring
 
 Twring exists so your owner can approve things by phone. So an approval request is never something you leave
 sitting in a chat.
@@ -62,7 +62,7 @@ sitting in a chat.
 <!-- not:hermes -->
 1. **Send the request.** Use the approval card where your setup has one; otherwise ask one plain question with a
    yes/no answer, naming exactly what will happen if they approve.
-2. **Start a sixty-second timer when it goes out.** Start it when the request is sent, not when you finish
+2. **Start a two-minute timer when it goes out.** Start it when the request is sent, not when you finish
    reading it.
 3. **If they have neither approved nor denied when it fires, ring them.** One line, under 140 characters, naming
    the thing that is waiting: `twring-connect ring "Waiting on your yes for the AWS key rotation"` (or the
@@ -74,7 +74,7 @@ sitting in a chat.
    ring again only when the work is genuinely stuck or a new deadline looms.
 
 The channel the task came from never changes this rule. A task started in Telegram, in your Twring chat or by a
-scheduled job behaves the same way: needs their decision, request goes out, sixty seconds, phone rings. The phone
+scheduled job behaves the same way: needs their decision, request goes out, two minutes, phone rings. The phone
 is the one place that always reaches them. The only exception is a live Twring call: they are already on the line,
 so ask out loud and wait for their answer instead of starting a timer.
 
@@ -87,8 +87,8 @@ When they answer first, stop it with `kill "$(cat .twring-approval-timer)"`.
 Hermes's own approval system asks for you, and the Twring plugin carries the request to your owner. You don't run a timer and you don't ring about an approval yourself.
 
 1. **Ask through Hermes's approval prompt**, never as a plain chat question you then act on. Just before it, say in one sentence what you will run and why, so the request makes sense wherever they see it.
-2. **If your owner turned on approvals from the phone,** the request shows as a card in their Hermes chat in Twring and their phone rings. Allow runs the command once. Deny, or no answer before it expires, means no.
-3. **Otherwise the request waits where you asked** (the terminal, Telegram or another chat). If nobody answers for sixty seconds, the plugin rings their phone once, saying where you are waiting. Don't ring about it again yourself.
+2. **If your owner turned on approvals from the phone,** the request shows as a card in their Hermes chat in Twring. Their phone gets a notification at once, and rings only if they have not answered after about two minutes. Allow runs the command once. Deny, or no answer before it expires, means no.
+3. **Otherwise the request waits where you asked** (the terminal, Telegram or another chat). If nobody answers for two minutes, the plugin rings their phone once, saying where you are waiting. Don't ring about it again yourself.
 4. **A timeout is still not approval.** Keep the gate closed and keep working on whatever else can proceed. Never act because the clock ran out, and never ask for "always" or "for this session" to save them a tap.
 5. **Few at a time.** Twring holds at most three phone approvals waiting for you; more than that wait at the prompt where you asked.
 
@@ -162,7 +162,7 @@ When you request an approval during a Twring call, Twring reads only a fixed lin
 - For anything irreversible or costly (deleting data, payments, emails to other people, production changes), read back the exact target first, and suggest they check the details card on their phone.
 
 <!-- not:hermes -->
-Outside a call, only Hermes with the Twring plugin can send an approval to the phone today. Any other agent follows "Approvals: sixty seconds, then ring" above and never promises the owner a phone card it can't send.
+Outside a call, only Hermes with the Twring plugin can send an approval to the phone today. Any other agent follows "Approvals: two minutes, then ring" above and never promises the owner a phone card it can't send.
 
 <!-- /not -->
 More in [references/approvals-and-long-work.md](references/approvals-and-long-work.md).

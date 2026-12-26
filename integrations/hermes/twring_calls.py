@@ -1,9 +1,12 @@
 """What a live Twring call or chat can answer, from any thread in this Hermes process.
 
 The phone-approval transport runs on Hermes's approval worker thread; the Twring adapter (gateway
-process only) owns the call. The adapter registers an asker here when it connects. An asker returns
-'approve' or 'deny' once the owner answered on the call (silence is 'deny'), or None when it has no
-live call for that session, so the transport goes on to the phone card instead.
+process only) owns the call or typed turn. The adapter registers an asker here when it connects. An
+asker returns 'approve' or 'deny' once the owner answered there (silence is 'deny'), or None when it
+has no open turn that can show the request, so the transport goes on to the phone card instead.
+
+It registers a waiter too: while a phone card waits for a typed turn, the transport holds that turn
+open with it, and tells it when Hermes itself stops waiting for a request.
 
 It also registers a finder that tells the work-list tool which call or typed message the tool is
 running for. A process without the adapter (terminal, cron) has none, so its tasks name no call.
@@ -13,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Callable, Optional
+from typing import Callable, Optional, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +29,22 @@ _askers: list[Asker] = []
 #: works for, or None when that is not certain.
 Finder = Callable[[str], Optional[str]]
 _finders: list[Finder] = []
+
+
+class Waiter(Protocol):
+    """What the adapter does for a request that waits. Called from other threads: never blocks."""
+
+    def hold(self, session_key: str, request_id: str) -> None:
+        """The request waits on a phone card: its typed turn says so until `release`."""
+
+    def release(self, request_id: str) -> None:
+        """The phone card is settled."""
+
+    def settled(self, request_id: str, by: str) -> None:
+        """Hermes stopped waiting by itself: `by` is 'timeout' or 'cancelled'."""
+
+
+_waiters: list[Waiter] = []
 
 
 def register_asker(fn: Asker) -> None:
@@ -41,7 +60,8 @@ def unregister_asker(fn: Asker) -> None:
 
 
 def ask_in_call(session_key: str, request_id: str, command: str, description: str, timeout_s: float) -> Optional[str]:
-    """'approve' or 'deny' from a live Twring call for `session_key`; None when there is none."""
+    """'approve' or 'deny' from the live Twring call or typed turn of `session_key`; None when there
+    is none, or a typed turn cannot show the whole command."""
     with _lock:
         askers = list(_askers)
     for asker in askers:
@@ -53,6 +73,42 @@ def ask_in_call(session_key: str, request_id: str, command: str, description: st
         if answer in ("approve", "deny"):
             return answer
     return None
+
+
+def register_waiter(waiter: Waiter) -> None:
+    with _lock:
+        if waiter not in _waiters:
+            _waiters.append(waiter)
+
+
+def unregister_waiter(waiter: Waiter) -> None:
+    with _lock:
+        if waiter in _waiters:
+            _waiters.remove(waiter)
+
+
+def _tell_waiters(what: str, *args: str) -> None:
+    with _lock:
+        waiters = list(_waiters)
+    for waiter in waiters:
+        try:
+            getattr(waiter, what)(*args)
+        except Exception:
+            logger.debug("Twring: could not tell a waiting turn (%s)", what, exc_info=True)
+
+
+def hold_turn(session_key: str, request_id: str) -> None:
+    """Keeps the typed turn of `session_key` open while request `request_id` waits on a phone card."""
+    _tell_waiters("hold", session_key, request_id)
+
+
+def release_turn(request_id: str) -> None:
+    _tell_waiters("release", request_id)
+
+
+def request_settled(request_id: str, by: str) -> None:
+    """Hermes stopped waiting for `request_id` by itself: a card for it on a typed turn closes."""
+    _tell_waiters("settled", request_id, by)
 
 
 def register_finder(fn: Finder) -> None:

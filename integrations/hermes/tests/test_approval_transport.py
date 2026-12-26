@@ -92,7 +92,7 @@ async def test_allowed_on_the_phone_runs_it_once(env):
     body = json.loads(create.content)
     assert create.headers["idempotency-key"] == "req_1"
     assert body["title"] == "Run a command"
-    assert body["description"] == "rm -rf build\n\nDeletes the build folder"
+    assert body["description"] == "rm -rf build\n\nWhy: Deletes the build folder"
     assert body["origin_label"] == "from Telegram"
     assert body["expires_in_s"] == 57
 
@@ -176,6 +176,49 @@ async def test_on_a_live_call_the_owner_is_asked_on_the_call(env, monkeypatch, a
     assert await transport.present(FakeRequest()) == ("decision", "req_1", choice)
     assert asked == [("agent:main:twring:dm:owner", "req_1", "rm -rf build", "Deletes the build folder", 57.0)]
     assert server.seen == []
+
+
+@pytest.fixture
+def told(monkeypatch):
+    """What the typed turn is told, in order."""
+    seen = []
+    for name in ("hold_turn", "release_turn", "request_settled"):
+        monkeypatch.setattr(transport, name, lambda *args, name=name: seen.append((name, *args)))
+    return seen
+
+
+@pytest.mark.parametrize("polls, choice", [(["allowed"], "once"), (["denied"], "deny"), ([], "deny")])
+async def test_a_phone_card_holds_the_turn_until_it_is_settled(env, told, polls, choice):
+    server, _, _ = env
+    server.polls = polls
+    assert await transport.present(FakeRequest()) == ("decision", "req_1", choice)
+    assert told == [("hold_turn", "agent:main:telegram:dm:42", "req_1"), ("release_turn", "req_1")]
+
+
+async def test_a_card_that_never_came_holds_nothing(env, told, monkeypatch):
+    server, _, _ = env
+    server.create_status = 409
+    with pytest.raises(transport.TransportDeclined):
+        await transport.present(FakeRequest())
+    monkeypatch.setattr(transport, "ask_in_call", lambda *args: "deny")
+    await transport.present(FakeRequest())
+    assert told == [("release_turn", "req_1")] * 2
+
+
+@pytest.mark.parametrize(
+    "choice, said",
+    [
+        ("transport_timeout", [("request_settled", "req_9", "timeout")]),
+        ("transport_interrupted", [("request_settled", "req_9", "cancelled")]),
+        ("transport_error", [("request_settled", "req_9", "cancelled")]),
+        ("once", []),
+        ("deny", []),
+    ],
+)
+def test_a_card_closes_only_when_hermes_gave_up_itself(told, choice, said):
+    transport._on_post_approval_response(request_id="req_9", choice=choice)
+    transport._cancelled.clear()
+    assert told == said
 
 
 async def test_hermes_interrupted_cancels_the_card(env):

@@ -1,4 +1,4 @@
-"""Hermes hooks that reach the owner: the 60 s desk-approval ring and failed scheduled jobs."""
+"""Hermes hooks that reach the owner: the 2 minute desk-approval ring and failed scheduled jobs."""
 
 import threading
 
@@ -66,7 +66,7 @@ def ask(**kwargs):
 class TestDeskApprovalRing:
     def test_an_unanswered_approval_rings_once_after_60_seconds(self, env):
         assert hooks._on_pre_approval_request(**ask()) is None
-        assert [t.delay for t in env.timers] == [60.0]
+        assert [t.delay for t in env.timers] == [120.0]
         env.timers[0].fire()
         assert env.sent == [("ring", "Hermes is waiting for your OK in Telegram.")]
 

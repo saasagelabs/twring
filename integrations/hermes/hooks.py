@@ -1,7 +1,7 @@
 """Hermes hooks that reach the owner through Twring.
 
 - An approval Hermes asks for at the computer (terminal, Telegram, Discord...) that nobody answers
-  for 60 s rings the owner once: "Hermes is waiting for your OK in Telegram." The command is never
+  for 2 minutes rings the owner once: "Hermes is waiting for your OK in Telegram." The command is never
   in the ring (it shows on the lock screen). Approvals on a Twring call, or shown by Twring's
   approval transport, are skipped: those already reached the phone. Once the approval is answered or
   times out that ring stops, whether it is ringing or waiting for the owner's call to end.
@@ -31,7 +31,7 @@ except ImportError:  # loaded directly (tests)
 logger = logging.getLogger(__name__)
 
 #: Seconds an approval at the computer may wait before the owner's phone rings.
-DESK_WAIT_S = 60.0
+DESK_WAIT_S = 120.0
 #: How long a request_id stays mapped to its session, and a ring to its approval (Twring keeps a
 #: waiting ring for at most 10 minutes).
 REQUEST_TTL_S = 15 * 60.0

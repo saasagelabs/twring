@@ -103,7 +103,7 @@ Run these on staging first, then once on production. Link Hermes with `hermes tw
 - [ ] Tap Approve on a card. The command runs.
 - [ ] Tap Deny on a card. The command does not run.
 - [ ] Leave a card unanswered. When Hermes's approval timeout runs out (the plugin gives up 3 s before it), the command is denied and the card closes.
-- [ ] With phone approvals off, raise an approval in Telegram and leave it for 60 s. The phone rings once: "Hermes is waiting for your OK in Telegram." The command is not in the ring.
+- [ ] With phone approvals off, raise an approval in Telegram and leave it for 2 minutes. The phone rings once: "Hermes is waiting for your OK in Telegram." The command is not in the ring.
 - [ ] Raise four approvals at once. Three show on the phone; the fourth waits at Hermes's own prompt.
 - [ ] Raise an approval for a command over 500 characters. It goes to Hermes's own prompt at the computer, not the phone.
 - [ ] In the Twring app, set the Hermes chat to private, then raise an approval. It goes to Hermes's own prompt at the computer, not the phone.
