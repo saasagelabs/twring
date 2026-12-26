@@ -1147,14 +1147,39 @@ export class SqliteThreadStore {
     messageId: string,
     status: 'allowed' | 'denied' | 'expired',
   ): Promise<ThreadMessage | undefined> {
+    return this.moveApproval(userId, agentId, messageId, 'pending', status);
+  }
+
+  /**
+   * Corrects a card saved as allowed whose computer had already given up on request `approvalId`,
+   * so nothing ran. The only change a settled card can have; nothing ever moves one to allowed.
+   */
+  async expireAllowedApproval(
+    userId: string,
+    agentId: string,
+    messageId: string,
+    approvalId: string,
+  ): Promise<ThreadMessage | undefined> {
+    return this.moveApproval(userId, agentId, messageId, 'allowed', 'expired', approvalId);
+  }
+
+  private moveApproval(
+    userId: string,
+    agentId: string,
+    messageId: string,
+    from: 'pending' | 'allowed',
+    status: 'allowed' | 'denied' | 'expired',
+    approvalId?: string,
+  ): ThreadMessage | undefined {
     return this.transaction(() => {
       const thread = this.thread(userId, agentId);
       if (!thread) return undefined;
       const row = this.db
         .prepare(
-          "SELECT * FROM messages WHERE id=? AND thread_id=? AND user_id=? AND kind='approval' AND status='pending'",
+          "SELECT * FROM messages WHERE id=? AND thread_id=? AND user_id=? AND kind='approval' AND status=? AND (? IS NULL OR json_extract(meta,'$.approval_id')=?)",
         )
-        .get(messageId, thread.id, userId) as Row | undefined;
+        .get(messageId, thread.id, userId, from, approvalId ?? null, approvalId ?? null) as
+        Row | undefined;
       if (!row) return undefined;
       this.db
         .prepare('UPDATE messages SET status=?,rev=?,updated_at=? WHERE id=? AND user_id=?')

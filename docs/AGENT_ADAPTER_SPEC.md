@@ -189,6 +189,11 @@ For relay adapters, `approval.required` is answered by a gateway-to-agent `appro
 message with `turn_id`, `approval_id`, and `decision` (`approve` or `deny`). Relay adapters claim
 the `approvals` capability; only ACP local agents emit approval requests in v0.01.
 
+`expires_in_s` (optional, a whole number from 10 to 600) says how long the agent itself waits for the
+answer. In a chat the card then lasts that long instead of the usual 10 minutes, so it never offers
+an Allow that would do nothing. Absent or out of range, the card lasts 10 minutes. Calls ignore it
+and keep their own limit, and a server that does not know the field drops it.
+
 ```json
 {
   "type": "approval.required",
@@ -201,9 +206,38 @@ the `approvals` capability; only ACP local agents emit approval requests in v0.0
     { "id": "approve", "label": "Send" },
     { "id": "deny", "label": "Don't send" }
   ],
+  "expires_in_s": 300,
   "seq": 8
 }
 ```
+
+### Example settled approval
+
+An agent that settles its own request (its time ran out, the action was cancelled, or the owner
+answered on the computer) says so with `approval.resolved`. Send it as soon as that happens: until
+then a chat shows the card as waiting, and denies any other request in the same turn.
+
+```json
+{
+  "type": "approval.resolved",
+  "event_id": "evt_9",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
+  "approval_id": "approval_1",
+  "decision": "deny",
+  "by": "timeout",
+  "seq": 9
+}
+```
+
+What the chat card shows:
+
+- `by: "owner"`: Allowed or Denied, as `decision` says;
+- `by: "timeout"` or `by: "cancelled"`: Expired, whatever `decision` says;
+- `decision: "deny"` with `by: "timeout"` after the owner's Allow was saved in the same turn: the
+  answer came too late, so the card is corrected to Expired.
+
+A card already denied or expired never changes. An event naming a request the turn does not hold, or
+arriving after `done`, is ignored. Twring sends nothing back.
 
 ### Example done
 

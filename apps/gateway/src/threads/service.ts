@@ -15,6 +15,7 @@ import {
   stripHangupMarkers,
   truncateRingText,
   userRef,
+  type AgentEvent,
   type ConnectorApproval,
   type ConnectorDeliveryWhy,
   type SealedEnvelopeV1,
@@ -160,6 +161,11 @@ interface Running {
     timer: ReturnType<typeof setTimeout>;
     deciding?: Promise<ThreadMessage>;
   };
+  /**
+   * Approvals the owner allowed in this turn that the computer has not confirmed yet: approval id
+   * to message id. The computer may still say its own time ran out first.
+   */
+  allowed: Map<string, string>;
 }
 
 /** What the computer sees of its approval (ADR-047). */
@@ -772,6 +778,7 @@ export class ThreadService {
           'approval_conflict',
           (await this.options.store.findMessageById(userId, agentId, messageId)) ?? current,
         );
+      if (decision === 'approve') run.allowed.set(pending.approvalId, messageId);
       if (run.approval === pending) run.approval = undefined;
       this.upsert(userId, updated);
       return updated;
@@ -1100,6 +1107,47 @@ export class ThreadService {
       'expired',
     );
     if (updated) this.upsert(run.userId, updated);
+  }
+
+  /**
+   * The computer settled its own request (its time ran out, the action was cancelled, or the owner
+   * answered there): the card shows that and the next request gets its own card. Nothing is sent
+   * back. A request this turn does not hold is ignored, so a card already denied or expired stays.
+   */
+  private async resolveApproval(
+    run: Running,
+    agentId: string,
+    event: Extract<AgentEvent, { type: 'approval.resolved' }>,
+  ): Promise<void> {
+    const pending = run.approval;
+    if (pending?.approvalId === event.approval_id) {
+      // The owner's tap is on its way: let it land first, then see whether the computer took it.
+      await pending.deciding?.catch(() => undefined);
+      if (run.approval === pending) {
+        run.approval = undefined;
+        clearTimeout(pending.timer);
+        const settled = await this.options.store.updateApproval(
+          run.userId,
+          agentId,
+          pending.messageId,
+          event.by !== 'owner' ? 'expired' : event.decision === 'approve' ? 'allowed' : 'denied',
+        );
+        if (settled && !run.discarded) this.upsert(run.userId, settled);
+        return;
+      }
+    }
+    const allowedId = run.allowed.get(event.approval_id);
+    if (allowedId === undefined) return;
+    // The computer's first word on it is final.
+    run.allowed.delete(event.approval_id);
+    if (event.decision !== 'deny' || event.by !== 'timeout') return;
+    const corrected = await this.options.store.expireAllowedApproval(
+      run.userId,
+      agentId,
+      allowedId,
+      event.approval_id,
+    );
+    if (corrected && !run.discarded) this.upsert(run.userId, corrected);
   }
 
   async send(
@@ -1853,6 +1901,7 @@ export class ThreadService {
       controller: new AbortController(),
       stopped: false,
       discarded: false,
+      allowed: new Map(),
       timedOut: false,
       requeued: false,
     };
@@ -2133,7 +2182,12 @@ export class ThreadService {
               .decideApproval?.(run.turnId, event.approval_id, 'deny')
               .catch(() => undefined);
           } else {
-            const expiresAt = new Date(Date.now() + APPROVAL_HOLD_MS).toISOString();
+            // Never longer than the computer itself waits: a later Allow would do nothing.
+            const holdMs =
+              event.expires_in_s === undefined
+                ? APPROVAL_HOLD_MS
+                : Math.min(event.expires_in_s * 1000, APPROVAL_HOLD_MS);
+            const expiresAt = new Date(Date.now() + holdMs).toISOString();
             const approval = await this.options.store.appendMessage(userId, agentId, {
               kind: 'approval',
               approval_id: event.approval_id,
@@ -2155,16 +2209,15 @@ export class ThreadService {
               );
               if (expired && !run.discarded) this.upsert(userId, expired);
             } else {
-              const timer = setTimeout(
-                () => void this.expireApproval(run, agentId),
-                APPROVAL_HOLD_MS,
-              );
+              const timer = setTimeout(() => void this.expireApproval(run, agentId), holdMs);
               timer.unref();
               run.approval = { messageId: approval.id, approvalId: event.approval_id, timer };
               this.upsert(userId, approval);
               void this.notifyApproval(userId, agentId, record.name, approval);
             }
           }
+        } else if (event.type === 'approval.resolved') {
+          await this.resolveApproval(run, agentId, event);
         } else if (event.type === 'error') {
           errorCode = event.code;
         } else if (event.type === 'done') {
