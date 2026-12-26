@@ -25,8 +25,8 @@ export interface TokenRequest {
 }
 
 /**
- * Caller (phone) token: join exactly one room, publish only a microphone, subscribe to the
- * gateway. No metadata edits or admin grants (SECURITY §13).
+ * Caller (phone) token: join exactly one room, publish one kind of track (a microphone),
+ * subscribe to the gateway. No metadata edits or admin grants (SECURITY §13).
  *
  * Data publishing is allowed for one thing: the phone's device and audio route report on
  * `cord.phone`. Without this grant LiveKit drops that report silently, on both ends. The gateway

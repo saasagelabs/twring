@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import type { AgentEvent, CallHistoryItem, CallUsage } from '@twring/contracts';
@@ -146,6 +146,13 @@ describe('call usage telemetry', () => {
       });
     await runtime.end('hangup');
     expect(logger.events.filter((e) => e.fields.event === 'call_route')).toHaveLength(50);
+  });
+
+  it('ends the call when the caller floods it with data packets', async () => {
+    const { transport, logger, ended } = await started();
+    transport.emit({ type: 'caller_data_flood' });
+    await vi.waitFor(() => expect(ended).toHaveLength(1));
+    expect(logger.events.filter((e) => e.fields.event === 'caller_data_flood')).toHaveLength(1);
   });
 
   it('estimates cost only from rates that are set', async () => {
