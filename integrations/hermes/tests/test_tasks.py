@@ -172,19 +172,25 @@ def ended(body, state="done"):
 @pytest.mark.parametrize("state", ["done", "stopped"])
 def test_a_request_made_again_after_it_ended_is_open_again(server, state):
     server.answer = lambda body: ended(body, state)
-    result = task(title="Send the invoice", note="To Acme")
+    result = task(title="Send the invoice")
     assert result == {"saved": True, "task": result["task"], "state": "working"}
     first, second = server.calls
     assert "state" not in first and second == {**first, "state": "working"}
 
 
 @pytest.mark.parametrize(
-    "second", [refusal(409, "tasks_full"), lambda body: httpx.Response(503), lambda body: httpx.Response(200, json={})]
+    "second,why,say",
+    [
+        (refusal(409, "tasks_full"), "tasks_full", "Finish or stop something first"),
+        (refusal(401, "connector_invalid"), "unauthorized", "hermes twring link"),
+        (lambda body: httpx.Response(503), "unsure", "state working"),
+        (lambda body: httpx.Response(200, json={}), "unsure", "state working"),
+    ],
 )
-def test_a_request_that_could_not_be_opened_again_is_not_saved(server, second):
+def test_a_request_that_could_not_be_opened_again_is_not_saved(server, second, why, say):
     server.answer = lambda body: second(body) if "state" in body else ended(body)
     result = task(title="Send the invoice")
-    assert result["saved"] is False and result["why"] == "closed" and "state working" in result["say"]
+    assert result["saved"] is False and result["why"] == why and say in result["say"]
 
 
 def test_opening_again_shares_the_one_deadline(server, monkeypatch):
@@ -195,7 +201,8 @@ def test_opening_again_shares_the_one_deadline(server, monkeypatch):
 
     server.answer = lambda body: silent() if "state" in body else ended(body)
     started = time.monotonic()
-    assert task(title="Send the invoice")["why"] == "closed"
+    result = task(title="Send the invoice")
+    assert result["why"] == "unsure" and "state working" in result["say"]
     assert time.monotonic() - started < 1.5
 
 
@@ -205,9 +212,10 @@ def test_a_title_for_a_task_that_waits_for_the_owner_leaves_it_waiting(server):
     assert len(server.calls) == 1
 
 
-def test_a_note_on_an_ended_task_does_not_open_it(server):
+@pytest.mark.parametrize("named", [{"task": ONE}, {"title": "Send the invoice"}])
+def test_a_note_on_an_ended_task_does_not_open_it(server, named):
     server.answer = ended
-    result = task(task=ONE, note="The file is in your chat.")
+    result = task(**named, note="The file is in your chat.")
     assert result["saved"] is True and result["state"] == "done" and len(server.calls) == 1
 
 

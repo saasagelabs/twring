@@ -76,6 +76,10 @@ _REMOVED = (
 _ALREADY_CLOSED = (
     "This was on the list already and is closed. If they asked for it again, call with state working."
 )
+_MAYBE_CLOSED = (
+    "This is on the list from before, but may not be open again. Don't say it is on the list. Write it "
+    "in your requests file, and call again later with the same `task` and state working."
+)
 #: The same for reading the list, where trying again would not help.
 _READ_SAYS = {
     "not_linked": "This Hermes is not linked to Twring, so there is no list. Look in your requests file.",
@@ -256,14 +260,14 @@ def save_task(
     if shown:
         _remember(token, key, shown)
     if state is None and result["saved"] and result["state"] not in OPEN_STATES:
-        if name:
+        if name or note is not None:
             result["say"] = _ALREADY_CLOSED  # a note on an ended task: it stays ended
         else:
             # A title alone is a request made again, so it is open again. Not sent as working at once:
             # that would hide a task that waits for the owner.
             result = _post(server, token, {**body, "state": "working"}, deadline)
-            if not result["saved"] and result["why"] != "removed":
-                result = {"saved": False, "why": "closed", "say": _ALREADY_CLOSED, "task": key}
+            if result.get("why") == "unsure":
+                result["say"] = _MAYBE_CLOSED
     return result
 
 
