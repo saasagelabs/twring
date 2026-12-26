@@ -189,6 +189,11 @@ For relay adapters, `approval.required` is answered by a gateway-to-agent `appro
 message with `turn_id`, `approval_id`, and `decision` (`approve` or `deny`). Relay adapters claim
 the `approvals` capability; only ACP local agents emit approval requests in v0.01.
 
+`expires_in_s` (optional, a whole number from 10 to 600) says how long the agent itself waits for the
+answer. In a chat the card then lasts that long instead of the usual 10 minutes, so it never offers
+an Allow that would do nothing. Absent or out of range, the card lasts 10 minutes. Calls ignore it
+and keep their own limit, and a server that does not know the field drops it.
+
 ```json
 {
   "type": "approval.required",
@@ -201,9 +206,50 @@ the `approvals` capability; only ACP local agents emit approval requests in v0.0
     { "id": "approve", "label": "Send" },
     { "id": "deny", "label": "Don't send" }
   ],
+  "expires_in_s": 300,
   "seq": 8
 }
 ```
+
+### Example settled approval
+
+An agent that settles its own request (its time ran out, the action was cancelled, or the owner
+answered on the computer) says so with `approval.resolved`. Send it as soon as that happens: until
+then a chat shows the card as waiting, and denies any other request in the same turn.
+
+```json
+{
+  "type": "approval.resolved",
+  "event_id": "evt_9",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
+  "approval_id": "approval_1",
+  "decision": "deny",
+  "by": "timeout",
+  "seq": 9
+}
+```
+
+What the chat card shows:
+
+- `by: "owner"`: Allowed or Denied, as `decision` says;
+- `by: "timeout"` or `by: "cancelled"`: Expired, whatever `decision` says;
+- `decision: "deny"`, whatever `by` says, after the owner's Allow was saved in the same turn: nothing
+  ran, so the card is corrected to Expired. Only the first
+  `approval.resolved` for a request counts.
+
+A card already denied or expired never changes. An event naming a request the turn does not hold, or
+arriving after `done`, is ignored. Twring sends nothing back.
+
+### When an approval card rings
+
+A card in a chat sends a notification at once, unless that chat is on screen. If nobody has answered
+after 2 minutes, the phone rings once (answering opens the chat, not a call). A card that lasts less
+than 4 minutes rings at half its lifetime, but never before 1 minute. No card rings with under 20
+seconds left, so one that lasts about 80 seconds or less only notifies. While the chat is on screen
+or the owner is on a call, the ring waits until that is over. The other ring rules apply (Do Not
+Disturb, quiet hours, minutes, hourly limit, one ring at a time): a ring refused by one of them is
+not tried again. There is never a second notification. The ring stops as soon as the card settles. The notification and
+the ring carry the title only, so put the command in `description`, not in `title`.
 
 ### Example done
 
@@ -507,7 +553,7 @@ Rules: frames sent after the hello and before `connector.ready` are kept (at mos
 
 **How a message reached the owner.** `POST /v1/connectors/messages` answers `{message_id, delivery}`, where `delivery` is `ring`, `push` or `none` (`none` also for a repeated post with the same `Idempotency-Key`). A client that sends `twring-delivery-why: 1` also gets `delivery_why` when a new message made no ring and no notification on purpose: `on_call` (the owner is on a call with this agent) or `chat_open` (the owner has this agent's chat on screen). The message is in the chat either way. Clients without the header get exactly the two fields, because older connectors parse the answer strictly.
 
-**Approvals outside a call (ADR-047).** A connector may ask the owner to allow one action with `POST /v1/connectors/approvals` (`Idempotency-Key` equal to `request_id`; body `{local_agent, request_id, title, description, origin_label?, expires_in_s}`). It answers `201 {approval_id, status, expires_at}` for a new approval and `200` with the same body for a repeat. `GET /v1/connectors/approvals/:approvalId?wait=0..25` long-polls for `pending | allowed | denied | expired`; `DELETE` withdraws it (204). Refusals: 404 `agent_not_saved`, 409 `approval_private_chat`, 409 `approvals_full` (3 pending per agent), 403 `session_scoped` (shared computer), 404 `not_found`, 429 `rate_limited` (30 a minute per connector). The phone answers on `POST /v1/agents/:agentId/approvals/:messageId`; a restart expires every pending approval.
+**Approvals outside a call (ADR-047).** A connector may ask the owner to allow one action with `POST /v1/connectors/approvals` (`Idempotency-Key` equal to `request_id`; body `{local_agent, request_id, title, description, origin_label?, expires_in_s}`). It answers `201 {approval_id, status, expires_at}` for a new approval and `200` with the same body for a repeat. `GET /v1/connectors/approvals/:approvalId?wait=0..25` long-polls for `pending | allowed | denied | expired`; `DELETE` withdraws it (204). Refusals: 404 `agent_not_saved`, 409 `approval_private_chat`, 409 `approvals_full` (3 pending per agent), 403 `session_scoped` (shared computer), 404 `not_found`, 429 `rate_limited` (30 a minute per connector). The card notifies at once and rings later, if nobody answers, by the same rule as a card in a typed turn (section 7). The phone answers on `POST /v1/agents/:agentId/approvals/:messageId`; a restart expires every pending approval.
 
 **The work list (ADR-064).** An agent may write down what its owner asked for with `POST /v1/connectors/tasks` (connector token; no `Idempotency-Key`: the key is the idempotency). Body: `{local_agent, key, title?, state?, note?, source?, reopen?}`; `key` is the agent's own name for the task (`[A-Za-z0-9._:-]`, 1 to 64), `title` 1 to 140 characters and `note` at most 280 (UTF-16 units, so most emoji count as two) once cleaned to one line of plain text; longer text is refused, not cut. `state` is `working | needs_you | done | stopped`; `stopped` is work the agent ended without finishing it. A field left out keeps its value, except that a new task is `working` and a new `state` without a `note` drops the old note. `source` is the `call_id` from `session.hello` (a call id, or the owner's message id on a typed turn); one that is not this owner's with this agent is dropped, never an error. It answers `{key, state, created}`, 201 when created and 200 otherwise; `removed: true` means the owner took the task off the list and nothing was saved. It stays off whatever is sent, unless the body has `reopen: true` with a `title` and `state` `working` or `needs_you`: send that only when the owner asks for the work again. A `done` or `stopped` task that was not removed opens again with a plain `state: "working"`. `GET /v1/connectors/tasks?local_agent=` answers `{tasks: [{key, title, state, note?, updated_at}]}` with the open ones (`working`, `needs_you`). Refusals: 400 `bad_request` (the message names the field), 404 `agent_not_saved`, 404 `task_not_found` (an unknown key without a title), 409 `tasks_full` (20 open), 409 `private_chat`, 403 `session_scoped` (shared computer), 429 `rate_limited` (30 a minute per connector). A gateway from before this answers 404 `not_found`.
 

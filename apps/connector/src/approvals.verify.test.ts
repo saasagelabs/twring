@@ -188,6 +188,28 @@ describe('channel session while an approval waits', () => {
     channel.close();
   });
 
+  it("a local agent's request goes out as before: no stated wait, nothing settled by itself", async () => {
+    const { sent, adapter, channel } = session();
+    adapter.queue.push({
+      type: 'approval.required',
+      id: 'apr_1',
+      action: 'run_command',
+      title: 'Run ls',
+    });
+    await waitFor(() => sent.some((m) => m.type === 'approval.required'));
+    channel.handle({
+      type: 'approval.decision',
+      turn_id: 't1',
+      approval_id: 'apr_1',
+      decision: 'approve',
+    });
+    adapter.queue.end();
+    await waitFor(() => sent.some((m) => m.type === 'done'));
+    expect(adapter.decisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
+    expect(sent.find((m) => m.type === 'approval.required')).not.toHaveProperty('expires_in_s');
+    expect(sent.some((m) => m.type === 'approval.resolved')).toBe(false);
+  });
+
   it('a decision for a turn that was superseded never reaches the agent', async () => {
     const { sent, adapter, channel } = session();
     await waitFor(() => sent.some((m) => m.type === 'run.started'));

@@ -749,6 +749,7 @@ All of this is gateway-side (`conversation/presence.ts`, `ConversationController
 - The gateway speaks only fixed phrases: change/delete/read files, run a command, open a web page, or do something that needs your OK. The agent's title and description are shown, never spoken. Unclear speech is not sent to the agent; Twring re-asks once.
 - At 120 seconds without an answer, the gateway denies. Call end and turn cancellation also deny. The connected agent remains responsible for executing any approved action.
 - **Amended by ADR-047 (2026-11-28):** "other adapters do not emit approvals" no longer holds for Hermes: a linked computer may also ask for an approval in the agent's chat outside a call.
+- **Amendment (2026-12-27, owner rule):** a request made during a typed turn, shown as a card in the chat, now rings too: it notifies at once and rings once only if still unanswered after 2 minutes with the chat off screen.
 
 ## ADR-030: A call continues the agent's conversation; work outlives the call (2026-10-08)
 
@@ -1625,6 +1626,8 @@ question can reach the owner's phone without Twring ever running the command.
   40, such as "from Telegram") and a lifetime of 10 to 600 seconds. It becomes an approval card in
   that agent's chat, a push "Needs your OK: <title>", and a chat ring when ringing is allowed
   (answering opens the chat, never a call). A refused ring leaves the push.
+- **Amendment (2026-12-27, owner rule):** the ring no longer comes at once. A permission request
+  notifies at once and rings once only if still unanswered after 2 minutes with the chat off screen.
 - The phone answers with a tap only, on the existing decision route. There is no voice outside a
   call. On a live call the agent's own call path still asks by voice (ADR-029).
 - The computer follows the answer by long-poll (`GET /v1/connectors/approvals/:id?wait=0..25`) and

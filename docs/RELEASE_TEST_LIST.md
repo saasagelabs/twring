@@ -98,8 +98,8 @@ Run these on staging first, then once on production. Link Hermes with `hermes tw
 - [ ] Make a scheduled job stop on a model error. You get a ring (or, with `TWRING_RING_ON_DELIVERY=false`, a message): "A scheduled Hermes job stopped: <error type>." The error text is not in it.
 - [ ] Run `hermes twring link`. It asks "Approve Hermes's commands from your phone? [Y/n]", and pressing Enter turns phone approvals on.
 - [ ] Run `hermes twring approvals off`, then `status`, then `on`, then `status`. Each `status` reports the setting just made.
-- [ ] With phone approvals on, have Hermes raise an approval in the terminal. A card shows in the app and the phone rings.
-- [ ] Do the same from Telegram. The card says it came from Telegram, and the phone rings.
+- [ ] With phone approvals on, have Hermes raise an approval in the terminal. A card shows in the app and a notification comes at once. Leave it: the phone rings once after 2 minutes. Answer another within 2 minutes: the phone does not ring.
+- [ ] Do the same from Telegram. The card says it came from Telegram, and the phone rings after 2 minutes without an answer.
 - [ ] Tap Approve on a card. The command runs.
 - [ ] Tap Deny on a card. The command does not run.
 - [ ] Leave a card unanswered. When Hermes's approval timeout runs out (the plugin gives up 3 s before it), the command is denied and the card closes.
