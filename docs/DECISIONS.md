@@ -2313,16 +2313,24 @@ recorded, no missed call showed, and it was never tried again.
   `held_invite_id`. A new code or a 2xx would break installed connectors and the Hermes plugin.
 - Five seconds after the owner's call ends, and only if they have no other live call, the newest
   held ring rings once as a normal 30 s ring. Every other held ring becomes a missed call.
+- A call that is still connecting, or whose caller is trying to rejoin, also holds other agents'
+  rings. That call's own agent may ring at once, as before: its caller is gone.
+- One ring waits per agent. A newer one replaces the older quietly (a cancelled card, no missed
+  call), so an agent that rings on every step does not leave a pile of missed calls.
+- No ring is promised that could not come: without minutes or a ring phone the agent hears that at
+  once.
 - A held ring also becomes a missed call when Do Not Disturb or quiet hours is on by then, there
   are no minutes or no ring phone, another ring is going, or it is 10 minutes old (even while the
   call goes on).
 - A missed call that never rang gets the usual history entry and chat card. iPhones get the usual
-  alert, without a sound during Do Not Disturb or quiet hours. Android phones get a message push with the fixed text "Missed call", because the installed
-  app shows a missed call only for a ring it showed.
+  alert. Android phones get a message push with the fixed text "Missed call", because the installed
+  app shows a missed call only for a ring it showed. Both are silent during a call, Do Not Disturb
+  or quiet hours.
 - Not held: a ring from the agent the owner is on the call with (hooks ring during their own call),
   finished-call results and approvals (they already push at once), and the test ring.
 - A held ring from an agent is dropped as cancelled when the owner has been on a call with that
-  agent in the meantime. A call to it that nobody joined does not count.
+  agent in the meantime, or is on one when its 10 minutes end. A call to it that nobody joined does
+  not count.
 - The hourly limit counts a held ring once, when it is asked for.
 - After a restart, held rings under 10 minutes old ring after the delay.
 

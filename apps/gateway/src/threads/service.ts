@@ -452,7 +452,6 @@ export class ThreadService {
   ): Promise<void> {
     const ring = this.options.ring;
     if (!ring || (await this.focused(invite.user_id, invite.agent_id))) return;
-    const settings = await ring.settings(invite.user_id);
     await ring.pushMessage(
       invite.user_id,
       {
@@ -462,7 +461,7 @@ export class ThreadService {
         agent_name: invite.agent_name,
         message_id: messageId,
         preview: 'Missed call',
-        silent: ownerUnavailable(settings, ring.nowDate()) ? '1' : '0',
+        silent: (await ring.wantsQuiet(invite.user_id)) ? '1' : '0',
       },
       'android',
     );

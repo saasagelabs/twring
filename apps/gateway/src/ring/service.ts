@@ -266,6 +266,11 @@ export class RingService {
       return 'owner_unavailable';
     }
     if (this.options.inCall(userId)) return 'owner_busy';
+    return this.cannotRing(userId, testRing);
+  }
+
+  /** Why no ring could reach this person at all, on a call or not. */
+  private async cannotRing(userId: string, testRing: boolean): Promise<RingRefusal | undefined> {
     // The app's test ring is the person checking their own phone, not an agent ring.
     if (!testRing && this.options.noMinutes !== undefined) {
       const none = await this.options.noMinutes(userId).catch(() => false);
@@ -294,12 +299,18 @@ export class RingService {
       return { refused: 'agent_not_saved' };
     }
     const unavailable = await this.unavailability(target.userId, now, target.testRing === true);
+    const sameAgent = this.onCallWith(target.userId, target.agentId);
+    // A call that is connecting, or whose caller is rejoining, counts too: another agent's ring
+    // must not come over it. That call's own agent may still ring a caller it lost.
     if (
-      unavailable === 'owner_busy' &&
       target.hold === true &&
-      this.options.inCallWith?.(target.userId, target.agentId) !== true
+      !sameAgent &&
+      (unavailable === 'owner_busy' ||
+        (unavailable === undefined && this.onLiveCall(target.userId)))
     ) {
-      return this.hold(target, now);
+      // Never promise a ring that could not come.
+      const cannot = await this.cannotRing(target.userId, false);
+      return cannot === undefined ? this.hold(target, now) : { refused: cannot };
     }
     if (unavailable !== undefined) return { refused: unavailable };
     const invite: InviteRecord = {
@@ -388,9 +399,22 @@ export class RingService {
       { event: 'ring_held', invite_id: held.id, agent_id: held.agent_id },
       'ring waits for the end of a call',
     );
+    this.track(this.replaceOlder(held));
     // The call ended while the row was being written: its end may have found nothing to release.
     if (!this.onLiveCall(target.userId)) this.scheduleRelease(target.userId);
     return { refused: 'owner_busy', held };
+  }
+
+  /** One waiting ring per agent: a newer one takes the place of the older, quietly. */
+  private async replaceOlder(newest: InviteRecord): Promise<void> {
+    for (const invite of await this.options.stores.invites.listHeld(newest.user_id)) {
+      if (invite.agent_id !== newest.agent_id) continue;
+      // Two asked at the same moment must not replace each other.
+      const older =
+        invite.created_at < newest.created_at ||
+        (invite.created_at === newest.created_at && invite.id < newest.id);
+      if (older) await this.dropHeld(invite, 'replaced');
+    }
   }
 
   /**
@@ -412,6 +436,10 @@ export class RingService {
 
   private onLiveCall(userId: string): boolean {
     return (this.options.hasLiveCall ?? this.options.inCall)(userId);
+  }
+
+  private onCallWith(userId: string, agentId: string): boolean {
+    return this.options.inCallWith?.(userId, agentId) === true;
   }
 
   private scheduleRelease(userId: string): void {
@@ -484,13 +512,17 @@ export class RingService {
 
   private async dropCalled(userId: string, agentId: string): Promise<void> {
     for (const invite of await this.options.stores.invites.listHeld(userId)) {
-      if (invite.agent_id !== agentId) continue;
-      if ((await this.settleHeld(invite, 'cancelled')) === undefined) continue;
-      this.options.logger.info(
-        { event: 'ring_held_dropped', invite_id: invite.id, why: 'called_agent' },
-        'held ring dropped',
-      );
+      if (invite.agent_id === agentId) await this.dropHeld(invite, 'called_agent');
     }
+  }
+
+  /** Ends a held ring that is no longer news: a quiet card, no missed call. */
+  private async dropHeld(invite: InviteRecord, why: 'called_agent' | 'replaced'): Promise<void> {
+    if ((await this.settleHeld(invite, 'cancelled')) === undefined) return;
+    this.options.logger.info(
+      { event: 'ring_held_dropped', invite_id: invite.id, why },
+      'held ring dropped',
+    );
   }
 
   /** Ends a ring that is still held; undefined when it no longer is. */
@@ -529,6 +561,11 @@ export class RingService {
   /** A held ring whose time ran out. Tried again if it cannot be saved: it must not wait for ever. */
   private async expireHeld(invite: InviteRecord): Promise<void> {
     try {
+      // Talking to that agent right now: it is not a missed call.
+      if (this.onCallWith(invite.user_id, invite.agent_id)) {
+        await this.dropHeld(invite, 'called_agent');
+        return;
+      }
       await this.settleHeld(invite, 'missed', 'stale');
     } catch (error) {
       this.options.logger.warn(
@@ -895,8 +932,8 @@ export class RingService {
     this.options.logger.info({ event: 'ring_settled', invite_id: id, status }, `ring ${status}`);
     // A ring no phone rang for has nothing to stop; only its missed call is news.
     if (!neverRang(settled) || status === 'missed') {
-      // It never rang, so this alert is the first the owner hears of it: silent when they asked
-      // for quiet meanwhile.
+      // It never rang, so this alert is the first the owner hears of it: silent during a call and
+      // when they asked for quiet meanwhile.
       const silent = neverRang(settled) && (await this.wantsQuiet(settled.user_id));
       this.pushToUser(settled.user_id, {
         type: 'cord.ring_cancel',
@@ -922,8 +959,9 @@ export class RingService {
     return settled;
   }
 
-  /** Do Not Disturb or quiet hours now; settings that cannot be read count as quiet. */
-  private async wantsQuiet(userId: string): Promise<boolean> {
+  /** On a call, Do Not Disturb or quiet hours now; settings that cannot be read count as quiet. */
+  async wantsQuiet(userId: string): Promise<boolean> {
+    if (this.onLiveCall(userId)) return true;
     try {
       return ownerUnavailable(await this.options.stores.settings.get(userId), this.now());
     } catch {

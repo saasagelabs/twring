@@ -37,6 +37,7 @@ const START = Date.parse('2026-10-01T09:00:00.000Z');
 const agentA = `agt_${'a'.repeat(20)}`;
 const agentB = `agt_${'b'.repeat(20)}`;
 const agentC = `agt_${'c'.repeat(20)}`;
+const agentD = `agt_${'d'.repeat(20)}`;
 
 /** An invite list whose writes can be made to fail. */
 class FlakyCollection implements Collection<InviteRecord> {
@@ -241,6 +242,75 @@ describe('holding a ring', () => {
   });
 });
 
+describe('when it cannot wait or need not', () => {
+  it("holds another agent's ring while a call is connecting or its caller is rejoining", async () => {
+    const t = setup();
+    t.calls.set('alice', agentA);
+    t.connecting.add('alice');
+    const held = await t.hold(agentB);
+    expect(t.pushes).toEqual([]);
+    t.end();
+    await t.pass(HELD_RING_DELAY_MS);
+    expect(t.rings().map((p) => 'invite_id' in p.data && p.data.invite_id)).toEqual([held.id]);
+  });
+
+  it('a ring that did not ask to be held is not held back by a call nobody is on', async () => {
+    const t = setup();
+    t.calls.set('alice', agentA);
+    t.connecting.add('alice');
+    const plain = t.target(agentB);
+    delete plain.hold;
+    expect(await t.service.ring(plain)).toHaveProperty('invite');
+  });
+
+  it.each([
+    ['no_minutes', (t: ReturnType<typeof setup>): unknown => (t.state.noMinutes = true)],
+    ['no_ring_phone', (t: ReturnType<typeof setup>): unknown => (t.state.phone = false)],
+  ] as const)('promises nothing when no ring could come: %s', async (why, change) => {
+    const t = setup();
+    t.calls.set('alice', agentA);
+    change(t);
+    expect(await t.service.ring(t.target(agentB))).toEqual({ refused: why });
+    expect(await t.stores.invites.list('alice')).toEqual([]);
+  });
+
+  it('an agent that rings again takes the place of its own waiting ring, with no missed call', async () => {
+    const t = setup();
+    t.calls.set('alice', agentA);
+    const older = await t.hold(agentB);
+    const newer = await t.hold(agentB);
+    const other = await t.hold(agentC);
+    await t.service.idle();
+    expect((await t.row(older.id)).status).toBe('cancelled');
+    expect(isHeld(await t.row(newer.id))).toBe(true);
+    expect(isHeld(await t.row(other.id))).toBe(true);
+    expect(t.pushes).toEqual([]);
+    expect(t.history).toEqual([]);
+  });
+
+  it('two rings from one agent at the same moment never replace each other', async () => {
+    const t = setup();
+    t.calls.set('alice', agentA);
+    await Promise.all([t.service.ring(t.target(agentB)), t.service.ring(t.target(agentB))]);
+    await t.service.idle();
+    expect(await t.stores.invites.listHeld('alice')).toHaveLength(1);
+    t.end();
+    await t.pass(HELD_RING_DELAY_MS);
+    expect(t.rings()).toHaveLength(1);
+  });
+
+  it('its time running out while on a call with that agent is no missed call', async () => {
+    const t = setup();
+    t.calls.set('alice', agentA);
+    const held = await t.hold(agentB);
+    t.calls.set('alice', agentB);
+    await t.pass(HELD_RING_MAX_AGE_MS);
+    expect((await t.row(held.id)).status).toBe('cancelled');
+    expect(t.history).toEqual([]);
+    expect(t.pushes).toEqual([]);
+  });
+});
+
 describe('after the call', () => {
   it('rings once, 5 s after the call, as a normal 30 s ring', async () => {
     const t = setup();
@@ -274,8 +344,8 @@ describe('after the call', () => {
     const t = setup();
     t.calls.set('alice', agentA);
     const first = await t.hold(agentB);
-    const second = await t.hold(agentB);
-    const newest = await t.hold(agentC);
+    const second = await t.hold(agentC);
+    const newest = await t.hold(agentD);
     t.end();
     await t.pass(HELD_RING_DELAY_MS);
     expect(t.rings().map((p) => 'invite_id' in p.data && p.data.invite_id)).toEqual([newest.id]);
@@ -296,6 +366,8 @@ describe('after the call', () => {
     expect((await t.row(held.id)).status).toBe('missed');
     expect(isHeld(await t.row(held.id))).toBe(false);
     expect(t.history).toHaveLength(1);
+    // The call goes on: its alert makes no sound.
+    expect(t.pushes.map((p) => 'silent' in p.data && p.data.silent)).toEqual(['1']);
     t.end();
     await t.pass(HELD_RING_DELAY_MS);
     expect(t.rings()).toEqual([]);
@@ -372,7 +444,7 @@ describe('after the call', () => {
     const t = setup();
     t.calls.set('alice', agentA);
     const older = await t.hold(agentB);
-    const held = await t.hold(agentB);
+    const held = await t.hold(agentD);
     t.state.onMinutes = () => t.calls.set('alice', agentC);
     t.end();
     await t.pass(HELD_RING_DELAY_MS);
