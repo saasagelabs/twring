@@ -94,7 +94,7 @@ def origin_label(session_key: Optional[str]) -> str:
 
 def _description(request: Any) -> str:
     reason = str(request.description or "").strip()
-    text = f"{request.command}\n\n{reason}" if reason else str(request.command)
+    text = f"{request.command}\n\nWhy: {reason}" if reason else str(request.command)
     return text[:MAX_DESCRIPTION]
 
 

@@ -92,7 +92,7 @@ async def test_allowed_on_the_phone_runs_it_once(env):
     body = json.loads(create.content)
     assert create.headers["idempotency-key"] == "req_1"
     assert body["title"] == "Run a command"
-    assert body["description"] == "rm -rf build\n\nDeletes the build folder"
+    assert body["description"] == "rm -rf build\n\nWhy: Deletes the build folder"
     assert body["origin_label"] == "from Telegram"
     assert body["expires_in_s"] == 57
 
