@@ -72,9 +72,9 @@ describe('CallRuntime with a REST + SSE agent', () => {
     tts.send({ type: 'done', generationId: 'gen_1' });
     await vi.waitFor(() => expect(floors(transport).at(-1)).toBe('listening'));
 
-    expect(floors(transport)).toContain('agent_speaking:turn_1');
+    expect(floors(transport)).toContain('agent_speaking:turn_restintegration00_1');
     expect(notices(transport)).toEqual([]);
-    expect(agent.requests.map((r) => r.idempotencyKey)).toEqual(['turn_1']);
+    expect(agent.requests.map((r) => r.idempotencyKey)).toEqual(['turn_restintegration00_1']);
   });
 
   it('a wrong token ends the call as agent_unavailable, without token or host in logs', async () => {
@@ -111,7 +111,7 @@ describe('CallRuntime with a REST + SSE agent', () => {
     await vi.waitFor(() => expect(floors(transport).at(-1)).toBe('listening'));
     expect(notices(transport)).toEqual(['agent_not_streaming']);
     const texts = transport.reliableStatuses.filter((m) => m.type === 'agent_text');
-    expect(texts.at(-1)).toMatchObject({ turn_id: 'turn_2', final: true });
+    expect(texts.at(-1)).toMatchObject({ turn_id: 'turn_restintegration00_2', final: true });
   });
 
   it('a turn committed mid-stream aborts the request and the next turn is answered', async () => {
@@ -149,13 +149,20 @@ describe('CallRuntime with a REST + SSE agent', () => {
     tts.send({ type: 'done', generationId: 'gen_2' });
     await vi.waitFor(() =>
       expect(transport.reliableStatuses).toContainEqual(
-        expect.objectContaining({ type: 'agent_text', turn_id: 'turn_2', final: true }),
+        expect.objectContaining({
+          type: 'agent_text',
+          turn_id: 'turn_restintegration00_2',
+          final: true,
+        }),
       ),
     );
     const spoken = tts.calls.flatMap((c) => (c.startsWith('speak gen_2 ') ? [c.slice(12)] : []));
     expect(spoken.join('')).toBe('Second answer.');
     expect(notices(transport)).toEqual([]);
-    await vi.waitFor(() => expect(agent.cancelled).toEqual(['turn_1']));
-    expect(agent.received.map((t) => t.turn_id)).toEqual(['turn_1', 'turn_2']);
+    await vi.waitFor(() => expect(agent.cancelled).toEqual(['turn_restintegration00_1']));
+    expect(agent.received.map((t) => t.turn_id)).toEqual([
+      'turn_restintegration00_1',
+      'turn_restintegration00_2',
+    ]);
   });
 });

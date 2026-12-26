@@ -78,7 +78,7 @@ describe('CallRuntime + Twring Native agent: cancel reasons and cleanup (verifie
     await vi.waitFor(() => expect(tts.calls.some((c) => c.startsWith('speak gen_1 '))).toBe(true));
     await runtime!.end('hangup');
     await vi.waitFor(() => expect(cancels(agent)).toHaveLength(1));
-    expect(cancels(agent)).toEqual(['turn_1:call_ended']);
+    expect(cancels(agent)).toEqual(['turn_nativeedgecase00001_1:call_ended']);
   });
 
   it('BUG: a turn Twring gives up on (first-event timeout) is cancelled with reason timeout', async () => {
@@ -101,7 +101,7 @@ describe('CallRuntime + Twring Native agent: cancel reasons and cleanup (verifie
       ),
     );
     await vi.waitFor(() => expect(cancels(agent)).toHaveLength(1));
-    expect(cancels(agent)).toEqual(['turn_1:timeout']);
+    expect(cancels(agent)).toEqual(['turn_nativeedgecase00001_1:timeout']);
   });
 
   it('BUG: an agent error event (a finished turn) is not answered with turn.cancel', async () => {
@@ -154,13 +154,17 @@ describe('CallRuntime + Twring Native agent: cancel reasons and cleanup (verifie
     tts.send({ type: 'done', generationId: gen });
     await vi.waitFor(() =>
       expect(transport.reliableStatuses).toContainEqual(
-        expect.objectContaining({ type: 'agent_text', turn_id: 'turn_2', final: true }),
+        expect.objectContaining({
+          type: 'agent_text',
+          turn_id: 'turn_nativeedgecase00001_2',
+          final: true,
+        }),
       ),
     );
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(cancels(agent)).toEqual(['turn_1:superseded']);
+    expect(cancels(agent)).toEqual(['turn_nativeedgecase00001_1:superseded']);
     const turns = agent.received.flatMap((m) => (m.type === 'user.turn' ? [m.text] : []));
-    // turn_1 was never heard (no audio played), so "keep talking" merges it into turn_2.
+    // turn_nativeedgecase00001_1 was never heard (no audio played), so "keep talking" merges it into turn_nativeedgecase00001_2.
     // The merged re-send tells the agent why it came again (agent-only note).
     expect(turns).toEqual(['first', `${MERGED_TURN_NOTE} first second`]);
   });

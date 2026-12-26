@@ -134,7 +134,7 @@ type AgentEvent =
 {
   "type": "text.delta",
   "event_id": "evt_3",
-  "turn_id": "turn_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "message_id": "msg_1",
   "delta": "I found the deployment.",
   "seq": 3
@@ -147,7 +147,7 @@ type AgentEvent =
 {
   "type": "activity",
   "event_id": "evt_5",
-  "turn_id": "turn_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "label": "Checking deployments",
   "kind": "working",
   "seq": 5
@@ -160,7 +160,7 @@ type AgentEvent =
 {
   "type": "tool.start",
   "event_id": "evt_6",
-  "turn_id": "turn_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "tool_call_id": "tool_1",
   "tool_name": "deployments.get",
   "display_label": "Checking deployment",
@@ -174,7 +174,7 @@ type AgentEvent =
 {
   "type": "tool.end",
   "event_id": "evt_7",
-  "turn_id": "turn_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "tool_call_id": "tool_1",
   "status": "success",
   "seq": 7
@@ -193,7 +193,7 @@ the `approvals` capability; only ACP local agents emit approval requests in v0.0
 {
   "type": "approval.required",
   "event_id": "evt_8",
-  "turn_id": "turn_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "approval_id": "approval_1",
   "title": "Send email?",
   "description": "Send the prepared message to John.",
@@ -211,7 +211,7 @@ the `approvals` capability; only ACP local agents emit approval requests in v0.0
 {
   "type": "done",
   "event_id": "evt_10",
-  "turn_id": "turn_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "status": "completed",
   "seq": 10
 }
@@ -424,7 +424,7 @@ Idempotency-Key: <turn_id>
   "protocol": "cord-rest/1",
   "session_id": "call_...",
   "call_id": "call_...",
-  "turn_id": "turn_1",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
   "text": "Check production deployment.",
   "started_at": "2026-09-27T10:00:00.000Z",
   "committed_at": "2026-09-27T10:00:01.200Z"
@@ -448,7 +448,7 @@ Capabilities: `streamingText` is true until a JSON reply is seen; `cancellation`
 
 Idempotency and retry:
 
-- `Idempotency-Key` is always the `turn_id`. An agent should refuse (for example with `409`) or replay a key it has already accepted, and never run it twice.
+- `Idempotency-Key` is always the `turn_id`. A `turn_id` is never used again, also not on a later call: one that repeated would make an agent, or Twring's own `/v1/connectors/messages`, take a new turn for an old one. An agent should refuse (for example with `409`) or replay a key it has already accepted, and never run it twice.
 - Twring retries at most once, after 250 ms, with the same key, and only when the connection failed before any request bytes could have been sent (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `EHOSTUNREACH`, `ENETUNREACH`). Once connected, a failure is never retried.
 
 Limits and timeouts:
