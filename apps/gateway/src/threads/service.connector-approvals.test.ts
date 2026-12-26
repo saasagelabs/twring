@@ -105,14 +105,14 @@ describe('connector approvals', () => {
     expect(t.pushes).toHaveLength(1);
   });
 
-  it('asks for no held ring while the owner is on another call, and pushes only once', async () => {
+  it('asks again, but for no held ring, while the owner is on another call, and pushes once', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const t = setup({ refused: 'owner_busy' });
     await ask(t);
     await vi.advanceTimersByTimeAsync(APPROVAL_RING_DELAY_MS + 60_000);
     expect(t.pushes).toHaveLength(1);
-    expect(t.rings).toHaveLength(1);
-    expect(t.rings[0]).not.toHaveProperty('hold');
+    expect(t.rings).toHaveLength(5);
+    for (const ring of t.rings) expect(ring).not.toHaveProperty('hold');
   });
 
   it('refuses a private chat and a fourth pending approval', async () => {

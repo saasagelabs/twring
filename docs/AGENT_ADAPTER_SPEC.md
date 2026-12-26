@@ -233,8 +233,8 @@ What the chat card shows:
 
 - `by: "owner"`: Allowed or Denied, as `decision` says;
 - `by: "timeout"` or `by: "cancelled"`: Expired, whatever `decision` says;
-- `decision: "deny"` with `by: "timeout"` or `by: "cancelled"` after the owner's Allow was saved in
-  the same turn: nothing ran, so the card is corrected to Expired. Only the first
+- `decision: "deny"`, whatever `by` says, after the owner's Allow was saved in the same turn: nothing
+  ran, so the card is corrected to Expired. Only the first
   `approval.resolved` for a request counts.
 
 A card already denied or expired never changes. An event naming a request the turn does not hold, or
@@ -244,10 +244,11 @@ arriving after `done`, is ignored. Twring sends nothing back.
 
 A card in a chat sends a notification at once, unless that chat is on screen. If nobody has answered
 after 2 minutes, the phone rings once (answering opens the chat, not a call). A card that lasts less
-than 4 minutes rings at half its lifetime, and no card rings with under 20 seconds left. While the
-chat is on screen the ring waits until the owner leaves it. The usual ring rules apply (Do Not
-Disturb, quiet hours, minutes, hourly limit, one ring at a time); a refused ring is not tried again
-and sends no second notification. The ring stops as soon as the card settles. The notification and
+than 4 minutes rings at half its lifetime, but never before 1 minute. No card rings with under 20
+seconds left, so one that lasts about 80 seconds or less only notifies. While the chat is on screen
+or the owner is on a call, the ring waits until that is over. The other ring rules apply (Do Not
+Disturb, quiet hours, minutes, hourly limit, one ring at a time): a ring refused by one of them is
+not tried again. There is never a second notification. The ring stops as soon as the card settles. The notification and
 the ring carry the title only, so put the command in `description`, not in `title`.
 
 ### Example done

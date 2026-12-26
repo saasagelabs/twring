@@ -6,11 +6,11 @@ type ApprovalCard = Extract<ThreadMessage, { kind: 'approval' }>;
 
 /** How long a card waits, after its notification, before it rings the phone. */
 export const APPROVAL_RING_DELAY_MS = 2 * 60_000;
-/** A card that lasts less than this rings at half its lifetime instead. */
-export const APPROVAL_SHORT_LIFETIME_MS = 2 * APPROVAL_RING_DELAY_MS;
+/** A card that lasts less than twice that rings at half its lifetime, but never before this. */
+export const APPROVAL_RING_MIN_DELAY_MS = 60_000;
 /** With less time than this left, a ring would only frustrate: none is made. */
 export const APPROVAL_RING_MIN_LEFT_MS = 20_000;
-/** While the chat is on screen: how soon to look again whether the owner has left it. */
+/** While the chat is on screen or the owner is on a call: how soon to look again. */
 export const APPROVAL_RING_RECHECK_MS = 15_000;
 
 /** What a notification and a ring say about a card: its title only, never the description. */
@@ -41,7 +41,7 @@ interface Waiting {
  * Rings the owner about an approval nobody has answered (both a typed turn's card and a computer's,
  * ADR-047). The notification went out when the card was made; this makes at most one chat ring
  * (answering opens the chat, never a call) a while later, and stops it as soon as the card settles.
- * A refused ring is not tried again. Kept in memory only: a restart expires every waiting card.
+ * A chat on screen or a call only delays it; any other refusal ends it. Kept in memory only: a restart expires every waiting card.
  */
 export class ApprovalRings {
   private readonly waiting = new Map<string, Waiting>();
@@ -49,13 +49,13 @@ export class ApprovalRings {
   constructor(private readonly options: ApprovalRingOptions) {}
 
   start(userId: string, agentId: string, agentName: string, card: ApprovalCard): void {
-    if (this.options.ring === undefined) return;
+    if (this.options.ring === undefined || this.waiting.has(card.id)) return;
     const entry: Waiting = { userId, agentId, agentName, card, over: false };
     this.waiting.set(card.id, entry);
     const lifetime = Date.parse(card.expires_at) - Date.now();
     this.arm(
       entry,
-      lifetime < APPROVAL_SHORT_LIFETIME_MS ? Math.max(0, lifetime / 2) : APPROVAL_RING_DELAY_MS,
+      Math.min(APPROVAL_RING_DELAY_MS, Math.max(APPROVAL_RING_MIN_DELAY_MS, lifetime / 2)),
     );
   }
 
@@ -93,19 +93,20 @@ export class ApprovalRings {
     entry.timer.unref();
   }
 
+  private later(entry: Waiting): void {
+    if (!entry.over) this.arm(entry, APPROVAL_RING_RECHECK_MS);
+  }
+
   private async check(entry: Waiting): Promise<void> {
     const { userId, agentId, agentName, card } = entry;
     const { ring, focused, hasLiveCallToAgent, pending } = this.options;
     if (Date.parse(card.expires_at) - Date.now() < APPROVAL_RING_MIN_LEFT_MS)
       return this.forget(entry);
-    if (await focused(userId, agentId)) {
-      if (!entry.over) this.arm(entry, APPROVAL_RING_RECHECK_MS);
-      return;
-    }
+    if (hasLiveCallToAgent(userId, agentId) || (await focused(userId, agentId)))
+      return this.later(entry);
     const waits = await pending(userId, agentId, card.id);
     if (entry.over) return;
-    if (ring === undefined || !waits || hasLiveCallToAgent(userId, agentId))
-      return this.forget(entry);
+    if (ring === undefined || !waits) return this.forget(entry);
     entry.placing = ring
       .ring({
         userId,
@@ -117,6 +118,8 @@ export class ApprovalRings {
       .then(
         (result) => {
           if ('invite' in result) entry.inviteId = result.invite.id;
+          // On a call with another agent. That refusal records and logs nothing.
+          else if (result.refused === 'owner_busy') this.later(entry);
           else this.forget(entry);
         },
         () => this.forget(entry),

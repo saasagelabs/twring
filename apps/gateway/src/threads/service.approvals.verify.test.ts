@@ -582,7 +582,7 @@ describe('approval.resolved: the computer settles its own request', () => {
     adapter.push('end');
   });
 
-  it.each(['timeout', 'cancelled'] as const)(
+  it.each(['timeout', 'cancelled', 'owner'] as const)(
     'after an Allow that lost the race (%s): corrected to expired, once',
     async (by) => {
       const t = setup();
@@ -598,14 +598,11 @@ describe('approval.resolved: the computer settles its own request', () => {
     },
   );
 
-  it.each([
-    ['approve', 'owner'],
-    ['deny', 'owner'],
-  ] as const)('after Allow, %s by %s leaves it, and a later timeout too', async (decision, by) => {
+  it('after Allow, approve by owner confirms it, and a later timeout changes nothing', async () => {
     const t = setup();
     const { adapter, card } = await started(t);
     await t.service.decideApproval('u1', A, card.id, 'approve');
-    adapter.push(resolved('apr-1', decision, by), resolved('apr-1', 'deny', 'timeout'));
+    adapter.push(resolved('apr-1', 'approve', 'owner'), resolved('apr-1', 'deny', 'timeout'));
     await pause();
     expect(await status(t)).toBe('allowed');
     adapter.push('end');

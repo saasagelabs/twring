@@ -18,7 +18,7 @@ import { DeviceRepository, InviteRepository, RingSettingsRepository } from '../r
 import { CredentialCipher, messageKeys } from '../store/cipher';
 import { MemoryCollection } from '../store/collection';
 import type { AgentRecord } from '../store/repositories';
-import { APPROVAL_RING_DELAY_MS } from './approval-rings';
+import { APPROVAL_RING_DELAY_MS, ApprovalRings } from './approval-rings';
 import { ThreadService } from './service';
 import { SqliteThreadStore } from './store';
 
@@ -101,6 +101,7 @@ function setup() {
     ),
   );
   const pushes: PushPayload[] = [];
+  const logger = recordingLogger();
   const invites = new InviteRepository(new MemoryCollection());
   const settings = new RingSettingsRepository(new MemoryCollection());
   const ring = new RingService({
@@ -118,7 +119,7 @@ function setup() {
     inCall: () => state.inCall,
     noMinutes: () => Promise.resolve(state.noMinutes),
     scheduler: systemScheduler,
-    logger: recordingLogger(),
+    logger,
     privateChat: () => Promise.resolve(state.private),
     onSettled: async (invite) => {
       if (invite.status === 'pending') return;
@@ -150,6 +151,7 @@ function setup() {
     ring,
     settings,
     invites,
+    logger,
     adapters,
     pushes,
     rings: () => of('cord.ring'),
@@ -236,7 +238,8 @@ describe.each(['turn', 'computer'] as const)('an unanswered approval rings later
   });
 
   it.each([
-    [60, 30_000],
+    [90, 60_000],
+    [180, 90_000],
     [200, 100_000],
     [300, 120_000],
   ])('a %i s request rings after %i ms', async (seconds, at) => {
@@ -250,39 +253,70 @@ describe.each(['turn', 'computer'] as const)('an unanswered approval rings later
 
   it('never rings with under 20 s left', async () => {
     const t = setup();
-    await ask(t, 30);
-    await wait(60_000);
+    await ask(t, 60);
+    await wait(61_000);
     expect(t.rings()).toEqual([]);
     const late = setup();
     late.state.focused = true;
-    await ask(late, 60);
-    await wait(41_000);
+    await ask(late, 120);
+    await wait(101_000);
     late.state.focused = false;
     await wait(30_000);
     expect(late.rings()).toEqual([]);
   });
 
-  it.each(['dnd', 'no minutes', 'another call', 'call with this agent'] as const)(
+  it.each(['dnd', 'no minutes', 'another ring'] as const)(
     'refused (%s): no ring, no second notification, nothing later',
     async (why) => {
       const t = setup();
       await ask(t);
       if (why === 'dnd') await t.settings.put('u1', { dnd: true, quiet_hours: null });
       if (why === 'no minutes') t.state.noMinutes = true;
-      if (why === 'another call') t.state.inCall = true;
-      if (why === 'call with this agent') t.state.callWithAgent = true;
-      await wait(APPROVAL_RING_DELAY_MS + 1_000);
+      await wait(APPROVAL_RING_DELAY_MS - 1_000);
+      const other = { userId: 'u1', agentId: `agt_${'b'.repeat(20)}`, agentName: 'B', reason: 'x' };
+      if (why === 'another ring') await t.ring.ring(other);
+      await wait(2_000);
+      const rang = t.rings().length;
+      expect(rang).toBe(why === 'another ring' ? 1 : 0);
       if (why === 'dnd') await t.settings.put('u1', { dnd: false, quiet_hours: null });
       t.state.noMinutes = false;
-      t.state.inCall = false;
-      t.state.callWithAgent = false;
-      t.ring.callEnded('u1');
       await wait(5 * 60_000);
-      expect(t.rings()).toEqual([]);
+      expect(t.rings()).toHaveLength(rang);
       expect(t.notes()).toHaveLength(1);
-      expect(await t.invites.list('u1')).toEqual([]);
     },
   );
+
+  it.each(['inCall', 'callWithAgent'] as const)(
+    'on a call at 2:00 (%s): rings once after it, and asking meanwhile leaves no trace',
+    async (call) => {
+      const t = setup();
+      await ask(t);
+      t.state[call] = true;
+      const logged = t.logger.events.length;
+      await wait(APPROVAL_RING_DELAY_MS + 3 * 60_000);
+      expect(t.rings()).toEqual([]);
+      // Nothing recorded, so nothing counts toward the hourly limit; nothing logged either.
+      expect(await t.invites.list('u1')).toEqual([]);
+      expect(t.logger.events).toHaveLength(logged);
+      t.state[call] = false;
+      await wait(15_000);
+      expect(t.rings()).toHaveLength(1);
+      await wait(4 * 60_000);
+      expect(t.rings()).toHaveLength(1);
+      expect(t.notes()).toHaveLength(1);
+    },
+  );
+
+  it('settled during that call: no ring after it', async () => {
+    const t = setup();
+    const { id } = await ask(t);
+    t.state.inCall = true;
+    await wait(APPROVAL_RING_DELAY_MS + 20_000);
+    await t.service.decideApproval('u1', A, id, 'deny');
+    t.state.inCall = false;
+    await wait(5 * 60_000);
+    expect(t.rings()).toEqual([]);
+  });
 
   it('counts toward the hourly limit of the agent, and is refused past it', async () => {
     const t = setup();
@@ -389,9 +423,9 @@ describe.each(['turn', 'computer'] as const)('an unanswered approval rings later
 
   it('expiry stops a ring that is still going', async () => {
     const t = setup();
-    // Rings at 25 s with 25 left, five short of the ring's own 30 s.
-    await ask(t, 50);
-    await wait(49_000);
+    // Rings at 60 s with 25 left, five short of the ring's own 30 s.
+    await ask(t, 85);
+    await wait(84_000);
     expect(t.rings()).toHaveLength(1);
     expect(t.stops()).toEqual([]);
     await wait(1_100);
@@ -405,6 +439,22 @@ describe.each(['turn', 'computer'] as const)('an unanswered approval rings later
     await wait(APPROVAL_RING_DELAY_MS + 60_000);
     expect(t.rings()).toEqual([]);
   });
+});
+
+it('a card already waiting is not scheduled twice', async () => {
+  const ring = vi.fn(() => Promise.resolve({ refused: 'no_minutes' as const }));
+  const rings = new ApprovalRings({
+    ring: { ring, cancel: () => Promise.resolve(undefined) },
+    focused: () => Promise.resolve(false),
+    hasLiveCallToAgent: () => false,
+    pending: () => Promise.resolve(true),
+  });
+  const waiting = await ROUTES.computer(setup());
+  rings.start('u1', A, 'Hermes', waiting);
+  await wait(60_000);
+  rings.start('u1', A, 'Hermes', waiting);
+  await wait(5 * 60_000);
+  expect(ring).toHaveBeenCalledTimes(1);
 });
 
 it('an agent that rings on purpose still rings at once', async () => {

@@ -1140,8 +1140,8 @@ export class ThreadService {
     if (allowedId === undefined) return;
     // The computer's first word on it is final.
     run.allowed.delete(event.approval_id);
-    // Denied by its own clock or because the action was cancelled: nothing ran.
-    if (event.decision !== 'deny' || event.by === 'owner') return;
+    // Denied after all, whoever by: nothing ran.
+    if (event.decision !== 'deny') return;
     const corrected = await this.options.store.expireAllowedApproval(
       run.userId,
       agentId,
