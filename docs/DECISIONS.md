@@ -964,6 +964,11 @@ language ("I didn't get an answer in time. You can ask me again."), logged `no_a
 Before, only the screen said it, and a caller waited 100 s in silence. The same rules apply: played
 like the other Twring lines, never sent to the agent, skipped while the owner is talking.
 
+Changed 2026-12-27: the same now holds when the agent fails before any answer ("Something went wrong
+and I couldn't answer. You can ask me again."), which replaces "A failure before any answer is
+unchanged" above. In production 43 such failures in 11 days were followed by silence.
+`no_answer_line` carries `reason`: `timeout` or `failed`.
+
 ## ADR-033: Open source for adoption, subscriptions for revenue (2026-10-27)
 
 **Status:** Accepted (owner-approved: "yes add it to the ADR")

@@ -559,8 +559,8 @@ interface Turn {
   acked: boolean;
   /** The agent's stream failed after some of the answer was spoken: say so once it has played. */
   replyBroken: boolean;
-  /** The agent ran out of time before any words: once the turn is over, Twring says so. */
-  noAnswer: boolean;
+  /** The agent ran out of time, or failed, before any words: once the turn is over, Twring says so. */
+  noAnswer: 'timeout' | 'failed' | undefined;
   totalBudgetRemaining: number;
   totalBudgetStartedAt: number;
   approval?: PendingApproval;
@@ -1805,7 +1805,7 @@ export class ConversationController {
       acked:
         (superseded !== undefined && !superseded.heard && superseded.acked) || carry !== undefined,
       replyBroken: false,
-      noAnswer: false,
+      noAnswer: undefined,
       totalBudgetRemaining: this.timeouts.totalMs,
       totalBudgetStartedAt: this.options.scheduler.now(),
       genStart: 0,
@@ -2502,15 +2502,15 @@ export class ConversationController {
     else this.counts.failed += 1;
     // Part of the answer was spoken (or is queued to be) and the rest will never come: once that
     // part has played, Twring says the rest was lost. A Twring timeout leaves the same silence, so
-    // it counts too. A failure before any answer stays as it was.
+    // it counts too.
     if (outcome !== 'completed' && !turn.muted && !turn.yielded && turn.spoken.trim() !== '') {
       turn.replyBroken = true;
       this.log('agent_reply_broken', { turn_id: turn.id });
     }
     // Nothing was said and nothing will be: without a line the caller waits in silence for an answer
     // Twring has given up on.
-    if (outcome === 'timeout' && !turn.muted && !turn.yielded && turn.visible.trim() === '')
-      turn.noAnswer = true;
+    if (outcome !== 'completed' && !turn.muted && !turn.yielded && turn.visible.trim() === '')
+      turn.noAnswer = outcome;
     this.clearTimers(turn);
     // Text held back as a possible marker start was not one after all.
     const rest = stripHangupMarkers(turn.markerCarry, true).text;
@@ -2665,10 +2665,17 @@ export class ConversationController {
       return;
     }
     this.updateFloor();
-    const lost = turn.replyBroken ? 'replyBroken' : turn.noAnswer ? 'noAnswer' : undefined;
+    const lost = turn.replyBroken
+      ? 'replyBroken'
+      : turn.noAnswer === 'failed'
+        ? 'agentFailed'
+        : turn.noAnswer === 'timeout'
+          ? 'noAnswer'
+          : undefined;
     if (lost !== undefined && !turn.muted && !turn.yielded && !this.closed && !this.userSpeaking) {
       this.speakCue(LINES[this.language][lost], 'reply_broken');
-      if (lost === 'noAnswer') this.log('no_answer_line', { turn_id: turn.id });
+      if (lost !== 'replyBroken')
+        this.log('no_answer_line', { turn_id: turn.id, reason: turn.noAnswer });
     }
     // Hang up only after a reply the owner heard to the end; a barge-in means they want to talk.
     if (turn.hangupRequested && !turn.muted && !turn.yielded) this.scheduleHangup();
