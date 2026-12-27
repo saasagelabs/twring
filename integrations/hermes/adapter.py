@@ -1514,6 +1514,7 @@ class TwringAdapter(BasePlatformAdapter):
                     origin=origin,
                     turn_id=turn.turn_id,
                     idempotency_key=key,
+                    exact=True,  # its em dashes went when it was kept, all but those of a request for an OK
                 )
             except LinkError as error:
                 if last:
@@ -1656,11 +1657,11 @@ class TwringAdapter(BasePlatformAdapter):
         finally:
             if beat is not None:
                 beat.cancel()
-        words, sent, message_id = caption or "", 0, None
+        words, sent, message_id = no_em_dashes(caption or ""), 0, None
         # The turn may have been stopped, hung up or dropped during the upload: look again.
         turn = self._open_chat_turn(key)
         if turn is not None:
-            if words and files and await self._emit(turn, turn.paragraph(no_em_dashes(words))):
+            if words and files and await self._emit(turn, turn.paragraph(words)):
                 words = ""
             while files and turn.files < MAX_FILES and self._open_chat_turn(key) is turn:
                 if not await self._emit(turn, [turn.file(files[0].name, files[0].mime_type, files[0].id)]):
