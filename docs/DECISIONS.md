@@ -2558,19 +2558,25 @@ alone, "a television was removed" and "the caller was removed" look the same.
 - The gateway may read the caller's track twice: plain, as before, and isolated (16 kHz). They are
   never mixed or aligned; only their levels are compared.
 - **Plain until proven.** STT hears plain audio until the isolated stream has carried the caller's
-  voice at its own level, and changes over in a pause. Any doubt goes back to plain and replays what
-  was held back, from an 8.3 s buffer, to STT only. A wrong decision lets background words through, as
-  without isolation; the caller may be heard late, for a bounded time.
-- **At the ear** (earpiece, headset) proof lasts until a voice is missing. At the caller's own level
-  (within 6 dB) 400 ms of it is enough, or a shorter word (200 ms or more) once it is over; two such
-  misses end isolation for the call. A quieter voice may be somebody else, or the caller speaking
-  softly: unless the caller is proven again, STT goes without it for at most 3 s when its mean level is
-  within 12 dB of theirs, 8 s when it is further under, pauses included. That is no miss. The 12 dB,
-  3 s and 8 s are guesses, to be tuned on the levels the trips log.
-- **Anywhere else** (loudspeaker, Bluetooth, not reported) proof lasts 3 s after their last near
-  speech: they can walk away, and level cannot tell them from a television.
-- A whisper is no speech to the speech model. At the ear, missing sound over -40 dBFS also counts as a
-  voice when it stands 8 dB over the quietest 200 ms of the last 3 s, which steady noise does not.
+  voice at its own level, and changes over in a pause (on a loudspeaker or an unreported route, within
+  3 s of that).
+- **After that, a missing voice is the caller's unless it is known to be somebody else's.** The first
+  version handed it to STT after 3 to 8 s. On the owner's first calls (2026-12-27) isolation had removed
+  the video next to the phone almost completely, and that rule gave it to the agent every time: it cut
+  the agent off and was sent as questions. Now, on every route:
+  - somebody else is known by what they do: at least 600 ms of missing speech in the 3 s before the
+    caller's words (the agent's answers left out) and 400 ms, quieter than theirs, in the 1.2 s after. A caller alone in a
+    room stops when they have asked something; a television goes on. From then on STT does not get
+    that voice, until nothing of it was heard for 5 s;
+  - otherwise a voice quieter than the caller goes to STT once it has stopped for 1.2 s, and STT goes on
+    hearing the isolated stream. If it does not stop within 8 s, or the room's noise hides that it
+    did, STT goes back to plain audio with all of it;
+  - at the caller's own level (within 6 dB, or 3 dB with somebody else talking), 400 ms goes to STT at once,
+    plain, from a 9.5 s buffer, or a shorter word (200 ms or more) once it is over. Four such misses with
+    nobody else talking end isolation for the call.
+  These numbers are guesses, to be tuned on the levels the events log.
+- A whisper is no speech to the speech model. Missing sound over -40 dBFS also counts as a voice when it
+  stands 8 dB over the quietest 200 ms of the last 3 s, which steady noise does not.
 - The agent's echo passes isolation, so while the agent can be heard only a voice the duck detector
   (ADR-015) takes for the caller proves anything: three loud frames in a row on a measured bar.
 - Duck, voice pause, speech gate, echo floor, voice episodes and speech level always hear the plain
@@ -2578,12 +2584,13 @@ alone, "a television was removed" and "the caller was removed" look the same.
 - `VOICE_ISOLATION` is `off` (unset), `shadow` (same decisions and logs, STT always on plain) or `on`.
   Refused in production and on self-hosted servers; stays off when `LIVEKIT_URL` is not LiveKit Cloud.
 - At most `VOICE_ISOLATION_MAX_CALLS` calls (4) at once, and none started on a loaded server. A call
-  gives it up after two misses at the ear, 30 changes of mind (proof running out is none), or a faulty
+  gives it up after four misses, 30 changes of mind, or a faulty
   stream; the process after three faulty streams in ten minutes.
 - A busy moment on the server makes the isolated stream skip up to 600 ms of sound for good, while what
   follows is no later than before (20 to 30 ms, measured in a real room). That is a change back to plain,
   not the end of isolation. A stream that is truly late would delay every turn and looks the same, so
-  neither is used again: the gateway opens a fresh one, to be proven like the first. The fifth time in
+  neither is used again: the gateway opens a fresh one, to be proven like the first. Not while the
+  server is still busy: then isolation ends for the call. The fifth time in
   one call ends isolation.
 - The package and its stream stay in `src/livekit`; the decisions are pure code in `src/voice/isolation.ts`.
 - **Packaging:** `@livekit/noise-cancellation-node` is under LiveKit's terms, not open source. It is an
@@ -2592,22 +2599,26 @@ alone, "a television was removed" and "the caller was removed" look the same.
 
 ### Consequences
 
-- Modest help on a loudspeaker, and a television before the caller's first words still reaches STT.
-- On a loudspeaker, when proof runs out STT gets everything since the first sound held back after the
-  caller's last near speech, however short: a "yes", a whisper, the television, steady noise. Sound
-  held back before near speech that did pass is not replayed: a far first word, then near ones, loses
-  the first.
-- At the ear too, a second voice that goes on for 3 s (8 s when far under the caller) without the caller
-  speaking reaches STT, late, and STT stays on plain until the caller is proven again. Isolation there
-  mostly removes voices around the caller's own speech, not a television they listen past.
+- A television reaches STT until the caller has spoken over it once: before their first words, and, when
+  it starts while they are silent or goes on after a pause of 5 s, all of it from 8 s on until they
+  speak near the phone again.
+- A caller who moves away from the phone while a television is on is not heard until they are near it
+  again. In a quiet room they are: 1.2 s later than usual, or up to 8.3 s for what takes longer than 8 s.
+- A caller alone, of whose speech isolation removes pieces just before and just after what it passes
+  (soft beginnings and ends, walking past the phone), is taken for somebody else, and the pieces are
+  lost for as long as they talk that way. Asking for more evidence let in about three times as much of a
+  television in simulations and did not help somebody walking about. How often it happens on real phones
+  is not known: `isolation_other_over` and `isolation_other_s` show it on calls without a television. To be
+  settled before production.
+- People talking in the room now and then, not around the caller's words, still reach STT.
+- A voice as loud as the caller, or a television within 3 dB of them, still reaches STT at times.
 - A television can still duck or pause the agent. STT no longer confirms it, so the false budgets of
   ADR-015 can run out, and barge-in then waits for STT for the rest of the call.
 - A second voice as loud as the caller, or one nearer the phone than the caller, passes isolation.
   On an open route it keeps the proof fresh, so a caller further away than it may go unheard; plain
   audio loses that caller to it too.
-- At the ear, a caller whom isolation removes while they speak more than 6 dB under their own level is
-  heard 3 to 8 s late. Quiet words are lost if they speak up near the phone within that time, and so
-  is under 200 ms of missing sound (a click), or a whisper no louder than steady noise.
+- Quiet words that isolation removes are lost if the caller speaks up near the phone before they stopped
+  for 1.2 s, and so is under 200 ms of missing sound (a click), or a whisper no louder than steady noise.
 - A far caller talking over the agent's echo is heard on plain audio: echo proves nothing, so it cannot
   move STT to a stream without them.
 - About 5% of a core for each isolated call, and LiveKit isolation minutes for as long as it runs.
@@ -2617,7 +2628,7 @@ alone, "a television was removed" and "the caller was removed" look the same.
 
 ### Revisit when
 
-Shadow or staging logs show how often proof is wrong on open routes (then `STALE_OPEN_MS` can grow),
+Staging logs show televisions that are not recognised (`isolation_released`, trips with `unsure`),
 before production, or to let isolation decide what ducks and pauses the agent.
 
 ### Rollback

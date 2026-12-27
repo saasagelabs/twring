@@ -119,8 +119,14 @@ export class FakeTransport implements MediaTransport {
   isolationStops = 0;
   isolationRestarts = 0;
 
+  /** What a fresh stream that cannot open reports, from inside `restartIsolation`. */
+  isolationRestartFails = false;
+
   restartIsolation(): void {
     this.isolationRestarts += 1;
+    if (this.isolationRestartFails) {
+      this.emit({ type: 'isolation_unavailable', reason: 'load' });
+    }
   }
 
   stopIsolation(): void {
