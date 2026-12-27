@@ -2731,6 +2731,12 @@ Waiting for a second sentence would mean a first answer to nonsense.
   backup speaks English only. Hearing stays, since it understands English. If Tamil hearing cannot reopen after a drop, English hearing takes over.
   When the English session beside fails, it is opened once more, and the call never notices: without it,
   English may be in Tamil letters, and only the tags and asking undo the switch.
+  A session that lasted a minute earns a new try. On the way back English opens even when no place is
+  free, since it replaces the other session.
+- **Whole sentences:** the two sessions cut speech differently, and the English one corrects words it
+  already wrote, so its words are compared with the earlier ones, not counted. It may be 1.5 s ahead when a
+  sentence begins. When it is a word behind at the end, the turn waits up to 300 ms for it. English that the
+  many-language session wrote in Latin letters is kept as it is.
 - **After going back** the old voice never gets words in Tamil letters: the answer stops there, stays on the
   screen, and the same English line follows it.
 - `ta` is a trial code (ADR-059). A switch by itself is never saved, and no response names it.

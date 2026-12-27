@@ -762,7 +762,7 @@ describe('the turns after a switch (ADR-069)', () => {
           languages: { codes: ['ta'], words: many, byCode: { ta: many } },
         },
         () => false,
-        { words, mean: 1, heard, asked: false, ownVoice: false },
+        { words, mean: 1, min: 1, heard, asked: false, ownVoice: false },
       ),
     );
     expect(results.at(-1)).toBe(expected);

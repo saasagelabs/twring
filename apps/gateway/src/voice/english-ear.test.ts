@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { EnglishEar, heardAsEnglish, type EnglishHeard } from './english-ear';
+import { EnglishEar, heardAsEnglish, wordsOf, type EnglishHeard } from './english-ear';
 import type { SttEvent } from './types';
 
 function setup() {
@@ -27,7 +27,7 @@ describe('the English model’s words over one turn of the other (ADR-069)', () 
     ear.end();
     wait(200);
     says('partial', 0, 'x1 x2 x3 please check it'); // a little behind
-    wait(200);
+    wait(600);
     ear.begin();
     expect(ear.heard()).toBeUndefined();
     says('partial', 0, 'x1 x2 x3 please check it and wait');
@@ -43,6 +43,33 @@ describe('the English model’s words over one turn of the other (ADR-069)', () 
     ear.begin();
     says('partial', 0, 'x1 please check');
     expect(ear.heard()?.text).toBe('please check');
+  });
+
+  it('keeps the first words when it corrects a word heard in the Tamil before', () => {
+    const { ear, says, wait } = setup();
+    says('partial', 0, 'x1');
+    ear.begin();
+    ear.end();
+    wait(2_000);
+    says('partial', 0, 'The');
+    wait(240);
+    says('partial', 0, 'Can you');
+    ear.begin();
+    says('partial', 0, 'Can you check the weather');
+    expect(ear.heard()?.text).toBe('Can you check the weather');
+  });
+
+  it('keeps the first words of a sentence said right after the last one', () => {
+    const { ear, says, wait } = setup();
+    ear.begin();
+    says('partial', 0, 'check the time');
+    ear.end();
+    wait(300);
+    says('partial', 0, 'check the time I want');
+    wait(50);
+    ear.begin();
+    says('partial', 0, 'check the time I want to know more');
+    expect(ear.heard()?.text).toBe('I want to know more');
   });
 
   it('joins turns that ended meanwhile, and splits one over two turns', () => {
@@ -90,7 +117,25 @@ describe('the English model’s words over one turn of the other (ADR-069)', () 
     for (let i = 0; i < 100; i += 1) says('turn_ended', i, `word${i}`);
     expect(ear.heard()?.words).toBe(16);
     ear.hears({ type: 'speech_started', turnIndex: 100 });
-    expect([ear.open, ear.nextIndex]).toEqual([{ index: 100, words: 0 }, 101]);
+    expect([ear.open, ear.nextIndex]).toEqual([{ index: 100, before: [] }, 101]);
+  });
+});
+
+describe('words heard before, after a correction', () => {
+  it.each<[string, string, string, number]>([
+    ['nothing before', '', 'can you', 0],
+    ['the same words', 'in general', 'in general can you', 2],
+    ['other marks and capitals', 'Check the time', 'check the time, and', 3],
+    ['one word corrected inside', 'check the thyme now', 'check the time now please', 4],
+    ['the last word corrected', 'what is my next meal', 'what is my next meeting', 5],
+    ['a word taken back', 'in general', 'in', 1],
+    ['nothing left of them', 'the', 'can you check', 0],
+    ['nothing left of several', 'in general', 'can you check', 0],
+    ['no words now', 'in general', '', 0],
+  ])('%s', (_name, before, words, expected) => {
+    expect(wordsOf(before.split(' ').filter(Boolean), words.split(' ').filter(Boolean))).toBe(
+      expected,
+    );
   });
 });
 

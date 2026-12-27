@@ -1,7 +1,7 @@
 import type { Scheduler } from '../calls/scheduler';
 
 import { STT_SAMPLE_RATE } from './deepgram-stt';
-import { EnglishEar, HEARD, heardAsEnglish, splitWords } from './english-ear';
+import { EnglishEar, HEARD, heardAsEnglish, splitWords, wordsOf } from './english-ear';
 import { sttReasonCode } from './failover-stt';
 import { asksForEnglish, countWords, type EnglishWitness } from './language-decider';
 import { SttBacklog } from './stt-backlog';
@@ -19,6 +19,15 @@ type EndedTurn = Extract<SttEvent, { type: 'turn_ended' }>;
 const RECENT_SAMPLES = STT_SAMPLE_RATE;
 /** Longest the way back waits for the English session to end the sentence that was already sent. */
 export const BACK_WAIT_MS = 1_500;
+/**
+ * Longest a finished turn waits for the English session's last words, which come up to one update
+ * (240 ms) later. Only a turn that is about to go out in its words waits.
+ */
+const LAST_WORDS_MS = 300;
+/** Letters no English text has. */
+const OTHER_LETTERS = /(?!\p{Script=Latin})\p{L}/u;
+/** An English session that lasted this long earns another try when it fails. */
+const STEADY_MS = 60_000;
 
 /** What the hearing needs from its call. */
 export interface SwitchedCall {
@@ -53,6 +62,7 @@ export class SwitchedHearing implements SttSession {
   private ear: EnglishEar | undefined;
   private opening = false;
   private retried = false;
+  private besideSince = 0;
   private reported = false;
   private leave: (() => void) | undefined;
   private readonly controller = new AbortController();
@@ -62,11 +72,13 @@ export class SwitchedHearing implements SttSession {
   private speaking = false;
   private ended = -1;
   private cancelWait: (() => void) | undefined;
+  /** A finished turn that waits for the English session's last words. */
+  private held: { event: EndedTurn; cancel: () => void } | undefined;
   /** After the way back: English turns from `floor` on go out, `base` added to their index. */
   private floor = 0;
   private base = 0;
-  /** The English turn open at the takeover: only words after the first `words` are new. */
-  private tail: { index: number; words: number; out: boolean } | undefined;
+  /** The English turn open at the takeover: the words in `before` are not new. */
+  private tail: { index: number; before: string[]; out: boolean } | undefined;
   private readonly onAbort = () => closeQuietly(this);
 
   constructor(
@@ -87,6 +99,7 @@ export class SwitchedHearing implements SttSession {
     this.beside = first.session;
     this.ear = first.ear;
     this.leave = first.leave;
+    this.besideSince = this.scheduler.now();
     first.ear.end();
   }
 
@@ -107,6 +120,8 @@ export class SwitchedHearing implements SttSession {
       this.closed = true;
       this.signal.removeEventListener('abort', this.onAbort);
       this.controller.abort();
+      this.held?.cancel();
+      this.held = undefined;
       this.dropBeside();
       this.leavePlace();
     }
@@ -116,16 +131,49 @@ export class SwitchedHearing implements SttSession {
   /** An event of the many-language session, numbered on. */
   many(event: SttEvent): void {
     if (this.closed || this.way === 'back') return;
+    if (event.type !== 'error' && event.turnIndex <= this.ended) return; // a repeat
+    this.release();
     if (event.type === 'error') {
       this.call.emit(event);
       return;
     }
-    if (event.turnIndex <= this.ended) return; // a repeat of what was already sent
     if (!this.speaking) {
       this.speaking = true;
       this.endWait();
       this.ear?.begin();
     }
+    if (event.type === 'turn_ended') {
+      this.ended = event.turnIndex;
+      const cancel = this.scheduler.setTimeout(() => this.release(), LAST_WORDS_MS);
+      this.held = { event, cancel };
+      if (!this.behind(event)) this.release();
+      return;
+    }
+    this.pass(event);
+  }
+
+  /** The held turn goes out. */
+  private release(): void {
+    const { held } = this;
+    if (held === undefined) return;
+    this.held = undefined;
+    held.cancel();
+    this.pass(held.event);
+  }
+
+  /** The English session heard this turn clearly but may not have all of it yet. */
+  private behind(event: EndedTurn): boolean {
+    const english = this.ear?.open && this.ear.heard();
+    return (
+      english !== undefined &&
+      OTHER_LETTERS.test(event.text) &&
+      english.words >= HEARD.minWords &&
+      english.mean >= HEARD.mean &&
+      english.words < countWords(event.text)
+    );
+  }
+
+  private pass(event: Exclude<SttEvent, { type: 'error' }>): void {
     const out =
       event.type === 'partial' || event.type === 'turn_ended' ? this.inItsLetters(event) : event;
     if (event.type === 'turn_ended' || event.type === 'speech_discarded') {
@@ -145,6 +193,7 @@ export class SwitchedHearing implements SttSession {
     else if (event.type === 'error') this.lost(event.error, 'session');
     else {
       ear.hears(event);
+      if (this.held !== undefined && !this.behind(this.held.event)) this.release();
       this.takeOver();
     }
   }
@@ -173,9 +222,17 @@ export class SwitchedHearing implements SttSession {
       if (event.type === 'turn_ended')
         this.call.check(
           event,
-          english && { words: english.words, mean: english.mean, heard, asked, ownVoice },
+          english && {
+            words: english.words,
+            mean: english.mean,
+            min: english.min,
+            heard,
+            asked,
+            ownVoice,
+          },
         );
-      if (!heard && !asked) return event;
+      // Its own English text is the better one: it is whole.
+      if ((!heard && !asked) || !OTHER_LETTERS.test(event.text)) return event;
       const { text, mean, min, lowWords } = english!;
       const { type, turnIndex } = event;
       return type === 'partial'
@@ -216,6 +273,7 @@ export class SwitchedHearing implements SttSession {
         }
         this.opening = false;
         this.beside = session;
+        this.besideSince = this.scheduler.now();
         this.ear = ear;
         if (this.keyterms !== undefined) session.updateKeyterms?.(this.keyterms);
         this.recent.drain((samples) => this.sendBeside(samples));
@@ -228,6 +286,10 @@ export class SwitchedHearing implements SttSession {
   /** One hiccup is worth a second try: without the English session English is in Tamil letters. */
   private lost(error: VoiceError, phase: 'open' | 'session'): void {
     if (this.closed) return;
+    if (this.beside !== undefined && this.scheduler.now() - this.besideSince >= STEADY_MS)
+      this.retried = false;
+    this.ear = undefined;
+    this.release();
     this.dropBeside();
     if (this.way === 'none' && !this.reported) {
       this.reported = true;
@@ -316,8 +378,8 @@ export class SwitchedHearing implements SttSession {
       this.tail = undefined;
       this.floor = event.turnIndex + 1;
     }
-    const text =
-      type === 'speech_discarded' ? '' : splitWords(event.text).slice(tail.words).join(' ');
+    const words = type === 'speech_discarded' ? [] : splitWords(event.text);
+    const text = words.slice(wordsOf(tail.before, words)).join(' ');
     if (type === 'speech_discarded' || text === '') {
       if (type !== 'partial' && tail.out) this.send({ type: 'speech_discarded', turnIndex });
       return;

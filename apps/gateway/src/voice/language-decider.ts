@@ -175,6 +175,7 @@ export const UNDO = {
 export interface EnglishWitness {
   words: number;
   mean: number;
+  min: number;
   /** The turn was English. */
   heard: boolean;
   /** It asked for English. */

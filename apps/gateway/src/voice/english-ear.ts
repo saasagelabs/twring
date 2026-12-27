@@ -42,18 +42,47 @@ export function splitWords(text: string): string[] {
   return text.split(/\s+/).filter((word) => word !== '');
 }
 
+/**
+ * How many of `words` are the words of `before`, heard earlier in the same turn. The model corrects
+ * what it already wrote (`The` became `Can you check`), so they are compared, not counted. When
+ * nothing of `before` is left, none are: a word too many is better than a lost one.
+ */
+export function wordsOf(before: readonly string[], words: readonly string[]): number {
+  let costs = Array.from({ length: words.length + 1 }, (_, index) => index);
+  for (const [row, old] of before.entries()) {
+    const next = [row + 1];
+    for (const [column, word] of words.entries())
+      next.push(
+        Math.min(
+          costs[column]! + (plain(old) === plain(word) ? 0 : 1),
+          costs[column + 1]! + 1,
+          next[column]! + 1,
+        ),
+      );
+    costs = next;
+  }
+  const least = Math.min(...costs);
+  return least < before.length ? costs.lastIndexOf(least) : 0;
+}
+
+function plain(word: string): string {
+  return word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+
 interface Turn {
   index: number;
   words: string[];
   /** One for each word; undefined when they do not line up. */
   confidences?: readonly number[] | undefined;
-  /** How many words it had, and since when; only the last moments are kept. */
-  counts: { at: number; words: number }[];
-  /** Words before this one belong to earlier turns of the many-language model. */
-  from: number;
+  /** Its words so far, and since when; only the last moments are kept. */
+  history: { at: number; words: string[] }[];
+  /** Its words that belong to earlier turns of the many-language model. */
+  before: string[];
   ended: boolean;
 }
 
+/** How far ahead of the other model it may hear a sentence begin. */
+const AHEAD_MS = 1_500;
 /** English turns kept; more than this never fall in one turn of the many-language model. */
 const MAX_TURNS = 16;
 
@@ -71,12 +100,12 @@ export class EnglishEar {
 
   constructor(private readonly now: () => number) {}
 
-  /** The English session's turn that has not ended. */
-  get open(): { index: number; words: number } | undefined {
+  /** The English session's turn that has not ended, and its words that are not new. */
+  get open(): { index: number; before: string[] } | undefined {
     const last = this.turns.at(-1);
     return last === undefined || last.ended
       ? undefined
-      : { index: last.index, words: last.words.length };
+      : { index: last.index, before: this.old(last) };
   }
 
   /** An event of the English session. */
@@ -88,26 +117,22 @@ export class EnglishEar {
     turn.words = event.type === 'speech_discarded' ? [] : splitWords(event.text);
     const confidences = event.type === 'speech_discarded' ? [] : event.wordConfidences;
     turn.confidences = confidences?.length === turn.words.length ? confidences : undefined;
-    const { counts } = turn;
+    const { history } = turn;
     const now = this.now();
-    if (counts.at(-1)?.words !== turn.words.length)
-      counts.push({ at: now, words: turn.words.length });
-    while (counts.length > 1 && counts[1]!.at < now - DECIDER.spanMs) counts.shift();
+    history.push({ at: now, words: turn.words });
+    while (history.length > 1 && history[1]!.at <= now - AHEAD_MS) history.shift();
   }
 
   /** The many-language model begins a turn; the English one may have heard its first words already. */
   begin(): void {
-    const now = this.now();
-    const from = Math.max(now - DECIDER.spanMs, Math.min(this.lastEnd + DECIDER.spanMs, now));
-    for (const turn of this.turns)
-      turn.from = Math.max(turn.from, turn.counts.findLast(({ at }) => at < from)?.words ?? 0);
-    this.turns = this.turns.filter((turn) => !turn.ended || turn.from < turn.words.length);
+    for (const turn of this.turns) turn.before = this.old(turn);
+    this.turns = this.turns.filter((turn) => !turn.ended || fresh(turn) < turn.words.length);
     this.inTurn = true;
   }
 
   /** The many-language model's turn is over, and so are the words heard with it. */
   end(): void {
-    for (const turn of this.turns) turn.from = Math.max(turn.from, turn.words.length);
+    for (const turn of this.turns) turn.before = turn.words;
     this.lastEnd = this.now();
     this.inTurn = false;
   }
@@ -118,13 +143,14 @@ export class EnglishEar {
     const words: string[] = [];
     const sure: number[] = [];
     for (const turn of this.turns) {
-      const fresh = turn.words.slice(turn.from);
-      if (fresh.length === 0) continue;
+      const from = fresh(turn);
+      const heard = turn.words.slice(from);
+      if (heard.length === 0) continue;
       if (turn.confidences === undefined) return undefined;
-      words.push(...fresh);
+      words.push(...heard);
       // Bare punctuation says nothing.
       sure.push(
-        ...turn.confidences.slice(turn.from).filter((_, index) => countWords(fresh[index]!) > 0),
+        ...turn.confidences.slice(from).filter((_, index) => countWords(heard[index]!) > 0),
       );
     }
     if (sure.length === 0) return undefined;
@@ -137,14 +163,26 @@ export class EnglishEar {
     };
   }
 
+  /** The words it had when the last turn ended, or shortly after when no new turn came at once. */
+  private old(turn: Turn): string[] {
+    const now = this.now();
+    const late = Math.min(this.lastEnd, now - 2 * DECIDER.spanMs) + DECIDER.spanMs;
+    const from = Math.max(now - AHEAD_MS, this.lastEnd, late);
+    return turn.history.findLast(({ at }) => at <= from)?.words ?? turn.before;
+  }
+
   /** The turn an event is about; undefined when that turn is over. */
   private turn(index: number): Turn | undefined {
     const last = this.turns.at(-1);
     if (index < this.nextIndex) return last?.index === index && !last.ended ? last : undefined;
     this.nextIndex = index + 1;
     if (last !== undefined) last.ended = true;
-    const turn: Turn = { index, words: [], counts: [], from: 0, ended: false };
+    const turn: Turn = { index, words: [], history: [], before: [], ended: false };
     this.turns = [...this.turns.slice(1 - MAX_TURNS), turn];
     return turn;
   }
+}
+
+function fresh(turn: Turn): number {
+  return wordsOf(turn.before, turn.words);
 }

@@ -136,7 +136,10 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         lang_words: event.languages?.byCode ?? {},
         own_letters: round2(scriptShare(event.text, 'ta')),
         english_words: english?.words ?? 0,
-        ...(english !== undefined && { english_conf_mean: round2(english.mean) }),
+        ...(english !== undefined && {
+          english_conf_mean: round2(english.mean),
+          english_conf_min: round2(english.min),
+        }),
         heard_as_english: english?.heard === true,
       });
       const reason = watch.turn(event, () => call?.ownVoice?.(event.text) === true, english);

@@ -929,6 +929,64 @@ describe('English after the switch, in Tamil letters (ADR-069)', () => {
     expect(t.named('lang_reverted')).toMatchObject([{ reason_code: 'asked', heard_by: 'english' }]);
   });
 
+  /** Turn 2 is over in Tamil letters, one word before the English session has it all. */
+  async function lastWordMissing() {
+    const t = await switched();
+    t.hears.start(2);
+    t.english.send(says('partial', 0, ...EARLIER, ['what is the time', SURE]));
+    t.hears.end(2, 'வாட் இஸ் தி டைம் நவ்');
+    expect(t.short().at(-1)).toBe('speech_started 2');
+    return t;
+  }
+
+  it('waits a moment for the last word', async () => {
+    const t = await lastWordMissing();
+    t.hears.end(2, 'வாட் இஸ் தி டைம் நவ்'); // a repeat
+    t.scheduler.advance(200);
+    t.english.send(says('partial', 0, ...EARLIER, ['what is the time now', SURE]));
+    expect(t.short().slice(-2)).toEqual(['speech_started 2', 'turn_ended 2 what is the time now']);
+    t.scheduler.advance(1_000);
+    expect(t.short().at(-1)).toBe('turn_ended 2 what is the time now');
+    expect(t.scheduler.pending).toBe(0);
+  });
+
+  it.each<[string, (t: Live) => void, string[]]>([
+    ['no more words', (t) => t.scheduler.advance(300), ['turn_ended 2 what is the time']],
+    [
+      'the next turn',
+      (t) => t.hears.start(3),
+      ['turn_ended 2 what is the time', 'speech_started 3'],
+    ],
+    [
+      'the English session breaks',
+      (t) =>
+        t.english.send({ type: 'error', error: { code: 'connection_lost', recoverable: true } }),
+      ['turn_ended 2 வாட் இஸ் தி டைம் நவ்'],
+    ],
+    ['the call is over', (t) => void t.session.close(), []],
+  ])('and no longer: %s', async (_name, happens, expected) => {
+    const t = await lastWordMissing();
+    const before = t.short().length;
+    happens(t);
+    expect(t.short().slice(before)).toEqual(expected);
+    t.scheduler.advance(1_000);
+    expect(t.short().slice(before)).toEqual(expected);
+    expect(t.scheduler.pending).toBe(0);
+  });
+
+  it('keeps English the many-language session wrote itself, and counts it', async () => {
+    const t = await switched();
+    for (const index of [2, 3]) {
+      t.hears.start(index);
+      t.english.send(started(index));
+      t.english.send(says('partial', index, ['is my next meeting today', SURE]));
+      t.hears.end(index, 'What is my next meeting today?');
+      expect(t.short().at(-1)).toBe(`turn_ended ${index} What is my next meeting today?`);
+      t.scheduler.advance(2_000);
+    }
+    expect(t.named('lang_reverted')).toMatchObject([{ reason_code: 'english' }]);
+  });
+
   it('never the agent’s own voice', async () => {
     const t = await switched({ ownVoice: (text) => text === CLEAR || text === 'speak english' });
     for (const [index, text] of [
