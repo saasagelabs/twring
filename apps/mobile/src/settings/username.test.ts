@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { changeRule, USERNAME_RULE, usernameLine } from './username';
+import { ApiError } from '../api/client';
+
+import {
+  changeRule,
+  USERNAME_RULE,
+  usernameLine,
+  usernameProblem,
+  withoutPassedDates,
+} from './username';
 
 const line = (
   typed: string,
@@ -23,6 +31,7 @@ describe('the line under the username', () => {
     expect(line('rish2', { name: 'rish', status: 'taken' })).toMatchObject({
       text: 'Checking…',
       blocked: false,
+      settled: false,
     });
   });
   it('a free name can be saved; a taken one cannot and offers others', () => {
@@ -35,6 +44,7 @@ describe('the line under the username', () => {
       tone: 'bad',
       blocked: true,
       suggestions: ['rish7'],
+      settled: true,
     });
     expect(line('rish', { name: 'rish', status: 'taken' }).text).toBe(
       'That name is taken. Try another.',
@@ -67,4 +77,31 @@ describe('when the username can change', () => {
     expect(rule('rish', at(30), null)).toMatch(/^You can change it again on .*30/);
     expect(rule('rish', null, null)).toBe('You can change it once every 30 days.');
   });
+});
+
+it('a saved date that has passed holds nothing back; one ahead stays', () => {
+  const identity = {
+    twring_id: 'TW-7K4M-9XQ2',
+    username: 'rish',
+    username_change_at: '2027-01-26T10:00:00.000Z',
+    username_correction_until: null,
+  };
+  const on = (now: string) => withoutPassedDates(identity, new Date(now)).username_change_at;
+  expect(on('2027-01-28T10:00:00.000Z')).toBeNull();
+  expect(on('2027-01-25T10:00:00.000Z')).toBe(identity.username_change_at);
+});
+
+it('says how long to wait, and never talks about agents', () => {
+  expect(usernameProblem(new ApiError('http', 'rate_limited'))).toEqual({
+    message: 'Too many tries. Wait an hour and try again.',
+    retryable: false,
+  });
+  for (const reason of [
+    new ApiError('http', 'service_unavailable', undefined, undefined, 503),
+    new ApiError('http', 'not_found', undefined, undefined, 404),
+  ])
+    expect(usernameProblem(reason).message).toBe(
+      "Usernames aren't available right now. Try again later.",
+    );
+  expect(usernameProblem(new ApiError('network')).network).toBe(true);
 });

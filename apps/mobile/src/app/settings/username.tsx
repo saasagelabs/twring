@@ -1,6 +1,7 @@
 import { USERNAME_MAX_LENGTH } from '@twring/contracts';
 import { router } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect } from 'react';
+import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
 
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Field } from '@/components/Field';
@@ -20,6 +21,12 @@ export default function UsernameScreen() {
     router.back();
   });
   const { identity, line } = form;
+  // iPhones have no live region: VoiceOver is told the answer. Android reads the line itself.
+  const answer = line.settled ? line.text : undefined;
+  useEffect(() => {
+    if (Platform.OS === 'ios' && answer !== undefined)
+      AccessibilityInfo.announceForAccessibility(answer);
+  }, [answer]);
   const locked = identity !== undefined && identity.username_change_at !== null;
   const tone = { plain: palette.textSecondary, good: palette.accent, bad: palette.danger };
 

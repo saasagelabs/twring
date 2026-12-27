@@ -1,5 +1,7 @@
 import { normalizeUsername, type IdentityResponse } from '@twring/contracts';
 
+import { ApiError } from '../api/client';
+import { apiErrorCopy, type ErrorCopy } from '../api/errors';
 import { phoneTime } from '../threads/tasks';
 
 /** What the server said about one name. `unknown`: it could not be asked. */
@@ -15,6 +17,8 @@ export interface UsernameLine {
   suggestions: string[];
   /** Save would be refused, or would change nothing. */
   blocked: boolean;
+  /** The server's answer is in: worth saying aloud, unlike "Checking…" at every letter. */
+  settled: boolean;
 }
 
 export const USERNAME_RULE = 'Use 3 to 30 letters, numbers, dots or underscores.';
@@ -30,7 +34,13 @@ export function usernameLine(
     tone: UsernameLine['tone'],
     blocked: boolean,
     suggestions: string[] = [],
-  ): UsernameLine => ({ text, tone, blocked, suggestions });
+  ): UsernameLine => ({
+    text,
+    tone,
+    blocked,
+    suggestions,
+    settled: answer !== undefined && answer.name === normalizeUsername(typed),
+  });
   const name = normalizeUsername(typed);
   if (name === undefined) return line(USERNAME_RULE, 'plain', true);
   if (name === mine) return line('This is your username.', 'plain', true);
@@ -55,6 +65,28 @@ export function usernameLine(
       );
     }
   }
+}
+
+/** A saved copy can be old: a date that has passed no longer holds anything back. */
+export function withoutPassedDates(identity: IdentityResponse, now: Date): IdentityResponse {
+  const ahead = (date: string | null) =>
+    date !== null && Date.parse(date) > now.getTime() ? date : null;
+  return {
+    ...identity,
+    username_change_at: ahead(identity.username_change_at),
+    username_correction_until: ahead(identity.username_correction_until),
+  };
+}
+
+/** The shared words for these answers are about agents, or about a wait of one minute. */
+export function usernameProblem(reason: unknown): ErrorCopy {
+  if (reason instanceof ApiError) {
+    if (reason.code === 'rate_limited')
+      return { message: 'Too many tries. Wait an hour and try again.', retryable: false };
+    if (reason.code === 'service_unavailable' || reason.status === 404)
+      return { message: "Usernames aren't available right now. Try again later.", retryable: true };
+  }
+  return apiErrorCopy(reason);
 }
 
 /** When the name can change, said before the person saves one. */

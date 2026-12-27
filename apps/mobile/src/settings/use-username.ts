@@ -2,13 +2,19 @@ import { normalizeUsername, type IdentityResponse } from '@twring/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, twringApi } from '@/api';
-import { apiErrorCopy, type ErrorCopy } from '@/api/errors';
+import type { ErrorCopy } from '@/api/errors';
 import { savedScreens } from '@/saved/screens';
 
-import { usernameLine, type UsernameAnswer, type UsernameLine } from './username';
+import {
+  usernameLine,
+  usernameProblem,
+  withoutPassedDates,
+  type UsernameAnswer,
+  type UsernameLine,
+} from './username';
 
 /** Long enough that a name is asked about once it is typed, not at every letter. */
-export const CHECK_AFTER_MS = 400;
+export const CHECK_AFTER_MS = 700;
 
 export interface UsernameForm {
   /** Undefined until the server answers, when this phone has no saved copy. */
@@ -25,7 +31,7 @@ export interface UsernameForm {
 
 /** The username screen's state: the name now, the check while typing, and the save. */
 export function useUsername(onSaved: () => void): UsernameForm {
-  const [identity, setIdentity] = useState<IdentityResponse | undefined>(
+  const [held, setIdentity] = useState<IdentityResponse | undefined>(
     () => savedScreens.peek('identity') ?? undefined,
   );
   const [edited, setEdited] = useState<string>();
@@ -52,7 +58,7 @@ export function useUsername(onSaved: () => void): UsernameForm {
           save(value);
         },
         (reason: unknown) => {
-          if (!controller.signal.aborted) setLoadError(apiErrorCopy(reason));
+          if (!controller.signal.aborted) setLoadError(usernameProblem(reason));
         },
       );
   }, []);
@@ -66,6 +72,7 @@ export function useUsername(onSaved: () => void): UsernameForm {
     };
   }, [load]);
 
+  const identity = held && withoutPassedDates(held, new Date());
   const mine = identity?.username ?? null;
   const typed = edited ?? mine ?? '';
   const name = normalizeUsername(typed);
@@ -116,7 +123,7 @@ export function useUsername(onSaved: () => void): UsernameForm {
       const code = reason instanceof ApiError ? reason.code : undefined;
       if (code === 'username_taken') setAnswer({ name, status: 'taken' });
       else {
-        setError(apiErrorCopy(reason));
+        setError(usernameProblem(reason));
         // Changed on another phone: the screen shows that name and its date instead.
         if (code === 'username_change_too_soon') load();
       }

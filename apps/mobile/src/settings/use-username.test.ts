@@ -44,7 +44,6 @@ vi.mock('@/api', async () => ({
   ApiError: (await import('../api/client')).ApiError,
   twringApi: () => mocks,
 }));
-vi.mock('@/api/errors', () => import('../api/errors'));
 vi.mock('@/saved/screens', () => ({
   savedScreens: { peek: () => mocks.saved, saver: () => mocks.keep },
 }));
@@ -78,7 +77,7 @@ async function type(value: string) {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ now: new Date('2026-12-27T10:00:00.000Z') });
   vi.resetAllMocks();
   host.slots = [];
   host.effects = [];
@@ -140,6 +139,19 @@ it('changed on another phone: shows that name and when it can change', async () 
   render().save();
   await settle();
   expect(render().identity).toEqual(other);
+});
+
+it('a load still open when saving cannot bring the old name back', async () => {
+  let old: (value: unknown) => void = () => undefined;
+  mocks.identity.mockReturnValue(new Promise((resolve) => (old = resolve)));
+  mocks.setUsername.mockResolvedValue({ ...NONE, username: 'rish' });
+  await type('rish');
+  render().save();
+  await settle();
+  old(NONE);
+  await settle();
+  expect(render().identity?.username).toBe('rish');
+  expect(mocks.keep).toHaveBeenCalledExactlyOnceWith({ ...NONE, username: 'rish' });
 });
 
 it('a save that ends after the person left is kept, and does not go back again', async () => {
