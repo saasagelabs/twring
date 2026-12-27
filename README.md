@@ -35,13 +35,13 @@ Your agent keeps its own model, memory and tools. Twring adds the voice.
 
 ## Run it yourself, with one command
 
-On a Linux machine or VPS, next to your agents, with your own speech account:
+On a Linux machine or VPS with Docker that the internet can reach, with your own speech account (Deepgram or xAI):
 
 ```sh
 curl -fsSL https://twring.com/install.sh | sudo sh
 ```
 
-Scan the code it shows with the app, and call. Your chats and files stay on your server. Read the [self-hosting guide](https://twring.com/self-hosting/guide/), or skip the server and [use Twring's service](https://twring.com/join/).
+In the app, choose **More options, Use my own server**, scan the code it printed, and call. Your chats and files stay on your server. Read the [self-hosting guide](https://twring.com/self-hosting/guide/), or skip the server and [use Twring's service](https://twring.com/join/).
 
 ## Works with
 
@@ -50,12 +50,12 @@ Scan the code it shows with the app, and call. Your chats and files stay on your
 | **Hermes** | ✅ | ✅ | [Twring plugin](https://twring.com/hermes/) |
 | **Claude Code** | ✅ | ✅ | [One command](https://twring.com/claude-code/) on its computer |
 | **Codex** | ✅ | ✅ | [One command](https://twring.com/codex/) on its computer |
-| **Claude, ChatGPT, Grok Bot, Cursor** | | ✅ | [Custom connector](https://twring.com/connector/): chat apps can't take calls |
-| **Your own agent** | ✅ | ✅ | Its web address, the ChatGPT-style API, ACP, or [any command](docs/ADAPTERS.md) |
+| **Claude, ChatGPT, Grok Bot, Cursor** | | ✅ | [Custom connector](https://twring.com/connector/): these apps can't take calls |
+| **Your own agent** | ✅ | ✅ | [Its web address or a ChatGPT-style API](docs/ADAPTERS.md), ACP, or any command |
 
 **Should connect too, not tested by us yet:** OpenClaw (its ChatGPT-style API), [OpenMausBot](https://github.com/milind-soni/OpenMausBot) and [OpenBot](https://github.com/CopilotKit/OpenBot) (as a custom MCP server, for rings and messages). Tried one? [Tell us how it went](https://github.com/saasagelabs/twring/discussions).
 
-**Speech:** Deepgram, Cartesia and xAI (Grok voices).
+**Speech:** Deepgram, Cartesia and xAI (Grok voices) on Twring's service.
 
 ## Why Twring
 
@@ -123,7 +123,7 @@ AI chat apps can't take calls, but they can ring you and message you in Twring. 
 
 <sub>The maintainer's own calls and self-hosted servers are not counted. Updated with each release, last on 28 December 2026.</sub>
 
-**What people can do today:** call an agent, interrupt it, get rung on a locked phone, approve what Hermes asks for by voice or tap, and chat with files both ways. What changed each week is in the [changelog](https://twring.com/changelog/).
+**What people can do today:** call an agent, interrupt it, get rung on a locked phone, approve what Hermes asks for by voice or tap, and chat with files both ways. Earlier changes are in the [changelog](https://twring.com/changelog/).
 
 **Three things to try on your first call**
 

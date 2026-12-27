@@ -73,7 +73,7 @@ export TWRING_SPEECH_KEY=your-deepgram-key   # and TWRING_SPEECH_PROVIDER=xai fo
 curl -fsSL https://twring.com/install.sh | sudo -E sh</code></pre>
       <p>Never write <code>sudo TWRING_SPEECH_KEY=... sh</code>: values on a command line can be seen by other users of the machine and land in shell history. Exported keys stay in your shell until you close it or run <code>unset TWRING_SPEECH_KEY</code>.</p>
       <p>Other settings, all optional: <code>TWRING_DOMAIN</code>, <code>TWRING_NEWS</code> (yes or no), <code>TWRING_AUDIO</code> (auto, own or twring), <code>TWRING_LINK_AGENTS</code> (yes or no), <code>TWRING_AGENT_USER</code>, <code>TWRING_SHARE_AGENTS</code> (yes or no, default no: see <a href="#memory">Sharing agents</a>), <code>TWRING_VERSION</code>, and for sandboxes <code>TWRING_PUBLIC_URL</code>, <code>TWRING_LISTEN_PORT</code> (default 8080) and <code>TWRING_TRUSTED_PROXIES</code>. Add <code>--yes</code> (<code>sh -s -- --yes</code>) to ask nothing.</p>
-      <p>The installer checks the server image and the installer kit against <a href="/selfhost/versions.json">the published checksums</a>, writes its settings to <code>/opt/twring</code>, keeps keys in the <code>twring</code> data volume, installs the <code>twring</code> command, starts the server and shows an admin code to scan with the Twring app (in the app update that connects to your own server, coming soon).</p>
+      <p>The installer checks the server image and the installer kit against <a href="/selfhost/versions.json">the published checksums</a>, writes its settings to <code>/opt/twring</code>, keeps keys in the <code>twring</code> data volume, installs the <code>twring</code> command, starts the server and shows an admin code to scan with the Twring app (More options, Use my own server).</p>
       <p>Agents are linked as a person, never as root: the user named in <code>TWRING_AGENT_USER</code>, else the user who ran <code>sudo</code>. After a root login with <code>--yes</code>, linking is skipped; run <code>twring link --user &lt;name&gt;</code> later. A machine links to one server at a time: linking its agents to your own server replaces that machine's link to Twring's service.</p>
 
       <h3>Sandboxes</h3>
@@ -127,7 +127,7 @@ firewall-cmd --permanent --add-port={80,443,7881}/tcp --add-port=7882/udp &amp;&
       <h2 id="people">Removing people and phones</h2>
       <ul>
         <li><code>twring people remove &lt;id&gt;</code> removes the person and their phones, computer links and rings at once. Their chats and settings stay on the server until purged.</li>
-        <li><code>twring people remove &lt;id&gt; --purge</code> also deletes all their data. An admin can do the same in the app (coming with the app update).</li>
+        <li><code>twring people remove &lt;id&gt; --purge</code> also deletes all their data. An admin can do the same in the app.</li>
         <li>A server always needs one admin. If the last admin deletes their own data, run <code>twring pair --admin</code> for a new one.</li>
         <li><strong>A lost or stolen phone:</strong> on the server run <code>twring people</code>, then <code>twring people remove &lt;id&gt;</code> for that person (or remove just the phone in the app from another admin's phone). Their calls end and the phone is signed out at once. If it was the only admin's phone, run <code>twring pair --admin</code> on the server for a new admin phone first.</li>
       </ul>
