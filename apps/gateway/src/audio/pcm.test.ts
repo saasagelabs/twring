@@ -10,7 +10,19 @@ import {
   SILENCE_DBFS,
   peakDbfs,
   renderTone,
+  rmsDbfs,
 } from './pcm';
+
+describe('rmsDbfs', () => {
+  it('reports silence as the floor, and a sine 3 dB under its peak', () => {
+    expect(rmsDbfs(new Int16Array(SAMPLES_PER_FRAME))).toBe(SILENCE_DBFS);
+    const sine = Int16Array.from({ length: 960 }, (_, i) =>
+      Math.round(16_384 * Math.sin((2 * Math.PI * i) / 96)),
+    );
+    expect(rmsDbfs(sine)).toBeCloseTo(-9.03, 1);
+    expect(rmsDbfs(new Int16Array(320).fill(16_384))).toBeCloseTo(-6.02, 2);
+  });
+});
 
 describe('peakDbfs', () => {
   it('reports digital silence as the floor, not -Infinity', () => {
