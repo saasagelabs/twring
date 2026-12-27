@@ -20,6 +20,8 @@ export interface Lines {
   replyBroken: string;
   /** After the agent sent no answer at all in time: the caller must not wait in silence. */
   noAnswer: string;
+  /** After the agent failed before any words (an error, or its answer never came): same reason. */
+  agentFailed: string;
   /** Said once, about a minute before the plan's voice minutes end the call (ADR-057). */
   minuteLeft: string;
   /** Said once in place of the code a reply shows but does not read out (the call screen has it). */
@@ -147,6 +149,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'Okay, stopped.',
     replyBroken: 'I lost the rest of that answer.',
     noAnswer: "I didn't get an answer in time. You can ask me again.",
+    agentFailed: "Something went wrong and I couldn't answer. You can ask me again.",
     minuteLeft: 'About one minute left.',
     codeOnScreen: "I've left the code on screen.",
     approvalPrompt: (agent, action) =>
@@ -161,6 +164,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'De acuerdo, me detengo.',
     replyBroken: 'Lo siento, perdí el resto de esa respuesta.',
     noAnswer: 'Lo siento, la respuesta no llegó a tiempo. Puedes volver a preguntarme.',
+    agentFailed: 'Lo siento, algo falló y no pude responder. Puedes volver a preguntarme.',
     minuteLeft: 'Queda más o menos un minuto.',
     codeOnScreen: 'He dejado el código en la pantalla.',
     approvalPrompt: (agent, action) =>
@@ -175,6 +179,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'ठीक है, रोक दिया।',
     replyBroken: 'माफ़ कीजिए, उस जवाब का बाकी हिस्सा खो गया।',
     noAnswer: 'माफ़ कीजिए, समय पर जवाब नहीं मिला। आप फिर से पूछ सकते हैं।',
+    agentFailed: 'माफ़ कीजिए, कुछ गड़बड़ हो गई और जवाब नहीं मिल पाया। आप फिर से पूछ सकते हैं।',
     minuteLeft: 'लगभग एक मिनट बाकी है।',
     codeOnScreen: 'कोड स्क्रीन पर छोड़ दिया है।',
     approvalPrompt: (agent, action) =>
@@ -189,6 +194,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: "D'accord, j'arrête.",
     replyBroken: "Désolé, j'ai perdu la fin de cette réponse.",
     noAnswer: "Désolé, la réponse n'est pas arrivée à temps. Vous pouvez me redemander.",
+    agentFailed:
+      "Désolé, un problème est survenu et je n'ai pas pu répondre. Vous pouvez me redemander.",
     minuteLeft: 'Il reste environ une minute.',
     codeOnScreen: "J'ai laissé le code à l'écran.",
     approvalPrompt: (agent, action) =>
@@ -204,6 +211,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'Entschuldigung, der Rest dieser Antwort ist verloren gegangen.',
     noAnswer:
       'Entschuldigung, die Antwort kam nicht rechtzeitig. Sie können mich noch einmal fragen.',
+    agentFailed: 'Entschuldigung, da ist etwas schiefgegangen. Sie können mich noch einmal fragen.',
     minuteLeft: 'Noch etwa eine Minute.',
     codeOnScreen: 'Den Code habe ich auf dem Bildschirm gelassen.',
     approvalPrompt: (agent, action) =>
@@ -218,6 +226,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'Хорошо, останавливаюсь.',
     replyBroken: 'Извините, остаток этого ответа потерялся.',
     noAnswer: 'Извините, ответ не пришёл вовремя. Можете спросить ещё раз.',
+    agentFailed: 'Извините, произошла ошибка, и ответить не получилось. Можете спросить ещё раз.',
     minuteLeft: 'Осталась примерно минута.',
     codeOnScreen: 'Код можно посмотреть на экране.',
     approvalPrompt: (agent, action) =>
@@ -232,6 +241,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'Certo, parei.',
     replyBroken: 'Desculpe, perdi o resto dessa resposta.',
     noAnswer: 'Desculpe, a resposta não chegou a tempo. Você pode me perguntar de novo.',
+    agentFailed:
+      'Desculpe, algo deu errado e não consegui responder. Você pode me perguntar de novo.',
     minuteLeft: 'Falta mais ou menos um minuto.',
     codeOnScreen: 'Deixei o código na tela.',
     approvalPrompt: (agent, action) =>
@@ -246,6 +257,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'はい、止めました。',
     replyBroken: 'すみません、その回答の続きが途切れました。',
     noAnswer: 'すみません、時間内に回答が届きませんでした。もう一度聞いてください。',
+    agentFailed: 'すみません、問題が起きて回答できませんでした。もう一度聞いてください。',
     minuteLeft: '残りあと1分ほどです。',
     codeOnScreen: 'コードは画面に表示しています。',
     approvalPrompt: (agent, action) =>
@@ -260,6 +272,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'Va bene, mi fermo.',
     replyBroken: 'Scusa, ho perso il resto di quella risposta.',
     noAnswer: 'Scusa, la risposta non è arrivata in tempo. Puoi chiedermelo di nuovo.',
+    agentFailed:
+      'Scusa, qualcosa è andato storto e non sono riuscito a rispondere. Puoi chiedermelo di nuovo.',
     minuteLeft: 'Manca circa un minuto.',
     codeOnScreen: 'Ho lasciato il codice sullo schermo.',
     approvalPrompt: (agent, action) =>
@@ -274,6 +288,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'Oké, gestopt.',
     replyBroken: 'Excuses, de rest van dat antwoord is verloren gegaan.',
     noAnswer: 'Excuses, het antwoord kwam niet op tijd. Je kunt het me opnieuw vragen.',
+    agentFailed:
+      'Excuses, er ging iets mis en ik kon niet antwoorden. Je kunt het me opnieuw vragen.',
     minuteLeft: 'Nog ongeveer een minuut.',
     codeOnScreen: 'De code staat op het scherm.',
     approvalPrompt: (agent, action) =>
@@ -288,6 +304,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     stopped: 'Baik, saya berhenti.',
     replyBroken: 'Maaf, sisa jawaban tadi terputus.',
     noAnswer: 'Maaf, jawabannya tidak datang tepat waktu. Silakan tanya lagi.',
+    agentFailed: 'Maaf, ada masalah dan saya tidak bisa menjawab. Silakan tanya lagi.',
     minuteLeft: 'Waktu tersisa sekitar satu menit.',
     codeOnScreen: 'Kodenya saya tampilkan di layar.',
     approvalPrompt: (agent, action) =>

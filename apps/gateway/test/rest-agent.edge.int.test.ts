@@ -100,9 +100,11 @@ describe('CallRuntime with a failing REST agent', () => {
     stt.send({ type: 'turn_ended', turnIndex: 0, text: 'first' });
     await vi.waitFor(() => expect(notices(transport)).toContain('agent_failed'));
     stt.send({ type: 'turn_ended', turnIndex: 1, text: 'second' });
-    // Play the answer out, as the caller would hear it, so its text is shown.
-    await vi.waitFor(() => expect(tts.calls.at(-1)).toMatch(/^flush gen_\d+$/));
-    const gen = tts.calls.at(-1)!.slice(6);
+    // Play the answer out, as the caller would hear it, so its text is shown. The speech before it
+    // is Twring's own line about the failed turn.
+    const gen = 'gen_2';
+    await vi.waitFor(() => expect(tts.calls.at(-1)).toBe(`flush ${gen}`));
+    expect(tts.calls[0]).toContain('speak gen_1 Something went wrong');
     tts.send({ type: 'audio', generationId: gen, bytes: speech() });
     tts.send({ type: 'done', generationId: gen });
     await vi.waitFor(() => expect(finalTexts(transport)).toContain('turn_restedge000000000_2'));
