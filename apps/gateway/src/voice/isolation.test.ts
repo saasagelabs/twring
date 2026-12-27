@@ -268,49 +268,86 @@ describe.each(['earpiece', 'speaker', undefined] as const)(
     const released = (h: ReturnType<typeof harness>) =>
       h.events.filter((event) => event.type === 'released');
 
-    it.each([8, 12, 20])('%i dB under, talking on for a minute: STT never hears it', (under) => {
+    /** The caller's words over a television that was on before them and goes on. */
+    const overTv = (h: ReturnType<typeof harness>, under: number) => {
+      h.run(3_000, tv(under));
+      h.run(600, { plain: NEAR, clean: NEAR });
+      h.run(2_000, tv(under));
+    };
+    const heardSince = (h: ReturnType<typeof harness>, from: number) => {
+      const heard = new Set(h.toStt);
+      return h.plainSent.slice(from).some((frame) => heard.has(frame));
+    };
+
+    it.each([8, 12, 20])('%i dB under, a television talking on: STT never hears it', (under) => {
       const h = harness(route);
-      h.prove();
+      overTv(h, under);
+      expect(h.types()).toEqual(['promoted', 'kept_out']);
       const from = h.plainSent.length;
       for (let i = 0; i < 60; i += 1) {
         h.run(800, tv(under));
-        h.run(200, { plain: NEAR - under - 25 });
+        h.run(i % 5 === 0 ? 2_500 : 200, { plain: NEAR - under - 25 });
+        if (i % 7 === 0) h.run(1_000, { plain: NEAR, clean: NEAR });
       }
-      expect(h.types()).toEqual(['promoted']);
-      const heard = new Set(h.toStt);
-      expect(h.plainSent.slice(from).some((frame) => heard.has(frame))).toBe(false);
-      // Nor when it stops at last.
-      h.run(3_000);
+      h.run(8_000);
       expect(h.types()).toEqual(['promoted', 'kept_out']);
-      expect(h.plainSent.slice(from).some((frame) => new Set(h.toStt).has(frame))).toBe(false);
+      expect(heardSince(h, from)).toBe(false);
       expect(h.isolation.feed()).toBe('clean');
     });
 
-    it('nor while the caller talks to the agent over it', () => {
+    it("the agent's answers over it hide nothing: it is known at the caller's next words", () => {
       const h = harness(route);
       h.prove();
-      const from = h.plainSent.length;
-      for (let i = 0; i < 20; i += 1) {
-        h.run(2_500, tv(12));
-        h.run(1_500, { plain: NEAR, clean: NEAR });
-      }
-      expect(h.types()).toEqual(['promoted']);
-      expect(h.plainSent.slice(from).some((frame) => new Set(h.toStt).has(frame))).toBe(false);
+      h.run(1_000, tv(12));
+      h.run(4_000, { plain: -28, clean: -28, agent: true, overBar: false });
+      h.run(600, { plain: NEAR, clean: NEAR });
+      h.run(1_500, tv(12));
+      expect(h.types()).toEqual(['promoted', 'kept_out']);
     });
 
-    it('a television that was on before the caller spoke is known by its length, not from then', () => {
+    it('once it was off for five seconds, a voice from further away is heard again', () => {
       const h = harness(route);
-      h.run(9_000, tv(12));
-      h.prove();
+      overTv(h, 12);
+      h.run(5_500);
       const from = h.plainSent.length;
-      h.run(1_500, tv(12));
-      h.run(3_000);
-      expect(h.types()).toEqual(['promoted', 'kept_out']);
-      expect(h.plainSent.slice(from).some((frame) => new Set(h.toStt).has(frame))).toBe(false);
-      // After a stop like that it is anybody's guess again.
-      h.run(1_500, tv(12));
+      h.run(2_000, tv(12));
       h.run(1_500);
       expect(released(h)).toHaveLength(1);
+      const said = h.plainSent.slice(from, from + 100);
+      expect(h.toStt.filter((frame) => said.includes(frame))).toEqual(said);
+    });
+
+    it.each([9_000, 20_000])('somebody further away talking for %i ms loses nothing', (ms) => {
+      const h = harness(route);
+      h.prove();
+      h.run(1_000);
+      const from = h.plainSent.length;
+      h.run(ms, tv(14));
+      expect(h.trips()).toMatchObject([{ reason: 'unsure', lostMs: 0 }]);
+      const said = h.plainSent.slice(from);
+      expect(h.toStt.filter((frame) => said.includes(frame))).toEqual(said);
+    });
+
+    it('nor over noise that hides that they stopped', () => {
+      const h = harness(route);
+      h.prove();
+      const from = h.plainSent.length;
+      h.run(2_000, tv(14));
+      h.run(7_000, { plain: NEAR - 20, clean: SILENCE, speech: false });
+      expect(h.trips()).toMatchObject([{ reason: 'unsure', lostMs: 0 }]);
+      for (const frame of h.plainSent.slice(from, from + 100)) expect(h.toStt).toContain(frame);
+    });
+
+    it('a television loud at times never ends isolation', () => {
+      const h = harness(route);
+      overTv(h, 12);
+      for (let i = 0; i < 8; i += 1) {
+        h.run(1_000, tv(0));
+        h.run(3_000, tv(12));
+        overTv(h, 12);
+      }
+      expect(h.trips().length).toBeGreaterThan(4);
+      expect(h.isolation.locked()).toBe(false);
     });
 
     it('one that says something and waits is heard, once and in order, and isolation goes on', () => {
@@ -353,19 +390,11 @@ describe.each(['earpiece', 'speaker', undefined] as const)(
       expect(released(h)).toHaveLength(1);
     });
 
-    it('music or noise that goes on under it is no stop', () => {
-      const h = harness(route);
-      h.prove();
-      h.run(3_000, tv(12));
-      h.run(5_000, { plain: NEAR - 18, clean: SILENCE, speech: false });
-      expect(h.types()).toEqual(['promoted']);
-    });
-
     it('under the agent’s voice nobody can be said to have stopped', () => {
       const h = harness(route);
       h.prove();
-      h.run(2_000, tv(12));
-      h.run(5_000, { plain: -28, clean: SILENCE, agent: true, overBar: false });
+      h.run(1_000, tv(12));
+      h.run(4_000, { plain: -28, clean: SILENCE, agent: true, overBar: false });
       expect(h.types()).toEqual(['promoted']);
       h.run(1_500);
       expect(released(h)).toHaveLength(1);

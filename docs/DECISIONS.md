@@ -2560,17 +2560,21 @@ alone, "a television was removed" and "the caller was removed" look the same.
 - **Plain until proven.** STT hears plain audio until the isolated stream has carried the caller's
   voice at its own level, and changes over in a pause (on a loudspeaker or an unreported route, within
   3 s of that).
-- **After that a missing voice is taken for somebody else while it goes on.** The first version handed
-  it to STT after 3 to 8 s, to be sure never to lose the caller. On the owner's first calls (2026-12-27)
-  isolation had removed the video next to the phone almost completely, and that rule gave it to the
-  agent every time: it cut the agent off and was sent as questions. Now, on every route:
-  - at the caller's own level (within 6 dB), 400 ms of it goes to STT at once, plain, from a 9.5 s
-    buffer, or a shorter word (200 ms or more) once it is over. Four such misses end isolation for the call;
-  - a quieter one goes to STT once it has stopped for 1.2 s, as somebody does who waits for an answer,
-    and STT goes on hearing the isolated stream;
-  - unless it had talked on for 8 s or more without such a stop. That is a television, also when it
-    was on before the caller spoke. It is dropped.
-  The 6 dB, 1.2 s and 8 s are guesses, to be tuned on the levels the events log.
+- **After that, a missing voice is the caller's unless it is known to be somebody else's.** The first
+  version handed it to STT after 3 to 8 s. On the owner's first calls (2026-12-27) isolation had removed
+  the video next to the phone almost completely, and that rule gave it to the agent every time: it cut
+  the agent off and was sent as questions. Now, on every route:
+  - somebody else is known by what they do: at least 600 ms of missing speech in the 3 s before the
+    caller's words (the agent's answers left out) and 400 ms, quieter than theirs, in the 1.2 s after. A caller alone in a
+    room stops when they have asked something; a television goes on. From then on STT does not get
+    that voice, until nothing of it was heard for 5 s;
+  - otherwise a voice quieter than the caller goes to STT once it has stopped for 1.2 s, and STT goes on
+    hearing the isolated stream. If it does not stop within 8 s, or the room's noise hides that it
+    did, STT goes back to plain audio with all of it;
+  - at the caller's own level (within 6 dB, or 3 dB with somebody else talking), 400 ms goes to STT at once,
+    plain, from a 9.5 s buffer, or a shorter word (200 ms or more) once it is over. Four such misses with
+    nobody else talking end isolation for the call.
+  These numbers are guesses, to be tuned on the levels the events log.
 - A whisper is no speech to the speech model. Missing sound over -40 dBFS also counts as a voice when it
   stands 8 dB over the quietest 200 ms of the last 3 s, which steady noise does not.
 - The agent's echo passes isolation, so while the agent can be heard only a voice the duck detector
@@ -2595,10 +2599,12 @@ alone, "a television was removed" and "the caller was removed" look the same.
 
 ### Consequences
 
-- A television before the caller's first words still reaches STT.
+- A television reaches STT until the caller has spoken over it once: before their first words, and up to
+  8 s at a time when it starts while they are silent.
 - A caller who moves away from the phone while a television is on is not heard until they are near it
-  again. In a quiet room they are, about 2 s later than usual, unless they speak for 8 s or more in one go.
-- People talking in the room pause like callers do: what they say in under 8 s still reaches STT.
+  again. In a quiet room they are, 1.2 s later than usual.
+- People talking in the room now and then, not around the caller's words, still reach STT.
+- A voice as loud as the caller, or a television within 3 dB of them, still reaches STT at times.
 - A television can still duck or pause the agent. STT no longer confirms it, so the false budgets of
   ADR-015 can run out, and barge-in then waits for STT for the rest of the call.
 - A second voice as loud as the caller, or one nearer the phone than the caller, passes isolation.
@@ -2615,7 +2621,7 @@ alone, "a television was removed" and "the caller was removed" look the same.
 
 ### Revisit when
 
-Staging logs show televisions that stop often, or callers who are dropped (`isolation_kept_out`),
+Staging logs show televisions that are not recognised (`isolation_released`, trips with `unsure`),
 before production, or to let isolation decide what ducks and pauses the agent.
 
 ### Rollback

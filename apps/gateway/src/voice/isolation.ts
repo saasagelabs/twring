@@ -10,10 +10,9 @@ import { VOICE_SPEECH_THRESHOLD } from './duck';
  * Plain until proven: a cleaned stream that went quiet may have removed a television, or the caller
  * (a caller across the room is removed entirely, measured 2026-12-27), and sound alone cannot tell
  * which. So STT hears cleaned audio only once that stream has shown it carries the caller. After
- * that a missing voice is taken for somebody else as long as it goes on: a television talks on and
- * on. It is handed over when it is as loud as the caller, or when it stops for a moment, as somebody
- * does who waits for an answer (the owner's calls, 2026-12-27: handing it over after a fixed time
- * gave the agent every television).
+ * that a missing voice is given to STT once it stops, as somebody does who waits for an answer, or
+ * after UNSURE_MS, unless it is known to be somebody else's: it talked before the caller did and went
+ * on after them, as a television does (the owner's calls, 2026-12-27).
  */
 
 /** A cleaned frame at this level or lower is silence (removed audio sits at -80 or lower). */
@@ -36,8 +35,12 @@ export const PROMOTE_QUIET_MS = 200;
 export const MIN_PLAIN_HOLD_MS = 2_000;
 /** On a loudspeaker the caller can walk away: only near speech this recent moves STT over. */
 export const FRESH_OPEN_MS = 3_000;
-/** Missing speech less than this far under the caller's own level is theirs: replay now. */
+/**
+ * Missing speech less than this far under the caller's own level is theirs: replay now. Less far with
+ * a television on, which is loud at times.
+ */
 export const HELD_LEVEL_MARGIN_DB = 6;
+export const OTHER_LEVEL_MARGIN_DB = 3;
 /**
  * Anything quieter may be somebody else, or the caller speaking softly or from further away. It is
  * handed over once it has stopped for this long, at least this far under its own level. Somebody who
@@ -46,8 +49,21 @@ export const HELD_LEVEL_MARGIN_DB = 6;
  */
 export const FINISHED_MS = 1_200;
 export const FINISHED_UNDER_DB = 10;
-/** Unless it had gone on for this long without such a stop: that is a television. A guess too. */
-export const SAID_MAX_MS = 8_000;
+/** One that does not stop, or not audibly over the room's noise, is handed over after this long. */
+export const UNSURE_MS = 8_000;
+/**
+ * A television: this much missing speech before the caller's words and this much right after them.
+ * Somebody alone in a room stops when they have asked something. The time before leaves out the
+ * agent's answers, which hide it on a loudspeaker. Guesses.
+ */
+export const BEFORE_FRAMES = 600 / FRAME_MS;
+export const BEFORE_WINDOW_MS = 3_000;
+export const AFTER_FRAMES = 400 / FRAME_MS;
+export const AFTER_WINDOW_MS = 1_200;
+/** The caller's words this far apart are looked at one by one. */
+export const WORDS_GAP_MS = 600;
+/** It is off once nothing of it was heard for this long: a mistake costs a caller one sentence. */
+export const OTHER_OFF_MS = 5_000;
 /**
  * A whisper is no speech to the model. Missing sound counts like speech when it stands
  * this far over the quietest FLOOR_BLOCK_FRAMES of the last FLOOR_WINDOW_MS; steady noise does not
@@ -60,8 +76,8 @@ export const FLOOR_BLOCK_FRAMES = 200 / FRAME_MS;
 export const NEAR_LEVEL_FRAMES = 2_000 / FRAME_MS;
 /** A replay starts this long before the audio that was held back. */
 export const PREROLL_MS = 300;
-/** Plain audio kept for a replay: all of that, the stop after it, and its pre-roll. */
-export const RING_MS = SAID_MAX_MS + FINISHED_MS + PREROLL_MS;
+/** Plain audio kept for a replay: all of that, and its pre-roll. */
+export const RING_MS = UNSURE_MS + FINISHED_MS + PREROLL_MS;
 /** Missing speech this far apart is one stretch. */
 export const BURST_GAP_MS = 500;
 /** And judged after this long, however patchy. */
@@ -83,7 +99,7 @@ export const GROWING_REPLAY_MS = 3_000;
 export const BEHIND_LOCK = 5;
 /** Isolation removing a voice at the caller's own level this often is off for the call. */
 export const FAIL_LOCK = 4;
-/** So is one that keeps changing its mind. */
+/** So is one that keeps changing its mind (`unsure` aside: that is somebody far from the phone). */
 export const MAX_TRIPS = 30;
 /** Plain sound that may be a voice, whatever the speech model says: louder than this. */
 const SOUND_DBFS = -40;
@@ -117,7 +133,8 @@ export interface PlainFrameInfo {
   agentAudible: boolean;
 }
 
-export type TripReason = 'mismatch' | 'route' | 'stall' | 'behind' | 'clean_ended' | 'restart';
+export type TripReason =
+  'mismatch' | 'unsure' | 'route' | 'stall' | 'behind' | 'clean_ended' | 'restart';
 
 export type LockReason = 'failures' | 'trip_cap' | 'health' | 'behind';
 
@@ -149,7 +166,7 @@ export type IsolationEvent =
       nearDbfs: number;
       route: RouteClass;
     }
-  /** One that had talked on for SAID_MAX_MS or more stopped: a television, so STT never gets it. */
+  /** Somebody else is talking (a television): from here on STT does not get them, until they stop. */
   | { type: 'kept_out'; voiceDbfs: number; nearDbfs: number; route: RouteClass }
   /** The cleaned stream is no longer to be trusted: open a new one on the same audio. */
   | { type: 'reopen'; behinds: number }
@@ -165,10 +182,11 @@ export interface IsolationSummary {
   isolation_promotions: number;
   isolation_trips: number;
   isolation_trips_mismatch: number;
+  isolation_trips_unsure: number;
   isolation_trips_health: number;
   /** Voices held back and handed over once they stopped. */
   isolation_releases: number;
-  /** Voices that talked on and on, kept from STT when they stopped. */
+  /** Times somebody else was found talking and kept from STT. */
   isolation_kept_out: number;
   isolation_swallowed_ms: number;
   isolation_lost_ms: number;
@@ -192,6 +210,8 @@ interface SoundFrame extends LevelFrame {
   speech: boolean;
   /** Speech, or loud enough over the noise around it to be a whisper. */
   voice: boolean;
+  /** Where it was in the time without the agent's voice; undefined: under it. */
+  quietMs: number | undefined;
 }
 
 /** One stretch of speech the cleaned stream did not carry. */
@@ -242,8 +262,15 @@ export class VoiceIsolation {
   private heldBack: SoundFrame[] = [];
   /** The loudest plain level STT could not hear in the last FINISHED_MS, frame by frame. */
   private lately: LevelFrame[] = [];
-  /** Speech missing from the cleaned stream since when, without a stop, whatever STT hears. */
-  private talk: { since: number; lastAt: number; frames: number; power: number } | undefined;
+  /** Time without the agent's voice, and the speech missing over its last BEFORE_WINDOW_MS. */
+  private quietMs = 0;
+  private others: (LevelFrame & { quietMs: number })[] = [];
+  /** The caller's latest words, and how much of `others` came just before them. */
+  private words: { to: number; frames: number; before: number } | undefined;
+  /** Somebody else is known to be talking; when they were last heard. */
+  private otherAt: number | undefined;
+  /** Own-level misses while nobody else was known to talk. */
+  private failures = 0;
   /** Up to here STT has the plain audio. */
   private hadPlainUntil = Number.NEGATIVE_INFINITY;
   /** The speech among it, over the mismatch window. */
@@ -266,7 +293,7 @@ export class VoiceIsolation {
   private trips = 0;
   private releases = 0;
   private keptOut = 0;
-  private readonly tripCounts = { mismatch: 0, health: 0 };
+  private readonly tripCounts = { mismatch: 0, unsure: 0, health: 0 };
   private swallowedMs = 0;
   private lostMs = 0;
   private bgFrames = 0;
@@ -303,14 +330,16 @@ export class VoiceIsolation {
     else this.behindSince ??= now;
     this.backlogs.push({ at: now, ms: backlogMs });
     dropBefore(this.backlogs, now - GROWING_REPLAY_MS);
+    if (!info.agentAudible) this.quietMs += FRAME_MS;
     if (isSound(dbfs, info)) {
       const speech = isSpeech(dbfs, info);
       const voice = speech || dbfs >= this.floorDbfs() + SOUND_OVER_FLOOR_DB;
-      this.pending.push({ at: now, dbfs, speech, voice });
+      const quietMs = info.agentAudible ? undefined : this.quietMs;
+      this.pending.push({ at: now, dbfs, speech, voice, quietMs });
     }
-    this.followTalk(now, dbfs, info);
     if (this.current === 'plain') {
       this.judgePending(now);
+      this.followOther(now);
       if (this.isBehind(now)) this.fellBehind(now);
       return [samples];
     }
@@ -321,6 +350,7 @@ export class VoiceIsolation {
     this.lately.push({ at: now, dbfs: info.agentAudible ? Number.POSITIVE_INFINITY : dbfs });
     dropBefore(this.lately, now - FINISHED_MS);
     this.judgePending(now);
+    this.followOther(now);
     const replay = this.checkProof(now);
     if (this.mode === 'shadow') return [samples];
     // A trip with nothing to replay still sends this frame; otherwise the replay ends with it.
@@ -381,7 +411,9 @@ export class VoiceIsolation {
     this.forgetClean();
     this.nearDbfs = undefined;
     this.recentPlain = [];
-    this.talk = undefined;
+    this.others = [];
+    this.words = undefined;
+    this.otherAt = undefined;
     this.blocks = [];
     this.block = { frames: 0, power: 0 };
     return this.output(replay);
@@ -404,6 +436,7 @@ export class VoiceIsolation {
       isolation_promotions: this.promotions,
       isolation_trips: this.trips,
       isolation_trips_mismatch: this.tripCounts.mismatch,
+      isolation_trips_unsure: this.tripCounts.unsure,
       isolation_trips_health: this.tripCounts.health,
       isolation_releases: this.releases,
       isolation_kept_out: this.keptOut,
@@ -430,6 +463,7 @@ export class VoiceIsolation {
         this.pending.length +
         this.heldBack.length +
         this.lately.length +
+        this.others.length +
         this.blocks.length +
         this.backlogs.length +
         this.missed.length,
@@ -447,6 +481,12 @@ export class VoiceIsolation {
   }
 
   private proof(now: number): void {
+    if (this.words === undefined || now - this.words.to > WORDS_GAP_MS) {
+      this.judgeWords(now);
+      this.words = { to: now, frames: 0, before: this.others.length };
+    }
+    this.words.to = now;
+    this.words.frames += 1;
     this.near.push({ at: now, dbfs: this.recentPlain.at(-1)?.dbfs ?? SILENCE_DBFS });
     dropBefore(this.near, now - NEAR_WINDOW_MS);
     this.nearFramesMax = Math.max(this.nearFramesMax, this.near.length);
@@ -490,9 +530,9 @@ export class VoiceIsolation {
       this.pending.shift();
       if (this.goodAt.some((at) => Math.abs(at - frame.at) <= LEVEL_SLOP_MS)) continue;
       if (frame.speech) {
-        this.talk ??= { since: frame.at, lastAt: frame.at, frames: 0, power: 0 };
-        this.talk.frames += 1;
-        this.talk.power += power(frame.dbfs);
+        const { at, dbfs, quietMs } = frame;
+        if (quietMs !== undefined) this.others.push({ at, dbfs, quietMs });
+        if (this.otherAt !== undefined) this.otherAt = now;
       }
       // STT had it.
       if (this.current === 'plain' || frame.at < this.promotedAt) continue;
@@ -505,17 +545,49 @@ export class VoiceIsolation {
       this.burst.frames += 1;
       this.burst.power += power(frame.dbfs);
     }
+    const oldest = this.quietMs - BEFORE_WINDOW_MS;
+    while (this.others[0] !== undefined && this.others[0].quietMs < oldest) this.others.shift();
     dropBefore(this.missed, now - LEVEL_SLOP_MS - MISMATCH_WINDOW_MS);
     dropBefore(this.heldBack, now - RING_MS);
   }
 
-  /** Ends `talk` once nothing near its level was heard for FINISHED_MS. */
-  private followTalk(now: number, dbfs: number, info: PlainFrameInfo): void {
-    const { talk } = this;
-    if (talk === undefined) return;
-    const bar = toDbfs(talk.power / talk.frames) - FINISHED_UNDER_DB;
-    if (info.agentAudible || dbfs > bar) talk.lastAt = now;
-    else if (now - talk.lastAt > FINISHED_MS + LEVEL_SLOP_MS) this.talk = undefined;
+  private followOther(now: number): void {
+    if (this.words !== undefined && now - this.words.to > AFTER_WINDOW_MS + LEVEL_SLOP_MS) {
+      this.judgeWords(now);
+    }
+    if (this.otherAt === undefined) return;
+    // Under the agent's echo nobody can be said to have stopped.
+    if (this.agentAudible) this.otherAt = now;
+    else if (now - this.otherAt > OTHER_OFF_MS) {
+      this.otherAt = undefined;
+      this.heldBack = [];
+    }
+  }
+
+  /** The caller's words are over: did somebody else talk before them and go on after them? */
+  private judgeWords(now: number): void {
+    const { words } = this;
+    this.words = undefined;
+    if (words === undefined || words.frames < NEAR_FRAMES || words.before < BEFORE_FRAMES) return;
+    const after = this.others.filter(
+      (frame) => frame.at > words.to && frame.at <= words.to + AFTER_WINDOW_MS,
+    );
+    // As loud as the caller, it may be them.
+    const level = meanDbfs(after);
+    if (after.length < AFTER_FRAMES || !this.isBackground(level)) return;
+    if (this.otherAt === undefined) {
+      this.keptOut += 1;
+      this.onEvent({ type: 'kept_out', ...this.levels(level) });
+    }
+    this.otherAt = now;
+  }
+
+  private levels(voiceDbfs: number) {
+    return {
+      voiceDbfs: tenths(voiceDbfs),
+      nearDbfs: tenths(this.nearDbfs ?? SILENCE_DBFS),
+      route: this.route,
+    };
   }
 
   /** Whether STT may go on hearing the cleaned stream; the replay when it may not. */
@@ -533,33 +605,29 @@ export class VoiceIsolation {
   }
 
   /**
-   * A quieter voice that was held back and then stopped: STT gets it now, and goes on hearing the
-   * cleaned stream. Were that somebody else, only what they said until here got through.
+   * A quieter voice nobody knows to be somebody else's was held back and then stopped: STT gets it
+   * now, and goes on hearing the cleaned stream. One that does not stop takes STT back to plain.
    */
   private release(now: number): readonly Int16Array[] | undefined {
-    const first = this.lately[0];
-    if (first === undefined || now - first.at < FINISHED_MS - FRAME_MS) return undefined;
+    if (this.otherAt !== undefined) return undefined;
+    // The words just before may still turn out to be the caller's over a television.
+    if (this.words !== undefined && this.words.before >= BEFORE_FRAMES) return undefined;
     const voice = this.voiceSinceProof();
     if (voice.length < SHORT_BURST_FRAMES) return undefined;
+    const start = voice[0]!.at;
+    if (now - start >= UNSURE_MS) return this.trip(now, 'unsure');
+    const first = this.lately[0];
+    if (first === undefined || now - first.at < FINISHED_MS - FRAME_MS) return undefined;
     const voiceDbfs = meanDbfs(voice);
     if (this.lately.some((frame) => frame.dbfs > voiceDbfs - FINISHED_UNDER_DB)) return undefined;
-    const start = voice[0]!.at;
-    const levels = {
-      voiceDbfs: tenths(voiceDbfs),
-      nearDbfs: tenths(this.nearDbfs ?? SILENCE_DBFS),
-      route: this.route,
-    };
-    const since = Math.min(start, this.talk?.since ?? start);
-    if (voice[voice.length - 1]!.at - since >= SAID_MAX_MS) {
-      this.keptOut += 1;
-      this.onEvent({ type: 'kept_out', ...levels });
-      this.forgetHeldBack();
-      return undefined;
-    }
     const replay = this.replayFrom(start);
     this.releases += 1;
     this.bgFrames -= this.heldBack.filter((frame) => frame.speech && frame.at >= start).length;
-    this.onEvent({ type: 'released', replayMs: replay.length * FRAME_MS, ...levels });
+    this.onEvent({
+      type: 'released',
+      replayMs: replay.length * FRAME_MS,
+      ...this.levels(voiceDbfs),
+    });
     this.forgetHeldBack();
     this.hadPlainUntil = now;
     return replay;
@@ -627,7 +695,8 @@ export class VoiceIsolation {
   }
 
   private isBackground(dbfs: number): boolean {
-    return this.nearDbfs !== undefined && dbfs < this.nearDbfs - HELD_LEVEL_MARGIN_DB;
+    const margin = this.otherAt === undefined ? HELD_LEVEL_MARGIN_DB : OTHER_LEVEL_MARGIN_DB;
+    return this.nearDbfs !== undefined && dbfs < this.nearDbfs - margin;
   }
 
   /**
@@ -655,7 +724,12 @@ export class VoiceIsolation {
     this.trips += 1;
     switch (reason) {
       case 'mismatch':
-        this.tripCounts[reason] += 1;
+        this.tripCounts.mismatch += 1;
+        // A television is loud at times: no failure to hear the caller.
+        if (this.otherAt === undefined) this.failures += 1;
+        break;
+      case 'unsure':
+        this.tripCounts.unsure += 1;
         break;
       case 'stall':
       case 'behind':
@@ -683,8 +757,8 @@ export class VoiceIsolation {
       route: this.route,
     });
     this.clearProof();
-    if (this.tripCounts.mismatch >= FAIL_LOCK) this.lock(now, 'failures');
-    else if (this.trips >= MAX_TRIPS) this.lock(now, 'trip_cap');
+    if (this.failures >= FAIL_LOCK) this.lock(now, 'failures');
+    else if (this.trips - this.tripCounts.unsure >= MAX_TRIPS) this.lock(now, 'trip_cap');
     return replay;
   }
 
