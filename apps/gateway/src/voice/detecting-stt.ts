@@ -5,7 +5,6 @@ import type { Scheduler } from '../calls/scheduler';
 import { sttReasonCode } from './failover-stt';
 import {
   DECIDER,
-  LIVE_LANGUAGES,
   LanguageDecider,
   SwitchWatch,
   type Decision,
@@ -26,7 +25,7 @@ import {
 /** Calls that may have a second listener at once. */
 export const MAX_DETECTING_CALLS = 6;
 export const DETECTOR_OPEN_TIMEOUT_MS = 3_000;
-/** The listening window: this long, or this many turns long and clear enough to count. */
+/** The shadow's listening window: this long, or this many turns long and clear enough to count. */
 export const DETECT_WINDOW_MS = 120_000;
 export const DETECT_WINDOW_TURNS = 8;
 /** Audio kept while the second listener opens. */
@@ -300,7 +299,8 @@ class Detection {
     this.startedAt = scheduler.now();
     this.decider = new LanguageDecider(() => scheduler.now());
     signal.addEventListener('abort', this.onAbort, { once: true });
-    this.after(DETECT_WINDOW_MS, () => this.windowEnd());
+    // A live call is listened to until it switches or ends: people change language late, too.
+    if (route === undefined) this.after(DETECT_WINDOW_MS, () => this.windowEnd());
     this.open();
   }
 
@@ -449,12 +449,9 @@ class Detection {
     if (this.done || !this.pending.delete(turn)) return;
     const { decision, fields } = this.judged(turn);
     this.log('lang_turn', fields);
-    // On a live call its own rule switches to a live language, so the listening goes on.
-    const own =
-      this.route !== undefined &&
-      decision?.type === 'takeover' &&
-      LIVE_LANGUAGES.some((language) => language === decision.language);
-    if (decision !== undefined && !own) this.decided(decision);
+    // On a live call only its own rule decides, so the listening goes on.
+    if (this.route !== undefined) return;
+    if (decision !== undefined) this.decided(decision);
     else if (this.counted >= DETECT_WINDOW_TURNS) this.decided(this.decider.windowEnd());
   }
 
@@ -493,15 +490,14 @@ class Detection {
     if (!this.done) this.decided(this.decider.windowEnd());
   }
 
-  /** The listening is over without a switch: what one would have done, for the log. */
+  /** The shadow's listening is over: what one would have done, for the log. */
   private decided({ type, language }: Decision): void {
     this.release();
-    this.route?.letGo('listening_ended');
     this.log('lang_decision', {
       type,
       ...(language !== undefined && { language }),
       ...this.tally(),
-      shadow: this.route === undefined,
+      shadow: true,
     });
   }
 

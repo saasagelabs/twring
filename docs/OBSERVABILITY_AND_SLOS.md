@@ -312,12 +312,12 @@ Language detection (ADR-068, `LANGUAGE_DETECT=shadow`) logs codes and counts, ne
 
 `call_usage` adds `detect_audio_s`, the audio sent to the second listener. It is not part of `stt_audio_s`, the cost estimate or anyone's minutes. How many people need detection: distinct callers with a `takeover`.
 
-`LANGUAGE_DETECT=live` (ADR-069) switches the call at a Tamil sentence. The lines above stay the same, except `lang_decision` has `shadow: false`, and its `takeover` is a real switch. After it the second listener's audio counts in `stt_audio_s`, no longer in `detect_audio_s`.
+`LANGUAGE_DETECT=live` (ADR-069) switches the call at a Tamil sentence. The lines above stay the same, except `lang_decision` comes only for a real switch (`takeover`, `shadow: false`): the listening has no other end than the call's, a `lang_detect_off`. After it the second listener's audio counts in `stt_audio_s`, no longer in `detect_audio_s`.
 
 | Event | Fields |
 | --- | --- |
 | `lang_decision` (`takeover`) | `first_turn`: `replaced` (the sentence ended the English model's turn, or was a turn of its own), `held_replaced` (that turn had ended and was waiting), `kept` (the agent was already asked with the English words). |
-| `lang_hold` | An English turn's end that waited: `held_ms`, and `ended`: `replaced`, `kept`, `not_live_language`, `timeout`, `new_turn`, `listening_ended`, `english_ended`, `call_ended`, or a `lang_detect_off` reason. |
+| `lang_hold` | An English turn's end that waited: `held_ms`, and `ended`: `replaced`, `kept`, `not_live_language`, `timeout`, `new_turn`, `english_ended`, `call_ended`, or a `lang_detect_off` reason. |
 | `lang_switch_rolled_back` | `language`, `reason_code`: `exception` (nothing changed; also `lang_detect_off` with `switch_failed`) or `voice` (the new voice could not open or broke for good: the old voice and lines are back). |
 | `lang_reverted` | A wrong switch was undone: `language`, `reason_code` (`english`: two English turns in a row; `asked`: the caller asked for English), `turns` and `english_turns` since the switch, `confirmed`, `after_ms`. `lang_revert_failed`: the undo threw. |
 | `answer_unread` | An answer dropped at going back and left on the screen: `reason` is `voice_failed` or `undone`. |

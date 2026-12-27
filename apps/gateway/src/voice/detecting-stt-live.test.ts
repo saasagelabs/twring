@@ -402,10 +402,9 @@ describe('the English turn that waits', () => {
     expect(live.events).toEqual(shadow.events);
     expect(live.named('lang_hold')).toEqual([]);
     expect(live.english.closed).toBe(0);
-    // The same judgement, with only the mode told apart.
-    expect(live.named('lang_decision')).toEqual(
-      shadow.named('lang_decision').map((d) => ({ ...d, shadow: false })),
-    );
+    // The shadow has decided; the live call goes on listening.
+    expect(shadow.named('lang_decision')).toMatchObject([{ type: 'english' }]);
+    expect(live.named('lang_decision')).toEqual([]);
   });
 });
 
@@ -444,6 +443,26 @@ describe('when a switch cannot be', () => {
       t.session.sendAudio(new Int16Array(320));
       expect(t.english.samplesReceived).toBe(320);
     }
+  });
+
+  it('listens for the whole call: late Tamil after a long English talk still switches it', async () => {
+    const t = await setup();
+    for (let i = 0; i < 20; i += 1) {
+      t.english.send(started(i));
+      t.hears.start(i);
+      t.scheduler.advance(20_000);
+      t.english.send(partial(i, 'what is the weather in the city today'));
+      t.english.send(ended(i, 'what is the weather in the city today'));
+      t.hears.end(i, 'what is the weather in the city today', 'en');
+      t.scheduler.advance(1_000);
+    }
+    expect(t.listener.closed).toBe(0);
+    expect(t.named('lang_decision')).toEqual([]);
+    t.hears.start(20);
+    t.scheduler.advance(2_000);
+    t.hears.end(20, TAMIL);
+    expect(t.order).toContain('onLanguage ta');
+    expect(t.named('lang_decision')).toMatchObject([{ type: 'takeover', shadow: false }]);
   });
 
   it('two Tamil turns below the live rule do not end the listening', async () => {

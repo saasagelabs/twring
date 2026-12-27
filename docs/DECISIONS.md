@@ -2672,7 +2672,9 @@ Waiting for a second sentence would mean a first answer to nonsense.
 
 ### Decision
 
-- `LANGUAGE_DETECT=live`: the same people and limits as ADR-068, but one sentence in Tamil switches the
+- `LANGUAGE_DETECT=live`: the same people and limits as ADR-068, but the listening goes on until the call
+  switches or ends (owner, 2026-12-28: people start in English and change later; at most 2 minutes before),
+  for about $0.0078 a minute, and one sentence in Tamil switches the
   call at once: hearing, Twring's own lines, and the voice (Cartesia). Allowed in production, refused on
   self-hosted servers.
 - **The sentence:** 5 words or more, 80% of them tagged `ta` (90% once an English sentence was heard) and
