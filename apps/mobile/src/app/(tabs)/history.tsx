@@ -23,7 +23,7 @@ import { Sheet } from '@/components/Sheet';
 import { Skeleton } from '@/components/Skeleton';
 import { TextButton } from '@/components/TextButton';
 import { useNow } from '@/hooks/useNow';
-import { useResource, type ResourceCache } from '@/hooks/useResource';
+import { STATUS_POLL_MS, useResource, type ResourceCache } from '@/hooks/useResource';
 import {
   DAY_GROUP_LABELS,
   DAY_GROUPS,
@@ -33,7 +33,7 @@ import {
   withoutRemoved,
 } from '@/ring/history';
 import type { HistoryEntry } from '@/ring/protocol';
-import { callBackRoute, quickCalls, recentsTap } from '@/ring/history-actions';
+import { callBackRoute, recentsOffer, recentsTap } from '@/ring/history-actions';
 import { parseCallBack } from '@/ring/missed';
 import { canPublishShortcuts } from '@/shortcuts/recent-targets';
 import { publishRecentShortcuts } from '@/platform/shortcuts';
@@ -86,7 +86,8 @@ export default function HistoryScreen() {
       const api = twringApi();
       return api ? api.listAgents(signal) : Promise.resolve([]);
     }, []),
-    { cache: savedAgents },
+    // Asked again like on the Agents tab: an empty list offers only agents that are online.
+    { pollMs: STATUS_POLL_MS, cache: savedAgents },
   );
   useEffect(() => {
     // A saved copy is only for show: it must not undo what a newer list already set.
@@ -174,13 +175,11 @@ export default function HistoryScreen() {
   });
 
   // An empty list offers agents to call, in the order of the Agents tab. They wait for the pins and
-  // the chat list, as that tab does, so they never change places.
+  // the chat list, as that tab does, so they are not first drawn in another order.
   const pins = useSyncExternalStore(pinnedAgents.subscribe, pinnedAgents.snapshot);
-  const callable =
-    chats.ready && pins.ready
-      ? quickCalls(pinnedFirst(sortChatAgents(agents.data ?? [], chats.threads), pins.ids))
-      : [];
-  const noAgents = agents.data?.length === 0 && !agents.stale;
+  const offer = recentsOffer(agents, chats.ready && pins.ready, (list) =>
+    pinnedFirst(sortChatAgents(list, chats.threads), pins.ids),
+  );
 
   const groups = groupHistory(entries, now);
   const summary = historySummary(entries);
@@ -222,9 +221,9 @@ export default function HistoryScreen() {
       )}
       {history.data !== undefined && entries.length === 0 && (
         <RecentsEmpty
-          agents={callable}
+          agents={offer.call}
           onCall={(agent) => startCall({ agentId: agent.id, name: agent.name })}
-          {...(noAgents && { onConnect: () => router.push('/connect') })}
+          {...(offer.connect && { onConnect: () => router.push('/connect') })}
         />
       )}
       {DAY_GROUPS.map(

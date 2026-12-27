@@ -17,9 +17,25 @@ export const RECENTS_EMPTY = {
 /** The faces an empty Recents offers to call. */
 export const QUICK_CALLS = 3;
 
-/** The first agents, in the order of the Agents tab, that a call would reach now. */
-export function quickCalls(ordered: readonly Agent[]): Agent[] {
-  return ordered.filter((agent) => !isAiApp(agent) && !isOffline(agent)).slice(0, QUICK_CALLS);
+/**
+ * What an empty Recents offers: the first agents, as `order` puts them, that a call would reach
+ * now, or a first agent to connect. Neither is guessed: the agents wait until the order is known
+ * (`ready`), and Connect waits for the server's own empty list, never a saved copy.
+ */
+export function recentsOffer(
+  agents: { data: Agent[] | undefined; stale: boolean },
+  ready: boolean,
+  order: (agents: Agent[]) => Agent[],
+): { call: Agent[]; connect: boolean } {
+  const list = agents.data ?? [];
+  return {
+    call: ready
+      ? order(list)
+          .filter((agent) => !isAiApp(agent) && !isOffline(agent))
+          .slice(0, QUICK_CALLS)
+      : [],
+    connect: agents.data?.length === 0 && !agents.stale,
+  };
 }
 
 export type RecentsTap =
