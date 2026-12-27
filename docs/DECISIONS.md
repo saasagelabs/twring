@@ -2542,94 +2542,56 @@ name for later features to use, nor any store that could promise a name is uniqu
 Set `IDENTITY_ENABLED=false`: the routes answer 404 and the app hides both rows. The file stays, and
 Delete account still removes the person from it.
 
-## ADR-067: Voice isolation before STT, plain until proven (2026-12-27)
+## ADR-067: Voice isolation: ai-coustics Voice Focus on all caller audio (2026-12-27)
 
 **Status:** accepted for Twring Staging only (owner approved, 2026-12-27). Production needs its own approval.
 
 ### Context
 
-A television or another person near the caller reaches STT as the caller's words. LiveKit's background
-voice cancellation (BVC) removes them, but it also removes the caller entirely when they are across the
-room (synthetic voices through a real LiveKit room, 2026-12-27: 13 of 13 far recordings). From sound
-alone, "a television was removed" and "the caller was removed" look the same.
+A television or another person near the caller reaches the gateway as the caller's words: it is sent to
+the agent as a question, and it ducks, pauses and cuts the agent off.
 
 ### Decision
 
-- The gateway may read the caller's track twice: plain, as before, and isolated (16 kHz). They are
-  never mixed or aligned; only their levels are compared.
-- **Plain until proven.** STT hears plain audio until the isolated stream has carried the caller's
-  voice at its own level, and changes over in a pause (on a loudspeaker or an unreported route, within
-  3 s of that).
-- **After that, a missing voice is the caller's unless it is known to be somebody else's.** The first
-  version handed it to STT after 3 to 8 s. On the owner's first calls (2026-12-27) isolation had removed
-  the video next to the phone almost completely, and that rule gave it to the agent every time: it cut
-  the agent off and was sent as questions. Now, on every route:
-  - somebody else is known by what they do: at least 600 ms of missing speech in the 3 s before the
-    caller's words (the agent's answers left out) and 400 ms, quieter than theirs, in the 1.2 s after. A caller alone in a
-    room stops when they have asked something; a television goes on. From then on STT does not get
-    that voice, until nothing of it was heard for 5 s;
-  - otherwise a voice quieter than the caller goes to STT once it has stopped for 1.2 s, and STT goes on
-    hearing the isolated stream. If it does not stop within 8 s, or the room's noise hides that it
-    did, STT goes back to plain audio with all of it;
-  - at the caller's own level (within 6 dB, or 3 dB with somebody else talking), 400 ms goes to STT at once,
-    plain, from a 9.5 s buffer, or a shorter word (200 ms or more) once it is over. Four such misses with
-    nobody else talking end isolation for the call.
-  These numbers are guesses, to be tuned on the levels the events log.
-- A whisper is no speech to the speech model. Missing sound over -40 dBFS also counts as a voice when it
-  stands 8 dB over the quietest 200 ms of the last 3 s, which steady noise does not.
-- The agent's echo passes isolation, so while the agent can be heard only a voice the duck detector
-  (ADR-015) takes for the caller proves anything: three loud frames in a row on a measured bar.
-- Duck, voice pause, speech gate, echo floor, voice episodes and speech level always hear the plain
-  audio, once and live. ADR-015 is unchanged.
-- `VOICE_ISOLATION` is `off` (unset), `shadow` (same decisions and logs, STT always on plain) or `on`.
-  Refused in production and on self-hosted servers; stays off when `LIVEKIT_URL` is not LiveKit Cloud.
-- At most `VOICE_ISOLATION_MAX_CALLS` calls (4) at once, and none started on a loaded server. A call
-  gives it up after four misses, 30 changes of mind, or a faulty
-  stream; the process after three faulty streams in ten minutes.
-- A busy moment on the server makes the isolated stream skip up to 600 ms of sound for good, while what
-  follows is no later than before (20 to 30 ms, measured in a real room). That is a change back to plain,
-  not the end of isolation. A stream that is truly late would delay every turn and looks the same, so
-  neither is used again: the gateway opens a fresh one, to be proven like the first. Not while the
-  server is still busy: then isolation ends for the call. The fifth time in
-  one call ends isolation.
-- The package and its stream stay in `src/livekit`; the decisions are pure code in `src/voice/isolation.ts`.
-- **Packaging:** `@livekit/noise-cancellation-node` is under LiveKit's terms, not open source. It is an
+- The gateway filters the caller's one audio stream inline, frame by frame, with ai-coustics Voice
+  Focus S at level 0.8, before anything else hears it. It keeps the voice near the phone and removes
+  the rest. It adds about 30 ms and takes about 4% of a core per call, on the event loop (0.6 ms for a
+  20 ms frame).
+- Every consumer (STT, duck, voice pause, speech gate, speech statistics) hears the cleaned audio, so a
+  television should not duck, pause or cut the agent.
+- There is no way back to plain audio while the filter runs: a voice it removes is not heard.
+- A failure means plain audio for the rest of the call: 50 frames in a row not filtered
+  (`passthrough`, or `error` when it threw), or 50 frames that took over 250 ms (`slow`). One log line,
+  no words to the caller.
+- At most 4 calls at once; the rest run on plain audio.
+- `VOICE_ISOLATION` is `off` (unset) or `on`. Refused in production and on self-hosted servers; stays
+  off when `LIVEKIT_URL` is not LiveKit Cloud, which authorises and bills the filter.
+- **Packaging:** `@livekit/plugins-ai-coustics` is under LiveKit's terms, not open source. It is an
   optional dependency, loaded only when isolation is on, by a name the bundler does not see, and
-  removed from the self-host image (the image build fails if any of it is left).
+  removed from the self-host image (the image build fails if any of it is left). Its entry file imports
+  `@livekit/agents` for a voice detector the gateway does not use; that package (96 MB, with a second
+  `@livekit/rtc-node`) is not installed, and the import gets empty classes.
 
 ### Consequences
 
-- A television reaches STT until the caller has spoken over it once: before their first words, and, when
-  it starts while they are silent or goes on after a pause of 5 s, all of it from 8 s on until they
-  speak near the phone again.
-- A caller who moves away from the phone while a television is on is not heard until they are near it
-  again. In a quiet room they are: 1.2 s later than usual, or up to 8.3 s for what takes longer than 8 s.
-- A caller alone, of whose speech isolation removes pieces just before and just after what it passes
-  (soft beginnings and ends, walking past the phone), is taken for somebody else, and the pieces are
-  lost for as long as they talk that way. Asking for more evidence let in about three times as much of a
-  television in simulations and did not help somebody walking about. How often it happens on real phones
-  is not known: `isolation_other_over` and `isolation_other_s` show it on calls without a television. To be
-  settled before production.
-- People talking in the room now and then, not around the caller's words, still reach STT.
-- A voice as loud as the caller, or a television within 3 dB of them, still reaches STT at times.
-- A television can still duck or pause the agent. STT no longer confirms it, so the false budgets of
-  ADR-015 can run out, and barge-in then waits for STT for the rest of the call.
-- A second voice as loud as the caller, or one nearer the phone than the caller, passes isolation.
-  On an open route it keeps the proof fresh, so a caller further away than it may go unheard; plain
-  audio loses that caller to it too.
-- Quiet words that isolation removes are lost if the caller speaks up near the phone before they stopped
-  for 1.2 s, and so is under 200 ms of missing sound (a click), or a whisper no louder than steady noise.
-- A far caller talking over the agent's echo is heard on plain audio: echo proves nothing, so it cannot
-  move STT to a stream without them.
-- About 5% of a core for each isolated call, and LiveKit isolation minutes for as long as it runs.
-- Not confirmed: that BVC sends audio to nobody new. It loads a model file from the package and uses our
-  CPU, which points to local processing, but LiveKit's documentation does not say so. Settle this, and
-  the license terms, before production.
+- A caller the model drops (far from the phone, or quieter than another voice) is not heard and cannot
+  interrupt the agent.
+- A voice that speaks before the caller's first words passes until the caller speaks.
+- Speech statistics and levels in the logs describe the cleaned audio, not the microphone.
+  `isolation_removed_s` and `isolation_kept_s` in `call_usage` show how much the filter took away.
 
-### Revisit when
+### History
 
-Staging logs show televisions that are not recognised (`isolation_released`, trips with `unsure`),
-before production, or to let isolation decide what ducks and pauses the agent.
+The first version (2026-12-27, staging only) used LiveKit's background voice cancellation. It silenced
+far callers (1 of 3 sentences in a quiet room on the bench), so STT heard plain audio until
+the isolated stream was proven, and again whenever a voice went missing. That safety net let a
+television in on two owner tests, and was removed with it.
+
+### Open before production
+
+- The licence terms.
+- What leaves the server: the package is given the room's LiveKit token, and what it sends is not confirmed.
+- Languages, and real rooms with real phones.
 
 ### Rollback
 

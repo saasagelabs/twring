@@ -137,6 +137,27 @@ describe('call usage telemetry', () => {
     expect(typeof usage.narrowband).toBe('boolean');
   });
 
+  it('logs what voice isolation did, and adds its summary to call_usage after the room is left', async () => {
+    const { runtime, transport, logger } = await started();
+    Object.assign(transport, {
+      isolationSummary: () => ({ isolation_s: 4, closed: transport.closeCount }),
+    });
+    transport.emit({ type: 'isolation_started' });
+    transport.emit({ type: 'isolation_unavailable', reason: 'cap' });
+    transport.emit({ type: 'isolation_ended', reason: 'slow' });
+    await runtime.end('hangup');
+    const isolation = logger.events
+      .map((e) => e.fields)
+      .filter((fields) => String(fields.event).startsWith('isolation_'));
+    expect(isolation).toMatchObject([
+      { event: 'isolation_started' },
+      { event: 'isolation_unavailable', reason: 'cap' },
+      { event: 'isolation_ended', reason: 'slow' },
+    ]);
+    const usage = logger.events.find((e) => e.fields.event === 'call_usage')!.fields;
+    expect(usage).toMatchObject({ isolation_s: 4, closed: 1 });
+  });
+
   it('handles at most 50 device reports per call, so a flapping route cannot flood the logs', async () => {
     const { runtime, transport, logger } = await started();
     for (let i = 0; i < 200; i += 1)

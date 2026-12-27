@@ -1270,7 +1270,6 @@ describe('loadGatewayEnv self-hosted mode', () => {
     ['REVENUECAT_SECRET_KEY', 'sk_test'],
     ['REVENUECAT_ACCEPT_SANDBOX', 'false'],
     ['VOICE_ISOLATION', 'on'],
-    ['VOICE_ISOLATION_MAX_CALLS', '2'],
   ])('forbids the hosted setting %s and names it', (key, value) => {
     expect(() => selfhost({ [key]: value })).toThrow(new RegExp(`${key}: .*self-hosted`));
   });
@@ -1494,16 +1493,12 @@ describe('Twring ID and username (ADR-066)', () => {
 });
 
 describe('voice isolation (ADR-067)', () => {
-  const load = (overrides: Record<string, string | undefined> = {}) =>
-    loadGatewayEnv(gatewayEnvFixture(overrides));
-
-  it('is unset (off) by default, and bounded', () => {
+  it('is unset (off) by default, and only off or on', () => {
+    const load = (overrides: Record<string, string> = {}) =>
+      loadGatewayEnv(gatewayEnvFixture(overrides));
     expect(load().VOICE_ISOLATION).toBeUndefined();
-    expect(load().VOICE_ISOLATION_MAX_CALLS).toBeUndefined();
-    expect(load({ VOICE_ISOLATION: 'shadow' }).VOICE_ISOLATION).toBe('shadow');
-    expect(load({ VOICE_ISOLATION_MAX_CALLS: '2' }).VOICE_ISOLATION_MAX_CALLS).toBe(2);
-    expect(() => load({ VOICE_ISOLATION: 'true' })).toThrow(/VOICE_ISOLATION/);
-    expect(() => load({ VOICE_ISOLATION_MAX_CALLS: '0' })).toThrow(/VOICE_ISOLATION_MAX_CALLS/);
+    expect(load({ VOICE_ISOLATION: 'on' }).VOICE_ISOLATION).toBe('on');
+    expect(() => load({ VOICE_ISOLATION: 'shadow' })).toThrow(/VOICE_ISOLATION/);
   });
 });
 

@@ -109,19 +109,12 @@ Rings held during another call (ADR-063), never with the agent's words:
 
 Watch the ratio of `ring_released` to `ring_held`, and `held_ms`.
 
-Voice isolation (ADR-067, staging only), counts and levels only, never words:
+Voice isolation (ADR-067, staging only), never words:
 
-- `isolation_started` (`mode`, `route`), `isolation_unavailable` (`reason`: `cap`, `load`, `disabled`, `start_failed`), `isolation_ended` (`reason`: `error`, `ended`).
-- `isolation_promoted`: STT now hears the isolated audio (`at_ms`, `near_dbfs`: the caller's own level, `route`: `held` or `open`, `trips_before`).
-- `isolation_tripped`: back to plain audio. `reason` is `mismatch` (the caller's voice was missing), `unsure` (a quieter voice did not stop for 8 s), `route`, `stall`, `behind`, `clean_ended` or `restart`; `swallowed_ms` (how late the oldest held-back audio reached STT), `replay_ms`, `lost_ms`, `plain_dbfs`, `clean_dbfs`, `near_dbfs`, `since_near_ms`, `fed_ms`, `backlog_ms`, `route`, `stt_in_turn` (a word may repeat).
-- `isolation_released`: a quieter voice that was held back stopped for 1.2 s and was given to STT (`replay_ms`, `voice_dbfs`, `near_dbfs`, `route`). Often with a television on: the rule is too weak.
-- `isolation_kept_out`: somebody else was found talking before and after the caller's words; STT does not get them until they were silent for 5 s.
-- `isolation_other_over`: that ended, after `lasted_ms`. Long ones on calls without a television mean the caller is taken for somebody else.
-- `isolation_reopened`: the isolated stream fell behind and was replaced (`behinds`: how many times so far).
-- `isolation_locked`: off for the rest of the call (`reason`: `failures`, `trip_cap`, `health`, `behind`).
-- Once for the process: `isolation_off` (`not_cloud`), `isolation_package_unavailable`, `isolation_disabled` (three faulty streams in ten minutes).
-
-Each per-call event carries `mode`; with `shadow` nothing changed for the caller.
+- `isolation_started`: the caller's audio is cleaned from here on.
+- `isolation_unavailable` (`reason`: `cap`, `start_failed`): this call runs on plain audio.
+- `isolation_ended` (`reason`: `passthrough`, `error`, `slow`): the filter stopped by itself; plain audio for the rest of the call.
+- Once for the process: `isolation_off` (`not_cloud`), `isolation_package_unavailable`.
 
 ## 6. Correlation fields
 
@@ -298,18 +291,15 @@ Pricing data (2026-11-30): each call-history row also carries `speech_providers`
 
 Recognition diagnostics (numbers and short identifiers only, never words): `turn_committed` carries `conf_mean`, `conf_min` and `low_conf_words` (words under 0.5) from Flux per-word confidence, one summary per Flux turn. `call_usage` adds the caller's speech level and bandwidth over frames above the -35 dBFS speech gate (`speech_rms_dbfs`, `speech_peak_dbfs`, `hf_ratio` = energy above 4.5 kHz over total, `narrowband` = `hf_ratio` under 0.003, which marks 8 kHz Bluetooth or codec audio), plus the phone's first `route` and `app_build`. `call_route` logs `route`, `platform`, `os`, `model` and `app_build` when the audio route changes (at most 50 reports per call).
 
-Voice isolation adds to `call_usage`, only on calls where it ran:
+Voice isolation adds to `call_usage`, only on calls where it started. The speech level fields above then describe the cleaned audio.
 
 | Field | Question it answers |
 | --- | --- |
-| `isolation_mode`, `isolation_final` | Did it run for real or in shadow; which audio STT ended on (`plain`, `clean`, `locked`). |
-| `isolation_s` | Isolation minutes used: how long the isolated stream ran. |
-| `isolation_fed_s`, `isolation_bg_speech_s` | Did it help: time STT heard isolated audio, and background speech kept from it. |
-| `isolation_promotions`, `isolation_trips`, `isolation_trips_mismatch`, `isolation_trips_unsure`, `isolation_trips_health`, `isolation_releases`, `isolation_kept_out`, `isolation_other_s` | How often the safety net acted, and why. |
-| `isolation_swallowed_ms`, `isolation_lost_ms` | Audio that reached STT late, and audio that never did (must be 0). |
-| `isolation_near_frames_max` | On a call that never proved: how close it came (10 proves). |
-| `isolation_lag_ms_max` | Did the isolated stream fall behind or skip sound (a busy server). |
-| `isolation_behinds` | How often it fell behind and was opened anew (the fifth time ends it). |
+| `isolation_model`, `isolation_end` | Which model ran, and why it stopped by itself (absent when it did not). |
+| `isolation_s`, `isolation_unfiltered_s` | How much audio was cleaned, and how much passed plain after it started. |
+| `isolation_removed_s`, `isolation_kept_s` | Of the sound over -45 dBFS: how much came out at least 10 dB quieter, and how much did not. High `removed` on a call without a television means the caller was dropped. |
+| `isolation_plain_dbfs`, `isolation_clean_dbfs` | Mean level of that sound before and after. |
+| `isolation_process_ms_avg`, `isolation_process_ms_max` | What a 20 ms frame costs the event loop (about 0.6 ms expected). |
 
 ## 17. Privacy
 

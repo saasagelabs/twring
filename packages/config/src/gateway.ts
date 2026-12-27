@@ -147,7 +147,6 @@ const SELFHOST_FORBIDDEN = [
   'REVENUECAT_ACCEPT_SANDBOX',
   // Voice isolation (ADR-067) works only with Twring's LiveKit Cloud, and its package is not ours.
   'VOICE_ISOLATION',
-  'VOICE_ISOLATION_MAX_CALLS',
 ] as const;
 
 const SELFHOST_REQUIRED = [
@@ -409,12 +408,10 @@ export const gatewayEnvSchema = z
     /** Grace for a one- or two-word normal turn; 0 sends it immediately. */
     SHORT_TURN_HOLD_MS: z.coerce.number().int().min(0).max(3000).default(800),
     /**
-     * Voice isolation (ADR-067): background voices removed from the caller's audio before STT, on
-     * LiveKit Cloud only. `shadow` measures and changes nothing. Unset is off.
+     * Voice isolation (ADR-067): other voices removed from the caller's audio, on LiveKit Cloud only.
+     * Unset is off.
      */
-    VOICE_ISOLATION: z.enum(['off', 'shadow', 'on']).optional(),
-    /** Calls isolated at once (about 5% of a core each); the rest run without it. Unset: 4. */
-    VOICE_ISOLATION_MAX_CALLS: z.coerce.number().int().min(1).max(64).optional(),
+    VOICE_ISOLATION: z.enum(['off', 'on']).optional(),
 
     /** Kill switch: false makes agent connection tests (outbound requests) answer 503. */
     AGENT_TESTS_ENABLED: envBoolean.default(true),
@@ -1166,7 +1163,7 @@ export const gatewayEnvSchema = z
           });
         }
       }
-      if (env.VOICE_ISOLATION !== undefined && env.VOICE_ISOLATION !== 'off') {
+      if (env.VOICE_ISOLATION === 'on') {
         ctx.addIssue({
           code: 'custom',
           path: ['VOICE_ISOLATION'],

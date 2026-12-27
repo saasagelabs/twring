@@ -111,27 +111,6 @@ export class FakeTransport implements MediaTransport {
   frame(samples: Int16Array): void {
     this.handlers?.onCallerFrame(samples);
   }
-
-  cleanFrame(samples16k: Int16Array): void {
-    this.handlers?.onCallerCleanFrame?.(samples16k);
-  }
-
-  isolationStops = 0;
-  isolationRestarts = 0;
-
-  /** What a fresh stream that cannot open reports, from inside `restartIsolation`. */
-  isolationRestartFails = false;
-
-  restartIsolation(): void {
-    this.isolationRestarts += 1;
-    if (this.isolationRestartFails) {
-      this.emit({ type: 'isolation_unavailable', reason: 'load' });
-    }
-  }
-
-  stopIsolation(): void {
-    this.isolationStops += 1;
-  }
 }
 
 export interface LoggedEvent {

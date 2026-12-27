@@ -12,9 +12,6 @@ import { isLiveKitCloud, loadVoiceIsolation, type VoiceIsolationProvider } from 
 
 export type { CallAudioSource } from './select-audio';
 
-/** Isolation takes about 5% of a core a call. */
-const DEFAULT_MAX_ISOLATED_CALLS = 4;
-
 export interface LiveKitCalls {
   registry: CallRegistry;
   /** The server's own LiveKit, for /health/ready; absent with Twring-run audio. */
@@ -25,7 +22,7 @@ export interface LiveKitCalls {
 export function createLiveKitCalls(
   source: CallAudioSource,
   options: {
-    env: CallRegistryOptions['env'] & Pick<GatewayEnv, 'VOICE_ISOLATION_MAX_CALLS'>;
+    env: CallRegistryOptions['env'] & Pick<GatewayEnv, 'VOICE_ISOLATION'>;
   } & Pick<
     CallRegistryOptions,
     | 'scheduler'
@@ -58,16 +55,9 @@ export function createLiveKitCalls(
  */
 function voiceIsolationFor(
   source: CallAudioSource,
-  {
-    env,
-    logger,
-  }: {
-    env: Pick<GatewayEnv, 'VOICE_ISOLATION' | 'VOICE_ISOLATION_MAX_CALLS'>;
-    logger: CallLogger;
-  },
+  { env, logger }: { env: Pick<GatewayEnv, 'VOICE_ISOLATION'>; logger: CallLogger },
 ): () => VoiceIsolationProvider | undefined {
-  let provider: VoiceIsolationProvider | undefined;
-  if (env.VOICE_ISOLATION === undefined || env.VOICE_ISOLATION === 'off') return () => undefined;
+  if (env.VOICE_ISOLATION !== 'on') return () => undefined;
   if (source.kind !== 'own' || source.selfhost || !isLiveKitCloud(source.config.url)) {
     logger.warn(
       { event: 'isolation_off', reason: 'not_cloud' },
@@ -75,10 +65,8 @@ function voiceIsolationFor(
     );
     return () => undefined;
   }
-  void loadVoiceIsolation({
-    maxCalls: env.VOICE_ISOLATION_MAX_CALLS ?? DEFAULT_MAX_ISOLATED_CALLS,
-    logger,
-  }).then((loaded) => {
+  let provider: VoiceIsolationProvider | undefined;
+  void loadVoiceIsolation({ logger }).then((loaded) => {
     provider = loaded;
   });
   return () => provider;

@@ -145,14 +145,12 @@ describe('production environment', () => {
 });
 
 describe('voice isolation in production (ADR-067)', () => {
-  it('is refused in every form but off, on staging it is not', () => {
+  it('is refused unless off, on staging it is not', () => {
     expect(issuesFor({ VOICE_ISOLATION: 'off' })).toEqual([]);
-    for (const mode of ['shadow', 'on']) {
-      expect(issuesFor({ VOICE_ISOLATION: mode })).toEqual([
-        'VOICE_ISOLATION: must be off when CORD_ENV=production: approved for staging only (ADR-067)',
-      ]);
-      expect(issuesFor({ VOICE_ISOLATION: mode, CORD_ENV: 'staging' })).toEqual([]);
-    }
+    expect(issuesFor({ VOICE_ISOLATION: 'on' })).toEqual([
+      'VOICE_ISOLATION: must be off when CORD_ENV=production: approved for staging only (ADR-067)',
+    ]);
+    expect(issuesFor({ VOICE_ISOLATION: 'on', CORD_ENV: 'staging' })).toEqual([]);
   });
 });
 
