@@ -113,5 +113,5 @@ def test_disclosure_covers_the_phone_approval_transport():
     for text in (readme, manifest):
         assert "hermes twring approvals on" in text
         assert "/v1/connectors/approvals" in text
-    for phrase in ("[Y/n]", "transport_fallback", "hermes twring approvals status", "GET long-poll", "DELETE", "origin label", "over 500 characters", "`twring` approval transport"):
+    for phrase in ("[Y/n]", "transport_fallback", "hermes twring approvals status", "GET long-poll", "DELETE", "origin label", "up to 500 characters", "over 20,000 characters", "`twring` approval transport"):
         assert phrase in readme, phrase

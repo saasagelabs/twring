@@ -81,18 +81,18 @@ hermes twring approvals off     # approvals stay with Hermes's own prompt
 hermes twring approvals status  # show which one is set
 ```
 
-When Hermes asks while it answers a message you typed in Twring, the request is a card in that same conversation, whether phone approvals are on or off: it shows the whole command, with Allow and Deny. That card brings a notification, not a ring. A command over 200 characters does not fit it: with phone approvals on it goes to the ringing card above, and with them off Hermes asks in its own words.
+When Hermes asks while it answers a message you typed in Twring, the request is a card in that same conversation, whether phone approvals are on or off: it shows the whole command, with Allow and Deny. That card brings a notification, not a ring. A command over 200 characters does not fit it. With an up-to-date Twring app the card then says why Hermes asks and has "Show all": you read the whole command there, and Allow is under it. With an older app or server it goes to the ringing card above (phone approvals on), or Hermes asks in its own words (off).
 
 Allow runs that one command once. If you do not answer, or Hermes stops waiting (five minutes unless you changed its `approvals.timeout`), the answer is no.
 
-A command over 500 characters, an unlinked computer, a private chat, or a Twring server that refuses or cannot be reached goes back to Hermes's own prompt at the computer.
+The ringing card shows up to 500 characters; a longer command has "Show all" there too, when Hermes's gateway asks (Telegram, a scheduled job, the Twring chat). Hermes's own prompt asks instead for a longer command from the terminal, during a call, or with an older app or server, for one over 20,000 characters, on an unlinked computer, in a private chat, and when the Twring server refuses or cannot be reached.
 
 ## Type a command while Hermes works
 
 In the Twring chat, these work at once, even while Hermes is still on your last message:
 
 - `/stop` stops the work. On newer Hermes versions it also ends the work this chat has going in the background, the same as the Stop button. A request that was waiting for your OK is closed and its command does not run. If the work has just ended, it says so and leaves your next message alone.
-- `/approve` allows the one command that is waiting, once. `/deny` says no to it. They work for a request that did not fit a card too, once Hermes has shown you the whole command.
+- `/approve` allows the one command that is waiting, once. `/deny` says no to it. They work for a request that did not fit a card too, once Hermes has shown you the whole command. A card with "Show all" is the exception: allow it there, under the whole command; `/deny` still works.
 - `/status` shows what Hermes is doing, as its own message.
 
 `/approve` takes nothing after it: `/approve session` or `/approve always` is refused, and nothing is allowed. With more than one request waiting it allows none of them, so you never approve the wrong one. A request answered somewhere else, such as in Telegram, shows here as it was answered.
@@ -106,7 +106,7 @@ In the Twring chat, these work at once, even while Hermes is still on your last 
 - **Tools and hooks:** four tools, `twring_message_owner`, `twring_ring_owner`, `twring_task` and `twring_tasks`, shown to Hermes only while it is linked; Hermes decides when to use them and never sees the token. Hooks on Hermes's approvals and model errors send only "Hermes is waiting for your OK in <where>." (never the command) and "A scheduled Hermes job stopped: <error type>." (never the error text). They never block, change or answer an approval.
 - **Stored credential:** one long-lived link token (`TWRING_TOKEN`), saved through Hermes's own `.env` route by `hermes twring link`. Revoke it by deleting Hermes in the Twring app.
 - **Files you send:** a photo, PDF or text file you attach in the Twring app is fetched from your Twring server and saved in Hermes's own cache folder on this computer, where Hermes deletes it after about 24 hours. The plugin writes no other files.
-- **Approvals:** answered only by you, through Hermes's approval system. In a typed conversation the card shows the whole command or is not used, and a typed `/approve` allows only the one waiting command, once. With phone approvals on, the phone answers approvals from every surface with approve once or deny; a command over 500 characters, an unlinked computer, a private chat, or a refused or unreachable server goes back to Hermes's own prompt at the computer.
+- **Approvals:** answered only by you, through Hermes's approval system. In a typed conversation the card shows the whole command, or opens to it before you can allow it, or is not used, and a typed `/approve` allows only the one waiting command, once. With phone approvals on, the phone answers approvals from every surface with approve once or deny; a command too long to show whole, an unlinked computer, a private chat, or a refused or unreachable server goes back to Hermes's own prompt at the computer.
 - **No shell commands, no background processes** besides the gateway's own connection, **no telemetry**, **no self-update** (updates come only through the Hermes catalog).
 
 ## How it works

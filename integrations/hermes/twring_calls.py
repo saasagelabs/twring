@@ -8,6 +8,9 @@ has no open turn that can show the request, so the transport goes on to the phon
 It registers a waiter too: while a phone card waits for a typed turn, the transport holds that turn
 open with it, and tells it when Hermes itself stops waiting for a request.
 
+It registers what its link takes, too: whether a request too long for a phone card may be sent with
+its whole text. Only the link learns that, so a process without the adapter never sends one.
+
 It also registers a finder that tells the work-list tool which call or typed message the tool is
 running for. A process without the adapter (terminal, cron) has none, so its tasks name no call.
 """
@@ -134,6 +137,37 @@ def note_choice(session_key: str, choice: str) -> None:
         request_settled(request_id, "owner")
     else:
         request_settled(request_id, "timeout" if choice == "timeout" else "cancelled")
+
+
+#: Gets the link token and the session that asks; returns whether a phone card may carry a `detail`.
+DetailCheck = Callable[[str, str], bool]
+_detail_checks: list[DetailCheck] = []
+
+
+def register_detail_check(fn: DetailCheck) -> None:
+    with _lock:
+        if fn not in _detail_checks:
+            _detail_checks.append(fn)
+
+
+def unregister_detail_check(fn: DetailCheck) -> None:
+    with _lock:
+        if fn in _detail_checks:
+            _detail_checks.remove(fn)
+
+
+def takes_detail(token: str, session_key: str) -> bool:
+    """Whether the server linked with `token` said it takes a request's whole text, and `session_key`
+    is not on a call now. False when no link in this process knows."""
+    with _lock:
+        checks = list(_detail_checks)
+    for check in checks:
+        try:
+            if check(token, session_key):
+                return True
+        except Exception:
+            logger.debug("Twring: could not tell what the server takes", exc_info=True)
+    return False
 
 
 def register_finder(fn: Finder) -> None:

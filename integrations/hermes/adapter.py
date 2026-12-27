@@ -57,6 +57,7 @@ try:  # loaded by Hermes as a package
         OWNER_ID,
         TurnState,
         approval_choice,
+        approval_detail,
         approval_required,
         RESTART_CLOSE_CODES,
         backoff_delays,
@@ -68,11 +69,14 @@ try:  # loaded by Hermes as a package
         control_command,
         no_em_dashes,
         parse_frame,
+        says,
         session_ready,
         tool_name,
         tool_status,
         typed_approval_required,
+        APPROVAL_DETAIL,
         MAX_APPROVAL_DESCRIPTION,
+        MAX_APPROVAL_DETAIL,
     )
     from .twring_files import (
         EXTS_BY_MIME,
@@ -94,9 +98,11 @@ try:  # loaded by Hermes as a package
     from .twring_calls import (
         note_answered,
         register_asker,
+        register_detail_check,
         register_finder,
         register_waiter,
         unregister_asker,
+        unregister_detail_check,
         unregister_finder,
         unregister_waiter,
     )
@@ -111,6 +117,7 @@ except ImportError:  # loaded directly (tests)
         OWNER_ID,
         TurnState,
         approval_choice,
+        approval_detail,
         approval_required,
         RESTART_CLOSE_CODES,
         backoff_delays,
@@ -122,11 +129,14 @@ except ImportError:  # loaded directly (tests)
         control_command,
         no_em_dashes,
         parse_frame,
+        says,
         session_ready,
         tool_name,
         tool_status,
         typed_approval_required,
+        APPROVAL_DETAIL,
         MAX_APPROVAL_DESCRIPTION,
+        MAX_APPROVAL_DETAIL,
     )
     from twring_files import (  # type: ignore[no-redef]
         EXTS_BY_MIME,
@@ -148,9 +158,11 @@ except ImportError:  # loaded directly (tests)
     from twring_calls import (  # type: ignore[no-redef]
         note_answered,
         register_asker,
+        register_detail_check,
         register_finder,
         register_waiter,
         unregister_asker,
+        unregister_detail_check,
         unregister_finder,
         unregister_waiter,
     )
@@ -192,6 +204,8 @@ class FreshBox:
         self.error: Optional[Exception] = None
 
 
+#: The request Hermes is about to show: the command and its reason, while its card is measured.
+_ASKING: "contextvars.ContextVar[Optional[tuple[str, str]]]" = contextvars.ContextVar("twring_asking", default=None)
 _FRESH_BOX: "contextvars.ContextVar[Optional[FreshBox]]" = contextvars.ContextVar("twring_fresh", default=None)
 #: Twring ends a quiet turn after 30 s; a working Hermes says so at least this often.
 ACTIVITY_EVERY_S = 10.0
@@ -202,6 +216,8 @@ APPROVAL_WAIT_S = 300
 #: How long a typed command that went past the running turn waits for Hermes's reply before it ends
 #: without one (Twring gives it 60 s). A later reply is its own chat message.
 CONTROL_REPLY_S = 5.0
+#: The longest command a phone card shows without opening it; a longer one is never asked on a call.
+MAX_PHONE_COMMAND = 500
 #: A request shown this briefly before `/approve` came was not read: the owner meant the one before it.
 READ_S = 3.0
 #: How long after "it was answered" Hermes's hook may take to say with what.
@@ -217,6 +233,10 @@ NOT_FROM_HERE = "That request can't be answered from here. Answer it at the comp
 NOT_APPROVED_HERE = (
     "That request can't be approved from here, so nothing was approved. "
     "Type /deny to say no, or answer it at the computer."
+)
+SHOW_ALL_FIRST = (
+    "That request is too long to allow by typing, so nothing was approved. Open it with \"Show all\" "
+    "on its card and allow it there, or type /deny to say no."
 )
 USE_THE_BUTTONS = "Use the buttons on the card to answer that one."
 JUST_ASKED = "Another request has just come up, so nothing was approved. Read it, then answer it."
@@ -312,17 +332,45 @@ class TwringAdapter(BasePlatformAdapter):
     _EA_CMD_BUDGET = 160
 
     def _exec_approval_cmd_budget(self, description: str, smart_denied: bool) -> int:
-        """A typed turn's card shows more. Hermes sends a command over this as a message first. It may
-        ask on its agent thread, so this only reads: which turn asks is settled when the card is sent."""
+        """A typed turn's card shows more, and most where the owner can open the whole text. Hermes sends
+        a command over this as a message first. It may ask on its agent thread, so this only reads:
+        which turn asks is settled when the card is sent."""
+        turns = self._may_ask()
+        if not turns or any(turn.surface != "text" for turn in turns):
+            return super()._exec_approval_cmd_budget(description, smart_denied)
+        asking = _ASKING.get()
+        if all(turn.takes_detail for turn in turns) and (asking is None or approval_detail(*asking) is not None):
+            return 3 * MAX_APPROVAL_DETAIL  # Hermes takes its own code marks, up to twice the text, off it
+        return MAX_APPROVAL_DESCRIPTION
+
+    def _may_ask(self) -> list[TurnState]:
+        """The turns a request of Hermes's may come from now. Read from other threads too."""
         current = self._current
         if current is not None and not current.finished:
-            turns = [current]
-        else:
-            # Copied in one step: the loop may change it meanwhile.
-            turns = [turn for turn in dict(self._turns).values() if not turn.finished]
-        if turns and all(turn.surface == "text" for turn in turns):
-            return MAX_APPROVAL_DESCRIPTION
-        return super()._exec_approval_cmd_budget(description, smart_denied)
+            return [current]
+        # Copied in one step: the loop may change it meanwhile.
+        return [turn for turn in dict(self._turns).values() if not turn.finished]
+
+    async def send_exec_approval(self, chat_id: str, command: str, session_key: str,
+                                 description: Optional[str] = None, *args, **kwargs) -> SendResult:
+        """Hermes's own, told what it measures: only a command the card can carry whole skips the
+        message that goes before it."""
+        asking = _ASKING.set((str(command or ""), str(description or "")))
+        try:
+            return await super().send_exec_approval(chat_id, command, session_key, description, *args, **kwargs)
+        finally:
+            _ASKING.reset(asking)
+
+    def _phone_takes_detail(self, token: str, session_key: str) -> bool:
+        """What this link knows for the phone-approval transport (see twring_calls.DetailCheck). A
+        call asks as it always did: its owner cannot read a long text, and must not wait in silence."""
+        if token != self._token or not self._server_takes_detail:
+            return False
+        orphans = dict(self._orphan_text)
+        return not _is_twring_session(session_key) or not any(
+            turn.surface != "text" and _turn_key(turn.channel, turn.turn_id) not in orphans
+            for turn in self._may_ask()
+        )
 
     def __init__(self, config, **kwargs):
         super().__init__(config=config, platform=Platform("twring"))
@@ -340,6 +388,7 @@ class TwringAdapter(BasePlatformAdapter):
         self._ready = asyncio.Event()
         self._stopping = False
         self._fatal: Optional[tuple[str, str]] = None
+        self._server_takes_detail = False  # this link's server said `approval_detail`
         self._channels: dict[str, str] = {}  # channel -> agent session id (once hello'd)
         self._call_ids: dict[str, str] = {}  # channel -> the call or typed message it carries
         self._turns: dict[str, TurnState] = {}  # turn key -> turn still owed an answer
@@ -351,8 +400,9 @@ class TwringAdapter(BasePlatformAdapter):
         self._approvals: dict[str, tuple[str, str, Optional[concurrent.futures.Future]]] = {}
         # approval id -> (typed turn, task that says it waits), while a phone card for it waits.
         self._holds: dict[str, tuple[TurnState, asyncio.Task]] = {}
-        # approval id -> when its typed card had gone out (loop time, and place among the arrivals).
-        self._card_at: dict[str, tuple[float, int]] = {}
+        # approval id -> when its typed card had gone out (loop time, and place among the arrivals), or
+        # None for a card that shows only a part: allowed on the phone, under the whole text.
+        self._card_at: dict[str, Optional[tuple[float, int]]] = {}
         # approval id -> [session key, command, when the owner got it], for requests Hermes asks in
         # its own words. None until that message, with the whole command in it, went out.
         self._in_words: dict[str, list[Any]] = {}
@@ -417,6 +467,7 @@ class TwringAdapter(BasePlatformAdapter):
         register_asker(self._ask_in_call)
         register_waiter(self._waiter)
         register_finder(self._asked_on)
+        register_detail_check(self._phone_takes_detail)
         self._http = platform_http_client(headers={"User-Agent": f"twring-hermes/{PLUGIN_VERSION}"}, follow_redirects=False)
         self._task = asyncio.create_task(self._run())
         try:
@@ -440,6 +491,7 @@ class TwringAdapter(BasePlatformAdapter):
         unregister_asker(self._ask_in_call)
         unregister_waiter(self._waiter)
         unregister_finder(self._asked_on)
+        unregister_detail_check(self._phone_takes_detail)
         self._end_holds()
         self._deny_lost_cards()
         self._release_call_approvals()
@@ -492,6 +544,7 @@ class TwringAdapter(BasePlatformAdapter):
                         if frame["type"] == "connector.ready":
                             delays = backoff_delays()
                             connected = True
+                            self._server_takes_detail = says(frame.get("features"), APPROVAL_DETAIL)
                             self._ready.set()
                             self._mark_connected()
                             continue
@@ -510,6 +563,7 @@ class TwringAdapter(BasePlatformAdapter):
                 logger.debug("Twring: link dropped", exc_info=True)
             finally:
                 self._ws = None
+                self._server_takes_detail = False  # the next one may be an older server
             if close_code == CLOSE_REVOKED:
                 self._fatal = ("revoked", "This computer was removed in the Twring app. Run `hermes twring link` again.")
             elif close_code == CLOSE_REPLACED:
@@ -844,6 +898,8 @@ class TwringAdapter(BasePlatformAdapter):
             return USE_THE_BUTTONS  # a phone card: its answer is kept on Twring's server
         if approve and request_id in words and self._in_words[request_id][2] is None:
             return NOT_APPROVED_HERE  # the owner has not seen all of it; a no is always safe
+        if approve and self._card_at.get(request_id, ()) is None:
+            return SHOW_ALL_FIRST  # the chat does not show whether they read it; the phone does
         shown = self._in_words[request_id][2] if request_id in words else self._card_at.get(request_id)
         if approve and not self._was_read(shown, opened):
             return JUST_ASKED
@@ -1120,6 +1176,9 @@ class TwringAdapter(BasePlatformAdapter):
         turn = TurnState(channel, turn_id, surface)
         turn.arrival = next(self._arrivals)
         turn.asked_on = self._call_ids.get(channel)
+        turn.takes_detail = (
+            surface == "text" and self._server_takes_detail and says(message.get("app_features"), APPROVAL_DETAIL)
+        )
         self._turns[key] = turn
         logger.info("Twring: %s turn %s on %s", surface, turn_id, channel)
         if not self._message_handler:
@@ -1829,7 +1888,7 @@ class TwringAdapter(BasePlatformAdapter):
 
     async def _ask_in_chat(self, turn: TurnState, prompt: ExecApprovalPrompt) -> SendResult:
         """Shows Hermes's own approval as the typed turn's card. False sends Hermes's text prompt
-        instead: the card holds the whole command or is not used."""
+        instead: the card holds the whole command, or opens to it, or is not used."""
         request_id = prompt.request_id
         if not request_id or "once" not in prompt.choices:
             return SendResult(success=False, error="Twring cannot show this approval as a card")
@@ -1851,12 +1910,12 @@ class TwringAdapter(BasePlatformAdapter):
         if not await self._emit(turn, [card]):
             self._approvals.pop(request_id, None)
             return SendResult(success=False, error="Twring is not connected")
-        self._card_shown(request_id)
+        self._card_shown(request_id, whole="detail" not in card)
         return SendResult(success=True, message_id=request_id)
 
-    def _card_shown(self, request_id: str) -> None:
+    def _card_shown(self, request_id: str, *, whole: bool) -> None:
         self._card_at = {known: at for known, at in self._card_at.items() if known in self._approvals}
-        self._card_at[request_id] = self._shown_now()
+        self._card_at[request_id] = self._shown_now() if whole else None
 
     def _has_card(self, key: str) -> bool:
         """Whether the turn `key` shows an approval now. Twring takes one a turn and denies a second at
@@ -1896,12 +1955,24 @@ class TwringAdapter(BasePlatformAdapter):
             await self._emit(turn, [turn.event("approval.resolved", approval_id=request_id, decision=decision, by=by)])
 
     def _drop_chat_approvals(self, key: str) -> None:
-        """The typed turn `key` was cancelled: nothing it asked can be answered any more."""
+        """The typed turn `key` was cancelled: nothing it asked can be answered any more. Hermes is told
+        so too, or a later typed `/approve` would allow what a closed card asked."""
         self._end_holds(key=key)
-        for approval_id, (_, turn_key, waiting) in list(self._approvals.items()):
-            if turn_key == key and waiting is not None:
-                self._approvals.pop(approval_id, None)
+        for approval_id, (session_key, turn_key, waiting) in list(self._approvals.items()):
+            if turn_key != key:
+                continue
+            self._approvals.pop(approval_id, None)
+            self._card_at.pop(approval_id, None)
+            if waiting is not None:
                 _answer(waiting, "deny")
+            else:
+                self._deny_in_hermes(session_key, approval_id)
+
+    def _deny_in_hermes(self, session_key: str, approval_id: str) -> None:
+        try:
+            self._answer_hermes(session_key, approval_id, "deny")
+        except Exception as error:  # Hermes's own timeout still ends it as a no
+            logger.warning("Twring: could not end a waiting approval (%s)", type(error).__name__)
 
     def _hold_chat_turn(self, session_key: str, request_id: str) -> None:
         """A phone card waits for the typed turn Hermes runs: Twring would end the turn as quiet."""
@@ -1983,8 +2054,10 @@ class TwringAdapter(BasePlatformAdapter):
             if not await self._emit(turn, [card]):
                 self._approvals.pop(request_id, None)
                 return None
-            self._card_shown(request_id)
+            self._card_shown(request_id, whole="detail" not in card)
             return waiting
+        if len(command) > MAX_PHONE_COMMAND:
+            return None  # a call that began meanwhile: its card would show a part, with Allow
         self._approvals[request_id] = (session_key, key, waiting)
         await self._emit(turn, [approval_required(turn, request_id, command, description)])
         return waiting
@@ -2016,10 +2089,7 @@ class TwringAdapter(BasePlatformAdapter):
             if waiting is not None or turn is None or turn.surface != "text":
                 continue
             self._approvals.pop(approval_id, None)
-            try:
-                self._answer_hermes(session_key, approval_id, "deny")
-            except Exception as error:  # Hermes's own timeout still ends it as a no
-                logger.warning("Twring: could not end a waiting approval (%s)", type(error).__name__)
+            self._deny_in_hermes(session_key, approval_id)
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         return {"name": "Twring", "type": "dm", "chat_id": chat_id}
