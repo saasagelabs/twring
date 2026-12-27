@@ -41,6 +41,7 @@ class FakeServer:
     polls: list = field(default_factory=list)
     create_status: int = 201
     create_error: bool = False
+    create_code: str = "x"
     seen: list = field(default_factory=list)
 
     def handler(self, clock):
@@ -50,7 +51,7 @@ class FakeServer:
                 if self.create_error:
                     raise httpx.ConnectError("down")
                 if self.create_status >= 400:
-                    return httpx.Response(self.create_status, json={"error": {"code": "x", "message": "refused"}})
+                    return httpx.Response(self.create_status, json={"error": {"code": self.create_code, "message": "refused"}})
                 return httpx.Response(self.create_status, json={"approval_id": "ap_1", "status": "pending", "expires_at": "x"})
             if request.method == "DELETE":
                 return httpx.Response(204)
@@ -159,6 +160,74 @@ async def test_a_command_hermes_could_not_show_whole_goes_to_the_desk_prompt(env
     with pytest.raises(transport.TransportDeclined):
         await transport.present(FakeRequest(command="x" * 501))
     assert server.seen == []
+
+
+LONG = "rsync -a --delete /srv/site/ \u2014 " + "x" * 700
+
+
+@pytest.fixture
+def long_ok(monkeypatch):
+    """The link in this process says its server takes a request's whole text."""
+    asked = []
+    monkeypatch.setattr(transport, "takes_detail", lambda *args: asked.append(args) or True)
+    return asked
+
+
+async def test_a_long_command_goes_whole_beside_a_card_that_does_not_quote_it(env, long_ok):
+    server, _, asked = env
+    server.polls = ["allowed"]
+    request = FakeRequest(command=LONG, description="recursive delete")
+    assert await transport.present(request) == ("decision", "req_1", "once")
+    body = json.loads(server.seen[0][2].content)
+    assert body["detail"] == LONG + "\n\nWhy: recursive delete"
+    assert (body["title"], body["description"]) == ("Run a command", "recursive delete")
+    assert set(long_ok) == {(TOKEN, "agent:main:telegram:dm:42")}
+    assert [args[2] for args in asked] == [LONG]  # an open typed turn may show it first
+
+
+async def test_a_link_that_dropped_while_its_turn_asked_sends_no_long_card(env, monkeypatch):
+    """The server that comes back may be an older one, which would refuse it."""
+    server, _, _ = env
+    says = [True, False]
+    monkeypatch.setattr(transport, "takes_detail", lambda *args: says.pop(0))
+    with pytest.raises(transport.TransportDeclined):
+        await transport.present(FakeRequest(command=LONG))
+    assert server.seen == [] and says == []
+
+
+async def test_a_command_that_fits_its_card_goes_as_before(env, long_ok):
+    server, _, _ = env
+    server.polls = ["allowed"]
+    await transport.present(FakeRequest(command="x" * 500))
+    body = json.loads(server.seen[0][2].content)
+    assert "detail" not in body and body["description"] == "x" * 500
+
+
+async def test_an_app_too_old_for_a_long_command_hands_it_back_once(env, long_ok, told):
+    server, _, _ = env
+    server.create_status, server.create_code = 409, "approval_needs_app_update"
+    with pytest.raises(transport.TransportDeclined):
+        await transport.present(FakeRequest(command=LONG))
+    assert methods(server) == [("POST", "/v1/connectors/approvals")]  # not asked again, not cut
+    assert told == [("release_turn", "req_1")]
+
+
+@pytest.mark.parametrize("why", ["unknown", "too long", "not linked"])
+async def test_a_long_command_that_can_not_go_whole_is_never_sent(env, monkeypatch, why):
+    server, _, asked = env
+    monkeypatch.setattr(transport, "takes_detail", lambda *args: why != "unknown")
+    if why == "not linked":
+        monkeypatch.setattr(transport, "settings", lambda: None)
+    with pytest.raises(transport.TransportDeclined):
+        await transport.present(FakeRequest(command="x" * (20_001 if why == "too long" else 501)))
+    assert server.seen == [] and asked == []
+
+
+@pytest.mark.parametrize("end, choice", [("denied", "deny"), ("expired", "deny"), (None, "deny")])
+async def test_a_long_card_nobody_allowed_is_a_no(env, long_ok, end, choice):
+    server, _, _ = env
+    server.polls = [end] if end else []
+    assert await transport.present(FakeRequest(command=LONG)) == ("decision", "req_1", choice)
 
 
 async def test_not_linked_goes_to_the_desk_prompt(env, monkeypatch):

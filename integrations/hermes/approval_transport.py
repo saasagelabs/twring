@@ -2,10 +2,11 @@
 
 Hermes calls `present()` on its approval worker thread for every command or code approval once
 `security.approval.transport: twring` is set. On a live Twring call the owner is asked on the call,
-and in a typed turn on that turn when the whole command fits its card; otherwise a card in the
-owner's Hermes chat in Twring asks and the phone rings. Only "once" is ever
-granted. Anything this transport cannot do raises, and `transport_fallback: builtin` puts Hermes's
-own prompt back where it asked. Silence, errors and a server restart never approve.
+and in a typed turn on that turn when it can show the whole command; otherwise a card in the
+owner's Hermes chat in Twring asks and the phone rings. A command too long for the card goes with its
+whole text beside it, once the server says it takes one. Only "once" is ever granted. Anything this
+transport cannot do raises, and `transport_fallback: builtin` puts Hermes's own prompt back where it
+asked. Silence, errors and a server restart never approve.
 """
 
 from __future__ import annotations
@@ -21,12 +22,16 @@ import httpx
 
 try:  # loaded by Hermes as a package
     from .hooks import session_for_request
-    from .twring_calls import ask_in_call, hold_turn, release_turn, request_settled
+    from .twring_calls import ask_in_call, hold_turn, release_turn, request_settled, takes_detail
+    from .twring_core import approval_detail, approval_summary
     from .twring_link import LinkError, cancel_approval, create_approval, wait_approval
     from .twring_outbound import USER_AGENT, settings
 except ImportError:  # loaded directly (tests)
     from hooks import session_for_request  # type: ignore[no-redef]
-    from twring_calls import ask_in_call, hold_turn, release_turn, request_settled  # type: ignore[no-redef]
+    from twring_calls import (  # type: ignore[no-redef]
+        ask_in_call, hold_turn, release_turn, request_settled, takes_detail,
+    )
+    from twring_core import approval_detail, approval_summary  # type: ignore[no-redef]
     from twring_link import LinkError, cancel_approval, create_approval, wait_approval  # type: ignore[no-redef]
     from twring_outbound import USER_AGENT, settings  # type: ignore[no-redef]
 
@@ -98,6 +103,14 @@ def _description(request: Any) -> str:
     return text[:MAX_DESCRIPTION]
 
 
+def _long_text(request: Any, session_key: Optional[str]) -> Optional[str]:
+    """The whole text for a card that opens, or None where it cannot be sent whole and be read."""
+    linked = settings()
+    if linked is None or not takes_detail(linked[1], str(session_key or "")):
+        return None
+    return approval_detail(str(request.command), request.description)
+
+
 def _is_cancelled(request_id: str) -> bool:
     with _lock:
         return request_id in _cancelled
@@ -126,10 +139,13 @@ async def present(request: Any):
     `TransportDeclined` so Hermes's own prompt asks instead."""
     if "once" not in tuple(request.allowed_choices):
         raise TransportDeclined("Hermes could not show the whole command.")
-    if len(str(request.command)) > MAX_DESCRIPTION:
-        raise TransportDeclined("The command is too long to show on the phone.")
     deadline = _now() + float(request.timeout_seconds) - DEADLINE_MARGIN_S
     session_key = session_for_request(request.request_id)
+    detail = None
+    if len(str(request.command)) > MAX_DESCRIPTION:
+        detail = _long_text(request, session_key)
+        if detail is None:
+            raise TransportDeclined("The command is too long to show on the phone.")
     try:
         if session_key:
             answer = ask_in_call(
@@ -145,6 +161,8 @@ async def present(request: Any):
         server, token = linked
         if deadline - _now() < MIN_PHONE_S:
             raise TransportDeclined("Too little time left to ask on the phone.")
+        if detail is not None and not takes_detail(token, str(session_key or "")):
+            raise TransportDeclined("The server that took long commands is gone.")  # its link dropped meanwhile
         async with _client() as client:
             try:
                 approval = await create_approval(
@@ -153,11 +171,15 @@ async def present(request: Any):
                     token,
                     request_id=request.request_id,
                     title=APPROVAL_TITLE,
-                    description=_description(request),
+                    description=_description(request)
+                    if detail is None
+                    else approval_summary(str(request.command), request.description),
+                    detail=detail,
                     origin_label=origin_label(session_key),
                     expires_in_s=int(deadline - _now()),
                 )
             except LinkError as error:
+                # Also an app too old to show the whole text (409 `approval_needs_app_update`).
                 raise TransportDeclined(str(error)) from error
             approval_id = approval["approval_id"]
             status = approval["status"]

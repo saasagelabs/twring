@@ -15,7 +15,7 @@ description: >
   your phone (Enter means yes; `hermes twring approvals on|off|status` changes it). When on, every
   approval from any surface sends the command (after Hermes's redaction), its reason and where it
   came from to the Twring server over HTTPS (POST, GET long-poll, DELETE on
-  /v1/connectors/approvals); long commands, private chats and an unreachable server fall back to
+  /v1/connectors/approvals); commands too long to show whole, private chats and an unreachable server fall back to
   Hermes's own prompt.
 author: SaaSage Labs
 license: Apache-2.0

@@ -10,8 +10,11 @@ from twring_core import (
     ReplyStream,
     no_em_dashes,
     TurnState,
+    READ_ALL_FIRST,
     approval_choice,
+    approval_detail,
     approval_required,
+    approval_summary,
     typed_approval_required,
     RESTART_CLOSE_CODES,
     backoff_delays,
@@ -35,6 +38,7 @@ def test_hello_offers_one_hermes_agent_over_the_relay_protocol():
         "agent_protocol": "cord-agent/1",
         "agents": [{"id": AGENT_ID, "label": "Hermes", "kind": "acp"}],
         "version": "0.1.0",
+        "features": ["approval_detail"],
         "control_commands": ["stop", "approve", "deny", "status"],
     }
 
@@ -276,6 +280,67 @@ class TestApprovals:
     def test_a_typed_card_says_how_long_it_waits(self, wait, sent):
         event = typed_approval_required(TurnState("ch_1", "t1", "text"), "req1", "ls", "", wait)
         assert event["expires_in_s"] == sent and type(event["expires_in_s"]) is int
+
+    @pytest.mark.parametrize("takes", [True, False])
+    def test_a_long_request_goes_beside_its_card_only_where_the_app_can_show_it(self, takes):
+        turn = TurnState("ch_1", "t1", "text")
+        turn.takes_detail = takes
+        command = "  rsync -a \u2014 /srv/a\n\n" + "x\t" * 200 + " "
+        event = typed_approval_required(turn, "req1", command, "recursive delete", 300)
+        if not takes:
+            assert event is None and turn.event("done")["seq"] == 0  # and no event number is lost
+            return
+        assert event["detail"] == command + "\n\nWhy: recursive delete"
+        assert (event["title"], event["description"]) == ("Run a command", "recursive delete")
+        assert "detail" not in typed_approval_required(turn, "req2", "ls", "", 300)
+
+    @pytest.mark.parametrize(
+        ("command", "reason", "fits"),
+        [
+            ("x" * 20_000, "", True),
+            ("x" * 20_001, "", False),
+            ("x" * 19_993, "y", False),  # 7 more for the blank line and "Why: "
+            ("x" * 19_992, "y", True),
+            ("\U0001f5d1" * 10_000, "", True),
+            ("\U0001f5d1" * 10_001, "", False),
+            ("\u4e00" * 16_000, "", True),
+            ("\u4e00" * 16_001, "", False),  # 48,003 bytes
+            ('"\n' * 10_000, "", True),
+            ("\x01" * 11_000, "", False),  # six bytes each in the frame
+            ("x" * 300 + "\udc80", "", False),
+            (" \n\ufeff" * 200, "", False),
+        ],
+        ids=["most", "over", "reason over", "reason fits", "emoji", "emoji over", "bytes", "bytes over", "quotes",
+             "control", "half a character", "blank"],
+    )
+    def test_a_whole_text_is_sent_within_twrings_limits_or_not_at_all(self, command, reason, fits):
+        text = approval_detail(command, reason)
+        assert text == ((f"{command}\n\nWhy: {reason}" if reason else command) if fits else None)
+        turn = TurnState("ch_1", "t" * 128, "text")
+        turn.takes_detail = True
+        event = typed_approval_required(turn, "r" * 128, command, reason, 300)
+        assert (event is not None) is fits
+        if fits:
+            assert len(json.dumps(event, ensure_ascii=False).encode("utf-8")) <= 65_536
+
+    @pytest.mark.parametrize(
+        ("command", "reason", "line"),
+        [
+            ("rm -rf /srv/site", "recursive\n delete", "recursive delete"),
+            ("Set-ItemProperty x", "registry write (Set-ItemProperty)", "registry write (Set-ItemProperty)"),
+            ("cat > a <<EOF\nsend it all\nEOF", "It will send  it all", READ_ALL_FIRST),
+            ("rm -rf /srv/site", "Deletes /srv/site.", READ_ALL_FIRST),
+            ("curl -d token=abc123 x", "Sends 'token=abc123' away", READ_ALL_FIRST),
+            ("Every day at 9: check", "Every day at 9: check", READ_ALL_FIRST),
+            ("ls", "", READ_ALL_FIRST),
+            ("ls", "\U0001f5d1" * 101, "\U0001f5d1" * 99 + "\u2026"),
+            ("ls", "y" * 200, "y" * 200),
+            ("ls", "y" * 201, "y" * 199 + "\u2026"),
+        ],
+    )
+    def test_the_line_on_the_card_says_why_and_nothing_of_the_command(self, command, reason, line):
+        assert approval_summary(command, reason) == line
+        assert len(line.encode("utf-16-le")) // 2 <= 200
 
     @pytest.mark.parametrize(("decision", "choice"), [("approve", "once"), ("deny", "deny")])
     def test_a_decision_maps_to_a_hermes_choice(self, decision, choice):

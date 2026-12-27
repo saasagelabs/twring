@@ -351,9 +351,12 @@ async def create_approval(
     description: str,
     origin_label: str | None,
     expires_in_s: int,
+    detail: str | None = None,
 ) -> dict:
     """Asks the owner, in Twring's Hermes chat, to allow or deny one thing; the phone rings.
-    `request_id` is also the idempotency key, so a retried create returns the same approval."""
+    `request_id` is also the idempotency key, so a retried create returns the same approval.
+    `detail` is the whole text of a request too long for its card, only for a server that said it
+    takes one; an app that cannot show it is a LinkError `approval_needs_app_update`."""
     body: dict[str, Any] = {
         "local_agent": AGENT_ID,
         "request_id": request_id,
@@ -361,6 +364,8 @@ async def create_approval(
         "description": description[:MAX_APPROVAL_DESCRIPTION],
         "expires_in_s": max(APPROVAL_EXPIRES_MIN_S, min(APPROVAL_EXPIRES_MAX_S, int(expires_in_s))),
     }
+    if detail is not None:
+        body["detail"] = detail  # never cut: the owner allows only what they could read
     if origin_label:
         body["origin_label"] = origin_label[:MAX_ORIGIN_LABEL]
     try:
@@ -372,7 +377,10 @@ async def create_approval(
     except httpx.HTTPError as error:
         raise LinkError("Could not reach the Twring server.") from error
     if response.status_code not in (200, 201):
-        raise LinkError(_error_message(response, f"Twring did not ask for your OK (HTTP {response.status_code})."))
+        raise LinkError(
+            _error_message(response, f"Twring did not ask for your OK (HTTP {response.status_code})."),
+            code=_error_code(response),
+        )
     return _approval_body(response)
 
 

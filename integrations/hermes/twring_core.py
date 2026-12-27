@@ -36,6 +36,15 @@ MAX_FRAME_BYTES = 64 * 1024 + 4096
 #: Twring's approval card limits.
 MAX_APPROVAL_TITLE = 80
 MAX_APPROVAL_DESCRIPTION = 200
+#: A request too long for its card carries its whole text beside it, once the server
+#: (`connector.ready`), this computer (`connector.hello`) and, in a typed turn, the owner's app
+#: (`app_features`) all say this. Its limits are in UTF-16 units and in UTF-8 bytes.
+APPROVAL_DETAIL = "approval_detail"
+MAX_APPROVAL_DETAIL, MAX_APPROVAL_DETAIL_BYTES = 20_000, 48_000
+#: Largest event Twring takes in a turn, as sent, and room in it for all but an approval's `detail`.
+MAX_EVENT_BYTES, EVENT_REST_BYTES = 64 * 1024, 3072
+#: The card's line when Hermes gives no reason, or one that repeats the request.
+READ_ALL_FIRST = "Read all of it before you answer."
 #: What Twring keeps of one turn's reply, in its own count (UTF-16 units); the rest is cut.
 MAX_KEPT_REPLY = 20_000
 #: Commands Twring may deliver while another turn runs (`delivery: "control"` on `user.turn`).
@@ -61,8 +70,14 @@ def connector_hello(version: str) -> dict[str, Any]:
         "agent_protocol": AGENT_PROTOCOL,
         "agents": [{"id": AGENT_ID, "label": AGENT_LABEL, "kind": AGENT_KIND}],
         "version": version,
+        "features": [APPROVAL_DETAIL],
         "control_commands": list(CONTROL_COMMANDS),
     }
+
+
+def says(features: Any, feature: str) -> bool:
+    """Whether a `features` or `app_features` list from Twring names `feature`."""
+    return isinstance(features, list) and feature in features
 
 
 def control_command(message: dict[str, Any]) -> str | None:
@@ -136,6 +151,7 @@ class TurnState:
         self.channel = channel
         self.turn_id = turn_id
         self.surface = surface
+        self.takes_detail = False  # the owner's app can show a request too long for its card
         self.reply = ReplyStream()
         self._seq = 0
         self._message_id: str | None = None
@@ -345,26 +361,75 @@ def _js_len(text: str) -> int:
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
+_COMMAND_WORD = re.compile(r"[^\s'\"`;|&()<>,]{4,}")
+#: In a path, an address, a number, a setting: what a command says and a plain reason does not.
+_NOT_PLAIN = re.compile(r"[\d/\\.=@:$~]")
+
+
+def approval_detail(command: str, description: str) -> str | None:
+    """The whole text of a request too long for its card: the command exactly as Hermes gave it, then
+    Hermes's reason. None when Twring would not take all of it: it is never cut."""
+    if not any(not char.isspace() and char != "\ufeff" for char in command):
+        return None
+    reason = str(description or "").strip()
+    text = command if reason in ("", command.strip()) else f"{command}\n\nWhy: {reason}"
+    if _js_len(text) > MAX_APPROVAL_DETAIL:
+        return None
+    try:
+        size = len(text.encode("utf-8"))
+        # Quotes and line ends take two bytes in the frame, control characters six.
+        in_frame = len(json.dumps(text, ensure_ascii=False).encode("utf-8"))
+    except UnicodeEncodeError:  # half a character: it could not arrive as it is
+        return None
+    return text if size <= MAX_APPROVAL_DETAIL_BYTES and in_frame <= MAX_EVENT_BYTES - EVENT_REST_BYTES else None
+
+
+def approval_summary(command: str, description: str) -> str:
+    """One line that says why Hermes asks, for the card of a request that has a `detail`. It shows in
+    notifications, so a reason that repeats any of the command is left for the `detail`."""
+    line = " ".join(str(description or "").split())
+    said = [" ".join(part.split()) for part in command.splitlines()]
+    if (
+        not line
+        or line in " ".join(command.split())
+        or any(" " in part and part in line for part in said)
+        or any(_NOT_PLAIN.search(word) and word in line for word in _COMMAND_WORD.findall(command))
+    ):
+        return READ_ALL_FIRST
+    if _js_len(line) <= MAX_APPROVAL_DESCRIPTION:
+        return line
+    line = line[:MAX_APPROVAL_DESCRIPTION]
+    while _js_len(line) >= MAX_APPROVAL_DESCRIPTION:
+        line = line[:-1]
+    return line.rstrip() + "\u2026"
+
+
 def typed_approval_required(
     turn: TurnState, approval_id: str, command: str, description: str, expires_in_s: float, *, kind: str = "command"
 ) -> dict[str, Any] | None:
     """The approval card of a typed turn: the whole command, exactly as Hermes gave it, then Hermes's
-    reason where both fit. None when the command does not fit: nobody approves what they cannot
-    read. `kind` is Hermes's: a new Hermes also asks about scheduled jobs and file writes."""
-    if not command.strip() or _js_len(command) > MAX_APPROVAL_DESCRIPTION:
+    reason where both fit. A command that does not fit goes beside the card as `detail` when the
+    owner's app can show it. None when it cannot: nobody approves what they cannot read. `kind` is
+    Hermes's: a new Hermes also asks about scheduled jobs and file writes."""
+    if not command.strip():
         return None
-    reason = str(description or "").strip()
-    whole = f"{command}\n\nWhy: {reason}"  # named, or a command with a blank line could pass for both
-    shows_reason = reason not in ("", command.strip()) and _js_len(whole) <= MAX_APPROVAL_DESCRIPTION
     is_command = kind == "command"
-    return turn.event(
-        "approval.required",
-        approval_id=approval_id,
-        action="run_command" if is_command else "other",
-        title="Run a command" if is_command else "Hermes needs your OK",
-        description=whole if shows_reason else command,
-        expires_in_s=max(APPROVAL_EXPIRES_MIN_S, min(APPROVAL_EXPIRES_MAX_S, int(expires_in_s))),
-    )
+    fields: dict[str, Any] = {
+        "approval_id": approval_id,
+        "action": "run_command" if is_command else "other",
+        "title": "Run a command" if is_command else "Hermes needs your OK",
+        "expires_in_s": max(APPROVAL_EXPIRES_MIN_S, min(APPROVAL_EXPIRES_MAX_S, int(expires_in_s))),
+    }
+    if _js_len(command) <= MAX_APPROVAL_DESCRIPTION:
+        reason = str(description or "").strip()
+        whole = f"{command}\n\nWhy: {reason}"  # named, or a command with a blank line could pass for both
+        shows_reason = reason not in ("", command.strip()) and _js_len(whole) <= MAX_APPROVAL_DESCRIPTION
+        return turn.event("approval.required", **fields, description=whole if shows_reason else command)
+    detail = approval_detail(command, description) if turn.takes_detail else None
+    if detail is None:
+        return None
+    summary = approval_summary(command, description)
+    return turn.event("approval.required", **fields, description=summary, detail=detail)
 
 
 def approval_choice(decision: str) -> str:
