@@ -211,6 +211,91 @@ and keep their own limit, and a server that does not know the field drops it.
 }
 ```
 
+### A request too long for its card
+
+The card shows a `title` (80 characters) and a `description` (200 in a turn, 500 on
+`POST /v1/connectors/approvals`). A request that does not fit sends the whole text beside them, as
+`detail`. The phone then shows a short card with "Show all"; Allow is only under the full text, and
+Deny works from the card at any time. The rule: nobody can allow a command they could not read in
+full.
+
+**Who may use it.** All three sides say `approval_detail`, or it is not used:
+
+- the server in `connector.ready.features`. Never send `detail` to a server that did not say it: an
+  older one drops the field in a turn, and would show a short card with a working Allow;
+- the computer in `connector.hello.features`;
+- the owner's app in its `x-twring-features` header. The agent learns this per typed turn from
+  `user.turn.app_features` (an array of strings that holds `approval_detail`, sent only to a computer
+  that said it; absent means no), and on `POST /v1/connectors/approvals` from the refusal 409
+  `approval_needs_app_update`.
+
+When any side is missing, ask as before: a short card if the request fits one, else the agent's own
+prompt.
+
+**What to send.** `detail` is the whole text the owner must read, exactly as it will run (after the
+agent's own redaction of secrets), not only the part that did not fit. With it, `title` is a plain
+name ("Run a command") and `description` one plain line that says why. The `detail` is never in a
+notification, a ring, a message list, a socket frame or a log; the `title` is, so no command in it.
+
+```json
+{
+  "type": "approval.required",
+  "event_id": "evt_8",
+  "turn_id": "turn_k3f5x2m7q4w6e5r4t6y2_1",
+  "approval_id": "approval_1",
+  "action": "run_command",
+  "title": "Run a command",
+  "description": "It changes files outside the project.",
+  "detail": "rsync -a --delete /srv/site/ ...",
+  "expires_in_s": 300,
+  "seq": 8
+}
+```
+
+**Limits.** At most 20,000 UTF-16 units (an emoji counts as two; in Python
+`len(text.encode("utf-16-le")) // 2`) and 48,000 bytes of UTF-8, and at least one character that is
+not white space. In a turn the whole frame must also fit 65,536 bytes as sent, so do not escape
+non-ASCII text (`ensure_ascii=False`). Too long is refused, never cut: a turn fails with
+`protocol_violation`, and the route answers 400 `bad_request`. Check before sending, and use the
+agent's own prompt for a longer text.
+
+**Denied at once, with no card:** `detail` on a call (a caller cannot read it), on a control turn,
+or in a turn whose `user.turn` did not have `approval_detail` in `app_features`.
+
+Everything else is as for a short card: one per turn, `expires_in_s`, `approval.decision`,
+`approval.resolved`, the notification and the later ring.
+
+**What the phone does.** All with the owner's sign-in:
+
+- The card (`kind: "approval"`) has `detail_chars`, the length of the full text in UTF-16 units, only
+  while it is `pending` and only when there is more than the card shows. No `detail_chars` means the
+  card shows everything.
+- `GET /v1/agents/:agentId/approvals/:messageId/detail` answers `200 {detail}`
+  (`cache-control: private, no-store`) while the card waits. 409 `approval_already_decided` with
+  `message` (the card as it is now) once it settled or its time is over; 404 `not_found` for another
+  person's card, a card without a full text, or a text this server no longer has; 429
+  `rate_limited` (the chat read limit). A `detail` whose length is not `detail_chars` is a failed
+  load.
+- `POST /v1/agents/:agentId/approvals/:messageId` with `{decision: "approve", read: true}`, sent only
+  by a phone that loaded and showed the full text. Send `read` only for a card with `detail_chars`:
+  an older server refuses the field. Without `read`, or before any phone of the owner's loaded the
+  text, Allow answers 409 `approval_unread`, with no `message`; the card still waits and nothing went
+  to the computer. `{decision: "deny"}` always works.
+- The app says `approval_detail` in `x-twring-features` (comma separated, with `sealed_chat`) on
+  `GET /v1/threads`, `GET` and `POST /v1/agents/:agentId/messages`, the decision, and the phone
+  socket's connect request. Reading or writing in a chat sets what the server believes of the
+  person's app: the app used last counts, and one that says nothing has none. The list only ever adds
+  the feature, because an old phone that is merely signed in reads it with every message.
+- An app that does not say it gets the same card with a note after the `description`: the request is
+  too long for this version, update Twring to read and allow it, deny works here. Its Allow answers
+  409 `approval_unread`.
+- The text is agent text: draw it as plain fixed-width text, never as markdown or links, and make
+  control, bidi-override and invisible characters visible, so that what is read is what runs.
+
+The server keeps `detail` in memory only, while the card waits. It is gone when the card settles
+(allowed, denied, expired, withdrawn, settled on the computer), when the message, chat, agent or
+account is deleted, and on a restart, which expires every waiting card.
+
 ### Example settled approval
 
 An agent that settles its own request (its time ran out, the action was cancelled, or the owner
@@ -411,7 +496,7 @@ Twring → agent:
 | `type` | Fields | When |
 | --- | --- | --- |
 | `session.hello` | `protocol` (`cord-agent/1`), `session_id`, `call_id`, `capabilities_requested[]` | First frame after the upgrade |
-| `user.turn` | `session_id`, `turn_id`, `text`, `started_at`, `committed_at`, optional `surface` (`call` or `text`; absent means `call`), optional `attachments`, optional `delivery` (`control`: see "Control turns") | Once per committed turn. It is never resent, even after a reconnect |
+| `user.turn` | `session_id`, `turn_id`, `text`, `started_at`, `committed_at`, optional `surface` (`call` or `text`; absent means `call`), optional `attachments`, optional `delivery` (`control`: see "Control turns"), optional `app_features` (what the owner's app can show, e.g. `approval_detail`: see "A request too long for its card" in section 7) | Once per committed turn. It is never resent, even after a reconnect |
 | `turn.cancel` | `turn_id`, `reason` (`superseded`, `barge_in`, `call_ended`, `timeout`) | Twring stopped listening to a turn, and only when the agent declared `cancel` |
 | `ping` | `id` | Every 20 s when idle |
 
@@ -553,7 +638,7 @@ Rules: frames sent after the hello and before `connector.ready` are kept (at mos
 
 **How a message reached the owner.** `POST /v1/connectors/messages` answers `{message_id, delivery}`, where `delivery` is `ring`, `push` or `none` (`none` also for a repeated post with the same `Idempotency-Key`). A client that sends `twring-delivery-why: 1` also gets `delivery_why` when a new message made no ring and no notification on purpose: `on_call` (the owner is on a call with this agent) or `chat_open` (the owner has this agent's chat on screen). The message is in the chat either way. Clients without the header get exactly the two fields, because older connectors parse the answer strictly.
 
-**Approvals outside a call (ADR-047).** A connector may ask the owner to allow one action with `POST /v1/connectors/approvals` (`Idempotency-Key` equal to `request_id`; body `{local_agent, request_id, title, description, origin_label?, expires_in_s}`). It answers `201 {approval_id, status, expires_at}` for a new approval and `200` with the same body for a repeat. `GET /v1/connectors/approvals/:approvalId?wait=0..25` long-polls for `pending | allowed | denied | expired`; `DELETE` withdraws it (204). Refusals: 404 `agent_not_saved`, 409 `approval_private_chat`, 409 `approvals_full` (3 pending per agent), 403 `session_scoped` (shared computer), 404 `not_found`, 429 `rate_limited` (30 a minute per connector). The card notifies at once and rings later, if nobody answers, by the same rule as a card in a typed turn (section 7). The phone answers on `POST /v1/agents/:agentId/approvals/:messageId`; a restart expires every pending approval.
+**Approvals outside a call (ADR-047).** A connector may ask the owner to allow one action with `POST /v1/connectors/approvals` (`Idempotency-Key` equal to `request_id`; body `{local_agent, request_id, title, description, detail?, origin_label?, expires_in_s}`; `detail` is the full text of a request too long for the card, section 7, and only for a server that said `approval_detail`). It answers `201 {approval_id, status, expires_at}` for a new approval and `200` with the same body for a repeat. `GET /v1/connectors/approvals/:approvalId?wait=0..25` long-polls for `pending | allowed | denied | expired`; `DELETE` withdraws it (204). Refusals: 404 `agent_not_saved`, 409 `approval_private_chat`, 409 `approvals_full` (3 pending per agent), 409 `approval_needs_app_update` (`detail`, and the owner's app cannot show it; nothing was created, so ask on the computer), 409 `invalid_request` (the `request_id` was used for another title, description or `detail`), 403 `session_scoped` (shared computer), 404 `not_found`, 429 `rate_limited` (30 a minute per connector). The card notifies at once and rings later, if nobody answers, by the same rule as a card in a typed turn (section 7). The phone answers on `POST /v1/agents/:agentId/approvals/:messageId`; a restart expires every pending approval.
 
 **Control turns (ADR-065).** A connector may name the commands its agent takes while it works: `control_commands` in `connector.hello`, at most 16 names without the slash, each `^[a-z][a-z0-9_]{0,31}$`, for every agent on the link. A malformed list counts as absent and never refuses the link; a repeated hello replaces it. A typed message that starts with a declared command while a typed turn of that chat runs is then sent at once, as a `user.turn` with `surface: "text"` and `delivery: "control"`, on a channel of its own beside the running turn's.
 

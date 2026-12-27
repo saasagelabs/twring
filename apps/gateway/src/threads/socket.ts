@@ -7,6 +7,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { RequestAuth } from '../auth';
 import { clientIp, rejectUpgrade, type TrustProxy } from '../connectors/routes';
 import { FixedWindowLimiter, ipKey } from '../rate-limit';
+import { clientFeatures, frameForApp } from './approval-details';
 
 export const PHONE_SOCKET_PATH = '/v1/me/socket';
 /** Frames are skipped for a socket with more than this still unsent. */
@@ -14,6 +15,8 @@ const MAX_BUFFERED_BYTES = 1024 * 1024;
 
 interface PhoneConnection {
   ws: WebSocket;
+  /** What this app said it can show as it connected. */
+  features: ReadonlySet<string>;
   focus: string | null;
   alive: boolean;
   /** When the ping that `alive` waits for went out. */
@@ -96,7 +99,9 @@ export class PhoneSocketHub {
           rejectUpgrade(socket, 429, 'Too Many Requests');
           return;
         }
-        this.wss.handleUpgrade(request, socket, head, (ws) => this.accept(userId, ws));
+        this.wss.handleUpgrade(request, socket, head, (ws) =>
+          this.accept(userId, ws, clientFeatures(request.headers)),
+        );
       },
       (error: unknown) => {
         if (socket.destroyed) return;
@@ -111,7 +116,7 @@ export class PhoneSocketHub {
     );
   };
 
-  private accept(userId: string, ws: WebSocket): void {
+  private accept(userId: string, ws: WebSocket, features: ReadonlySet<string>): void {
     const entries = this.users.get(userId) ?? [];
     // Evicted at once, not when its close handshake ends, so a slow client can't hold the limit. A
     // socket that left its last ping unanswered for 5 s (often one a phone lost on a network
@@ -128,6 +133,7 @@ export class PhoneSocketHub {
     }
     const connection: PhoneConnection = {
       ws,
+      features,
       focus: null,
       alive: true,
       pingedAt: 0,
@@ -201,7 +207,10 @@ export class PhoneSocketHub {
   publish(userId: string, frame: ThreadSocketFrame): void {
     try {
       const payload = JSON.stringify(frame);
-      for (const connection of this.users.get(userId) ?? []) this.sendTo(connection, payload);
+      for (const connection of this.users.get(userId) ?? []) {
+        const own = frameForApp(frame, connection.features);
+        this.sendTo(connection, own === frame ? payload : JSON.stringify(own));
+      }
     } catch {
       /* Publishing must never disrupt the turn. */
     }

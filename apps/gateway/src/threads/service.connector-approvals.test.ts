@@ -105,6 +105,39 @@ describe('connector approvals', () => {
     expect(t.pushes).toHaveLength(1);
   });
 
+  it('a long request notifies and rings like any other, and its text is never given to the store', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const t = setup({ invite: { id: 'inv_x' } as never });
+    t.store.setAppFeatures('u1', ['approval_detail']);
+    const append = vi.spyOn(t.store, 'appendMessage');
+    const { approval } = await t.service.createConnectorApproval('u1', A, {
+      connectorId: 'con_1',
+      agentName: 'Hermes',
+      requestId: 'long',
+      title: 'Run a command',
+      description: 'It changes files.',
+      detail: 'the-long-command',
+      expiresInS: 300,
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.pushes).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(APPROVAL_RING_DELAY_MS);
+    expect(t.rings).toEqual([
+      expect.objectContaining({
+        messageId: approval.approval_id,
+        reason: 'Needs your OK: Run a command',
+      }),
+    ]);
+    expect(JSON.stringify([append.mock.calls, t.pushes, t.rings, t.frames])).not.toContain(
+      'the-long-command',
+    );
+    // Its own timer ends it, and the text with it.
+    await vi.advanceTimersByTimeAsync(300_000);
+    await expect(t.service.openApprovalDetail('u1', A, approval.approval_id)).rejects.toMatchObject(
+      { code: 'approval_conflict', current: { status: 'expired' } },
+    );
+  });
+
   it('asks again, but for no held ring, while the owner is on another call, and pushes once', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const t = setup({ refused: 'owner_busy' });
