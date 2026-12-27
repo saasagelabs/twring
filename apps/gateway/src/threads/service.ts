@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { isAdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import {
+  APPROVAL_DETAIL_FEATURE,
   APPROVAL_HOLD_MS,
   CONNECTOR_APPROVALS_MAX_PENDING,
   DEMO_AGENT_ID,
@@ -34,6 +35,7 @@ import type { AgentFactory } from '../calls/agents';
 import { stripHangupMarkers as stripStreamedMarkers } from '../conversation/controller';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { ownerUnavailable, type RingService } from '../ring/service';
+import { ApprovalDetails, detailDigest } from './approval-details';
 import { ApprovalRings, approvalLine } from './approval-rings';
 import { FileStoreError, ThreadStoreError, type SqliteThreadStore } from './store';
 import type { FileService } from '../files/service';
@@ -88,6 +90,8 @@ export interface ThreadServiceOptions {
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
   /** Commands the agent's computer takes while a turn runs (ADR-065); absent means none. */
   controlCommands?: (record: AgentRecord) => ReadonlySet<string>;
+  /** Whether the agent's connected computer said it knows `feature`; absent means none does. */
+  computerSupports?: (record: AgentRecord, feature: string) => boolean;
   hasLiveCallToAgent(userId: string, agentId: string): boolean;
   /** The saved agent of this person's call, live or just ended (its card may not be written yet). */
   callAgent?: (userId: string, callId: string) => string | undefined;
@@ -135,6 +139,8 @@ export class ThreadServiceError extends Error {
       | 'queue_full'
       | 'bad_attachment'
       | 'approval_conflict'
+      | 'approval_unread'
+      | 'app_update_needed'
       | 'idempotency_conflict'
       | 'approval_not_found'
       | 'reply_to_not_found'
@@ -175,6 +181,8 @@ interface Running {
   discarded: boolean;
   timedOut: boolean;
   requeued: boolean;
+  /** The agent was told that the owner's app shows the full text of a long request. */
+  longApprovals: boolean;
   approval?: {
     messageId: string;
     approvalId: string;
@@ -254,6 +262,8 @@ export class ThreadService {
   /** Control turns in flight (ADR-065). They never count as the chat's turn. */
   private readonly controls = new Set<Running>();
   private readonly approvalRings: ApprovalRings;
+  /** Full texts of long requests, only while they wait. */
+  private readonly approvalDetails = new ApprovalDetails();
   /** Connector approvals (ADR-047): expiry timers and long-poll waiters, by message id. */
   private readonly connectorApprovalTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly connectorApprovalWaiters = new Map<string, Set<() => void>>();
@@ -682,6 +692,7 @@ export class ThreadService {
       for (const timer of this.connectorApprovalTimers.values()) clearTimeout(timer);
       this.connectorApprovalTimers.clear();
       this.approvalRings.clear();
+      this.approvalDetails.clear();
       for (const wake of [...this.connectorApprovalWaiters.values()].flatMap((set) => [...set]))
         wake();
       return;
@@ -772,18 +783,48 @@ export class ThreadService {
     return changed;
   }
 
+  /**
+   * The full text of a long request, for the owner, while its card waits. Only a phone that has
+   * loaded it may allow the request.
+   */
+  async openApprovalDetail(userId: string, agentId: string, messageId: string): Promise<string> {
+    const card = await this.options.store.findMessageById(userId, agentId, messageId);
+    if (card?.kind !== 'approval') throw new ThreadServiceError('approval_not_found');
+    if (card.status !== 'pending' || Date.parse(card.expires_at) <= Date.now())
+      throw new ThreadServiceError('approval_conflict', card);
+    const text = this.approvalDetails.open(userId, agentId, messageId);
+    if (text === undefined) throw new ThreadServiceError('approval_not_found');
+    return text;
+  }
+
+  /**
+   * Nobody allows what they could not read in full: a card that says there is more needs a phone
+   * that loaded the text. A card whose text is lost can only be denied.
+   */
+  private requireRead(
+    card: Extract<ThreadMessage, { kind: 'approval' }>,
+    decision: 'approve' | 'deny',
+    read: boolean,
+  ): void {
+    if (decision === 'deny' || card.detail_chars === undefined) return;
+    if (!read || !this.approvalDetails.wasOpened(card.id))
+      throw new ThreadServiceError('approval_unread', card);
+  }
+
+  /** `read`: this phone says it loaded the full text of a long request. */
   async decideApproval(
     userId: string,
     agentId: string,
     messageId: string,
     decision: 'approve' | 'deny',
+    read = false,
   ): Promise<ThreadMessage> {
     const current = await this.options.store.findMessageById(userId, agentId, messageId);
     if (current?.kind !== 'approval') throw new ThreadServiceError('approval_not_found');
     // A computer's approval outside a call (ADR-047) has no turn or relay: decided here.
     const fromComputer = await this.options.store.findConnectorApproval(userId, messageId);
     if (fromComputer !== undefined && fromComputer.agentId === agentId)
-      return this.decideConnectorApproval(userId, agentId, fromComputer.message, decision);
+      return this.decideConnectorApproval(userId, agentId, fromComputer.message, decision, read);
     const run = this.running.get(keyOf(userId, agentId));
     const pending = run?.approval;
     if (
@@ -802,6 +843,7 @@ export class ThreadService {
         (await this.options.store.findMessageById(userId, agentId, messageId)) ?? current,
       );
     }
+    this.requireRead(current, decision, read);
     const work = (async () => {
       await boundedAdapterCall(
         run.adapter!.decideApproval?.(run.turnId, pending.approvalId, decision),
@@ -813,7 +855,7 @@ export class ThreadService {
         messageId,
         decision === 'approve' ? 'allowed' : 'denied',
       );
-      void this.approvalRings.end(messageId);
+      this.endAsking(messageId);
       if (!updated)
         throw new ThreadServiceError(
           'approval_conflict',
@@ -843,6 +885,8 @@ export class ThreadService {
       requestId: string;
       title: string;
       description: string;
+      /** The whole text, when the card cannot show it. */
+      detail?: string;
       originLabel?: string;
       expiresInS: number;
     },
@@ -852,6 +896,14 @@ export class ThreadService {
       throw new ThreadServiceError('private_thread');
     const title =
       input.originLabel === undefined ? input.title : `${input.title} (${input.originLabel})`;
+    const clientId = `connector:${input.connectorId}:${input.requestId}`;
+    // A repeat of a request that already has its card is answered whatever app is in use now.
+    if (
+      input.detail !== undefined &&
+      !this.options.store.appHas(userId, APPROVAL_DETAIL_FEATURE) &&
+      !(await this.options.store.hasApproval(userId, agentId, clientId))
+    )
+      throw new ThreadServiceError('app_update_needed');
     let saved;
     try {
       saved = await this.options.store.appendMessage(userId, agentId, {
@@ -861,7 +913,10 @@ export class ThreadService {
         ...(input.description !== '' && { description: input.description }),
         status: 'pending',
         expires_at: new Date(Date.now() + input.expiresInS * 1000).toISOString(),
-        clientId: `connector:${input.connectorId}:${input.requestId}`,
+        clientId,
+        ...(input.detail !== undefined && {
+          detail: { chars: input.detail.length, digest: detailDigest(input.detail) },
+        }),
         meta: { origin: 'connector', request_id: input.requestId, connector_id: input.connectorId },
         maxPending: CONNECTOR_APPROVALS_MAX_PENDING,
       });
@@ -874,13 +929,23 @@ export class ThreadService {
     if (message.kind !== 'approval') throw new ThreadServiceError('approval_not_found');
     if (!saved.created) {
       // A reused request_id must carry the same command, or it would inherit another decision.
-      if (message.title !== title || (message.description ?? '') !== input.description)
+      if (
+        message.title !== title ||
+        (message.description ?? '') !== input.description ||
+        saved.otherDetail === true
+      )
         throw new ThreadServiceError('idempotency_conflict');
       const now = await this.readConnectorApproval(userId, input.connectorId, message.id);
       return { approval: now ?? connectorView(message), created: false };
     }
+    if (input.detail !== undefined)
+      this.approvalDetails.hold(userId, agentId, message.id, input.detail);
     const timer = setTimeout(
-      () => void this.expireConnectorApproval(userId, agentId, message.id).catch(() => undefined),
+      () => {
+        // Even if the card is gone by then, its text never outlives its time.
+        this.approvalDetails.forget(message.id);
+        void this.expireConnectorApproval(userId, agentId, message.id).catch(() => undefined);
+      },
       Math.max(0, Date.parse(message.expires_at) - Date.now()),
     );
     timer.unref();
@@ -966,12 +1031,14 @@ export class ThreadService {
     agentId: string,
     current: Extract<ThreadMessage, { kind: 'approval' }>,
     decision: 'approve' | 'deny',
+    read: boolean,
   ): Promise<ThreadMessage> {
     if (current.status !== 'pending') throw new ThreadServiceError('approval_conflict', current);
     if (Date.parse(current.expires_at) <= Date.now()) {
       const expired = await this.expireConnectorApproval(userId, agentId, current.id);
       throw new ThreadServiceError('approval_conflict', expired ?? current);
     }
+    this.requireRead(current, decision, read);
     const updated = await this.options.store.updateApproval(
       userId,
       agentId,
@@ -1000,7 +1067,7 @@ export class ThreadService {
     const updated = await this.options.store.updateApproval(userId, agentId, messageId, 'expired');
     if (updated) this.settleConnectorApproval(userId, updated);
     else {
-      void this.approvalRings.end(messageId);
+      this.endAsking(messageId);
       clearTimeout(this.connectorApprovalTimers.get(messageId));
       this.connectorApprovalTimers.delete(messageId);
     }
@@ -1010,7 +1077,7 @@ export class ThreadService {
   private settleConnectorApproval(userId: string, message: ThreadMessage): void {
     clearTimeout(this.connectorApprovalTimers.get(message.id));
     this.connectorApprovalTimers.delete(message.id);
-    void this.approvalRings.end(message.id);
+    this.endAsking(message.id);
     this.upsert(userId, message);
     for (const wake of [...(this.connectorApprovalWaiters.get(message.id) ?? [])]) wake();
   }
@@ -1094,6 +1161,18 @@ export class ThreadService {
     return true;
   }
 
+  /** The card settled or is gone: no ring from now on, and its full text is dropped. */
+  private endAsking(messageId: string): void {
+    this.approvalDetails.forget(messageId);
+    void this.approvalRings.end(messageId);
+  }
+
+  /** The same for every card of this person's, or only those in one chat. */
+  private async endAllAsking(userId: string, agentId?: string): Promise<void> {
+    this.approvalDetails.forgetAll(userId, agentId);
+    await this.approvalRings.endAll(userId, agentId);
+  }
+
   /** A new approval card, from a typed turn or a computer: a notification now, a ring later. */
   private announceApproval(
     userId: string,
@@ -1119,7 +1198,7 @@ export class ThreadService {
     }
     run.approval = undefined;
     clearTimeout(pending.timer);
-    void this.approvalRings.end(pending.messageId);
+    this.endAsking(pending.messageId);
     try {
       await boundedAdapterCall(
         run.adapter?.decideApproval?.(run.turnId, pending.approvalId, 'deny'),
@@ -1153,7 +1232,7 @@ export class ThreadService {
       if (run.approval === pending) {
         run.approval = undefined;
         clearTimeout(pending.timer);
-        void this.approvalRings.end(pending.messageId);
+        this.endAsking(pending.messageId);
         const settled = await this.options.store.updateApproval(
           run.userId,
           agentId,
@@ -1869,7 +1948,7 @@ export class ThreadService {
 
   async deleteAgent(userId: string, agentId: string): Promise<number> {
     // Before the chat goes: a stopped ring leaves a card in it.
-    await this.approvalRings.endAll(userId, agentId);
+    await this.endAllAsking(userId, agentId);
     this.discard(userId, agentId);
     this.heldTranscripts.deleteFor(userId, agentId);
     this.taskFrames.clear(userId, agentId);
@@ -1880,7 +1959,7 @@ export class ThreadService {
 
   async deleteAllForUser(userId: string): Promise<number> {
     // Before the chat goes: a stopped ring leaves a card in it.
-    await this.approvalRings.endAll(userId);
+    await this.endAllAsking(userId);
     this.heldTranscripts.deleteFor(userId);
     this.taskFrames.clear(userId);
     for (const run of [...this.running.values(), ...this.controls])
@@ -1898,7 +1977,7 @@ export class ThreadService {
     const deleted = await this.options.store.deleteMessage(userId, agentId, messageId);
     if (deleted.result === 'in_progress') throw new ThreadServiceError('message_in_progress');
     if (deleted.result === 'missing') return;
-    void this.approvalRings.end(messageId);
+    this.endAsking(messageId);
     await this.options.files?.deleteBlobs(deleted.fileIds);
     this.options.notify(userId, {
       type: 'message.deleted',
@@ -1918,7 +1997,7 @@ export class ThreadService {
 
   async clear(userId: string, agentId: string): Promise<number> {
     // Before the chat goes: a stopped ring leaves a card in it.
-    await this.approvalRings.endAll(userId, agentId);
+    await this.endAllAsking(userId, agentId);
     this.discard(userId, agentId);
     const result = await this.options.store.clearThread(userId, agentId);
     await this.options.files?.deleteBlobs(result.fileIds);
@@ -1995,6 +2074,7 @@ export class ThreadService {
       allowed: new Map(),
       timedOut: false,
       requeued: false,
+      longApprovals: false,
     };
   }
 
@@ -2217,6 +2297,12 @@ export class ThreadService {
       ]
         .filter(Boolean)
         .join('\n');
+      run.longApprovals =
+        !run.control &&
+        this.options.computerSupports?.(record, APPROVAL_DETAIL_FEATURE) === true &&
+        this.options.store.appHas(userId, APPROVAL_DETAIL_FEATURE) &&
+        !(await this.options.store.isPrivate(userId, agentId));
+      if (run.stopped || run.discarded) return;
       // From this point the adapter may have handed the turn to the agent, even if it throws.
       sent = true;
       run.open = true;
@@ -2235,6 +2321,7 @@ export class ThreadService {
           committedAt: at,
           surface: 'text',
           ...(run.control && { delivery: 'control' as const }),
+          ...(run.longApprovals && { appFeatures: [APPROVAL_DETAIL_FEATURE] }),
         },
         run.controller.signal,
       );
@@ -2349,7 +2436,9 @@ export class ThreadService {
           progress();
         } else if (event.type === 'approval.required') {
           // A command never asks: its request belongs to the turn it joined, or is not allowed.
-          if (run.approval || run.control) {
+          // Nor may the owner be asked about a text their app was not said to show.
+          const { detail } = event;
+          if (run.approval || run.control || (detail !== undefined && !run.longApprovals)) {
             void run.adapter
               .decideApproval?.(run.turnId, event.approval_id, 'deny')
               .catch(() => undefined);
@@ -2367,6 +2456,9 @@ export class ThreadService {
               description: event.description,
               status: 'pending',
               expires_at: expiresAt,
+              ...(detail !== undefined && {
+                detail: { chars: detail.length, digest: detailDigest(detail) },
+              }),
             });
             if (run.discarded || run.stopped) {
               void run.adapter
@@ -2381,6 +2473,8 @@ export class ThreadService {
               );
               if (expired && !run.discarded) this.upsert(userId, expired);
             } else {
+              if (detail !== undefined)
+                this.approvalDetails.hold(userId, agentId, approval.id, detail);
               const timer = setTimeout(() => void this.expireApproval(run, agentId), holdMs);
               timer.unref();
               run.approval = { messageId: approval.id, approvalId: event.approval_id, timer };

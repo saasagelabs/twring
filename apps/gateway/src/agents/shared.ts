@@ -192,6 +192,7 @@ export function threadAgentAccess(
   agentFactory(userId: string, record: AgentRecord, control?: boolean): AgentFactory;
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
   controlCommands(record: AgentRecord): ReadonlySet<string>;
+  computerSupports(record: AgentRecord, feature: string): boolean;
 } {
   return {
     agents: visibleAgents(stores.agents, shared),
@@ -205,6 +206,13 @@ export function threadAgentAccess(
           ? parseConnectorEndpoint(record.endpoint_url)
           : undefined;
       return endpoint === undefined ? new Set() : hub.controlCommands(endpoint.connectorId);
+    },
+    computerSupports: (record, feature) => {
+      const endpoint =
+        record.protocol === 'cord-connector'
+          ? parseConnectorEndpoint(record.endpoint_url)
+          : undefined;
+      return endpoint !== undefined && hub.supports(endpoint.connectorId, feature) === true;
     },
     agentStatus: (userId, record) => {
       if (record.protocol !== 'cord-connector') return 'online';

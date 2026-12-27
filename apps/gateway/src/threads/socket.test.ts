@@ -11,6 +11,7 @@ import { buildApp } from '../app';
 import { AuthError, createRequestAuth } from '../auth';
 import { createMemoryStores } from '../store/repositories';
 import { TEST_KEYS } from '../connectors/harness';
+import { LONG_APPROVAL_NOTE } from './approval-details';
 import { PhoneSocketHub } from './socket';
 import type { ThreadService } from './service';
 import type { SqliteThreadStore } from './store';
@@ -73,9 +74,12 @@ async function setup(
   await app.listen({ host: '127.0.0.1', port: 0 });
   const port = (app.server.address() as AddressInfo).port;
   const url = (path = '/v1/me/socket') => `ws://127.0.0.1:${port}${path}`;
-  const connect = (token = 'alice', autoPong = true) =>
+  const connect = (token = 'alice', autoPong = true, headers: Record<string, string> = {}) =>
     new Promise<WebSocket>((resolve, reject) => {
-      const ws = new WebSocket(url(), { headers: { Authorization: `Bearer ${token}` }, autoPong });
+      const ws = new WebSocket(url(), {
+        headers: { Authorization: `Bearer ${token}`, ...headers },
+        autoPong,
+      });
       sockets.push(ws);
       ws.once('open', () => resolve(ws));
       ws.once('error', reject);
@@ -221,6 +225,25 @@ describe('phone socket', () => {
     await tick();
     expect(hub.isFocused('alice', frame.agent_id)).toBe(false);
     expect(hub.isFocused('bob', frame.agent_id)).toBe(false);
+  });
+
+  it('tells an app that cannot show a long request what its card leaves out', async () => {
+    const { hub, connect } = await setup();
+    const old = await connect();
+    const current = await connect('alice', true, {
+      'x-twring-features': 'sealed_chat,approval_detail',
+    });
+    const frame = {
+      type: 'message.upserted',
+      message: { kind: 'approval', status: 'pending', description: 'Why.', detail_chars: 900 },
+    } as ThreadSocketFrame;
+    const seen = Promise.all([message(old), message(current)]);
+    hub.publish('alice', frame);
+    const [forOld, forCurrent] = await seen;
+    expect(forCurrent).toEqual(frame);
+    expect(forOld).toMatchObject({
+      message: { description: `Why.\n\n${LONG_APPROVAL_NOTE}` },
+    });
   });
 
   it('evicts the oldest, ignores malformed text, and closes on binary', async () => {

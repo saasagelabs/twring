@@ -134,6 +134,11 @@ type AppendInput =
       meta?: ConnectorApprovalMeta;
       /** Refuse with `approvals_full` when this many unexpired approvals already wait. */
       maxPending?: number;
+      /**
+       * The request has a longer full text, which is never stored: its length in UTF-16 units, and
+       * a digest (sealed with the card) that tells another text under the same id apart.
+       */
+      detail?: { chars: number; digest: string };
     })
   | Pick<Extract<ThreadMessage, { kind: 'notice' }>, 'kind' | 'code'>;
 
@@ -195,6 +200,7 @@ export class SqliteThreadStore {
       CREATE INDEX IF NOT EXISTS files_user_created ON files(user_id,created_at);
       CREATE INDEX IF NOT EXISTS files_message ON files(message_id);
       CREATE TABLE IF NOT EXISTS file_days(user_id TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(user_id,day));
+      CREATE TABLE IF NOT EXISTS app_features(user_id TEXT PRIMARY KEY, features TEXT NOT NULL);
     `);
     // Private chats (ADR-044). Added in place, so an existing database keeps every thread.
     const columns = this.db.prepare('PRAGMA table_info(threads)').all() as { name: string }[];
@@ -348,6 +354,8 @@ export class SqliteThreadStore {
         string,
         unknown
       >;
+      // The full text of a long approval is gone once its card settles.
+      if (row.kind === 'approval' && row.status !== 'pending') delete meta.detail_chars;
       // The quote is the answered message's text, so it is sealed like the body.
       const quote =
         quoteSealed === undefined
@@ -945,13 +953,13 @@ export class SqliteThreadStore {
     userId: string,
     agentId: string,
     input: Extract<AppendInput, { kind: 'approval' }> & { clientId: string },
-  ): Promise<{ message: ThreadMessage; created: boolean }>;
+  ): Promise<{ message: ThreadMessage; created: boolean; otherDetail?: true }>;
   async appendMessage(userId: string, agentId: string, input: AppendInput): Promise<ThreadMessage>;
   async appendMessage(
     userId: string,
     agentId: string,
     input: AppendInput,
-  ): Promise<ThreadMessage | { message: ThreadMessage; created: boolean }> {
+  ): Promise<ThreadMessage | { message: ThreadMessage; created: boolean; otherDetail?: true }> {
     return this.transaction(() => {
       const thread = this.ensureThread(userId, agentId);
       if (input.kind === 'agent_text') {
@@ -1001,6 +1009,7 @@ export class SqliteThreadStore {
           clientId,
           meta: origin,
           maxPending,
+          detail,
           ...meta
         } = input;
         if (clientId !== undefined) {
@@ -1009,7 +1018,12 @@ export class SqliteThreadStore {
               "SELECT * FROM messages WHERE thread_id=? AND user_id=? AND client_id=? AND kind='approval'",
             )
             .get(thread.id, userId, clientId) as Row | undefined;
-          if (existing) return { message: this.decode(existing, agentId), created: false };
+          if (existing)
+            return {
+              message: this.decode(existing, agentId),
+              created: false,
+              ...(this.approvalDigest(existing) !== detail?.digest && { otherDetail: true }),
+            };
         }
         if (maxPending !== undefined) {
           const waiting = this.db
@@ -1020,10 +1034,14 @@ export class SqliteThreadStore {
           if (waiting.n >= maxPending) throw new ThreadStoreError('approvals_full');
         }
         const message = this.insert(userId, thread, kind, {
-          text: JSON.stringify({ title, ...(description === undefined ? {} : { description }) }),
+          text: JSON.stringify({
+            title,
+            ...(description === undefined ? {} : { description }),
+            ...(detail && { detail_digest: detail.digest }),
+          }),
           status,
           ...(clientId !== undefined && { clientId }),
-          meta: { ...meta, ...origin },
+          meta: { ...meta, ...(detail && { detail_chars: detail.chars }), ...origin },
         });
         return clientId === undefined ? message : { message, created: true };
       }
@@ -1038,6 +1056,50 @@ export class SqliteThreadStore {
       const { kind, ...meta } = input;
       return this.insert(userId, thread, kind, { meta });
     });
+  }
+
+  /** The digest of a long approval's full text; undefined for a card that shows everything. */
+  private approvalDigest(row: Row): string | undefined {
+    const body = this.cipher.open(
+      sealedSecretSchema.parse(JSON.parse(row.body!)),
+      messageAad(row.user_id, row.thread_id, row.id),
+    );
+    return (JSON.parse(body) as { detail_digest?: string }).detail_digest;
+  }
+
+  /** Whether this chat already has the computer's approval `clientId` (ADR-047). */
+  async hasApproval(userId: string, agentId: string, clientId: string): Promise<boolean> {
+    const thread = this.thread(userId, agentId);
+    return (
+      thread !== undefined &&
+      this.db
+        .prepare("SELECT 1 FROM messages WHERE thread_id=? AND client_id=? AND kind='approval'")
+        .get(thread.id, clientId) !== undefined
+    );
+  }
+
+  /**
+   * What the app this person used last can show. Written only when it changes; an app that says
+   * nothing leaves no row behind.
+   */
+  setAppFeatures(userId: string, features: readonly string[]): void {
+    const now = features.join(',');
+    const row = this.db.prepare('SELECT features FROM app_features WHERE user_id=?').get(userId) as
+      { features: string } | undefined;
+    if ((row?.features ?? '') === now) return;
+    if (now === '') this.db.prepare('DELETE FROM app_features WHERE user_id=?').run(userId);
+    else
+      this.db
+        .prepare(
+          'INSERT INTO app_features(user_id,features) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET features=excluded.features',
+        )
+        .run(userId, now);
+  }
+
+  appHas(userId: string, feature: string): boolean {
+    const row = this.db.prepare('SELECT features FROM app_features WHERE user_id=?').get(userId) as
+      { features: string } | undefined;
+    return row?.features.split(',').includes(feature) === true;
   }
 
   /** This user's card for call `callId`, and whose chat it is in. */
@@ -1586,6 +1648,7 @@ export class SqliteThreadStore {
       ).map((row) => row.id);
       this.db.prepare('DELETE FROM files WHERE user_id=?').run(userId);
       this.db.prepare('DELETE FROM file_days WHERE user_id=?').run(userId);
+      this.db.prepare('DELETE FROM app_features WHERE user_id=?').run(userId);
       this.db.prepare('DELETE FROM e2e_sealed_rewraps WHERE user_id=?').run(userId);
       this.db.prepare('DELETE FROM threads WHERE user_id=?').run(userId);
       return { messages: count.n, fileIds };

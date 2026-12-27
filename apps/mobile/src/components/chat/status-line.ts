@@ -11,7 +11,13 @@ export function workingText(label: string | undefined): string {
 }
 
 export type StatusLineContent =
-  | { kind: 'working'; text: string; label?: string }
+  | {
+      kind: 'working';
+      text: string;
+      label?: string;
+      /** What a screen reader says instead of "is working". */
+      spoken?: string;
+    }
   | {
       kind: 'status';
       text: string;
@@ -26,6 +32,8 @@ export interface StatusLineInput {
   aiApp: boolean;
   working: boolean;
   activity?: string;
+  /** A request in this chat waits for Allow or Deny: the agent does nothing until then. */
+  asking?: boolean;
   /** The newest unconfirmed send, if any. */
   pending?: {
     clientId: string;
@@ -92,6 +100,12 @@ const SETTLED: ReadonlySet<UserMessageStatus> = new Set(['failed', 'expired']);
 /** One line above the composer: working beats the latest send's status; otherwise nothing. */
 export function statusLineContent(input: StatusLineInput): StatusLineContent {
   if (input.working) {
+    if (input.asking === true)
+      return {
+        kind: 'working',
+        text: 'Waiting for your OK',
+        spoken: `${input.name} is waiting for your OK`,
+      };
     const label = workingLabel(input.activity);
     return { kind: 'working', text: workingText(label), label };
   }

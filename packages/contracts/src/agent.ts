@@ -19,6 +19,15 @@ export const MAX_ACTIVITY_LABEL_CHARS = 80;
 /** Shortest and longest wait an agent may state for its own approval request, in seconds. */
 export const MIN_APPROVAL_EXPIRES_IN_S = 10;
 export const MAX_APPROVAL_EXPIRES_IN_S = 600;
+/**
+ * A request too long for its card carries the whole text beside the short card (`detail`, ADR-065).
+ * The phone app, the server and the computer each say they know this, or it is not used.
+ */
+export const APPROVAL_DETAIL_FEATURE = 'approval_detail';
+/** Longest `detail`, in UTF-16 units, as the phone counts it. */
+export const MAX_APPROVAL_DETAIL_CHARS = 20_000;
+/** And in UTF-8 bytes, so that it fits one protocol frame. */
+export const MAX_APPROVAL_DETAIL_BYTES = 48_000;
 export const TEXT_TURN_TAG = '[Twring message]';
 
 const id = z.string().min(1).max(128);
@@ -41,6 +50,24 @@ export const approvalTitleSchema = z
   .string()
   .min(1)
   .refine((title) => Array.from(title).length <= 80);
+
+function utf8Bytes(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+/** Refused when too long, never cut: nobody may allow a command they could not read in full. */
+export const approvalDetailSchema = z
+  .string()
+  // Not `.max`, which counts an emoji once: the phone's count, `detail_chars`, counts it twice.
+  .refine((detail) => detail.length <= MAX_APPROVAL_DETAIL_CHARS, { message: 'detail too long' })
+  .refine((detail) => /\S/.test(detail), { message: 'empty detail' })
+  .refine((detail) => utf8Bytes(detail) <= MAX_APPROVAL_DETAIL_BYTES, {
+    message: 'detail too large',
+  });
 
 export const agentEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('run.started'), ...base, new_session: z.literal(true).optional() }),
@@ -79,6 +106,12 @@ export const agentEventSchema = z.discriminatedUnion('type', [
     action: approvalActionSchema,
     title: approvalTitleSchema,
     description: z.string().max(200).optional(),
+    /**
+     * The whole text the owner must read before allowing, when it does not fit the card. Only in a
+     * typed turn whose `user.turn` had `approval_detail` in `app_features`; anywhere else the
+     * request is denied at once.
+     */
+    detail: approvalDetailSchema.optional(),
     /**
      * How long the agent itself waits for the answer, in seconds, so a chat card never offers Allow
      * for longer than that. Calls ignore it. Only a hint: a value out of range counts as absent
@@ -146,6 +179,8 @@ export interface UserTurn {
   surface?: 'call' | 'text';
   /** A command sent while another turn of this chat runs (ADR-065); typed turns only. */
   delivery?: 'control';
+  /** What the owner's app can show, for an agent that knows it too (`approval_detail`). */
+  appFeatures?: string[];
   /** Files the owner attached (typed turns only), as signed links. */
   attachments?: TurnAttachment[];
   /** ISO 8601. */
