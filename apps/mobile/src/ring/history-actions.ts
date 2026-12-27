@@ -1,10 +1,26 @@
 import type { Agent } from '@twring/contracts';
 
 import { isAiApp } from '../agents/ai-app';
+import { CONNECT_FIRST, isOffline } from '../agents/home-rows';
 
 import type { CallBackLink } from './missed';
 
-export const RECENTS_EMPTY = 'Your calls will appear here.';
+/** Said with no call in the list: before the first one, and after Clear all. */
+export const RECENTS_EMPTY = {
+  title: 'No recent calls',
+  line: 'Your calls and missed calls show up here.',
+  noAgents: 'Connect an agent to make your first call.',
+  connect: CONNECT_FIRST,
+  call: 'Call an agent',
+} as const;
+
+/** The faces an empty Recents offers to call. */
+export const QUICK_CALLS = 3;
+
+/** The first agents, in the order of the Agents tab, that a call would reach now. */
+export function quickCalls(ordered: readonly Agent[]): Agent[] {
+  return ordered.filter((agent) => !isAiApp(agent) && !isOffline(agent)).slice(0, QUICK_CALLS);
+}
 
 export type RecentsTap =
   | { kind: 'call'; agentId: string; name: string }

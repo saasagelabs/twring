@@ -1,7 +1,7 @@
 import type { Agent } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { callBackRoute, recentsTap, RECENTS_EMPTY } from './history-actions';
+import { callBackRoute, quickCalls, recentsTap } from './history-actions';
 
 const A = { id: 'agt_aaaaaaaaaaaaaaaaaaaa', name: 'Claude', protocol: 'cord-connector' } as Agent;
 const APP = { id: 'agt_bbbbbbbbbbbbbbbbbbbb', name: 'Claude app', protocol: 'mcp-app' } as Agent;
@@ -32,9 +32,28 @@ describe('Recents taps', () => {
       agentId: APP.id,
     });
   });
-  it('the empty state', () => {
-    expect(RECENTS_EMPTY).toBe('Your calls will appear here.');
+});
+
+describe('agents to call from an empty Recents', () => {
+  const agent = (id: string, more: Partial<Agent> = {}) =>
+    ({ id, name: id, protocol: 'cord-connector', connector_online: true, ...more }) as Agent;
+  const ids = (agents: Agent[]) => quickCalls(agents).map((item) => item.id);
+
+  it('the first three, in the order given', () => {
+    expect(ids(['d', 'a', 'c', 'b'].map((id) => agent(id)))).toEqual(['d', 'a', 'c']);
   });
+  it('leaves out an agent a call would not reach', () => {
+    expect(
+      ids([
+        agent('away', { connector_online: false }),
+        agent('unlinked', { connector_removed: true }),
+        APP,
+        agent('web', { protocol: 'cord-rest', connector_online: undefined }),
+        agent('on'),
+      ]),
+    ).toEqual(['web', 'on']);
+  });
+  it('none before the list loads', () => expect(ids([])).toEqual([]));
 });
 
 describe('missed-call notification Call back', () => {
