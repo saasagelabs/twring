@@ -442,7 +442,8 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
   const line = ({ ta, en = 0, latin = 0 }: Said) =>
     [...TAMIL.slice(0, ta - latin), ...LATIN.slice(0, en + latin)].join(' ');
   function live() {
-    const decider = new LanguageDecider(() => 0);
+    const now = { ms: 0 };
+    const decider = new LanguageDecider(() => now.ms);
     let index = 0;
     const start = (said: Said) => {
       const turnIndex = index++;
@@ -455,6 +456,7 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
       return { turnIndex, text: line(said), languages };
     };
     return {
+      now,
       decider,
       partial: (said: Said) => {
         decider.detector({ type: 'partial', ...start(said) }, () => false);
@@ -466,7 +468,7 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
           { type: 'turn_ended', ...heard, confidence: summary(said.confidence ?? 0.95) },
           () => false,
         );
-        return decider.takeoverNow(turn!, heard.text);
+        return decider.takeoverNow(turn!, heard.text)?.language;
       },
     };
   }
@@ -483,6 +485,48 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
     ['English', { ta: 0, en: 5 }, undefined],
   ])('%s', (_name, said, language) => {
     expect(live().end(said)).toBe(language);
+  });
+
+  it.each<[string, Said[], string | undefined]>([
+    ['three and three words', [{ ta: 3 }, { ta: 3 }], 'ta'],
+    ['as a real caller spoke, after English', [{ ta: 0, en: 5 }, { ta: 4 }, { ta: 3 }], 'ta'],
+    ['two and two are not a sentence', [{ ta: 2 }, { ta: 2 }], undefined],
+    ['three times two are', [{ ta: 2 }, { ta: 2 }, { ta: 2 }], 'ta'],
+    ['one word between them', [{ ta: 3 }, { ta: 0, en: 1 }, { ta: 3 }], 'ta'],
+    [
+      'single words never add up',
+      [{ ta: 1 }, { ta: 1 }, { ta: 1 }, { ta: 1 }, { ta: 1 }],
+      undefined,
+    ],
+    ['English between them', [{ ta: 3 }, { ta: 0, en: 3 }, { ta: 3 }], undefined],
+    ['an English word in one', [{ ta: 3 }, { ta: 3, en: 1 }], undefined],
+    ['the model not sure of one', [{ ta: 3 }, { ta: 3, confidence: 0.84 }], undefined],
+    ['one over the agent', [{ ta: 3, agentAudible: true }, { ta: 4 }], undefined],
+    ['one in Latin letters', [{ ta: 3 }, { ta: 3, latin: 1 }], undefined],
+  ])('short turns in a row: %s', (_name, turns, language) => {
+    const t = live();
+    expect(turns.map((said) => t.end(said)).at(-1)).toBe(language);
+  });
+
+  it('an English sentence over the agent, or half a minute, starts the count again', () => {
+    const t = live();
+    t.end({ ta: 3 });
+    t.end({ ta: 0, en: 6, agentAudible: true });
+    expect(t.end({ ta: 3 })).toBeUndefined();
+    t.now.ms += 30_000;
+    expect(t.end({ ta: 3 })).toBe('ta');
+    const slow = live();
+    slow.end({ ta: 3 });
+    slow.now.ms += 30_001;
+    expect(slow.end({ ta: 3 })).toBeUndefined();
+    expect(slow.end({ ta: 3 })).toBe('ta');
+  });
+
+  it('after one short Tamil turn, the next holds the English one from its second word', () => {
+    const t = live();
+    t.end({ ta: 3 });
+    expect(t.partial({ ta: 1 })).toBe(false);
+    expect(t.partial({ ta: 2 })).toBe(true);
   });
 
   it('asks for 90% once an English sentence was heard, by the turn after it', () => {

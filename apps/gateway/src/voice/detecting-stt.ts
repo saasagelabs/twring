@@ -382,9 +382,9 @@ class Detection {
     const turn = this.decider.detector(event, () => this.call.agentAudible());
     if (this.route !== undefined) {
       if (turn !== undefined && event.type === 'turn_ended') {
-        const language = this.decider.takeoverNow(turn, event.text);
-        if (language !== undefined) {
-          this.switchTo(language, turn, event, this.route);
+        const switching = this.decider.takeoverNow(turn, event.text);
+        if (switching !== undefined) {
+          this.switchTo(switching, turn, event, this.route);
           return;
         }
         // Speech over the agent may be the agent's own voice.
@@ -406,7 +406,7 @@ class Detection {
    * the English session still hears the call: then nothing has changed.
    */
   private switchTo(
-    language: SpeakerLanguage,
+    { language, since }: { language: SpeakerLanguage; since?: number },
     turn: DetectorTurn,
     event: Extract<SttEvent, { type: 'turn_ended' }>,
     route: LiveRoute,
@@ -436,9 +436,10 @@ class Detection {
       ...this.tally(),
       shadow: false,
       first_turn: firstTurn,
+      short_turns: since !== undefined,
     });
     try {
-      route.take(turn, event, earlier);
+      route.take(turn, event, earlier, since);
     } catch {
       this.log('lang_first_turn_failed', { first_turn: firstTurn });
     }

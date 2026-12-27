@@ -454,7 +454,7 @@ describe('when a switch cannot be', () => {
         type: 'turn_ended',
         turnIndex: index,
         text: `${TAMIL} சரி`,
-        confidence: { mean: 0.87, min: 0.5, lowWords: 1 },
+        confidence: { mean: 0.82, min: 0.5, lowWords: 1 },
         languages: tagged(`${TAMIL} சரி`),
       });
       t.scheduler.advance(2_000);
