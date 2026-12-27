@@ -109,6 +109,16 @@ Rings held during another call (ADR-063), never with the agent's words:
 
 Watch the ratio of `ring_released` to `ring_held`, and `held_ms`.
 
+Voice isolation (ADR-067, staging only), counts and levels only, never words:
+
+- `isolation_started` (`mode`, `route`), `isolation_unavailable` (`reason`: `cap`, `load`, `disabled`, `start_failed`), `isolation_ended` (`reason`: `error`, `ended`).
+- `isolation_promoted`: STT now hears the isolated audio (`at_ms`, `near_dbfs`: the caller's own level, `route`: `held` or `open`, `trips_before`).
+- `isolation_tripped`: back to plain audio. `reason` is `mismatch` (the caller's voice was missing), `stale` (proof ran out on an open route: normal), `route`, `stall`, `behind`, `clean_ended` or `restart`; `swallowed_ms` (how late the oldest held-back audio reached STT), `replay_ms`, `lost_ms`, `plain_dbfs`, `clean_dbfs`, `near_dbfs`, `since_near_ms`, `fed_ms`, `backlog_ms`, `route`, `stt_in_turn` (a word may repeat).
+- `isolation_locked`: off for the rest of the call (`reason`: `held_failures`, `trip_cap`, `health`).
+- Once for the process: `isolation_off` (`not_cloud`), `isolation_package_unavailable`, `isolation_disabled` (three faulty streams in ten minutes).
+
+Each per-call event carries `mode`; with `shadow` nothing changed for the caller.
+
 ## 6. Correlation fields
 
 Where applicable:
@@ -283,6 +293,18 @@ Pricing data (2026-11-30): each call-history row also carries `speech_providers`
 - Per-call state is bounded: playout history (8 generations), echo-window generations (pruned after their tail), TTS started turns (8), per-turn timers, and the output queue (one minute of speech). A 60-minute soak test (`apps/gateway/src/calls/reliability.test.ts`) asserts this and that hang-up leaves no timers.
 
 Recognition diagnostics (numbers and short identifiers only, never words): `turn_committed` carries `conf_mean`, `conf_min` and `low_conf_words` (words under 0.5) from Flux per-word confidence, one summary per Flux turn. `call_usage` adds the caller's speech level and bandwidth over frames above the -35 dBFS speech gate (`speech_rms_dbfs`, `speech_peak_dbfs`, `hf_ratio` = energy above 4.5 kHz over total, `narrowband` = `hf_ratio` under 0.003, which marks 8 kHz Bluetooth or codec audio), plus the phone's first `route` and `app_build`. `call_route` logs `route`, `platform`, `os`, `model` and `app_build` when the audio route changes (at most 50 reports per call).
+
+Voice isolation adds to `call_usage`, only on calls where it ran:
+
+| Field | Question it answers |
+| --- | --- |
+| `isolation_mode`, `isolation_final` | Did it run for real or in shadow; which audio STT ended on (`plain`, `clean`, `locked`). |
+| `isolation_s` | Isolation minutes used: how long the isolated stream ran. |
+| `isolation_fed_s`, `isolation_bg_speech_s` | Did it help: time STT heard isolated audio, and background speech kept from it. |
+| `isolation_promotions`, `isolation_trips`, `isolation_trips_mismatch`, `isolation_trips_stale`, `isolation_trips_health` | How often the safety net acted, and why. |
+| `isolation_swallowed_ms`, `isolation_lost_ms` | Audio that reached STT late, and audio that never did (must be 0). |
+| `isolation_near_frames_max` | On a call that never proved: how close it came (10 proves). |
+| `isolation_lag_ms_max` | Did the isolated stream fall behind (an overloaded server). |
 
 ## 17. Privacy
 

@@ -2541,3 +2541,63 @@ name for later features to use, nor any store that could promise a name is uniqu
 
 Set `IDENTITY_ENABLED=false`: the routes answer 404 and the app hides both rows. The file stays, and
 Delete account still removes the person from it.
+
+## ADR-067: Voice isolation before STT, plain until proven (2026-12-27)
+
+**Status:** accepted for Twring Staging only (owner approved, 2026-12-27). Production needs its own approval.
+
+### Context
+
+A television or another person near the caller reaches STT as the caller's words. LiveKit's background
+voice cancellation (BVC) removes them, but it also removes the caller entirely when they are across the
+room (synthetic voices through a real LiveKit room, 2026-12-27: 13 of 13 far recordings). From sound
+alone, "a television was removed" and "the caller was removed" look the same.
+
+### Decision
+
+- The gateway may read the caller's track twice: plain, as before, and isolated (16 kHz). They are
+  never mixed or aligned; only their levels are compared.
+- **Plain until proven.** STT hears plain audio until the isolated stream has carried the caller's
+  voice at its own level, and changes over in a pause. Any doubt goes back to plain and replays what
+  was held back, from a 3.3 s buffer, to STT only. A wrong decision lets background words through, as
+  without isolation; it does not silence the caller.
+- **At the ear** (earpiece, headset) proof lasts until speech at the caller's own level (within 6 dB)
+  is missing, or the route changes. **Anywhere else** (loudspeaker, Bluetooth, not reported) it lasts
+  3 s after their last near speech: they can walk away, and level cannot tell them from a television.
+- The agent's echo passes isolation, so while the agent can be heard only a voice over the echo bar
+  (ADR-015) proves anything.
+- Duck, voice pause, speech gate, echo floor, voice episodes and speech level always hear the plain
+  audio, once and live. ADR-015 is unchanged.
+- `VOICE_ISOLATION` is `off` (unset), `shadow` (same decisions and logs, STT always on plain) or `on`.
+  Refused in production and on self-hosted servers; stays off when `LIVEKIT_URL` is not LiveKit Cloud.
+- At most `VOICE_ISOLATION_MAX_CALLS` calls (4) at once, and none started on a loaded server. A call
+  gives it up after two misses at the ear, 30 changes of mind, or a faulty stream; the process after
+  three faulty streams in ten minutes.
+- The package and its stream stay in `src/livekit`; the decisions are pure code in `src/voice/isolation.ts`.
+- **Packaging:** `@livekit/noise-cancellation-node` is under LiveKit's terms, not open source. It is an
+  optional dependency, loaded only when isolation is on, by a name the bundler does not see, and
+  removed from the self-host image (the image build fails if any of it is left).
+
+### Consequences
+
+- Modest help on a loudspeaker, and a television before the caller's first words still reaches STT.
+- A television can still duck or pause the agent. STT no longer confirms it, so the false budgets of
+  ADR-015 can run out, and barge-in then waits for STT for the rest of the call.
+- A second voice as loud as the caller, or one nearer the phone than the caller, passes isolation.
+  On an open route it keeps the proof fresh, so a caller further away than it may go unheard; plain
+  audio loses that caller to it too.
+- At the ear, a caller whom isolation removes while they speak more than 6 dB under their own level is
+  taken for background.
+- About 5% of a core for each isolated call, and LiveKit isolation minutes for as long as it runs.
+- Not confirmed: that BVC sends audio to nobody new. It loads a model file from the package and uses our
+  CPU, which points to local processing, but LiveKit's documentation does not say so. Settle this, and
+  the license terms, before production.
+
+### Revisit when
+
+Shadow or staging logs show how often proof is wrong on open routes (then `STALE_OPEN_MS` can grow),
+before production, or to let isolation decide what ducks and pauses the agent.
+
+### Rollback
+
+Unset `VOICE_ISOLATION` and restart with no live calls. Nothing is stored for it.
