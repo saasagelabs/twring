@@ -501,50 +501,74 @@ describe('VoiceIsolation health', () => {
     expect(h.isolation.locked()).toBe(false);
   });
 
-  it('a hiccup that skips cleaned sound: plain, then isolated again on new proof', () => {
-    const h = harness('earpiece');
-    h.prove();
-    // 600 ms of cleaned sound never comes; from then on the two run level.
+  /** Sound is skipped for good: 600 ms of cleaned frames never come, then the two run level. */
+  const hiccup = (h: ReturnType<typeof harness>) => {
     for (let i = 0; i < 90; i += 1) {
       h.plain({});
       if (i % 3 !== 0) h.clean({});
       h.clock.now += 20;
     }
     h.run(1_000);
-    expect(h.trips()).toMatchObject([{ reason: 'behind', lostMs: 0 }]);
-    expect(h.isolation.feed()).toBe('plain');
-    h.run(2_000);
-    h.prove();
-    expect(h.types()).toEqual(['promoted', 'tripped', 'promoted']);
-    h.run(5_000);
-    expect(h.isolation.feed()).toBe('clean');
-    expect(h.isolation.locked()).toBe(false);
-  });
+  };
+
+  it.each(['earpiece', 'speaker'] as const)(
+    'a hiccup that skips cleaned sound, on %s: plain, then isolated again on new proof',
+    (route) => {
+      const h = harness(route);
+      h.prove();
+      hiccup(h);
+      expect(h.trips()).toMatchObject([{ reason: 'behind', lostMs: 0 }]);
+      h.run(2_000);
+      h.prove();
+      // One pause together may be chance.
+      expect(h.isolation.feed()).toBe('plain');
+      h.prove();
+      expect(h.isolation.feed()).toBe('clean');
+      expect(h.isolation.locked()).toBe(false);
+      expect(h.isolation.summary(h.clock.now).isolation_behinds).toBe(1);
+    },
+  );
 
   it('a hiccup before the first proof does not keep the call from being isolated', () => {
     const h = harness('earpiece');
     h.run(100);
-    for (let i = 0; i < 90; i += 1) {
-      h.plain({});
-      if (i % 3 !== 0) h.clean({});
-      h.clock.now += 20;
-    }
-    h.run(1_000);
+    hiccup(h);
+    h.prove();
     h.prove();
     expect(h.types()).toEqual(['promoted']);
   });
 
-  it('one that keeps lagging is off for the call', () => {
-    const h = harness('earpiece');
+  it.each([
+    ['speaker', 400],
+    ['speaker', 800],
+    ['speaker', 1_500],
+    ['earpiece', 400],
+    ['earpiece', 800],
+    ['earpiece', 1_500],
+  ] as const)('a truly late stream is never heard again, on %s, %i ms late', (route, lateMs) => {
+    const h = harness(route);
     h.prove();
-    for (let i = 0; i < 800; i += 1) {
-      h.plain({});
-      if (i % 4 !== 0) h.clean({});
+    // The caller: 1.6 s of speech, 700 ms of pause, over and over.
+    const level = (at: number) => (at >= 0 && at % 2_300 < 1_600 ? NEAR : SILENCE);
+    const waiting: number[] = [];
+    for (let at = 0; at < 60_000; at += 20) {
+      h.plain({ plain: level(at) });
+      waiting.push(level(at));
+      if (waiting.length * 20 > lateMs) h.clean({ clean: waiting.shift()! });
       h.clock.now += 20;
     }
-    expect(h.types()).toEqual(['promoted', 'tripped', 'locked']);
-    expect(h.trips()).toMatchObject([{ reason: 'behind', lostMs: 0 }]);
-    expect(h.events.at(-1)).toEqual({ type: 'locked', reason: 'health' });
+    expect(h.types().filter((type) => type === 'promoted')).toHaveLength(1);
+    const heard = new Set(h.toStt);
+    expect(h.plainSent.slice(-2_900).every((frame) => heard.has(frame))).toBe(true);
+    expect(h.trips()).toMatchObject([{ lostMs: 0 }]);
+  });
+
+  it('one that keeps falling behind is off for the call the fifth time', () => {
+    const h = harness('earpiece');
+    for (let i = 0; i < 4; i += 1) hiccup(h);
+    expect(h.isolation.locked()).toBe(false);
+    hiccup(h);
+    expect(h.events.at(-1)).toEqual({ type: 'locked', reason: 'behind' });
   });
 
   it('an ended one is off for the call, on plain and on cleaned', () => {

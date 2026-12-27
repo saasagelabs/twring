@@ -114,7 +114,7 @@ Voice isolation (ADR-067, staging only), counts and levels only, never words:
 - `isolation_started` (`mode`, `route`), `isolation_unavailable` (`reason`: `cap`, `load`, `disabled`, `start_failed`), `isolation_ended` (`reason`: `error`, `ended`).
 - `isolation_promoted`: STT now hears the isolated audio (`at_ms`, `near_dbfs`: the caller's own level, `route`: `held` or `open`, `trips_before`).
 - `isolation_tripped`: back to plain audio. `reason` is `mismatch` (the caller's voice was missing), `stale` (normal: proof ran out on an open route, or at the ear a quieter voice was missing for 3 to 8 s; compare `plain_dbfs` with `near_dbfs` to tune that), `route`, `stall`, `behind`, `clean_ended` or `restart`; `swallowed_ms` (how late the oldest held-back audio reached STT), `replay_ms`, `lost_ms`, `plain_dbfs`, `clean_dbfs`, `near_dbfs`, `since_near_ms`, `fed_ms`, `backlog_ms`, `route`, `stt_in_turn` (a word may repeat).
-- `isolation_locked`: off for the rest of the call (`reason`: `held_failures`, `trip_cap`, `health`).
+- `isolation_locked`: off for the rest of the call (`reason`: `held_failures`, `trip_cap`, `health`, `behind`).
 - Once for the process: `isolation_off` (`not_cloud`), `isolation_package_unavailable`, `isolation_disabled` (three faulty streams in ten minutes).
 
 Each per-call event carries `mode`; with `shadow` nothing changed for the caller.
@@ -305,6 +305,7 @@ Voice isolation adds to `call_usage`, only on calls where it ran:
 | `isolation_swallowed_ms`, `isolation_lost_ms` | Audio that reached STT late, and audio that never did (must be 0). |
 | `isolation_near_frames_max` | On a call that never proved: how close it came (10 proves). |
 | `isolation_lag_ms_max` | Did the isolated stream fall behind or skip sound (a busy server). |
+| `isolation_behinds` | How often it fell behind and had to be proven again (the fifth time ends it). |
 
 ## 17. Privacy
 
