@@ -1,6 +1,16 @@
 import type { ReactNode } from 'react';
-import { useEffect } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo } from 'react';
+import {
+  Modal,
+  PanResponder,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -11,32 +21,65 @@ import Animated, {
 import { font } from '@/theme/fonts';
 import { usePalette, radius, type, callPalette } from '@/theme/tokens';
 
+/** How far down a swipe goes before it closes the sheet. */
+const SWIPE_CLOSE = 70;
+
 export function Sheet({
   visible,
   title,
   onClose,
   onDismiss,
+  swipeToClose = false,
   children,
 }: {
   visible: boolean;
   title?: string;
   onClose: () => void;
   onDismiss?: () => void;
+  /** A swipe down on the handle and title, or on content already at its top, closes the sheet. */
+  swipeToClose?: boolean;
   children: ReactNode;
 }) {
   const palette = usePalette();
   const reducedMotion = useReducedMotion();
   const progress = useSharedValue(0);
+  const dragged = useSharedValue(0);
   useEffect(() => {
     if (visible) {
+      dragged.value = 0;
       progress.value = 0;
       progress.value = withTiming(1, { duration: reducedMotion ? 250 : 300 });
     }
-  }, [progress, reducedMotion, visible]);
+  }, [dragged, progress, reducedMotion, visible]);
   const motion = useAnimatedStyle(() => ({
     opacity: progress.value,
-    transform: [{ translateY: reducedMotion ? 0 : (1 - progress.value) * 320 }],
+    transform: [
+      { translateY: reducedMotion ? dragged.value : (1 - progress.value) * 320 + dragged.value },
+    ],
   }));
+  const swipe = useMemo(
+    () =>
+      swipeToClose
+        ? PanResponder.create({
+            onMoveShouldSetPanResponder: (_, { dx, dy }) => dy > 6 && dy > Math.abs(dx),
+            onPanResponderMove: (_, { dy }) => {
+              if (!reducedMotion) dragged.set(Math.max(0, dy));
+            },
+            onPanResponderRelease: (_, { dy, vy }) => {
+              if (dy > SWIPE_CLOSE || (dy > 20 && vy > 0.8)) onClose();
+              else dragged.set(withTiming(0, { duration: 150 }));
+            },
+            onPanResponderTerminate: () => {
+              dragged.set(withTiming(0, { duration: 150 }));
+            },
+          })
+        : undefined,
+    [dragged, onClose, reducedMotion, swipeToClose],
+  );
+  // On an iPhone the content itself is pulled down past its top.
+  const pulled = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (event.nativeEvent.contentOffset.y < -SWIPE_CLOSE) onClose();
+  };
   return (
     <Modal
       visible={visible}
@@ -55,11 +98,18 @@ export function Sheet({
         />
         <Animated.View
           accessibilityViewIsModal
+          onAccessibilityEscape={swipeToClose ? onClose : undefined}
           style={[styles.sheet, { backgroundColor: palette.sheet }, motion]}
         >
-          <View style={styles.handle} />
-          {title && <Text style={[styles.title, { color: palette.textPrimary }]}>{title}</Text>}
-          <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          <View {...swipe?.panHandlers}>
+            <View style={styles.handle} />
+            {title && <Text style={[styles.title, { color: palette.textPrimary }]}>{title}</Text>}
+          </View>
+          <ScrollView
+            contentContainerStyle={styles.content}
+            showsVerticalScrollIndicator={false}
+            onScrollEndDrag={swipeToClose ? pulled : undefined}
+          >
             {children}
           </ScrollView>
         </Animated.View>

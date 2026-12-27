@@ -45,6 +45,7 @@ import { Avatar } from '@/components/Avatar';
 import { ComputerCallHint } from '@/components/ComputerCallHint';
 import { SealedAttachments } from '@/components/chat/SealedAttachments';
 import { Bubble } from '@/components/chat/Bubble';
+import { ApprovalSheet } from '@/components/chat/ApprovalSheet';
 import { ChatApproval, ChatSealedApproval } from '@/components/chat/ChatApproval';
 import { CallCard } from '@/components/chat/CallCard';
 import { CallTasks } from '@/components/chat/CallTasks';
@@ -201,8 +202,19 @@ export default function ChatScreen() {
   const tasks = useAgentTasks(id);
   const [workView, setWorkView] = useState<WorkView>();
   const [focusRequest, setFocusRequest] = useState(0);
+  /** The long request whose full text is open. */
+  const [fullRequestId, setFullRequestId] = useState<string>();
+  const closeFullRequest = useCallback(() => setFullRequestId(undefined), []);
   // Another screen came in front (an incoming ring): an open sheet would lie over it.
-  useFocusEffect(useCallback(() => () => setWorkView(undefined), []));
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        setWorkView(undefined);
+        setFullRequestId(undefined);
+      },
+      [],
+    ),
+  );
   const [files, setFiles] = useState<PreparedFile[]>([]);
   const unsentFiles = useRef<PreparedFile[]>([]);
   useEffect(() => {
@@ -336,6 +348,13 @@ export default function ChatScreen() {
   );
   const lastUser = latestOwn(messages);
   const working = !!chat.state.progress || lastUser?.working === true;
+  const asking = messages.some((m) => m.kind === 'approval' && m.status === 'pending');
+  // Only from the live chat, which signing out, clearing or another chat empties: the text goes too.
+  const fullRequest = chat.state.messages.find(
+    (m): m is Extract<ThreadMessage, { kind: 'approval' }> =>
+      m.id === fullRequestId && m.kind === 'approval',
+  );
+  if (fullRequestId !== undefined && fullRequest === undefined) setFullRequestId(undefined);
   const start = () => {
     if (agent.data && canCall(agent.data) && !offline && phoneOnline) {
       stopMessageSpeech();
@@ -605,6 +624,7 @@ export default function ChatScreen() {
     aiApp,
     working,
     activity: chat.state.progress?.activity,
+    asking,
     pending: latestPending,
     latest: lastUser,
   });
@@ -790,6 +810,7 @@ export default function ChatScreen() {
           message={message}
           name={name}
           onDecide={(decision) => chat.decideApproval(message.id, decision)}
+          onShowAll={() => setFullRequestId(message.id)}
         />
       );
     if (message.kind === 'notice' && message.code === 'new_session')
@@ -1198,6 +1219,15 @@ export default function ChatScreen() {
         onStop={(messageId) => void chat.stop(messageId)}
         onAskToStop={askToStop}
         onRemove={(task) => chatController()?.removeTask(id, task.id) ?? Promise.resolve()}
+      />
+      <ApprovalSheet
+        card={fullRequest}
+        onLoad={chat.loadApprovalText}
+        // Allow is pressed only under the full text, so this phone has shown it.
+        onDecide={(messageId, decision) =>
+          chat.decideApproval(messageId, decision, decision === 'approve')
+        }
+        onClose={closeFullRequest}
       />
       <LinkSheet url={url} onClose={() => setUrl(undefined)} />
       <MessageActionSheet

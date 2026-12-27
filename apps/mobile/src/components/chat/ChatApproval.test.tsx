@@ -1,7 +1,7 @@
 import type { ThreadMessage } from '@twring/contracts';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import type * as ReactModule from 'react';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('react', async (original) => ({
   ...(await original<typeof ReactModule>()),
@@ -42,6 +42,7 @@ vi.mock('@/theme/tokens', () => ({
   }),
 }));
 
+import { ApiError } from '../../api/client';
 import * as Cards from './ChatApproval';
 
 /** Renders one level down: both exports draw the same inner card component. */
@@ -49,8 +50,9 @@ function shallow(element: ReactElement): ReactElement {
   const inner = element.type as (props: unknown) => ReactElement;
   return inner(element.props);
 }
-const ChatApproval = (props: Parameters<typeof Cards.ChatApproval>[0]) =>
-  shallow(Cards.ChatApproval(props));
+const onShowAll = vi.fn();
+const ChatApproval = (props: Omit<Parameters<typeof Cards.ChatApproval>[0], 'onShowAll'>) =>
+  shallow(Cards.ChatApproval({ ...props, onShowAll }));
 const ChatSealedApproval = (props: Parameters<typeof Cards.ChatSealedApproval>[0]) =>
   shallow(Cards.ChatSealedApproval(props));
 
@@ -149,4 +151,73 @@ it('collapses an expired or allowed card to one line', () => {
     onDecide,
   });
   expect((allowed.props as { children: string }).children).toContain('Allowed ·');
+});
+
+describe('a request too long for its card', () => {
+  const long = {
+    ...message,
+    title: 'Run a command',
+    description: 'Deletes files',
+    detail_chars: 900,
+  };
+  const pressables = (all: ReactElement[]) =>
+    all.filter((item) => item.type === 'Pressable') as ReactElement<{
+      accessibilityLabel: string;
+      onPress: () => unknown;
+    }>[];
+
+  it('offers Show all and Deny, and no Allow anywhere', () => {
+    onShowAll.mockClear();
+    const onDecide = vi.fn(() => Promise.resolve());
+    const all = elements(ChatApproval({ message: long, name: 'Hermes', onDecide }));
+    const [show, deny, ...rest] = pressables(all);
+    expect(rest).toHaveLength(0);
+    expect(show.props.accessibilityLabel).toBe('Show all of Run a command');
+    expect(deny.props.accessibilityLabel).toBe('Deny Run a command');
+    expect(JSON.stringify(all)).not.toContain('"Allow');
+    show.props.onPress();
+    expect(onShowAll).toHaveBeenCalledOnce();
+    expect(onDecide).not.toHaveBeenCalled();
+    deny.props.onPress();
+    expect(onDecide).toHaveBeenCalledExactlyOnceWith('deny');
+  });
+
+  it('keeps its buttons out of the spoken block, so a screen reader reaches them', () => {
+    const all = elements(ChatApproval({ message: long, name: 'Hermes', onDecide: vi.fn() }));
+    expect(all[0]?.props).toMatchObject({ accessible: false });
+    const spoken = all.filter((item) => (item.props as { accessible?: boolean }).accessible);
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0].props).toMatchObject({
+      accessibilityLabel:
+        'Hermes needs your OK: Run a command. Deletes files. Read it in full before you allow it.',
+    });
+    expect(pressables(elements(spoken[0]))).toHaveLength(0);
+  });
+
+  it('once answered is one plain line: the text is gone, so nothing offers to read it again', () => {
+    for (const status of ['allowed', 'denied', 'expired'] as const) {
+      const settled = { ...long, status, detail_chars: undefined };
+      const all = elements(ChatApproval({ message: settled, name: 'Hermes', onDecide: vi.fn() }));
+      expect(all.map((item) => item.type)).toEqual(['Text']);
+      expect((all[0].props as { onPress?: unknown }).onPress).toBeUndefined();
+    }
+  });
+
+  it('says to read it in full after the reason, or alone when there is none', () => {
+    expect(Cards.longCardText('Deletes files.')).toBe(
+      'Deletes files. Read it in full before you allow it.',
+    );
+    expect(Cards.longCardText(undefined)).toBe('Read it in full before you allow it.');
+    expect(Cards.longCardText(`a${String.fromCodePoint(0x202e)}b`)).toContain('⟨U+202E⟩');
+  });
+
+  it('a card this phone thought was short opens the full text when the server says unread', async () => {
+    onShowAll.mockClear();
+    const onDecide = vi.fn(() =>
+      Promise.reject(new ApiError('http', 'approval_unread', undefined, undefined, 409)),
+    );
+    const all = elements(ChatApproval({ message, name: 'Hermes', onDecide }));
+    pressables(all)[0].props.onPress();
+    await vi.waitFor(() => expect(onShowAll).toHaveBeenCalledOnce());
+  });
 });

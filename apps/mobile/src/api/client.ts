@@ -1,9 +1,8 @@
 import {
-  CLIENT_FEATURES_HEADER,
-  SEALED_CHAT_FEATURE,
   type SealedEnvelopeV1,
   agentListResponseSchema,
   accessResponseSchema,
+  approvalDetailResponseSchema,
   agentSchema,
   createAgentResponseSchema,
   createCallResponseSchema,
@@ -93,6 +92,7 @@ import {
   type RegisterDeviceRequest,
   type RingSettings,
 } from '../ring/protocol';
+import { APP_FEATURES_HEADER } from './features';
 
 /** A sealed upload answers with the stored row only: no name, type or Attachment. */
 const sealedUploadResponseSchema = z.object({
@@ -221,7 +221,11 @@ export interface TwringApi {
     messageId: string,
     decision: 'approve' | 'deny',
     signal?: AbortSignal,
+    /** This phone showed the full text. Only for a card with `detail_chars`. */
+    read?: boolean,
   ): Promise<ThreadMessage>;
+  /** The full text of a long request (ADR-065), only while its card waits. Never kept. */
+  approvalDetail?(agentId: string, messageId: string, signal?: AbortSignal): Promise<string>;
   /** A private chat's approval (C3 #11): the answer goes sealed, the server only relays it. */
   decideSealedApproval(
     agentId: string,
@@ -514,7 +518,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
     contentType?: string;
     signal?: AbortSignal;
     timeoutMs?: number;
-    /** Chat calls say the app can seal and open private messages (ADR-044). */
+    /** Chat calls say what this app can show (see APP_FEATURES_HEADER). */
     features?: boolean;
   };
 
@@ -548,7 +552,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
           headers: {
             accept: 'application/json',
             ...(options.appVersion !== undefined && { 'x-app-version': options.appVersion }),
-            ...(init.features === true && { [CLIENT_FEATURES_HEADER]: SEALED_CHAT_FEATURE }),
+            ...(init.features === true && APP_FEATURES_HEADER),
             ...authHeaders,
             ...(init.body !== undefined && { 'content-type': 'application/json' }),
             ...(init.contentType && { 'content-type': init.contentType }),
@@ -910,14 +914,26 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         await request('GET', `${agentPath(agentId)}/media${suffix}`, { signal }),
       );
     },
-    async decideChatApproval(agentId, messageId, decision, signal) {
+    async decideChatApproval(agentId, messageId, decision, signal, read) {
       return parse(
         z.object({ message: threadMessageSchema }),
         await request('POST', `${agentPath(agentId)}/approvals/${encodeURIComponent(messageId)}`, {
-          body: { decision },
+          // An older server refuses `read`: it goes only where a card says there is more to read.
+          body: { decision, ...(read === true && decision === 'approve' && { read }) },
           signal,
+          features: true,
         }),
       ).message;
+    },
+    async approvalDetail(agentId, messageId, signal) {
+      return parse(
+        approvalDetailResponseSchema,
+        await request(
+          'GET',
+          `${agentPath(agentId)}/approvals/${encodeURIComponent(messageId)}/detail`,
+          { signal, features: true },
+        ),
+      ).detail;
     },
     async decideSealedApproval(agentId, messageId, sealed, signal) {
       return parse(
@@ -925,6 +941,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         await request('POST', `${agentPath(agentId)}/approvals/${encodeURIComponent(messageId)}`, {
           body: { sealed },
           signal,
+          features: true,
         }),
       ).message;
     },

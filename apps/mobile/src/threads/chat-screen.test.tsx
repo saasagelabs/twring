@@ -148,6 +148,7 @@ for (const [path, name] of [
   ['Avatar', 'Avatar'],
   ['ComputerCallHint', 'ComputerCallHint'],
   ['chat/Bubble', 'Bubble'],
+  ['chat/ApprovalSheet', 'ApprovalSheet'],
   ['chat/ChatApproval', 'ChatApproval'],
   ['chat/CallCard', 'CallCard'],
   ['chat/CallTasks', 'CallTasks'],
@@ -191,7 +192,7 @@ vi.mock('@/components/chat/PrivateChat', () => ({
   VoiceNoteWarning: 'VoiceNoteWarning',
 }));
 vi.mock('@/components/chat/status-line', () => ({
-  statusLineContent: () => undefined,
+  statusLineContent: (input: unknown) => input,
   latestOwn: () => undefined,
 }));
 vi.mock('@/e2e/private-state', () => import('../e2e/private-state'));
@@ -936,5 +937,78 @@ describe('the work list', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a long request (ADR-065)', () => {
+  const card = (more: object = {}): ThreadMessage =>
+    ({
+      ...base,
+      id: 'm1',
+      seq: 1,
+      rev: 1,
+      kind: 'approval',
+      title: 'Run a command',
+      status: 'pending',
+      detail_chars: 900,
+      ...more,
+    }) as unknown as ThreadMessage;
+  const sheet = (all: ReactElement<Props>[]) =>
+    of(all, 'ApprovalSheet')[0].props as unknown as {
+      card?: ThreadMessage;
+      onLoad: unknown;
+      onDecide: (id: string, decision: 'approve' | 'deny') => unknown;
+      onClose: () => void;
+    };
+  const openIt = () => {
+    const { items } = render();
+    (of(items, 'ChatApproval')[0].props.onShowAll as () => void)();
+    return render();
+  };
+
+  it('Show all opens it, and Allow there says it was read; the card itself never does', () => {
+    setChat({ private: false, messages: [card()] });
+    expect(sheet(render().all).card).toBeUndefined();
+    const { all, items } = openIt();
+    expect(sheet(all).card).toMatchObject({ id: 'm1' });
+    void sheet(all).onDecide('m1', 'approve');
+    expect(mocks.chat.decideApproval).toHaveBeenLastCalledWith('m1', 'approve', true);
+    void sheet(all).onDecide('m1', 'deny');
+    expect(mocks.chat.decideApproval).toHaveBeenLastCalledWith('m1', 'deny', false);
+    (of(items, 'ChatApproval')[0].props.onDecide as (d: string) => void)('deny');
+    expect(mocks.chat.decideApproval).toHaveBeenLastCalledWith('m1', 'deny');
+    sheet(all).onClose();
+    expect(sheet(render().all).card).toBeUndefined();
+  });
+
+  it('closes when the chat is emptied (sign-out, clear, another chat), and stays closed', () => {
+    setChat({ private: false, messages: [card()] });
+    openIt();
+    setChat({ private: false, messages: [] });
+    // The page the screen loaded itself still holds the card: it must not keep the text open.
+    mocks.agent = { ...mocks.agent, messages: [card()] };
+    expect(sheet(render().all).card).toBeUndefined();
+    for (const run of mocks.effects) run();
+    setChat({ private: false, messages: [card()] });
+    expect(sheet(render().all).card).toBeUndefined();
+  });
+
+  it('closes when another screen comes in front', () => {
+    setChat({ private: false, messages: [card()] });
+    openIt();
+    for (const run of mocks.focusEffects) {
+      const leave = run();
+      if (typeof leave === 'function') (leave as () => void)();
+    }
+    expect(sheet(render().all).card).toBeUndefined();
+  });
+
+  it('tells the status line only while a card waits', () => {
+    const asking = () =>
+      (of(render().all, 'StatusLine')[0].props.content as { asking: boolean }).asking;
+    setChat({ private: false, messages: [card()] });
+    expect(asking()).toBe(true);
+    setChat({ private: false, messages: [card({ status: 'allowed', detail_chars: undefined })] });
+    expect(asking()).toBe(false);
   });
 });

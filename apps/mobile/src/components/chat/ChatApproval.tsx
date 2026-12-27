@@ -4,10 +4,12 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { font } from '@/theme/fonts';
 import { usePalette, radius, type } from '@/theme/tokens';
-import { approvalCountdown } from '../../threads/presentation';
+import { visibleText } from '../../threads/approval-text';
+import { isUnread } from '../../threads/full-approval';
+import { approvalCountdown, approvalOutcome } from '../../threads/presentation';
 
 type Approval = Extract<ThreadMessage, { kind: 'approval' }>;
-type Decide = (decision: 'approve' | 'deny') => Promise<void> | void;
+type Decide = (decision: 'approve' | 'deny') => Promise<unknown> | void;
 
 /** What an approval card shows, from a plain card or a private chat's opened one. */
 interface Card {
@@ -16,18 +18,29 @@ interface Card {
   expires_at: string;
   updated_at: string;
   status: 'pending' | 'allowed' | 'denied' | 'expired' | 'answered';
+  detail_chars?: number;
+}
+
+/** The reason on a long request's card, which cannot show the request itself (ADR-065). */
+export function longCardText(description: string | undefined): string {
+  const reason = visibleText(description?.trim() ?? '');
+  if (reason === '') return 'Read it in full before you allow it.';
+  return `${/[.!?]$/.test(reason) ? reason : `${reason}.`} Read it in full before you allow it.`;
 }
 
 export function ChatApproval({
   message,
   name,
   onDecide,
+  onShowAll,
 }: {
   message: Approval;
   name: string;
   onDecide: Decide;
+  /** Opens the full text of a request too long for its card: Allow is only there. */
+  onShowAll: () => void;
 }) {
-  return <ApprovalCard message={message} name={name} onDecide={onDecide} />;
+  return <ApprovalCard message={message} name={name} onDecide={onDecide} onShowAll={onShowAll} />;
 }
 
 /**
@@ -72,10 +85,12 @@ function ApprovalCard({
   message,
   name,
   onDecide,
+  onShowAll,
 }: {
   message: Card;
   name: string;
   onDecide: Decide;
+  onShowAll?: () => void;
 }) {
   const palette = usePalette();
   const [now, setNow] = useState(Date.now);
@@ -92,24 +107,16 @@ function ApprovalCard({
     setError(false);
     try {
       await onDecide(decision);
-    } catch {
-      setError(true);
+    } catch (cause) {
+      // The server knows of more to read than this card says: the full text opens instead.
+      if (onShowAll && isUnread(cause)) onShowAll();
+      else setError(true);
     } finally {
       setBusy(false);
     }
   };
   if (message.status !== 'pending') {
-    const time = new Date(message.updated_at).toLocaleTimeString('en', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
-    const line =
-      message.status === 'expired'
-        ? 'Expired: denied'
-        : message.status === 'answered'
-          ? `Answered · ${time}`
-          : `${message.status === 'allowed' ? 'Allowed' : 'Denied'} · ${time}`;
+    const line = approvalOutcome(message.status, message.updated_at);
     return (
       <Text
         accessible
@@ -123,32 +130,55 @@ function ApprovalCard({
       </Text>
     );
   }
-  return (
-    <View
-      accessible
-      accessibilityLabel={`${name} needs your OK: ${message.title}`}
-      style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.borderAccent }]}
-    >
+  const long = message.detail_chars !== undefined;
+  const heading = (
+    <>
       <View style={styles.heading}>
         <View style={[styles.dot, { backgroundColor: palette.accent }]} />
         <Text style={[styles.micro, { color: palette.accent }]}>NEEDS YOUR OK</Text>
       </View>
-      <Text style={[styles.title, { color: palette.textPrimary }]}>{message.title}</Text>
-      {message.description !== undefined && (
+      <Text style={[styles.title, { color: palette.textPrimary }]}>
+        {long ? visibleText(message.title) : message.title}
+      </Text>
+      {(long || message.description !== undefined) && (
         <Text style={[styles.description, { color: palette.textSecondary }]}>
-          {message.description}
+          {long ? longCardText(message.description) : message.description}
         </Text>
+      )}
+    </>
+  );
+  const label = `${name} needs your OK: ${message.title}`;
+  return (
+    <View
+      // One spoken element for a short card. A long one keeps its buttons apart, so that a screen
+      // reader can reach Show all, the only way to Allow.
+      accessible={!long}
+      accessibilityLabel={long ? undefined : label}
+      style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.borderAccent }]}
+    >
+      {long ? (
+        <View
+          accessible
+          accessibilityLabel={`${label}. ${longCardText(message.description)}`}
+          style={styles.words}
+        >
+          {heading}
+        </View>
+      ) : (
+        heading
       )}
       <View style={styles.actions}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Allow ${message.title}`}
+          accessibilityLabel={long ? `Show all of ${message.title}` : `Allow ${message.title}`}
           accessibilityState={{ disabled: busy }}
           disabled={busy}
-          onPress={() => void decide('approve')}
+          onPress={long ? onShowAll : () => void decide('approve')}
           style={[styles.button, { backgroundColor: palette.accent, opacity: busy ? 0.5 : 1 }]}
         >
-          <Text style={[styles.buttonText, { color: palette.onAccent }]}>Allow</Text>
+          <Text style={[styles.buttonText, { color: palette.onAccent }]}>
+            {long ? 'Show all' : 'Allow'}
+          </Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -185,6 +215,7 @@ const styles = StyleSheet.create({
     gap: 12,
     marginVertical: 6,
   },
+  words: { gap: 12 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   micro: { fontFamily: font.microLabel, fontSize: type.microLabel.fontSize, letterSpacing: 1.4 },
