@@ -224,8 +224,8 @@ describe('Indonesian trial: TTS router (ADR-059)', () => {
   it('speaks Tamil with the default Cartesia voice, or the caller’s own Cartesia one (ADR-069)', () => {
     const { r, made } = router();
     const archie = CARTESIA_VOICES.find((v) => v.id === 'cartesia-archie-en')!.voiceUuid;
-    r.forCall('flux-gemma-en', { language: 'ta' }, { primaryFirst: true });
-    r.forCall('cartesia-archie-en', { language: 'ta' }, { primaryFirst: true });
+    r.forCall('flux-gemma-en', { language: 'ta' }, { noBackup: true });
+    r.forCall('cartesia-archie-en', { language: 'ta' }, { noBackup: true });
     expect(made).toEqual([`cartesia ${DEFAULT} ta`, `cartesia ${archie} ta`]);
   });
 

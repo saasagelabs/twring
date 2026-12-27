@@ -216,7 +216,7 @@ class DeepgramSttSession implements SttSession {
     if (!turn.success) return; // Connected, metadata, and future message types are ignored.
     const { event, turn_index: turnIndex, transcript, words, languages } = turn.data;
     const partial = () =>
-      this.emitPartial(turnIndex, transcript, turnLanguages(languages, words).languages);
+      this.emitPartial(turnIndex, transcript, () => turnLanguages(languages, words));
     switch (event) {
       case 'StartOfTurn':
         this.lastPartial = '';
@@ -246,10 +246,14 @@ class DeepgramSttSession implements SttSession {
   }
 
   /** Flux repeats unchanged transcripts every ~250 ms; only changes are worth forwarding. */
-  private emitPartial(turnIndex: number, text: string, languages?: TurnLanguages): void {
+  private emitPartial(
+    turnIndex: number,
+    text: string,
+    languages: () => { languages?: TurnLanguages },
+  ): void {
     if (text === this.lastPartial) return;
     this.lastPartial = text;
-    this.onEvent({ type: 'partial', turnIndex, text, ...(languages && { languages }) });
+    this.onEvent({ type: 'partial', turnIndex, text, ...languages() });
   }
 }
 

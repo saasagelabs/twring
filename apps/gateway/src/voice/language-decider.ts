@@ -80,6 +80,77 @@ function liveLanguage(
   );
 }
 
+/** Whether any of the text is in the letters of a live language: an English voice cannot read it. */
+export function writtenIn(text: string, language: SpeakerLanguage): boolean {
+  return LIVE_LANGUAGES.some((live) => live === language && LIVE_SCRIPTS[live].test(text));
+}
+
+const ENGLISH_ASKED = new Set([
+  'speak english',
+  'speak in english',
+  'switch to english',
+  'wrong language',
+]);
+/** These ask for it only with a "please". */
+const ENGLISH_ASKED_PLEASE = new Set(['english', 'in english']);
+
+/** A whole turn of at most 4 words asking for English ("speak English", "English please"). */
+export function asksForEnglish(text: string): boolean {
+  const words = text.toLowerCase().match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? [];
+  if (words.length > 4) return false;
+  const rest = words.filter((word) => word !== 'please');
+  const phrase = rest.join(' ');
+  return (
+    ENGLISH_ASKED.has(phrase) || (rest.length < words.length && ENGLISH_ASKED_PLEASE.has(phrase))
+  );
+}
+
+/** When a switch is undone by itself, and what settles it for good (ADR-069). */
+export const UNDO = { englishTurns: 2, confirmWords: 2, confirmConfidence: 0.8 } as const;
+
+/**
+ * The turns after a switch: was it wrong? Until one clear turn in the new language confirms it, two
+ * English turns in a row undo it. Asking for English undoes it at any time.
+ */
+export class SwitchWatch {
+  confirmed = false;
+  turns = 0;
+  englishTurns = 0;
+  private run = 0;
+  private last = -1;
+
+  constructor(readonly language: SpeakerLanguage) {}
+
+  /** A finished turn; `ownVoice` says whether it was the agent's own voice, which never counts. */
+  turn(
+    event: Extract<SttEvent, { type: 'turn_ended' }>,
+    ownVoice: () => boolean,
+  ): 'english' | 'asked' | undefined {
+    if (event.turnIndex <= this.last) return undefined; // the same end again
+    this.last = event.turnIndex;
+    if (ownVoice()) return undefined;
+    this.turns += 1;
+    const { words = 0, byCode = {} } = event.languages ?? {};
+    const own = byCode[this.language] ?? 0;
+    const english = words >= DECIDER.minWords && (byCode.en ?? 0) / words >= DECIDER.englishShare;
+    if (english) this.englishTurns += 1;
+    if (asksForEnglish(event.text)) return 'asked';
+    if (this.confirmed) return undefined;
+    if (
+      words >= UNDO.confirmWords &&
+      own === words &&
+      (event.confidence?.mean ?? 0) >= UNDO.confirmConfidence
+    ) {
+      this.confirmed = true;
+      return undefined;
+    }
+    // A short turn in no clear language leaves the run as it was.
+    if (english) this.run += 1;
+    else if (own > 0 || words >= DECIDER.minWords) this.run = 0;
+    return this.run >= UNDO.englishTurns ? 'english' : undefined;
+  }
+}
+
 /** English turns remembered for the comparison; a turn is judged half a second after it ends. */
 const MAX_ENGLISH_TURNS = 16;
 

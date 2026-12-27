@@ -28,6 +28,7 @@ import {
   type CallerOnset,
   type DuckSnapshot,
 } from '../voice/duck';
+import { asksForEnglish, writtenIn } from '../voice/language-decider';
 import {
   CallerVoiceDiagnostics,
   type EpisodeDuckOutcome,
@@ -68,12 +69,20 @@ import {
   progressLine,
   spokenActivityLabel,
 } from './presence';
-import { CHECK_IN_WORDS, LINES, STOP_WORDS, type LineLanguage } from './lines';
+import {
+  CHECK_IN_WORDS,
+  LINES,
+  PHONE_ONLY_APPROVALS,
+  STOP_WORDS,
+  type LineLanguage,
+} from './lines';
 import { SpeechTextFilter } from './speech-text';
 import {
+  APPROVAL_PHONE_REASK,
   APPROVAL_TIMEOUT_MS,
   MAX_APPROVAL_WORDS,
   UNKNOWN_AGENT_NAME,
+  approvalPhonePrompt,
   approvalPrompt,
   approvalTitle,
   approvalVoiceDecision,
@@ -568,7 +577,9 @@ interface Turn {
   /** The agent's stream failed after some of the answer was spoken: say so once it has played. */
   replyBroken: boolean;
   /** The agent ran out of time, or failed, before any words: once the turn is over, Twring says so. */
-  noAnswer: 'timeout' | 'failed' | undefined;
+  noAnswer: 'timeout' | 'failed' | 'unread' | undefined;
+  /** The rest of this answer is only on the screen: the voice was lost or cannot read it (ADR-069). */
+  unread: boolean;
   /** Twring already told the caller this turn's request was not approved. */
   saidNo: boolean;
   totalBudgetRemaining: number;
@@ -607,8 +618,13 @@ interface PendingApproval {
   reasked: boolean;
   /** Wall time it was asked: an answer the owner started before then was not to this question. */
   askedAt: number;
-  /** The language it was asked in: the call may switch before it is answered (ADR-069). */
+  /**
+   * The language whose spoken answers count: the one it was asked in, or one the call switched to
+   * since that takes none (ADR-069). It never goes back, so such an approval stays phone only.
+   */
   language: LineLanguage;
+  /** The question, in the language of Twring's lines now. */
+  prompt: () => string;
   /** What the phone was shown, sent again when the phone rejoins. */
   message: StatusMessage;
 }
@@ -617,6 +633,8 @@ interface PendingApproval {
 interface Cue {
   generationId: string;
   kind: 'progress' | 'stopped' | 'approval' | 'ack' | 'reply_broken' | 'notice';
+  /** The words, in the language of Twring's lines now. */
+  line: () => string;
   /** The working turn a progress line is about. */
   turnId?: string;
 }
@@ -698,10 +716,12 @@ export class ConversationController {
   /** A progress line, "Okay, stopped." (ADR-028) or an acknowledgement (ADR-032) playing. */
   private cue: Cue | undefined;
   /** A "no answer" line still owed: it waits for the caller's noise, or another line, to end. */
-  private owedLine: { turnId: string; reason: 'timeout' | 'failed' } | undefined;
+  private owedLine: { turnId: string; reason: 'timeout' | 'failed' | 'unread' } | undefined;
   /** Acknowledgements spoken this call, to take turns between the lines (ADR-032). */
   private acks = 0;
   private language: LineLanguage;
+  /** A language the call was in and left (ADR-069): its words are never given to the voice again. */
+  private left: LineLanguage | undefined;
   /**
    * What the owner said while the agent was working with tools (ADR-026): sent as the next turn
    * once the current one finishes, instead of cancelling its work.
@@ -1239,9 +1259,95 @@ export class ConversationController {
     return this.audibleGenerations().some((g) => g.text.trim() !== '');
   }
 
-  /** The caller speaks another language from now on (ADR-069): Twring's own lines and words follow. */
+  /**
+   * The caller speaks another language from now on (ADR-069): Twring's own lines and words follow. An
+   * approval already asked is answered on the phone only, when the new language's are.
+   */
   setLanguage(language: LineLanguage): void {
     this.language = language;
+    const approval = this.turn?.approval;
+    if (approval !== undefined && PHONE_ONLY_APPROVALS.has(language)) approval.language = language;
+  }
+
+  /**
+   * Back from `left` to `language` (ADR-069), whose voice cannot read `left`. When the voice failed,
+   * whatever waits for it is dropped and one line says so. When the switch was undone, the caller's
+   * turn comes right after this: only words in `left` are dropped, without a line.
+   */
+  leaveLanguage(
+    left: LineLanguage,
+    language: LineLanguage,
+    reason: 'voice_failed' | 'undone',
+  ): void {
+    if (this.closed) return;
+    this.language = language;
+    this.left = left;
+    const failed = reason === 'voice_failed';
+    const { turn, cue } = this;
+    const { speech } = this.options;
+    /** Its audio has all arrived: it plays to its end. */
+    const delivered = (id: string) => speech.totalAudioMs(id) !== undefined;
+    const cueLost = cue !== undefined && !delivered(cue.generationId);
+    if (cueLost) this.cutCue('superseded');
+    if (turn !== undefined && !turn.muted) {
+      if (turn.visible === '')
+        turn.filter = new SpeechTextFilter({ codeNote: LINES[language].codeOnScreen });
+      const id = turn.generationId;
+      const waiting = id !== undefined && !delivered(id) ? this.generationText(id) : '';
+      const lost = (text: string) => text.trim() !== '' && (failed || writtenIn(text, left));
+      if (turn.inherited && lost(waiting)) {
+        // The answer before this turn's: this turn still gets its own.
+        this.dropGeneration(turn);
+        if (failed && !this.userSpeaking)
+          this.speakCue(() => LINES[this.language].replyBroken, 'reply_broken');
+      }
+      if (lost(turn.heldSpeech) || (!turn.inherited && lost(waiting))) {
+        this.log('answer_unread', { turn_id: turn.id, reason });
+        // The transcript keeps what was heard, as after a cut.
+        if (turn.heard) this.recordAgent(turn, true);
+        this.stopCaptionTicker(turn);
+        if (!turn.inherited && turn.generationId !== undefined) this.dropGeneration(turn);
+        turn.heldSpeech = '';
+        this.leaveUnread(turn, turn.heard);
+        this.sendText(turn, turn.agentDone);
+        this.settleSpeech(turn);
+      }
+    }
+    // The caller has not heard an approval's question in this language yet.
+    const approval = this.turn?.approval;
+    if (approval !== undefined && (cueLost || !failed)) {
+      this.cutCue('superseded');
+      this.speakCue(approval.prompt, 'approval', this.turn);
+    } else if (failed && cueLost && this.cue === undefined && !this.userSpeaking) {
+      this.speakCue(cue.line, cue.kind, cue.turnId === this.turn?.id ? this.turn : undefined);
+    }
+  }
+
+  private generationText(id: string): string {
+    return this.generations.find((g) => g.id === id)?.text ?? '';
+  }
+
+  /** The words the turn gave the voice stop, and nothing of them comes back. */
+  private dropGeneration(turn: Turn): void {
+    this.generationEnded(turn.generationId, false);
+    this.clearGeneration(turn);
+    this.options.speech.cancel('superseded');
+  }
+
+  /**
+   * The rest of the turn's answer is only shown. Once the turn is over, Twring says that the rest was
+   * lost, or, when nothing of it was `said`, that the answer is on the screen.
+   */
+  private leaveUnread(turn: Turn, said: boolean): void {
+    turn.unread = true;
+    turn.captionsWhole = true;
+    if (said) turn.replyBroken = true;
+    else turn.noAnswer = 'unread';
+  }
+
+  /** Words of a language the call left: the voice it went back to cannot read them (ADR-069). */
+  private unreadable(text: string): boolean {
+    return this.left !== undefined && writtenIn(text, this.left);
   }
 
   /** The same answer for an onlooker (language detection, ADR-068): changes nothing here. */
@@ -1317,6 +1423,28 @@ export class ConversationController {
     }
   }
 
+  private judgeEcho(
+    text: string,
+    utterance: Utterance,
+  ): { echo: boolean; words: string[]; overlap: number } {
+    const window = this.extendSpans(utterance);
+    const words = echoWords(text);
+    const matched = echoPrefixLength(words, window);
+    const exact = !utterance.real && matched === words.length;
+    const verdict = judgeCommit(words, window);
+    return {
+      echo: exact || verdict.echo,
+      words,
+      overlap: words.length === 0 ? 1 : round2(Math.max(matched / words.length, verdict.overlap)),
+    };
+  }
+
+  /** Whether `userTurn` would drop these finished words as the agent's own voice, asked just before. */
+  isOwnVoice(text: string): boolean {
+    const { utterance } = this;
+    return utterance?.audibleStart === true && this.judgeEcho(text, utterance).echo;
+  }
+
   /** A committed user turn: sent to the agent exactly once, superseding any turn in progress. */
   userTurn(text: string): void {
     if (this.closed) return;
@@ -1340,14 +1468,8 @@ export class ConversationController {
       // the leading run of the agent's audible words is stripped (never proved real by a partial),
       // or if it follows those words allowing for a misheard one (judgeCommit, even if proved real:
       // one misheard word in a partial must not let the echo through, issue 80).
-      const window = this.extendSpans(utterance);
-      const words = echoWords(text);
-      const matched = echoPrefixLength(words, window);
-      const exact = !utterance.real && matched === words.length;
-      const verdict = judgeCommit(words, window);
-      const overlap =
-        words.length === 0 ? 1 : round2(Math.max(matched / words.length, verdict.overlap));
-      if (!exact && !verdict.echo) {
+      const { echo, words, overlap } = this.judgeEcho(text, utterance);
+      if (!echo) {
         this.log('echo_passed', { phase: 'commit', words: words.length, overlap });
       } else {
         // The agent's own voice, committed by STT: dropped as if it were noise.
@@ -1662,7 +1784,7 @@ export class ConversationController {
     });
     this.supersede();
     this.updateFloor();
-    if (working) this.speakCue(LINES[this.language].stopped, 'stopped');
+    if (working) this.speakCue(() => LINES[this.language].stopped, 'stopped');
   }
 
   /**
@@ -1764,10 +1886,14 @@ export class ConversationController {
             : undefined
           : (superseded.answered ? superseded.spoken : superseded.carried).trim();
     const carry =
-      carried !== undefined && carried !== '' && carried.length <= MAX_CARRIED_SPEECH_CHARS
+      carried !== undefined &&
+      carried !== '' &&
+      carried.length <= MAX_CARRIED_SPEECH_CHARS &&
+      superseded?.unread !== true &&
+      !this.unreadable(carried)
         ? carried
         : undefined;
-    // Too long to speak before the next answer: it stays on screen only.
+    // Too long to speak before the next answer, or unreadable for the voice: on screen only.
     if (carried !== undefined && carried !== '' && carry === undefined)
       this.log('unheard_answer_not_carried', { text_chars: carried.length });
     const carriedVisible =
@@ -1833,6 +1959,7 @@ export class ConversationController {
         (superseded !== undefined && !superseded.heard && superseded.acked) || carry !== undefined,
       replyBroken: false,
       noAnswer: undefined,
+      unread: false,
       saidNo: false,
       totalBudgetRemaining: this.timeouts.totalMs,
       totalBudgetStartedAt: this.options.scheduler.now(),
@@ -2243,7 +2370,7 @@ export class ConversationController {
     this.cutCue('superseded');
     const cancelTimeout = this.options.scheduler.setTimeout(() => {
       if (this.resolveApproval(event.approval_id, 'deny', 'timeout'))
-        this.speakCue(LINES[this.language].approvalTimeout, 'approval');
+        this.speakCue(() => LINES[this.language].approvalTimeout, 'approval');
     }, APPROVAL_TIMEOUT_MS);
     const agentName = this.options.agentName || UNKNOWN_AGENT_NAME;
     const askedAt = this.wallClock();
@@ -2259,18 +2386,23 @@ export class ConversationController {
       ...(description !== '' && { description }),
       expires_at: new Date(askedAt + APPROVAL_TIMEOUT_MS).toISOString(),
     };
+    const prompt = () =>
+      turn.approval !== undefined && this.phoneOnlyInEnglish(turn.approval)
+        ? approvalPhonePrompt(agentName, event.action)
+        : approvalPrompt(agentName, event.action, this.language);
     turn.approval = {
       id: event.approval_id,
       cancelTimeout,
       reasked: false,
       askedAt,
       language: this.language,
+      prompt,
       message,
     };
     this.log('approval_required', { turn_id: turn.id, action: event.action });
     this.options.send(message);
     this.updateFloor();
-    this.speakCue(approvalPrompt(agentName, event.action, this.language), 'approval', turn);
+    this.speakCue(prompt, 'approval', turn);
   }
 
   /** Returns false for unknown or already decided approvals. */
@@ -2308,7 +2440,7 @@ export class ConversationController {
     turn.lastTextAt = this.options.scheduler.now();
     this.scheduleProgress(turn);
     if (decision === 'deny' && (by === 'voice' || by === 'tap'))
-      this.speakCue(LINES[this.language].approvalDenied, 'approval');
+      this.speakCue(() => LINES[this.language].approvalDenied, 'approval');
     // Words that waited for the question play now; after a no, once Twring's line has ended
     // (speechState), and never on a stop.
     else if (decision === 'approve' || !notifyAgent) this.releaseAfterCue(turn);
@@ -2360,7 +2492,11 @@ export class ConversationController {
             approval.language,
           ) !== undefined,
       );
-    if (words.length > MAX_APPROVAL_WORDS && !opensWithAnswer) {
+    // After an undo (ADR-069) "speak English" is for the agent too, however short it is.
+    if (
+      (words.length > MAX_APPROVAL_WORDS && !opensWithAnswer) ||
+      (this.left !== undefined && asksForEnglish(text))
+    ) {
       this.queueTurn(turn, text, spokenFrom ?? this.wallClock());
       return;
     }
@@ -2371,10 +2507,21 @@ export class ConversationController {
     if (!approval.reasked) {
       approval.reasked = true;
       this.cutCue('superseded');
-      this.speakCue(LINES[this.language].approvalReask, 'approval');
+      this.speakCue(
+        () =>
+          this.phoneOnlyInEnglish(approval)
+            ? APPROVAL_PHONE_REASK
+            : LINES[this.language].approvalReask,
+        'approval',
+      );
       return true;
     }
     return false;
+  }
+
+  /** No spoken answer counts for it, though Twring's lines are English (again). */
+  private phoneOnlyInEnglish(approval: PendingApproval): boolean {
+    return this.language === 'en' && PHONE_ONLY_APPROVALS.has(approval.language);
   }
 
   /**
@@ -2425,7 +2572,13 @@ export class ConversationController {
    * while an ended generation is still playing out (appending to it would be lost).
    */
   private speak(turn: Turn, text: string): void {
-    if (turn.muted) return;
+    if (turn.muted || turn.unread) return;
+    if (this.unreadable(turn.heldSpeech + text)) {
+      if (this.unreadable(turn.heldSpeech)) turn.heldSpeech = '';
+      const begun = turn.generationId !== undefined && !turn.inherited;
+      this.leaveUnread(turn, turn.heard || begun || turn.heldSpeech.trim() !== '');
+      return;
+    }
     turn.spoken += text;
     // New words after an approval question was asked in full: the agent went on without its answer
     // (some never say so). They are spoken; words from before the question still wait for it.
@@ -2505,6 +2658,7 @@ export class ConversationController {
    */
   private settleSpeech(turn: Turn): void {
     if (!turn.agentDone || turn.generationId !== undefined) return;
+    if (this.unreadable(turn.heldSpeech)) this.speak(turn, '');
     if (!turn.muted && turn.heldSpeech.trim() !== '') {
       if (this.speechWaits) return;
       turn.heldBoundary = false;
@@ -2710,7 +2864,7 @@ export class ConversationController {
         this.owedLine = { turnId: turn.id, reason: turn.noAnswer };
         this.sayOwedLine();
       } else if (turn.replyBroken && !this.userSpeaking)
-        this.speakCue(LINES[this.language].replyBroken, 'reply_broken');
+        this.speakCue(() => LINES[this.language].replyBroken, 'reply_broken');
     }
     // Hang up only after a reply the owner heard to the end; a barge-in means they want to talk.
     if (turn.hangupRequested && !turn.muted && !turn.yielded) this.scheduleHangup();
@@ -2732,8 +2886,12 @@ export class ConversationController {
     )
       return;
     this.owedLine = undefined;
-    const line = owed.reason === 'failed' ? 'agentFailed' : 'noAnswer';
-    this.speakCue(LINES[this.language][line], 'reply_broken');
+    const { reason } = owed;
+    this.speakCue(() => {
+      const lines = LINES[this.language];
+      if (reason === 'timeout') return lines.noAnswer;
+      return (reason === 'unread' ? lines.answerOnScreen : undefined) ?? lines.agentFailed;
+    }, 'reply_broken');
     this.log('no_answer_line', { turn_id: owed.turnId, reason: owed.reason });
   }
 
@@ -2758,7 +2916,7 @@ export class ConversationController {
       turn?.approval !== undefined
     )
       return false;
-    return this.speakCue(LINES[this.language][kind], 'notice') !== undefined;
+    return this.speakCue(() => LINES[this.language][kind], 'notice') !== undefined;
   }
 
   /**
@@ -2909,9 +3067,9 @@ export class ConversationController {
     )
       return;
     turn.acked = true;
-    const line = ackLine(this.acks, this.language);
+    const { acks } = this;
     this.acks += 1;
-    const generationId = this.speakCue(line, 'ack', turn);
+    const generationId = this.speakCue(() => ackLine(acks, this.language), 'ack', turn);
     this.log('ack_line', { turn_id: turn.id, generation_id: generationId });
   }
 
@@ -2997,12 +3155,12 @@ export class ConversationController {
       label_kind: labelKind,
       line: turn.progressLines,
     });
-    this.speakCue(progressLine(activity, this.language), 'progress', turn);
+    this.speakCue(() => progressLine(activity, this.language), 'progress', turn);
     this.scheduleProgress(turn);
   }
 
-  /** Speaks `text` as Twring's own line through the normal TTS path: echo-matched, barge-in-able. */
-  private speakCue(text: string, kind: Cue['kind'], turn?: Turn): string | undefined {
+  /** Speaks `line` as Twring's own line through the normal TTS path: echo-matched, barge-in-able. */
+  private speakCue(line: () => string, kind: Cue['kind'], turn?: Turn): string | undefined {
     // The agent's own words win over Twring's line (ADR-028). Beginning a line would also cut that
     // speech in the pipeline without the turn ever hearing it finished.
     if (this.turn?.generationId !== undefined) {
@@ -3012,9 +3170,10 @@ export class ConversationController {
     const { speech, scheduler } = this.options;
     // Timed from now: the pipeline's first-audio figure is about the agent's answer, not this line.
     const generationId = speech.begin(scheduler.now());
+    const text = line();
     this.audibleGenerations(); // prunes generations no longer audible
     this.generations.push({ id: generationId, text, played: false, finished: false, cue: true });
-    this.cue = { generationId, kind, ...(turn !== undefined && { turnId: turn.id }) };
+    this.cue = { generationId, kind, line, ...(turn !== undefined && { turnId: turn.id }) };
     speech.append(generationId, text);
     speech.end(generationId);
     return generationId;

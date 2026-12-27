@@ -133,7 +133,7 @@ describe('another voice in the middle of a call (ADR-069)', () => {
     expect(p.failed()).toBe(0);
   });
 
-  it('cannot open twice, even when refused: the old voice is back and says the answer', async () => {
+  it('cannot open twice, even when refused: the old voice is back without the answer', async () => {
     for (const error of [DROP, REFUSED]) {
       const p = await setup();
       const id = p.say('One sentence here.');
@@ -144,10 +144,10 @@ describe('another voice in the middle of a call (ADR-069)', () => {
       await flushMicrotasks();
       expect(p.failed()).toBe(1);
       expect(p.old.opens).toBe(2);
-      expect(p.old.calls.at(-1)).toBe(`flush ${id}`);
-      p.old.send(audio(id));
-      p.old.send({ type: 'done', generationId: id });
-      expect(p.speech).toEqual(['playing', 'finished']);
+      expect(p.old.calls).toEqual([`speak ${id} One sentence here.`, `flush ${id}`]);
+      expect(p.speech).toEqual(['playing', 'failed']);
+      const next = p.say('And now this.');
+      expect(p.old.calls.at(-1)).toBe(`flush ${next}`);
       expect(p.logger.names()).toContain('tts_restored');
       expect(p.fatal).toEqual([]);
     }
@@ -164,7 +164,48 @@ describe('another voice in the middle of a call (ADR-069)', () => {
     expect(p.old.calls).toContain(`speak ${id} Hello.`);
   });
 
-  it('once heard it is the call’s voice: a drop reopens it, a refusal ends the call as always', async () => {
+  it('refused with an answer waiting: back to the old voice before the answer is reported lost', async () => {
+    const p = await setup();
+    await p.replace();
+    p.say('வணக்கம்.');
+    const order: string[] = [];
+    p.pipeline.replaceTts(p.next, () => order.push(`failed after ${p.speech.length} reports`));
+    await flushMicrotasks();
+    p.next.send({ type: 'error', error: REFUSED });
+    await flushMicrotasks();
+    expect(order).toEqual(['failed after 0 reports']);
+    expect(p.speech).toEqual(['failed']);
+  });
+
+  it('one silent answer: the old voice is back, the call goes on', async () => {
+    const p = await setup();
+    await p.replace();
+    const id = p.say('வணக்கம்.');
+    p.next.send({ type: 'generation_error', generationId: id, error: REFUSED });
+    await flushMicrotasks();
+    expect(p.fatal).toEqual([]);
+    expect(p.failed()).toBe(1);
+    expect(p.speech).toEqual(['failed']);
+    expect(p.old.opens).toBe(2);
+    expect(p.old.calls).toEqual([]);
+  });
+
+  it('keeps dropping before a sound: the old voice is back, the call goes on', async () => {
+    const p = await setup();
+    p.pipeline.replaceTts(p.next, () => undefined);
+    p.say('வணக்கம்.');
+    await flushMicrotasks();
+    for (let i = 0; i < 6 && p.old.opens === 1; i += 1) {
+      p.next.send({ type: 'error', error: DROP });
+      p.scheduler.advance(3_000);
+      await flushMicrotasks();
+    }
+    expect(p.old.opens).toBe(2);
+    expect(p.old.calls).toEqual([]);
+    expect(p.fatal).toEqual([]);
+  });
+
+  it('once heard it is the call’s voice: a drop reopens it, a refusal goes back to the old one', async () => {
     const p = await setup();
     await p.replace();
     const id = p.say('வணக்கம்.');
@@ -176,8 +217,13 @@ describe('another voice in the middle of a call (ADR-069)', () => {
     expect(p.next.opens).toBe(2);
     expect(p.old.opens).toBe(1);
     p.next.send({ type: 'error', error: REFUSED });
+    await flushMicrotasks();
+    expect(p.fatal).toEqual([]);
+    expect(p.failed()).toBe(1);
+    expect(p.old.opens).toBe(2);
+    // There is no third voice.
+    p.old.send({ type: 'error', error: REFUSED });
     expect(p.fatal).toEqual(['tts auth_failed']);
-    expect(p.failed()).toBe(0);
   });
 
   it('replaced while the old voice was reconnecting: only the new one opens', async () => {
@@ -188,6 +234,61 @@ describe('another voice in the middle of a call (ADR-069)', () => {
     await flushMicrotasks();
     expect(p.old.opens).toBe(1);
     expect(p.next.opens).toBe(1);
+  });
+
+  describe('and back again (undo)', () => {
+    it('an answer in progress goes on in the first voice, once', async () => {
+      const p = await setup();
+      await p.replace();
+      const id = p.say('One sentence here. And another one.');
+      p.next.send(audio(id));
+      p.pipeline.undoReplaceTts();
+      await flushMicrotasks();
+      p.next.send(audio(id));
+      expect(p.next.closed).toBe(1);
+      expect(p.old.calls[0]).toMatch(/^speak gen_1 .*And another one\.$/);
+      p.old.send(audio(id));
+      p.old.send({ type: 'done', generationId: id });
+      expect(p.speech).toEqual(['playing', 'finished']);
+      expect(p.failed()).toBe(0);
+      // A drop after it reopens the first voice.
+      p.old.send({ type: 'error', error: DROP });
+      p.scheduler.advance(250);
+      await flushMicrotasks();
+      expect([p.old.opens, p.next.opens]).toEqual([3, 1]);
+    });
+
+    it('while the new voice is still failing to open: it is not tried again', async () => {
+      const p = await setup();
+      p.next.failures = [DROP, DROP];
+      await p.replace();
+      p.pipeline.undoReplaceTts();
+      p.scheduler.advance(5_000);
+      await flushMicrotasks();
+      expect([p.old.opens, p.next.opens]).toEqual([2, 1]);
+      expect(p.failed()).toBe(0);
+      const id = p.say('Hello.');
+      expect(p.old.calls).toContain(`speak ${id} Hello.`);
+    });
+
+    it('the first voice cannot open: the present one goes on with the answer', async () => {
+      const p = await setup();
+      await p.replace();
+      const id = p.say('Hello.');
+      const open = p.old.open.bind(p.old);
+      p.old.open = (onEvent) => {
+        p.old.failNextOpen = REFUSED;
+        return open(onEvent);
+      };
+      p.pipeline.undoReplaceTts();
+      await flushMicrotasks();
+      p.scheduler.advance(250);
+      await flushMicrotasks();
+      expect(p.next.opens).toBe(2);
+      expect(p.next.calls.at(-1)).toBe(`flush ${id}`);
+      expect(p.fatal).toEqual([]);
+      expect(p.speech).toEqual([]);
+    });
   });
 
   it('a call that ended opens nothing, and closes a voice that was still opening', async () => {

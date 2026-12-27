@@ -24,6 +24,14 @@ export function approvalPrompt(
 ): string {
   return LINES[language].approvalPrompt(agentName, action);
 }
+/**
+ * For an approval that only the phone answers (ADR-069), once Twring's lines are English again: the
+ * English lines would invite a spoken answer that does not count.
+ */
+export const APPROVAL_PHONE_REASK = 'Please answer on your phone.';
+export function approvalPhonePrompt(agentName: string, action: ApprovalAction): string {
+  return `${agentName} wants to ${APPROVAL_PHRASES[action]}. ${APPROVAL_PHONE_REASK}`;
+}
 const YES = [
   'yes',
   'yeah',

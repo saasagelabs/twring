@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import clips from '../../test/fixtures/language-clips.json';
 
-import { LanguageDecider, countWords, scriptShare, type Judgement } from './language-decider';
+import {
+  LanguageDecider,
+  SwitchWatch,
+  asksForEnglish,
+  countWords,
+  scriptShare,
+  writtenIn,
+  type Judgement,
+} from './language-decider';
 import type { SttEvent } from './types';
 
 interface Heard {
@@ -511,5 +519,104 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
     expect(scriptShare('ஹலோ, நான் பேசுறது கேக்குதா?', 'ta')).toBe(1);
     expect(scriptShare('ஹலோ - world', 'ta')).toBe(0.5);
     expect(scriptShare('', 'ta')).toBe(0);
+  });
+});
+
+describe('asking for English', () => {
+  it.each([
+    'speak English',
+    'Speak in English.',
+    'SWITCH TO ENGLISH!',
+    'English, please.',
+    'in English please',
+    'Please speak in English',
+    'Wrong language.',
+  ])('%s', (said) => expect(asksForEnglish(said)).toBe(true));
+
+  it.each([
+    '',
+    'English',
+    'in English',
+    "don't speak English",
+    'do not speak English',
+    'I speak English',
+    'can you please speak English',
+    'speak English to my brother tomorrow',
+    'wrong language model',
+    'speak Englishman',
+    'speak English சரி',
+  ])('not: %s', (said) => expect(asksForEnglish(said)).toBe(false));
+});
+
+it('knows its own letters, and no others', () => {
+  expect(writtenIn('Meeting சரி', 'ta')).toBe(true);
+  expect(writtenIn('Meeting ok, नमस्ते', 'ta')).toBe(false);
+  expect(writtenIn('नमस्ते', 'hi')).toBe(false); // not a language a call switches to
+});
+
+describe('the turns after a switch (ADR-069)', () => {
+  type Said = [byCode: Record<string, number>, confidence?: number, own?: boolean];
+  const EN: Said = [{ en: 6 }];
+  const run = (turns: Said[]) => {
+    const watch = new SwitchWatch('ta');
+    const results = turns.map(([byCode, confidence = 0.95, own = false], turnIndex) => {
+      const words = Object.values(byCode).reduce((a, b) => a + b, 0);
+      return watch.turn(
+        {
+          type: 'turn_ended',
+          turnIndex,
+          text: text(words),
+          confidence: summary(confidence),
+          languages: { codes: Object.keys(byCode), words, byCode },
+        },
+        () => own,
+      );
+    });
+    return { watch, last: results.at(-1), early: results.slice(0, -1).some((r) => r) };
+  };
+
+  it.each<[string, Said[], boolean]>([
+    ['two English turns', [EN, EN], true],
+    ['one', [EN], false],
+    ['9 of 10 words', [EN, [{ en: 9, ta: 1 }]], true],
+    ['8 of 10 words', [EN, [{ en: 8, ta: 2 }]], false],
+    ['short English turns do not count', [EN, [{ en: 4 }], [{ en: 4 }]], false],
+    ['and do not break the run', [EN, [{ en: 1 }], EN], true],
+    ['a Tamil word between breaks it', [EN, [{ ta: 1 }], EN], false],
+    ['a long turn in another language breaks it', [EN, [{ es: 6 }], EN], false],
+    ['two clear Tamil words settle it', [[{ ta: 2 }, 0.8], EN, EN, EN], false],
+    ['also after one English turn', [EN, [{ ta: 2 }], EN, EN], false],
+    ['not when unsure', [[{ ta: 2 }, 0.79], EN, EN], true],
+    ['not when mixed', [[{ ta: 5, en: 1 }], EN, EN], true],
+    ['the agent’s own English does not count', [EN, [{ en: 6 }, 0.95, true]], false],
+    ['nor does its own Tamil settle it', [[{ ta: 4 }, 0.95, true], EN, EN], true],
+  ])('%s', (_name, turns, undone) => {
+    const { last, early } = run(turns);
+    expect(early).toBe(false);
+    expect(last).toBe(undone ? 'english' : undefined);
+  });
+
+  it('the same end twice is one turn; no tags count for nothing', () => {
+    const watch = new SwitchWatch('ta');
+    const turn = (turnIndex: number, languages?: object) =>
+      watch.turn(
+        {
+          type: 'turn_ended',
+          turnIndex,
+          text: 'please check the weather for me',
+          ...(languages && { languages: { codes: ['en'], words: 6, byCode: { en: 6 } } }),
+        },
+        () => false,
+      );
+    expect([turn(0, {}), turn(0, {}), turn(1), turn(2)]).toEqual(Array(4).fill(undefined));
+    expect(turn(3, {})).toBe('english');
+  });
+
+  it('asked for by voice, also once settled, but never in the agent’s own voice', () => {
+    const { watch } = run([[{ ta: 5 }]]);
+    const ask = (turnIndex: number, own: boolean) =>
+      watch.turn({ type: 'turn_ended', turnIndex, text: 'Speak English.' }, () => own);
+    expect(ask(1, true)).toBeUndefined();
+    expect(ask(2, false)).toBe('asked');
   });
 });

@@ -30,9 +30,11 @@ import { ECHO_FINISHED_TAIL_MS, ECHO_TAIL_MS, echoWords } from './echo';
 import { LINES } from './lines';
 import {
   APPROVAL_DENIED_LINE,
+  APPROVAL_PHONE_REASK,
   APPROVAL_REASK,
   APPROVAL_TIMEOUT_LINE,
   APPROVAL_TIMEOUT_MS,
+  approvalPhonePrompt,
   approvalVoiceDecision,
 } from './approvals';
 import {
@@ -7125,11 +7127,56 @@ describe('an approval when the call switches to Tamil (ADR-069)', () => {
     return t;
   };
 
-  it('asked in English, it still takes a spoken yes', async () => {
-    const { conversation, adapter } = await ask('after');
-    conversation.userTurn('yes');
-    expect(adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
+  it('asked in English, it is phone only from the switch on', async () => {
+    const { conversation, adapter, speech } = await ask('after');
+    for (const said of ['yes', 'no', 'yes please']) conversation.userTurn(said);
+    expect(adapter.approvalDecisions).toEqual([]);
+    expect(speech.calls.join(' ')).toContain(LINES.ta.approvalReask);
+    expect(conversation.resolveApproval('apr_1', 'deny', 'tap')).toBe(true);
     conversation.close();
+  });
+
+  it('a stop still refuses it', async () => {
+    const { conversation, adapter } = await ask('after');
+    conversation.userTurn('stop');
+    expect(adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'deny' }]);
+    conversation.close();
+  });
+
+  it.each(['before', 'after'] as const)(
+    'asked %s the switch, it stays phone only after an undo, and the lines say so',
+    async (when) => {
+      const { conversation, adapter, speech } = await ask(when);
+      conversation.leaveLanguage('ta', 'en', 'undone');
+      expect(speech.calls.join(' ')).toContain(approvalPhonePrompt('Hermes', 'delete_files'));
+      conversation.userTurn('speak English');
+      conversation.userTurn('yes');
+      conversation.userTurn('no');
+      expect(adapter.approvalDecisions).toEqual([]);
+      expect(speech.calls.at(-2)).toContain(APPROVAL_PHONE_REASK);
+      expect(speech.calls.join(' ')).not.toContain(LINES.en.approvalReask);
+      expect(conversation.resolveApproval('apr_1', 'approve', 'tap')).toBe(true);
+      conversation.close();
+    },
+  );
+
+  it('one asked after the undo takes a spoken yes again', async () => {
+    const t = setup(undefined, undefined, undefined, { agentName: 'Hermes' });
+    t.conversation.setLanguage('ta');
+    t.conversation.leaveLanguage('ta', 'en', 'undone');
+    t.conversation.userTurn('do it');
+    await flushMicrotasks();
+    t.adapter.channels[0]!.push({
+      type: 'approval.required',
+      approval_id: 'apr_1',
+      action: 'delete_files',
+      title: 'Delete files',
+    });
+    await flushMicrotasks();
+    expect(t.speech.calls.join(' ')).toContain(LINES.en.approvalPrompt('Hermes', 'delete_files'));
+    t.conversation.userTurn('yes');
+    expect(t.adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
+    t.conversation.close();
   });
 
   it('asked in Tamil, only the phone answers, whatever is said', async () => {

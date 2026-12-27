@@ -356,26 +356,3 @@ describe('one answer the primary cannot speak goes to the backup', () => {
     expect(p.backup.closed).toBe(1);
   });
 });
-
-describe('a language switch’s first opening (primaryFirst, ADR-069)', () => {
-  const open = (provider: ReturnType<typeof createFailoverTts>) =>
-    provider.open(() => undefined, new AbortController().signal);
-
-  it('is refused rather than moved to the backup; once open, a drop moves as always', async () => {
-    const primary = new FakeTtsProvider();
-    const backup = new FakeTtsProvider();
-    const reasons: string[] = [];
-    const provider = createFailoverTts(primary, backup, {
-      primaryFirst: true,
-      onFailover: (reason) => reasons.push(reason),
-    });
-    primary.failNextOpen = auth;
-    await expect(open(provider)).rejects.toMatchObject({ error: auth });
-    expect(backup.opens).toBe(0);
-    await open(provider);
-    primary.failNextOpen = auth;
-    await open(provider);
-    expect(backup.opens).toBe(1);
-    expect(reasons).toEqual(['auth_failed']);
-  });
-});

@@ -131,6 +131,6 @@ describe('which calls may switch language by themselves (ADR-069)', () => {
     expect(ttsForLanguage[0] !== undefined).toBe(may);
     if (!may) return;
     ttsForLanguage[0]!('ta');
-    expect(asked.at(-1)).toEqual([voiceId, { ...speech, language: 'ta' }, { primaryFirst: true }]);
+    expect(asked.at(-1)).toEqual([voiceId, { ...speech, language: 'ta' }, { noBackup: true }]);
   });
 });
