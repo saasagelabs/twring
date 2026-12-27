@@ -1,12 +1,14 @@
 import { chmod, lstat, unlink } from 'node:fs/promises';
 import { connect } from 'node:net';
 
+import { normalizeUsername, parseTwringId } from '@twring/contracts';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply } from 'fastify';
 import { z } from 'zod';
 
 import type { PlaceRecord } from '../places/places';
 import type { Collection } from '../store/collection';
 
+import type { IdentityStore } from './identity-store';
 import type { UserDataDeleter } from './routes';
 import type { UserDeletions } from './user-deletions';
 
@@ -31,14 +33,38 @@ export interface AccountAdminDeps {
   /** The app's own record of running deletions: one already running refuses a second. */
   deletions: UserDeletions;
   liveCalls?: { liveCallCount(userId: string): number };
+  /** Twring IDs and usernames (ADR-066); absent while they are off or cannot be read. */
+  identity?: Pick<IdentityStore, 'get' | 'findByTwringId' | 'resolveUsername'>;
   counts(userId: string): Promise<AccountCounts>;
 }
 
 export type AccountAdminErrorCode =
-  'invalid_request' | 'place_not_found' | 'live_call' | 'delete_in_progress' | 'internal';
+  | 'invalid_request'
+  | 'place_not_found'
+  | 'live_call'
+  | 'delete_in_progress'
+  | 'identity_unavailable'
+  | 'internal';
 
 const emailSchema = z.string().trim().toLowerCase().max(320).pipe(z.email());
-const findSchema = z.object({ email: emailSchema }).strict();
+/** A string `read` turns into its stored form, or an issue. */
+const readAs = (read: (typed: string) => string | undefined) =>
+  z
+    .string()
+    .max(200)
+    .transform((typed, ctx) => {
+      const value = read(typed);
+      if (value !== undefined) return value;
+      ctx.addIssue({ code: 'custom', message: 'not valid' });
+      return z.NEVER;
+    });
+const findSchema = z.union([
+  z.object({ email: emailSchema }).strict(),
+  z.object({ twring_id: readAs(parseTwringId) }).strict(),
+  z
+    .object({ username: readAs((typed) => normalizeUsername(typed.trim().replace(/^@/, ''))) })
+    .strict(),
+]);
 const deleteSchema = z
   .object({
     user_id: z.string().trim().min(1).max(128),
@@ -80,15 +106,59 @@ export function buildAccountAdminServer(
 
   app.post('/accounts/find', async (request, reply) => {
     const parsed = findSchema.safeParse(request.body);
-    if (!parsed.success) return fail(reply, 400, 'invalid_request', 'Send {"email":"..."}.');
-    const records = (await deps.places.read()).filter((r) => r.email === parsed.data.email);
+    if (!parsed.success) {
+      return fail(
+        reply,
+        400,
+        'invalid_request',
+        'Send {"email":"..."}, {"twring_id":"TW-XXXX-XXXX"} or {"username":"..."}.',
+      );
+    }
+    const by = parsed.data;
+    const { identity } = deps;
+    const places = await deps.places.read();
+    let records: { user_id?: string | undefined; joined_at: string | null }[];
+    let matchedOld = false;
+    if ('email' in by) {
+      records = places.filter((r) => r.email === by.email);
+    } else {
+      if (identity === undefined) {
+        return fail(
+          reply,
+          503,
+          'identity_unavailable',
+          'Twring IDs and usernames are off, or identity.db could not be opened. Use the email.',
+        );
+      }
+      let userId: string | undefined;
+      if ('twring_id' in by) {
+        userId = identity.findByTwringId(by.twring_id);
+      } else {
+        const match = identity.resolveUsername(by.username);
+        userId = match?.userId;
+        matchedOld = match?.old ?? false;
+      }
+      records = userId === undefined ? [] : places.filter((r) => r.user_id === userId);
+      // An account whose place is gone is still found.
+      if (userId !== undefined && records.length === 0)
+        records = [{ user_id: userId, joined_at: null }];
+    }
     const accounts = await Promise.all(
-      records.map(async (record) => ({
-        user_id: record.user_id ?? null,
-        joined_at: record.joined_at,
-        live_calls: record.user_id === undefined ? 0 : liveCalls(record.user_id),
-        counts: record.user_id === undefined ? {} : await deps.counts(record.user_id),
-      })),
+      records.map(async (record) => {
+        const saved = record.user_id === undefined ? undefined : identity?.get(record.user_id);
+        return {
+          user_id: record.user_id ?? null,
+          joined_at: record.joined_at,
+          ...(identity !== undefined && {
+            twring_id: saved?.twringId ?? null,
+            username: saved?.username ?? null,
+          }),
+          // The person has since left the username that was looked up.
+          ...(matchedOld && { matched_old_username: true }),
+          live_calls: record.user_id === undefined ? 0 : liveCalls(record.user_id),
+          counts: record.user_id === undefined ? {} : await deps.counts(record.user_id),
+        };
+      }),
     );
     log.info({ event: 'account_admin_find', accounts: accounts.length }, 'account admin find');
     return { accounts };

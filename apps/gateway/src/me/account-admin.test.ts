@@ -13,6 +13,7 @@ import { MemoryCollection } from '../store/collection';
 import { createMemoryStores } from '../store/repositories';
 
 import { buildAccountAdminServer, startAccountAdminSocket } from './account-admin';
+import { IdentityStore } from './identity-store';
 import { createUserDataDeleter } from './routes';
 import { UserDeletions } from './user-deletions';
 
@@ -40,7 +41,7 @@ async function socketPath(): Promise<string> {
   return join(dir, 'a.sock');
 }
 
-async function setup(options: { live?: number } = {}) {
+async function setup(options: { live?: number; identity?: IdentityStore } = {}) {
   const stores = createMemoryStores(keys);
   const places = new MemoryCollection<PlaceRecord>();
   await places.update(() => ({
@@ -79,6 +80,7 @@ async function setup(options: { live?: number } = {}) {
     stores,
     deletions,
     deleteRatePerMinute: 10,
+    ...(options.identity && { identity: options.identity }),
     places: createPlaceService({ places, limit: { read: () => Promise.resolve(null) } }),
     liveCalls: {
       endCallsForUser: (userId) => {
@@ -95,6 +97,7 @@ async function setup(options: { live?: number } = {}) {
       deleter,
       deletions,
       liveCalls: { liveCallCount: () => live },
+      ...(options.identity && { identity: options.identity }),
       counts: async (userId) => ({ agents: (await stores.agents.list(userId)).length }),
     },
     log,
@@ -231,6 +234,136 @@ describe('account admin routes', () => {
     const res = await post('/accounts/delete', { user_id: 'u1', email: 'ann@example.com' });
     expect(res.json<Reply>().error.code).toBe('delete_in_progress');
     deletions.end('u1');
+  });
+});
+
+describe('finding an account by Twring ID or username (ADR-066)', () => {
+  const START = Date.parse('2027-01-01T00:00:00.000Z');
+  const DAY = 24 * 60 * 60_000;
+  function identities() {
+    const clock = { at: START };
+    const store = new IdentityStore(':memory:', {
+      hashKey: 'k'.repeat(32),
+      now: () => new Date(clock.at),
+    });
+    cleanup.push(() => Promise.resolve(store.close()));
+    return { store, clock };
+  }
+  const ANN = { user_id: 'u1', joined_at: '2026-12-01T00:00:00.000Z', live_calls: 0 };
+
+  it('finds the same account by email, code or name, with both fields', async () => {
+    const { store } = identities();
+    store.claim('u1', 'john.doe');
+    const { twringId } = store.get('u1')!;
+    const { post } = await setup({ identity: store });
+    const expected = {
+      accounts: [{ ...ANN, twring_id: twringId, username: 'john.doe', counts: { agents: 1 } }],
+    };
+    for (const by of [
+      { email: 'ann@example.com' },
+      { twring_id: twringId },
+      { twring_id: twringId.toLowerCase().replaceAll('-', '').replaceAll('0', 'o') },
+      { username: ' @John_Doe ' },
+    ])
+      expect((await post('/accounts/find', by)).json(), JSON.stringify(by)).toEqual(expected);
+  });
+
+  it('looking up never gives anyone a Twring ID', async () => {
+    const { store } = identities();
+    const { post } = await setup({ identity: store });
+    const res = await post('/accounts/find', { email: 'ann@example.com' });
+    expect(res.json<Reply>().accounts).toEqual([
+      { ...ANN, twring_id: null, username: null, counts: { agents: 1 } },
+    ]);
+    expect(store.get('u1')).toBeUndefined();
+  });
+
+  it('an old name finds the person and says it is old', async () => {
+    const { store, clock } = identities();
+    store.claim('u1', 'john.doe');
+    clock.at += 30 * DAY;
+    store.claim('u1', 'ann');
+    const { post } = await setup({ identity: store });
+    const find = async (username: string) =>
+      (await post('/accounts/find', { username })).json<Reply>().accounts;
+    expect(await find('johndoe')).toMatchObject([
+      { user_id: 'u1', username: 'ann', matched_old_username: true },
+    ]);
+    expect((await find('ann'))[0]).not.toHaveProperty('matched_old_username');
+    expect(await find('nobody')).toEqual([]);
+  });
+
+  it('an account with no place left is still found, and nothing is after its deletion', async () => {
+    const { store } = identities();
+    store.claim('u9', 'niner');
+    const { post } = await setup({ identity: store });
+    expect(
+      (await post('/accounts/find', { username: 'niner' })).json<Reply>().accounts,
+    ).toMatchObject([{ user_id: 'u9', joined_at: null, username: 'niner' }]);
+
+    store.claim('u1', 'ann');
+    const { twringId } = store.get('u1')!;
+    const deleted = await post('/accounts/delete', { user_id: 'u1', email: 'ann@example.com' });
+    expect(deleted.statusCode).toBe(200);
+    expect(store.get('u1')).toBeUndefined();
+    expect(store.claim('u2', 'ann')).toEqual({ ok: false, reason: 'taken' });
+    for (const by of [{ username: 'ann' }, { twring_id: twringId }])
+      expect((await post('/accounts/find', by)).json()).toEqual({ accounts: [] });
+  });
+
+  it('refuses a bad code or name, or two ways at once', async () => {
+    const { post } = await setup({ identity: identities().store });
+    for (const by of [
+      { twring_id: 'TW-1' },
+      { username: 'a' },
+      { username: 'ann', email: 'ann@example.com' },
+      {},
+    ])
+      expect((await post('/accounts/find', by)).json<Reply>().error.code).toBe('invalid_request');
+  });
+
+  it("while they are off, says so, and the email still works with today's answer", async () => {
+    const { post } = await setup();
+    const res = await post('/accounts/find', { username: 'ann' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json<Reply>().error.code).toBe('identity_unavailable');
+    const byEmail = await post('/accounts/find', { email: 'ann@example.com' });
+    expect(byEmail.json<Reply>().accounts).toEqual([{ ...ANN, counts: { agents: 1 } }]);
+  });
+
+  it('the CLI finds by code and by name, and shows how when a value is missing', async () => {
+    const { store } = identities();
+    store.claim('u1', 'ann');
+    const { app } = await setup({ identity: store });
+    const path = await socketPath();
+    expect(await startAccountAdminSocket(app, path, log)).toBe(true);
+    const run = async (...argv: string[]) => {
+      const lines: string[] = [];
+      const code = await runAdminCli(argv, {
+        token: undefined,
+        env: { ACCOUNT_ADMIN_SOCKET: path },
+        out: (text) => void lines.push(text),
+      });
+      return { code, text: lines.join('\n') };
+    };
+    for (const argv of [
+      ['--twring-id', store.get('u1')!.twringId],
+      ['--username', 'ann'],
+    ]) {
+      const found = await run('account:find', ...argv);
+      expect(found.code).toBe(0);
+      expect(JSON.parse(found.text)).toMatchObject({ accounts: [{ user_id: 'u1' }] });
+    }
+    expect((await run('account:find', '--username', 'a')).code).toBe(1);
+    for (const argv of [
+      ['account:find', '--username'],
+      ['account:find', '--twring-id', 'a', 'b'],
+      ['account:delete', '--username', 'ann', '--yes'],
+    ]) {
+      const refused = await run(...argv);
+      expect(refused.code).toBe(2);
+      expect(refused.text).toContain('Usage:');
+    }
   });
 });
 

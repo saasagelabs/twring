@@ -31,6 +31,14 @@ A permission request too long for its card (ADR-065) keeps its full text in gate
 
 The work list (ADR-064) is the `tasks` table in the same file: `id`, `thread_id` (a foreign key, deleted with the thread), `user_id`, `key_hash` (HMAC-SHA256 of the thread id and the agent's key, unique per thread; the HMAC key is derived by HKDF, info `cord-task-keys-v1`, from the key that seals message bodies, and older key versions are looked up too), `state`, `body` (key, title and note, sealed as message bodies are, AAD = user, thread and task ids), `source` (a call id or message id), `created_at`, `updated_at`. A row without a `body` is a task the owner removed. Done and stopped tasks are swept 7 days after their last update, every other row after 30.
 
+Twring IDs and usernames (ADR-066, hosted only) live in their own SQLite file, `identity.db`, behind `IdentityStore`. Three tables:
+
+- `accounts`: `user_id` (primary key), `public_id` (the Twring ID, unique), `username` (unique, null until chosen), `username_key` (the name without `.` and `_`, unique), `username_changed_at`, `correction_until` (24 hours after the first choice; null once used), `created_at`. The row is made the first time the app asks for it.
+- `username_history`: `user_id`, `old_username`, `old_key`, `changed_at`. One row per name left, deleted after 365 days.
+- `username_tombstones`: `key_hash` (HMAC of a deleted account's `username_key`), `until`. No user id. Deleted once `until` has passed.
+
+Expired rows are ignored at once and deleted by the next write. Delete account removes the first two for that person and writes the third; Delete my data touches none of them.
+
 ## 3. Agents
 
 ```text

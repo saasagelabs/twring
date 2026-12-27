@@ -47,12 +47,14 @@ import {
 } from './me/routes';
 import { checkSpeechKey } from './voice/key-check';
 import { registerSpeechKeyRoutes } from './me/speech-key-routes';
+import { IdentityDeletionGuard, registerIdentityRoutes } from './me/identity-routes';
+import type { IdentityStore } from './me/identity-store';
 import type { AccountAdminDeps } from './me/account-admin';
 import { UserDeletions } from './me/user-deletions';
 import { registerNoticeRoute, type NoticeRouteOptions } from './me/notice-route';
 import { registerUsageRoutes, type UsageRoutesOptions } from './me/usage-routes';
 import { registerPublicPages, type PublicPagesConfig } from './pages/public-pages';
-import { toSafeError } from './redact';
+import { SafeMessageError, toSafeError } from './redact';
 import { registerLanguageRoutes } from './language/routes';
 import type { LanguageRepository } from './language/store';
 import type { DailyLimits } from './calls/daily-limits';
@@ -141,6 +143,18 @@ export interface BuildAppOptions {
   };
   /** Mounts /v1/me/speech-keys when provided (with `agents`, whose stores keep the keys). */
   speechKeys?: { enabled: boolean; writeRatePerMinute: number; check?: typeof checkSpeechKey };
+  /**
+   * Twring ID and username (ADR-066). `enabled` mounts the routes and the operator lookup; `store`
+   * is undefined when identity.db could not be opened. With the flag off, a store left from when
+   * it was on is still passed, so Delete account removes the person from it; `leftUnread` says
+   * there is such a file but it is not open, so Delete account fails rather than leave them in it.
+   */
+  identity?: {
+    enabled: boolean;
+    store: IdentityStore | undefined;
+    leftUnread?: boolean;
+    readRatePerMinute: number;
+  };
   /** Mounts GET /v1/me/usage when provided. */
   usage?: Omit<UsageRoutesOptions, 'userFor'>;
   /** Mounts GET /v1/me/notice (the Agents screen banner) when provided. */
@@ -291,6 +305,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     selfhost,
     e2e,
     billing,
+    identity,
   } = options;
   const planErrors = billing?.planErrorMins !== undefined && {
     planErrorMins: billing.planErrorMins,
@@ -399,6 +414,12 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       )
         await auth.hook(request, reply);
     });
+  // After sign-in, which names the person, and before the places gate (see the guard).
+  const identityGuard =
+    identity?.enabled === true
+      ? new IdentityDeletionGuard(deletions, userFor ?? devUserResolver)
+      : undefined;
+  if (identityGuard !== undefined) app.addHook('onRequest', identityGuard.hook);
   if (auth !== undefined && placeService !== undefined)
     app.addHook(
       'onRequest',
@@ -506,6 +527,15 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         ...(agents.avatars !== undefined && { avatars: agents.avatars }),
         deleteRatePerMinute: me.deleteRatePerMinute,
         ...(placeService !== undefined && { places: placeService }),
+        ...(identity !== undefined && {
+          identity: {
+            forget: (userId: string) => {
+              if (identity.store !== undefined) return identity.store.forget(userId);
+              if (!identity.enabled && identity.leftUnread !== true) return 0;
+              throw new SafeMessageError('identity_unavailable', 'identity.db is not open.');
+            },
+          },
+        }),
         ...(me.appleRevoker !== undefined && { appleRevoker: me.appleRevoker }),
         ...(e2e !== undefined && { e2eDevices: e2e.devices }),
         ...(selfhost !== undefined && {
@@ -558,6 +588,8 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
           deleter: createUserDataDeleter({ ...meOptions, stores }),
           deletions,
           ...(liveCalls !== undefined && { liveCalls }),
+          ...(identity?.enabled === true &&
+            identity.store !== undefined && { identity: identity.store }),
           counts: async (userId) => ({
             agents: (await stores.agents.list(userId)).length,
             call_history: (await stores.history.list(userId, MAX_HISTORY_PER_USER)).length,
@@ -746,6 +778,14 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       writeRatePerMinute: ring.writeRatePerMinute,
       ...(userFor !== undefined && { userFor }),
       ...(profileFor !== undefined && { profileFor }),
+    });
+  }
+  if (identity !== undefined && identityGuard !== undefined) {
+    registerIdentityRoutes(app, {
+      store: identity.store,
+      guard: identityGuard,
+      readRatePerMinute: identity.readRatePerMinute,
+      ...(userFor !== undefined && { userFor }),
     });
   }
   if (language !== undefined) {

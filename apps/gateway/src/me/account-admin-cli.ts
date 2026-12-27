@@ -3,13 +3,17 @@ import { request } from 'node:http';
 import { z } from 'zod';
 
 /**
- * `account:find <email>` and `account:delete <email> --user <id> [--end-live-calls]
- * [--allow-missing-place] --yes` (ADR-058): talk to the running gateway's operator socket
+ * `account:find <email>` (or `--twring-id <code>`, `--username <name>`) and `account:delete <email>
+ * --user <id> [--end-live-calls] [--allow-missing-place] --yes` (ADR-058): talk to the running gateway's operator socket
  * (ACCOUNT_ADMIN_SOCKET) over HTTP. No token: the socket's file mode is the access control.
  */
 
 const USAGE =
-  'Usage: account:find <email> | account:delete <email> --user <id> [--end-live-calls] [--allow-missing-place] --yes';
+  'Usage: account:find <email> | account:find --twring-id <code> | account:find --username <name> | account:delete <email> --user <id> [--end-live-calls] [--allow-missing-place] --yes';
+const FIND_FLAGS = new Map([
+  ['--twring-id', 'twring_id'],
+  ['--username', 'username'],
+]);
 const DELETE_FLAGS = new Set(['--end-live-calls', '--allow-missing-place', '--yes']);
 
 const foundSchema = z.object({
@@ -84,6 +88,17 @@ export async function runAccountCommand(
     return 2;
   }
   const [command, email, ...rest] = argv;
+  const field = command === 'account:find' ? FIND_FLAGS.get(email ?? '') : undefined;
+  if (field !== undefined && rest.length === 1) {
+    try {
+      const reply = await post(socketPath, '/accounts/find', { [field]: rest[0] }, timeoutMs);
+      out(reply.text);
+      return reply.status === 200 ? 0 : 1;
+    } catch (error) {
+      out(explain(error, socketPath));
+      return 3;
+    }
+  }
   if (email === undefined || email.startsWith('--')) {
     out(USAGE);
     return 2;
