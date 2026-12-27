@@ -36,6 +36,8 @@ const OUTPUT_QUEUE_MS = 200;
 const CLEAN_SAMPLE_RATE = 16_000;
 /** No isolated frame after this many plain ones (2 s): it did not start. */
 const CLEAN_START_FRAMES = 2_000 / FRAME_MS;
+/** Plain frames after the isolated stream stopped that may still be the track's own end (250 ms). */
+const CLEAN_OVER_FRAMES = Math.floor(250 / FRAME_MS);
 
 type FrameReader = ReadableStreamDefaultReader<AudioFrame>;
 
@@ -48,6 +50,8 @@ interface CleanStream {
   plainFrames: number;
   /** It stopped by itself. Only a plain stream still going makes that a fault (see `checkClean`). */
   over?: 'error' | 'ended';
+  /** Plain frames read since then. */
+  framesOver: number;
 }
 
 /**
@@ -278,13 +282,21 @@ export class LiveKitRtcTransport implements MediaTransport {
         frameSizeMs: FRAME_MS,
         noiseCancellation: this.lease.filter,
       });
-      this.clean = { sid, reader: stream.getReader(), started: false, plainFrames: 0 };
+      this.clean = {
+        sid,
+        reader: stream.getReader(),
+        started: false,
+        plainFrames: 0,
+        framesOver: 0,
+      };
     } catch {
       this.isolationFailed({ type: 'isolation_unavailable', reason: 'start_failed' });
       return;
     }
-    this.handlers?.onEvent({ type: restarted ? 'caller_audio_restarted' : 'isolation_started' });
+    // Reading first: a handler that throws must not leave a native stream filling up. Its frames
+    // come no sooner than the next microtask, after the event.
     void this.readClean(this.clean);
+    this.handlers?.onEvent({ type: restarted ? 'caller_audio_restarted' : 'isolation_started' });
   }
 
   private async readClean(clean: CleanStream): Promise<void> {
@@ -311,13 +323,16 @@ export class LiveKitRtcTransport implements MediaTransport {
 
   /**
    * After each plain frame: an isolated stream that ended, or never began, while the caller's audio
-   * goes on is a fault. (A track that is gone ends both, in either order, and is none.)
+   * goes on is a fault. (A track that is gone ends both, in either order, some frames apart, and is
+   * none.)
    */
   private checkClean(sid: string): void {
     const { clean } = this;
     if (clean?.sid !== sid) return;
     clean.plainFrames += 1;
     if (clean.over !== undefined) {
+      clean.framesOver += 1;
+      if (clean.framesOver <= CLEAN_OVER_FRAMES) return;
       this.isolationFailed({ type: 'isolation_ended', reason: clean.over });
     } else if (!clean.started && clean.plainFrames >= CLEAN_START_FRAMES) {
       this.isolationFailed({ type: 'isolation_unavailable', reason: 'start_failed' });

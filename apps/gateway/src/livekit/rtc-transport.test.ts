@@ -108,7 +108,10 @@ function fakeProvider(refused?: 'cap') {
   return { provider, state };
 }
 
-async function connected(provider?: VoiceIsolationProvider) {
+async function connected(
+  provider?: VoiceIsolationProvider,
+  onEvent?: (event: TransportEvent) => void,
+) {
   const transport = new LiveKitRtcTransport(
     { url: 'wss://x.livekit.cloud', token: 't', callerIdentity: 'caller' },
     provider,
@@ -117,7 +120,7 @@ async function connected(provider?: VoiceIsolationProvider) {
   const frames = { plain: 0, clean: 0 };
   await transport.connect(
     {
-      onEvent: (event) => events.push(event),
+      onEvent: onEvent ?? ((event) => events.push(event)),
       onCallerFrame: () => (frames.plain += 1),
       onCallerCleanFrame: () => (frames.clean += 1),
     },
@@ -215,11 +218,16 @@ describe('LiveKitRtcTransport caller audio', () => {
     else stream('TR_1', true).fail();
     await flushMicrotasks();
     expect(events).toHaveLength(1);
+    // The rest of a track that is ending: up to 250 ms is no fault yet.
+    for (let i = 0; i < 12; i += 1) stream('TR_1', false).frame(960);
+    await flushMicrotasks();
+    expect(events).toHaveLength(1);
+    expect(state.failed).toBe(0);
     stream('TR_1', false).frame(960);
     stream('TR_1', false).frame(960);
     await flushMicrotasks();
     expect(events.slice(1)).toEqual([{ type: 'isolation_ended', reason }]);
-    expect(frames.plain).toBe(2);
+    expect(frames.plain).toBe(14);
     expect(state.failed).toBe(1);
   });
 
@@ -240,6 +248,17 @@ describe('LiveKitRtcTransport caller audio', () => {
     ]);
     expect(stream('TR_2', true).cancelled).toBe(false);
     expect(state).toEqual({ active: 1, failed: 0, acquired: 1 });
+  });
+
+  it('the isolated stream is read even when the event handler throws', async () => {
+    const { provider } = fakeProvider();
+    const { track, stream, frames } = await connected(provider, () => {
+      throw new Error('handler');
+    });
+    expect(() => track('TR_1')).toThrow('handler');
+    stream('TR_1', true).frame(320);
+    await flushMicrotasks();
+    expect(frames.clean).toBe(1);
   });
 
   it('a replaced track cancels the old isolated stream at once', async () => {
