@@ -59,10 +59,7 @@ it('a tap on a face calls that agent', () => {
 
 it('says only what the list is for when nobody can be called now', () => {
   const tree = show({ agents: [] });
-  expect(words(tree)).toEqual([
-    'No recent calls',
-    'Your calls and missed calls show up here.',
-  ]);
+  expect(words(tree)).toEqual(['No recent calls', 'Your calls and missed calls show up here.']);
   expect(tree.some((e) => e.type === 'PrimaryButton')).toBe(false);
 });
 
