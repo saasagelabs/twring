@@ -245,6 +245,19 @@ export function apiErrorCopy(
         message: 'This computer could not save its work list.',
         retryable: false,
       });
+    // Usernames (ADR-066).
+    case 'username_invalid':
+      return withDetail({
+        message: 'Use 3 to 30 letters, numbers, dots or underscores.',
+        retryable: false,
+      });
+    case 'username_taken':
+      return withDetail({ message: 'Someone already has that name.', retryable: false });
+    case 'username_change_too_soon':
+      return withDetail({
+        message: 'You can change your username once every 30 days.',
+        retryable: false,
+      });
     case 'file_too_large':
       return withDetail({
         message: 'That file is over 10 MB. Send a smaller one.',
