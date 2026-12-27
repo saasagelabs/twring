@@ -479,3 +479,37 @@ describe('isCheckIn', () => {
     expect(check('hola')).toBe(false);
   });
 });
+
+describe('Tamil, once a call switched to it (ADR-069)', () => {
+  // The vowel signs of these words can be written as two characters: ஹ + ெ + ா for ஹொ.
+  const apart = (text: string) => text.normalize('NFD');
+
+  it('knows stop and check-in words as they are heard, punctuation and either spelling', () => {
+    for (const spell of [(text: string) => text, apart]) {
+      for (const text of ['ஹலோ, நான் பேசுறது கேக்குதா?', 'ஹலோ?', 'வணக்கம்!'])
+        expect(isCheckIn(echoWords(spell(text)), 'ta'), text).toBe(true);
+      for (const text of ['போதும்.', 'ஒரு நிமிடம்', 'நிறுத்துங்கள்!', 'பொறுங்கள்'])
+        expect(isFloorControl(echoWords(spell(text)), 'ta'), text).toBe(true);
+    }
+    expect(isCheckIn(echoWords('எனக்கு நாளைக்கு மழை பெய்யுமா?'), 'ta')).toBe(false);
+    expect(isFloorControl(echoWords('எனக்கு நாளைக்கு மழை பெய்யுமா?'), 'ta')).toBe(false);
+  });
+
+  it('keeps vowel signs, so different words stay different', () => {
+    expect(echoWords('பொறு, கேக்குதா?')).toEqual(['பொறு', 'கேக்குதா']);
+    expect(echoWords(apart('கோப்பு கொண்டு கௌரவம்'))).toEqual(['கோப்பு', 'கொண்டு', 'கௌரவம்']);
+    expect(echoWords('கல்')).not.toEqual(echoWords('கால்'));
+  });
+
+  it('a call that switches takes Tamil words and speaks Tamil lines from then on', async () => {
+    const t = setup();
+    await t.say('please look for my order');
+    await t.runs[0]!.activity();
+    t.conversation.setLanguage('ta');
+    await t.say('ஹலோ, நான் பேசுறது கேக்குதா?');
+    expect(t.sent()).toEqual(['please look for my order']);
+    expect(t.runs[0]!.signal.aborted).toBe(false);
+    t.conversation.userTurn('stop'); // English is still understood
+    expect(t.said()).toContain(LINES.ta.stopped);
+  });
+});

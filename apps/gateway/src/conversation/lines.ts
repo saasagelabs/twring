@@ -136,11 +136,21 @@ const ID_PHRASES: Phrases = {
   other: 'melakukan sesuatu yang perlu izin Anda',
 };
 
+/** Tamil, before "அனுமதி கேட்கிறது" ("asks permission to ..."); live switch only (ADR-069). */
+const TA_PHRASES: Phrases = {
+  edit_files: 'கோப்புகளை மாற்ற',
+  delete_files: 'கோப்புகளை நீக்க',
+  run_command: 'ஒரு கட்டளையை இயக்க',
+  read_files: 'கோப்புகளைப் படிக்க',
+  fetch_web: 'ஒரு இணையப் பக்கத்தைத் திறக்க',
+  other: 'உங்கள் ஒப்புதல் தேவைப்படும் ஒன்றைச் செய்ய',
+};
+
 /**
  * Languages whose approvals are answered on the phone only: no spoken answer is a decision, as
  * the hearing tested can lose a "not" (ADR-059).
  */
-export const PHONE_ONLY_APPROVALS: ReadonlySet<LineLanguage> = new Set(['id']);
+export const PHONE_ONLY_APPROVALS: ReadonlySet<LineLanguage> = new Set(['id', 'ta']);
 
 export const LINES: Record<LineLanguage, Lines> = {
   en: {
@@ -313,6 +323,26 @@ export const LINES: Record<LineLanguage, Lines> = {
     approvalTimeout: 'Tidak ada jawaban, jadi saya menolaknya.',
     approvalDenied: 'Baik, saya menolaknya.',
   },
+  // The owner approved the wording (2026-12-28).
+  ta: {
+    ack: [
+      'சரி, இதோ பார்க்கிறேன்.',
+      'நிச்சயமாக, பார்த்துச் சொல்கிறேன்.',
+      'சரி, கொஞ்சம் யோசிக்கிறேன்.',
+    ],
+    progress: 'இன்னும் அதைச் செய்துகொண்டிருக்கிறேன்.',
+    stopped: 'சரி, நிறுத்திவிட்டேன்.',
+    replyBroken: 'மன்னிக்கவும், அந்தப் பதிலின் மீதி கிடைக்கவில்லை.',
+    noAnswer: 'மன்னிக்கவும், சரியான நேரத்தில் பதில் வரவில்லை. மீண்டும் கேட்கலாம்.',
+    agentFailed: 'மன்னிக்கவும், ஏதோ தவறு நடந்ததால் பதில் சொல்ல முடியவில்லை. மீண்டும் கேட்கலாம்.',
+    minuteLeft: 'இன்னும் சுமார் ஒரு நிமிடம் மட்டுமே உள்ளது.',
+    codeOnScreen: 'குறியீட்டைத் திரையில் காட்டியுள்ளேன்.',
+    approvalPrompt: (agent, action) =>
+      `${agent} ${TA_PHRASES[action]} அனுமதி கேட்கிறது. உங்கள் ஃபோனில் பதில் சொல்லுங்கள்.`,
+    approvalReask: 'தயவுசெய்து உங்கள் ஃபோனில் பதில் சொல்லுங்கள்.',
+    approvalTimeout: 'பதில் வராததால், வேண்டாம் என்று சொல்லிவிட்டேன்.',
+    approvalDenied: 'சரி, வேண்டாம் என்று சொல்லிவிட்டேன்.',
+  },
 };
 
 /** Spoken approval words beyond English, which every speaker may also use ("yes", "okay"). */
@@ -405,6 +435,18 @@ export const STOP_WORDS: Partial<Record<LineLanguage, readonly string[]>> = {
     'bas',
   ],
   es: ['espera', 'espere', 'para', 'alto', 'un momento', 'un segundo', 'perdón', 'disculpa'],
+  ta: [
+    'நிறுத்து',
+    'நிறுத்துங்கள்',
+    'நில்லு',
+    'நில்லுங்கள்',
+    'பொறு',
+    'பொறுங்கள்',
+    'ஒரு நிமிடம்',
+    'ஒரு நிமிஷம்',
+    'போதும்',
+    'மன்னிக்கவும்',
+  ],
 };
 
 /**
@@ -573,5 +615,17 @@ export const CHECK_IN_WORDS: Partial<Record<LineLanguage, readonly string[]>> = 
     'bisa dengar saya',
     'apakah kamu bisa mendengar saya',
     'ada orang',
+  ],
+  ta: [
+    'ஹலோ',
+    'வணக்கம்',
+    'இருக்கீங்களா',
+    'இருக்கிறீர்களா',
+    'கேட்குதா',
+    'கேக்குதா',
+    'கேட்கிறதா',
+    'நான் பேசுவது கேட்கிறதா',
+    'நான் பேசுறது கேக்குதா',
+    'யாராவது இருக்கீங்களா',
   ],
 };

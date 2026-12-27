@@ -17,6 +17,11 @@ export interface FailoverOptions {
    * key keeps its refusals (`auth_failed`), so the phone can say the key was refused.
    */
   failsOver?(error: VoiceError): boolean;
+  /**
+   * The first open must reach the primary: a failure there is thrown, not moved to the backup, so a
+   * language switch whose voice cannot open is undone (ADR-069).
+   */
+  primaryFirst?: boolean;
 }
 
 /**
@@ -67,6 +72,7 @@ export function createFailoverTts(
   let switched = false;
   let restorePending = false;
   let drops = 0;
+  let opened = false;
   const failsOver = (error: VoiceError) => options.failsOver?.(error) ?? true;
   const switchToBackup = (reason: string): void => {
     if (switched) return;
@@ -275,10 +281,11 @@ export function createFailoverTts(
           error instanceof VoiceProviderError
             ? error.error
             : { code: 'connection_lost', recoverable: true };
-        if (!failsOver(reason)) throw error;
+        if (!failsOver(reason) || (options.primaryFirst === true && !opened)) throw error;
         switchToBackup(reason.code);
         return openBackupOnly(onEvent, signal);
       }
+      opened = true;
       const primarySession = session;
 
       return {

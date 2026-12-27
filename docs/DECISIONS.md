@@ -2653,3 +2653,53 @@ itself, we need to know how many people this happens to and whether it can be to
 ### Rollback
 
 Unset `LANGUAGE_DETECT` and restart with no live calls. Nothing is stored for it.
+
+*2026-12-28: `LANGUAGE_DETECT=live` switches a call to Tamil by itself (ADR-069). `off` and `shadow` are
+as described here.*
+
+## ADR-069: One clear Tamil sentence switches the call (2026-12-28)
+
+**Status:** Accepted, staging only
+
+### Context
+
+The second listener of ADR-068 hears Tamil well, while the English model writes nonsense that reaches the
+agent. Measured on synthetic voices, Tamil sentences came back tagged `ta` on every word at 0.93 or surer.
+Waiting for a second sentence would mean a first answer to nonsense.
+
+### Decision
+
+- `LANGUAGE_DETECT=live`: the same people and limits as ADR-068, but one sentence in Tamil switches the
+  call at once: hearing, Twring's own lines, and the voice (Cartesia). Refused in production and on
+  self-hosted servers.
+- **The sentence:** 5 words or more, 80% of them tagged `ta` (90% once an English sentence was heard) and
+  80% in Tamil letters, confidence 0.90 or more, begun while the agent was silent. The two-witness rule of
+  ADR-068 stays for the log only.
+- **Hearing:** the second listener's open session becomes the call's, told to expect `en` and `ta`. The
+  English session is closed. Its end-of-turn confidence is 0.7 in live mode, before and after the switch.
+- **The first sentence reaches the agent in Tamil, once.** It takes the place of the English model's
+  unfinished turn. When the English turn ends first while the listener already has 4 Tamil words, that end
+  waits, at most 1.5 s, and goes out unchanged when the sentence is not Tamil after all. When the agent was
+  already asked with the English words, the call switches and nothing is sent again.
+- **No switch** without a Cartesia key, or with a Grok voice: such a call only listens.
+- **Approvals** asked in Tamil are answered on the phone only. One asked in English still takes a spoken
+  yes or no.
+- **Failure:** if any part of the switch throws, the call goes on in English. If the new voice cannot open
+  (tried twice), or is refused before it is first heard, the old voice and the English lines come back;
+  hearing stays, since it understands English. If Tamil hearing cannot reopen after a drop, English
+  hearing takes over.
+- `ta` is a trial code (ADR-059) that no server offers: `TRIAL_LANGUAGES` refuses it, it is never saved,
+  and no response names it, as today's apps reject unknown codes.
+
+### Consequences
+
+- An English caller's turns are as with English alone. Only a turn that sounds Tamil can wait.
+- The switch lasts for the call: no undo, no notice in the app, and the next call starts in English again.
+
+### Open before production
+
+- Real voices, mixed Tamil and English, and other languages of India taken for Tamil.
+
+### Rollback
+
+Set `LANGUAGE_DETECT=shadow`, or unset it, and restart with no live calls. Nothing is stored.

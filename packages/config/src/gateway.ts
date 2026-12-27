@@ -416,9 +416,10 @@ export const gatewayEnvSchema = z
     VOICE_ISOLATION: z.enum(['off', 'on']).optional(),
     /**
      * Language detection (ADR-068): `shadow` lets a second listener hear callers who never chose a
-     * language and logs what it would do. Unset is off.
+     * language and logs what it would do; `live` also moves the call to Tamil when it hears one
+     * clear Tamil sentence (ADR-069). Unset is off.
      */
-    LANGUAGE_DETECT: z.enum(['off', 'shadow']).optional(),
+    LANGUAGE_DETECT: z.enum(['off', 'shadow', 'live']).optional(),
 
     /** Kill switch: false makes agent connection tests (outbound requests) answer 503. */
     AGENT_TESTS_ENABLED: envBoolean.default(true),
@@ -632,7 +633,8 @@ export const gatewayEnvSchema = z
     STT_FALLBACK: z.enum(['cartesia', 'off']).optional(),
     /**
      * Trial languages this server offers (ADR-059), comma-separated, e.g. `id`. Only known trial
-     * codes are accepted. Unset: none, and the language list is exactly the ten open languages.
+     * codes are accepted, and not `ta`: today's apps cannot show it (ADR-069). Unset: none, and the
+     * language list is exactly the ten open languages.
      */
     TRIAL_LANGUAGES: z
       .string()
@@ -643,7 +645,7 @@ export const gatewayEnvSchema = z
           .map((entry) => entry.trim())
           .filter((entry) => entry !== ''),
       )
-      .pipe(z.array(z.enum(TRIAL_LANGUAGES)))
+      .pipe(z.array(z.enum(TRIAL_LANGUAGES).exclude(['ta'])))
       .transform((codes) => [...new Set(codes)]),
     /**
      * Which service hears Indonesian first on calls (ADR-059): `cartesia` (ink-preview, the
@@ -1177,7 +1179,7 @@ export const gatewayEnvSchema = z
           message: 'must be off when CORD_ENV=production: approved for staging only (ADR-067)',
         });
       }
-      if (env.LANGUAGE_DETECT === 'shadow') {
+      if (env.LANGUAGE_DETECT === 'shadow' || env.LANGUAGE_DETECT === 'live') {
         ctx.addIssue({
           code: 'custom',
           path: ['LANGUAGE_DETECT'],

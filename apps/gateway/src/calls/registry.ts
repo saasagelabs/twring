@@ -9,6 +9,7 @@ import {
   type CallSummary,
   type CreateCallResponse,
   type CallTranscript,
+  type SpeakerLanguage,
 } from '@twring/contracts';
 
 import { toSafeError } from '../redact';
@@ -73,9 +74,13 @@ export interface CallRegistryOptions {
   voice?: { stt: SttProvider; tts: TtsProvider };
   /**
    * TTS in a saved agent's voice (an id from the allowed list), on the call's keys. Falls back to
-   * `voice.tts`.
+   * `voice.tts`. With `primaryFirst` its first open never settles for the backup voice (ADR-069).
    */
-  ttsForVoice?: (voiceId: string, speech?: ResolvedSpeech) => TtsProvider;
+  ttsForVoice?: (
+    voiceId: string,
+    speech?: ResolvedSpeech,
+    options?: { primaryFirst?: boolean },
+  ) => TtsProvider;
   /** STT that listens for a saved agent's keyterms, on the call's keys. Falls back to `voice.stt`. */
   sttForKeyterms?: (
     keyterms: readonly string[],
@@ -727,6 +732,18 @@ export class CallRegistry {
         voice_key: ownKeyProviders?.tts ? 'own' : 'twring',
       });
     }
+    // A call that may find out the caller's language (ADR-068) can also speak it, on Cartesia only:
+    // Deepgram's voices are English, and a Grok voice would change into another person's.
+    const { ttsForVoice } = this.options;
+    const ttsForLanguage =
+      ttsForVoice !== undefined &&
+      agent !== undefined &&
+      speech?.detectLanguage === true &&
+      speech.cartesia !== undefined &&
+      xaiVoice(agent.voiceId) === undefined
+        ? (language: SpeakerLanguage) =>
+            ttsForVoice(agent.voiceId, { ...speech, language }, { primaryFirst: true })
+        : undefined;
     // The providers hold what they need; the record keeps no plaintext key from here on.
     delete record.speech;
     const createAgent = agent?.createAgent ?? this.options.createAgent;
@@ -747,6 +764,7 @@ export class CallRegistry {
           : 'rest'
         : env.GATEWAY_AUDIO_TEST_MODE,
       ...(voice && { voice }),
+      ...(ttsForLanguage && { ttsForLanguage }),
       ...(createAgent && { createAgent }),
       ...(env.DEBUG_AUDIO_CAPTURE_DIR !== undefined && { captureDir: env.DEBUG_AUDIO_CAPTURE_DIR }),
       ...(ownKeyProviders && { ownKeyProviders }),

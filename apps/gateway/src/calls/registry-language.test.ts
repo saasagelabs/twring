@@ -12,11 +12,13 @@ import { CallRegistry, type SavedAgentCall } from './registry';
 import { FakeTransport, ManualScheduler, recordingLogger } from './testing';
 
 const runtimeLanguages = vi.hoisted(() => [] as (string | undefined)[]);
+const ttsForLanguage = vi.hoisted(() => [] as RuntimeModule.CallRuntimeOptions['ttsForLanguage'][]);
 vi.mock('./runtime', async (importOriginal) => {
   const actual = await importOriginal<typeof RuntimeModule>();
   class RecordingCallRuntime extends actual.CallRuntime {
     constructor(options: ConstructorParameters<typeof actual.CallRuntime>[0]) {
       runtimeLanguages.push(options.language);
+      ttsForLanguage.push(options.ttsForLanguage);
       super(options);
     }
   }
@@ -39,7 +41,10 @@ const agentFor = (userId: string): SavedAgentCall => ({
   createAgent: () => Promise.resolve(new FakeAgentAdapter()),
 });
 
-function registry() {
+function registry(
+  ttsForVoice: ConstructorParameters<typeof CallRegistry>[0]['ttsForVoice'] = () =>
+    new FakeTtsProvider(),
+) {
   return new CallRegistry({
     env: loadGatewayEnv(gatewayEnvFixture({})),
     liveKitUrl: 'wss://cord-test.livekit.invalid',
@@ -48,7 +53,7 @@ function registry() {
     transports: () => new FakeTransport(),
     voice: { stt: new FakeSttProvider(), tts: new FakeTtsProvider() },
     sttForKeyterms: () => new FakeSttProvider(),
-    ttsForVoice: () => new FakeTtsProvider(),
+    ttsForVoice,
     history: {
       record: (_u: string, _i: CallHistoryItem) => Promise.resolve(),
       list: () => Promise.resolve([]),
@@ -97,5 +102,35 @@ describe('the call runtime gets the language the person speaks', () => {
     await r.create(agentFor('asha'), 'asha', { speech: { deepgram: dg, language: 'hi' } });
     await r.create(agentFor('bob'), 'bob', { speech: { deepgram: dg } });
     expect(runtimeLanguages).toEqual(['hi', undefined]);
+  });
+});
+
+describe('which calls may switch language by themselves (ADR-069)', () => {
+  const dg = { apiKey: 'dg', source: 'twring' as const };
+  const cartesia = { apiKey: 'ct', source: 'twring' as const };
+  type Speech = NonNullable<NonNullable<Parameters<CallRegistry['create']>[2]>['speech']>;
+  const cases: [string, Speech, string, boolean][] = [
+    [
+      'one that never chose, with Cartesia',
+      { deepgram: dg, cartesia, detectLanguage: true },
+      'flux-aura-en',
+      true,
+    ],
+    ['no Cartesia key', { deepgram: dg, detectLanguage: true }, 'flux-aura-en', false],
+    ['a Grok voice', { deepgram: dg, cartesia, detectLanguage: true }, 'xai-eve-en', false],
+    ['one that chose', { deepgram: dg, cartesia }, 'flux-aura-en', false],
+  ];
+  it.each(cases)('%s', async (_name, speech, voiceId, may) => {
+    ttsForLanguage.length = 0;
+    const asked: unknown[] = [];
+    const r = registry((...args) => {
+      asked.push(args);
+      return new FakeTtsProvider();
+    });
+    await r.create({ ...agentFor('asha'), voiceId }, 'asha', { speech });
+    expect(ttsForLanguage[0] !== undefined).toBe(may);
+    if (!may) return;
+    ttsForLanguage[0]!('ta');
+    expect(asked.at(-1)).toEqual([voiceId, { ...speech, language: 'ta' }, { primaryFirst: true }]);
   });
 });

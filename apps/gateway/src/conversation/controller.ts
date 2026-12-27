@@ -607,6 +607,8 @@ interface PendingApproval {
   reasked: boolean;
   /** Wall time it was asked: an answer the owner started before then was not to this question. */
   askedAt: number;
+  /** The language it was asked in: the call may switch before it is answered (ADR-069). */
+  language: LineLanguage;
   /** What the phone was shown, sent again when the phone rejoins. */
   message: StatusMessage;
 }
@@ -699,7 +701,7 @@ export class ConversationController {
   private owedLine: { turnId: string; reason: 'timeout' | 'failed' } | undefined;
   /** Acknowledgements spoken this call, to take turns between the lines (ADR-032). */
   private acks = 0;
-  private readonly language: LineLanguage;
+  private language: LineLanguage;
   /**
    * What the owner said while the agent was working with tools (ADR-026): sent as the next turn
    * once the current one finishes, instead of cancelling its work.
@@ -1237,6 +1239,11 @@ export class ConversationController {
     return this.audibleGenerations().some((g) => g.text.trim() !== '');
   }
 
+  /** The caller speaks another language from now on (ADR-069): Twring's own lines and words follow. */
+  setLanguage(language: LineLanguage): void {
+    this.language = language;
+  }
+
   /** The same answer for an onlooker (language detection, ADR-068): changes nothing here. */
   agentIsAudible(): boolean {
     const now = this.options.scheduler.now();
@@ -1294,7 +1301,7 @@ export class ConversationController {
     const approval = this.turn?.approval;
     if (
       approval !== undefined &&
-      approvalVoiceDecision(text, this.options.agentName, this.language) !== undefined &&
+      approvalVoiceDecision(text, this.options.agentName, approval.language) !== undefined &&
       this.reaskApproval(approval)
     ) {
       this.log('approval_reask_after_echo', { turn_id: this.turn?.id });
@@ -2252,7 +2259,14 @@ export class ConversationController {
       ...(description !== '' && { description }),
       expires_at: new Date(askedAt + APPROVAL_TIMEOUT_MS).toISOString(),
     };
-    turn.approval = { id: event.approval_id, cancelTimeout, reasked: false, askedAt, message };
+    turn.approval = {
+      id: event.approval_id,
+      cancelTimeout,
+      reasked: false,
+      askedAt,
+      language: this.language,
+      message,
+    };
     this.log('approval_required', { turn_id: turn.id, action: event.action });
     this.options.send(message);
     this.updateFloor();
@@ -2323,7 +2337,7 @@ export class ConversationController {
       this.stopRequested();
       return;
     }
-    let decision = approvalVoiceDecision(text, this.options.agentName, this.language);
+    let decision = approvalVoiceDecision(text, this.options.agentName, approval.language);
     // A yes the owner began before this question existed answered something else (the agent's own
     // "shall I go on?"): it must not approve what was asked meanwhile. A no is still a no.
     if (decision === 'approve' && spokenFrom !== undefined && spokenFrom < approval.askedAt) {
@@ -2343,7 +2357,7 @@ export class ConversationController {
           approvalVoiceDecision(
             words.slice(0, end + 1).join(' '),
             this.options.agentName,
-            this.language,
+            approval.language,
           ) !== undefined,
       );
     if (words.length > MAX_APPROVAL_WORDS && !opensWithAnswer) {

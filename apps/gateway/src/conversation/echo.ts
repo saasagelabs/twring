@@ -119,7 +119,9 @@ export function echoWords(text: string): string[] {
     .toLowerCase()
     .replace(/[’‘]/g, "'")
     .replace(/\b([ap])\.\s?m\b\.?/g, '$1m')
-    .replace(/%/g, ' percent ');
+    .replace(/%/g, ' percent ')
+    // Some Tamil vowel signs can be written as one character or two; both are the same word.
+    .replace(/[\u0BC6\u0BC7][\u0BBE\u0BD7]/g, (sign) => sign.normalize('NFC'));
   const words: string[] = [];
   for (const match of s.matchAll(/[\p{L}\p{M}\p{N}]+(?:['-][\p{L}\p{M}\p{N}]+)*/gu)) {
     for (const part of splitUnspaced(match[0])) words.push(...normalizeToken(part));

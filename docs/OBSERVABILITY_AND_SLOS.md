@@ -312,6 +312,17 @@ Language detection (ADR-068, `LANGUAGE_DETECT=shadow`) logs codes and counts, ne
 
 `call_usage` adds `detect_audio_s`, the audio sent to the second listener. It is not part of `stt_audio_s`, the cost estimate or anyone's minutes. How many people need detection: distinct callers with a `takeover`.
 
+`LANGUAGE_DETECT=live` (ADR-069) switches the call at a Tamil sentence. The lines above stay the same, except `lang_decision` has `shadow: false`, and its `takeover` is a real switch. After it the second listener's audio counts in `stt_audio_s`, no longer in `detect_audio_s`.
+
+| Event | Fields |
+| --- | --- |
+| `lang_decision` (`takeover`) | `first_turn`: `replaced` (the sentence ended the English model's turn, or was a turn of its own), `held_replaced` (that turn had ended and was waiting), `kept` (the agent was already asked with the English words). |
+| `lang_hold` | An English turn's end that waited: `held_ms`, and `ended`: `replaced`, `kept`, `not_live_language`, `timeout`, `new_turn`, `listening_ended`, `english_ended`, `call_ended`, or a `lang_detect_off` reason. |
+| `lang_switch_rolled_back` | `language`, `reason_code`: `exception` (nothing changed; also `lang_detect_off` with `switch_failed`) or `voice` (the new voice never worked: the old voice and lines are back). |
+| `tts_replaced`, `tts_restored` | The new voice is open (`attempts`), or the old one was taken back. |
+| `lang_hearing_fallback` | Hearing could not reopen after a drop, so the English model hears the call. |
+| `lang_first_turn_failed` | The switch was made but handing over its sentence threw. |
+
 ## 17. Privacy
 
 Observability is not transcript storage.

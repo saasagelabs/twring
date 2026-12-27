@@ -183,10 +183,12 @@ const sttIndonesian: CallSttOptions['indonesian'] = env.TRIAL_LANGUAGES.includes
       ...(cartesia !== undefined && { cartesia: { apiKey: cartesia.apiKey } }),
     }
   : undefined;
-// Language detection (ADR-068): a second listener that only logs, shared limits for all calls.
+// Language detection (ADR-068): a second listener, shared limits for all calls. It only logs, unless
+// `live` lets it switch the call (ADR-069).
 const languageDetect: CallSttOptions['detect'] =
-  env.LANGUAGE_DETECT === 'shadow'
+  env.LANGUAGE_DETECT === 'shadow' || env.LANGUAGE_DETECT === 'live'
     ? {
+        live: env.LANGUAGE_DETECT === 'live',
         gate: new LanguageDetectGate(() => systemScheduler.now()),
         scheduler: systemScheduler,
         logger: callsLogger,
@@ -595,7 +597,11 @@ const calls: LiveKitCalls | undefined =
           keyterms: (agentTerms, agentName, account) =>
             agentSttKeyterms(deepgram, agentTerms, agentName, account),
         }),
-        ttsForVoice: (voiceId: string, speech?: ResolvedSpeech) => tts.forCall(voiceId, speech),
+        ttsForVoice: (
+          voiceId: string,
+          speech?: ResolvedSpeech,
+          options?: { primaryFirst?: boolean },
+        ) => tts.forCall(voiceId, speech, options),
       }),
     ...xaiCallVoice,
     ...(stores && {

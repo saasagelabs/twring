@@ -318,6 +318,17 @@ describe('Deepgram Flux STT', () => {
     expect(events).toEqual([]);
   });
 
+  it('changes the language hints mid-stream, and not after close', async () => {
+    const { session, socket } = await openStt();
+    session.updateLanguageHints?.(['en', 'ta']);
+    await session.close();
+    session.updateLanguageHints?.(['en']);
+    expect(socket.jsonSent()).toEqual([
+      { type: 'Configure', language_hints: ['en', 'ta'] },
+      { type: 'CloseStream' },
+    ]);
+  });
+
   it('a ConfigureFailure on a live session is not an error, and audio keeps flowing', async () => {
     const { session, socket, events } = await openStt();
     session.updateKeyterms?.(['Twring']);

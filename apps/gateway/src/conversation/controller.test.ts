@@ -7107,3 +7107,38 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     expect(speech.calls.at(-1)).toBe('unduck learn');
   });
 });
+
+describe('an approval when the call switches to Tamil (ADR-069)', () => {
+  const ask = async (language: 'before' | 'after') => {
+    const t = setup(undefined, undefined, undefined, { agentName: 'Hermes' });
+    t.conversation.userTurn('do it');
+    await flushMicrotasks();
+    if (language === 'before') t.conversation.setLanguage('ta');
+    t.adapter.channels[0]!.push({
+      type: 'approval.required',
+      approval_id: 'apr_1',
+      action: 'delete_files',
+      title: 'Delete files',
+    });
+    await flushMicrotasks();
+    t.conversation.setLanguage('ta');
+    return t;
+  };
+
+  it('asked in English, it still takes a spoken yes', async () => {
+    const { conversation, adapter } = await ask('after');
+    conversation.userTurn('yes');
+    expect(adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
+    conversation.close();
+  });
+
+  it('asked in Tamil, only the phone answers, whatever is said', async () => {
+    const { conversation, adapter, speech } = await ask('before');
+    expect(speech.calls.join(' ')).toContain(LINES.ta.approvalPrompt('Hermes', 'delete_files'));
+    for (const said of ['yes', 'no', 'ஆமாம்', 'வேண்டாம்']) conversation.userTurn(said);
+    expect(adapter.approvalDecisions).toEqual([]);
+    expect(speech.calls.join(' ')).toContain(LINES.ta.approvalReask);
+    expect(conversation.resolveApproval('apr_1', 'approve', 'tap')).toBe(true);
+    conversation.close();
+  });
+});

@@ -182,6 +182,9 @@ export class VoicePipeline {
   /** Words pushed mid-call; re-sent to each new STT session so a reconnect keeps them. */
   private keyterms: readonly string[] | undefined;
   private tts: TtsSession | undefined;
+  private ttsProvider: TtsProvider;
+  /** The voice before `replaceTts`, until the new one is first heard. */
+  private previousVoice: { provider: TtsProvider; onFailed: () => void } | undefined;
   private reconnecting = { stt: false, tts: false };
   private attempts = { stt: 0, tts: 0 };
   /** Answers in a row that failed before any of their audio arrived (see SILENT_ANSWERS_FATAL). */
@@ -259,7 +262,9 @@ export class VoicePipeline {
     tts: undefined,
   };
 
-  constructor(private readonly options: VoicePipelineOptions) {}
+  constructor(private readonly options: VoicePipelineOptions) {
+    this.ttsProvider = options.tts;
+  }
 
   /** Opens both providers. Rejects with VoiceProviderError when either cannot connect. */
   async start(): Promise<void> {
@@ -381,6 +386,74 @@ export class VoicePipeline {
     // Counts only: the words are the owner's.
     this.log('stt_keyterms_updated', { keyterms_count: keyterms.length, applied });
     return applied;
+  }
+
+  /**
+   * Another voice for the rest of the call (ADR-069). An answer being spoken goes on in it, from the
+   * sentence the caller was hearing. A voice that cannot open (tried twice), or breaks for good
+   * before it is ever heard, gives way to the old one: `onFailed` runs, and the call goes on.
+   */
+  replaceTts(provider: TtsProvider, onFailed: () => void): void {
+    if (this.closed) return;
+    const previous = this.ttsProvider;
+    this.switchTts(provider);
+    this.previousVoice = { provider: previous, onFailed };
+    void this.openNewVoice(this.sessionSeq.tts, 0);
+  }
+
+  private async openNewVoice(seq: number, attempt: number): Promise<void> {
+    const stale = () => this.closed || seq !== this.sessionSeq.tts;
+    let session: TtsSession;
+    try {
+      session = await this.openTts();
+    } catch {
+      if (stale()) return;
+      if (attempt > 0) {
+        this.restoreVoice();
+        return;
+      }
+      const cancel = this.options.scheduler.setTimeout(() => {
+        this.cancelTimers.delete(cancel);
+        if (!stale()) void this.openNewVoice(seq, attempt + 1);
+      }, RECONNECT_DELAYS_MS[0]);
+      this.cancelTimers.add(cancel);
+      return;
+    }
+    if (stale()) {
+      await session.close().catch(() => undefined);
+      return;
+    }
+    this.tts = session;
+    this.reconnecting.tts = false;
+    this.log('tts_replaced', { attempts: attempt + 1 });
+    this.resumeSpeech();
+  }
+
+  /** Back to the voice before `replaceTts`, as after a drop. False when there is none to go back to. */
+  private restoreVoice(): boolean {
+    const previous = this.previousVoice;
+    if (previous === undefined) return false;
+    this.previousVoice = undefined;
+    this.switchTts(previous.provider);
+    this.log('tts_restored');
+    previous.onFailed();
+    void this.reconnect('tts');
+    return true;
+  }
+
+  /** Drops the voice session for one of `provider`; an answer in progress waits for it. */
+  private switchTts(provider: TtsProvider): void {
+    const { active } = this;
+    if (active !== undefined && !active.providerDone && !active.suspended)
+      this.suspendSpeech(active);
+    this.ttsProvider = provider;
+    this.sessionSeq.tts += 1;
+    this.reconnecting.tts = true;
+    this.attempts.tts = 0;
+    this.silentFailures = 0;
+    const stale = this.tts;
+    this.tts = undefined;
+    void stale?.close().catch(() => undefined);
   }
 
   /** Test/diagnostic view of per-call state that must stay bounded however long the call runs. */
@@ -583,7 +656,7 @@ export class VoicePipeline {
 
   private openTts(): Promise<TtsSession> {
     const seq = this.sessionSeq.tts;
-    return this.options.tts.open((event) => {
+    return this.ttsProvider.open((event) => {
       if (seq === this.sessionSeq.tts) this.onTts(event);
     }, this.controller.signal);
   }
@@ -680,6 +753,7 @@ export class VoicePipeline {
         // Late audio from a cancelled generation, or stray bytes after this one completed.
         if (active === undefined || event.generationId !== active.ttsId || active.providerDone)
           return;
+        this.previousVoice = undefined;
         if (!active.firstAudioLogged) {
           active.firstAudioLogged = true;
           this.clearWatchdog();
@@ -765,6 +839,7 @@ export class VoicePipeline {
     // out of credit) would leave the caller in silence: end the call so the phone says why.
     if (this.silentFailures >= SILENT_ANSWERS_FATAL) {
       this.silentFailures = 0;
+      if (this.restoreVoice()) return;
       this.options.onFatal({ code: error.code, recoverable: false }, 'tts');
     }
   }
@@ -981,6 +1056,7 @@ export class VoicePipeline {
       this.options.onUserSpeechDiscarded();
     }
     if (!error.recoverable) {
+      if (which === 'tts' && this.restoreVoice()) return;
       this.options.onFatal(error, which);
       return;
     }
@@ -991,6 +1067,7 @@ export class VoicePipeline {
     }
     const delay = RECONNECT_DELAYS_MS[this.attempts[which]];
     if (delay === undefined) {
+      if (which === 'tts' && this.restoreVoice()) return;
       this.options.onFatal({ code: error.code, recoverable: false }, which);
       return;
     }
@@ -1003,15 +1080,18 @@ export class VoicePipeline {
     if (which === 'stt') this.dropStt();
     else this.tts = undefined;
     void stale?.close().catch(() => undefined);
+    const seq = this.sessionSeq[which];
     const cancel = this.options.scheduler.setTimeout(() => {
       this.cancelTimers.delete(cancel);
-      void this.reconnect(which);
+      // The voice was replaced meanwhile: the new one opens by itself.
+      if (seq === this.sessionSeq[which]) void this.reconnect(which);
     }, delay);
     this.cancelTimers.add(cancel);
   }
 
   private async reconnect(which: 'stt' | 'tts'): Promise<void> {
     if (this.closed) return;
+    const seq = this.sessionSeq[which];
     try {
       if (which === 'stt') {
         const session = await this.openStt();
@@ -1027,7 +1107,7 @@ export class VoicePipeline {
         this.sttBacklog.drain((samples) => this.sendStt(session, samples));
       } else {
         const session = await this.openTts();
-        if (this.closed) {
+        if (this.closed || seq !== this.sessionSeq.tts) {
           await session.close();
           return;
         }
@@ -1038,7 +1118,7 @@ export class VoicePipeline {
       this.reconnectedAt[which] = this.options.scheduler.now();
       this.log(`${which}_reconnected`);
     } catch (error) {
-      if (this.closed) return;
+      if (this.closed || seq !== this.sessionSeq[which]) return;
       this.reconnecting[which] = false;
       const voiceError =
         error instanceof VoiceProviderError

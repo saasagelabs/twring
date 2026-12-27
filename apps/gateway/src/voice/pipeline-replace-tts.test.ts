@@ -1,0 +1,203 @@
+import { describe, expect, it } from 'vitest';
+
+import { SAMPLES_PER_FRAME } from '../audio/pcm';
+import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/testing';
+
+import { VoicePipeline } from './pipeline';
+import { FakeSttProvider, FakeTtsProvider } from './testing';
+import type { TtsEvent, VoiceError } from './types';
+
+const DROP: VoiceError = { code: 'connection_lost', recoverable: true };
+const REFUSED: VoiceError = { code: 'auth_failed', recoverable: false };
+const audio = (generationId: string): TtsEvent => ({
+  type: 'audio',
+  generationId,
+  bytes: new Uint8Array(new Int16Array(SAMPLES_PER_FRAME).fill(1000).buffer),
+});
+
+/** A new voice whose openings the test fails as often as it likes. */
+class NewVoice extends FakeTtsProvider {
+  failures: VoiceError[] = [];
+  override open(onEvent: (event: TtsEvent) => void) {
+    this.failNextOpen = this.failures.shift();
+    return super.open(onEvent);
+  }
+}
+
+async function setup() {
+  const old = new FakeTtsProvider();
+  const next = new NewVoice();
+  const scheduler = new ManualScheduler();
+  const logger = recordingLogger();
+  const fatal: string[] = [];
+  const speech: string[] = [];
+  let failed = 0;
+  const pipeline = new VoicePipeline({
+    callId: 'call_aaaaaaaaaaaaaaaaaaaa',
+    stt: new FakeSttProvider(),
+    tts: old,
+    scheduler,
+    logger,
+    onUserSpeechStarted: () => undefined,
+    onUserSpeechDiscarded: () => undefined,
+    onUserTurn: () => undefined,
+    onCaption: () => undefined,
+    onSpeech: (event) => speech.push(event.state),
+    playFrames: (frames, callbacks) => {
+      if (frames.length > 0) {
+        callbacks.onFirstPublished?.();
+        callbacks.onLastPublished?.();
+      }
+      callbacks.onDone?.();
+    },
+    stopPlayback: () => 0,
+    onFatal: (error, which) => fatal.push(`${which} ${error.code}`),
+  });
+  await pipeline.start();
+  const replace = async () => {
+    pipeline.replaceTts(next, () => (failed += 1));
+    await flushMicrotasks();
+  };
+  const say = (text: string) => {
+    const id = pipeline.beginSpeech(0);
+    pipeline.appendSpeech(id, text);
+    pipeline.endSpeech(id);
+    return id;
+  };
+  return {
+    ...{ pipeline, old, next, scheduler, logger, fatal, speech, replace, say },
+    failed: () => failed,
+  };
+}
+
+describe('another voice in the middle of a call (ADR-069)', () => {
+  it('speaks the next answer in it; the old session is closed', async () => {
+    const p = await setup();
+    await p.replace();
+    const id = p.say('வணக்கம்.');
+    expect(p.old.closed).toBe(1);
+    expect(p.old.calls).toEqual([]);
+    expect(p.next.calls).toEqual([`speak ${id} வணக்கம்.`, `flush ${id}`]);
+    expect(p.logger.names()).toContain('tts_replaced');
+    expect(p.failed()).toBe(0);
+    await p.pipeline.close();
+    expect(p.next.closed).toBe(1);
+  });
+
+  it('an answer begun before the new voice is open waits for it, and is said once', async () => {
+    const p = await setup();
+    p.pipeline.replaceTts(p.next, () => undefined);
+    const id = p.say('வணக்கம்.');
+    expect(p.next.calls).toEqual([]);
+    await flushMicrotasks();
+    expect(p.next.calls).toEqual([`speak ${id} வணக்கம்.`, `flush ${id}`]);
+    p.next.send(audio(id));
+    p.next.send({ type: 'done', generationId: id });
+    expect(p.speech).toEqual(['playing', 'finished']);
+  });
+
+  it('an answer being spoken goes on in the new voice; the old one is not heard again', async () => {
+    const p = await setup();
+    const id = p.say('One sentence here. And another one.');
+    p.old.send(audio(id));
+    await p.replace();
+    p.old.send(audio(id));
+    p.old.send({ type: 'done', generationId: id });
+    expect(p.speech).toEqual(['playing']);
+    expect(p.next.calls[0]).toMatch(/^speak gen_1 .*And another one\.$/);
+    expect(p.next.calls.at(-1)).toBe(`flush ${id}`);
+    p.next.send(audio(id));
+    p.next.send({ type: 'done', generationId: id });
+    expect(p.speech).toEqual(['playing', 'finished']);
+  });
+
+  it('an answer whose audio has all arrived is left alone', async () => {
+    const p = await setup();
+    const id = p.say('Done.');
+    p.old.send(audio(id));
+    p.old.send({ type: 'done', generationId: id });
+    await p.replace();
+    expect(p.next.calls).toEqual([]);
+    expect(p.speech).toEqual(['playing', 'finished']);
+  });
+
+  it('tries a second time after a failed opening', async () => {
+    const p = await setup();
+    p.next.failures = [DROP];
+    await p.replace();
+    const id = p.say('வணக்கம்.');
+    p.scheduler.advance(250);
+    await flushMicrotasks();
+    expect(p.next.opens).toBe(2);
+    expect(p.next.calls[0]).toBe(`speak ${id} வணக்கம்.`);
+    expect(p.failed()).toBe(0);
+  });
+
+  it('cannot open twice, even when refused: the old voice is back and says the answer', async () => {
+    for (const error of [DROP, REFUSED]) {
+      const p = await setup();
+      const id = p.say('One sentence here.');
+      p.old.send(audio(id));
+      p.next.failures = [error, error];
+      await p.replace();
+      p.scheduler.advance(250);
+      await flushMicrotasks();
+      expect(p.failed()).toBe(1);
+      expect(p.old.opens).toBe(2);
+      expect(p.old.calls.at(-1)).toBe(`flush ${id}`);
+      p.old.send(audio(id));
+      p.old.send({ type: 'done', generationId: id });
+      expect(p.speech).toEqual(['playing', 'finished']);
+      expect(p.logger.names()).toContain('tts_restored');
+      expect(p.fatal).toEqual([]);
+    }
+  });
+
+  it('refused before it is ever heard: the old voice is back, the call goes on', async () => {
+    const p = await setup();
+    await p.replace();
+    p.next.send({ type: 'error', error: REFUSED });
+    await flushMicrotasks();
+    expect(p.failed()).toBe(1);
+    expect(p.fatal).toEqual([]);
+    const id = p.say('Hello.');
+    expect(p.old.calls).toContain(`speak ${id} Hello.`);
+  });
+
+  it('once heard it is the call’s voice: a drop reopens it, a refusal ends the call as always', async () => {
+    const p = await setup();
+    await p.replace();
+    const id = p.say('வணக்கம்.');
+    p.next.send(audio(id));
+    p.next.send({ type: 'done', generationId: id });
+    p.next.send({ type: 'error', error: DROP });
+    p.scheduler.advance(250);
+    await flushMicrotasks();
+    expect(p.next.opens).toBe(2);
+    expect(p.old.opens).toBe(1);
+    p.next.send({ type: 'error', error: REFUSED });
+    expect(p.fatal).toEqual(['tts auth_failed']);
+    expect(p.failed()).toBe(0);
+  });
+
+  it('replaced while the old voice was reconnecting: only the new one opens', async () => {
+    const p = await setup();
+    p.old.send({ type: 'error', error: DROP });
+    await p.replace();
+    p.scheduler.advance(5_000);
+    await flushMicrotasks();
+    expect(p.old.opens).toBe(1);
+    expect(p.next.opens).toBe(1);
+  });
+
+  it('a call that ended opens nothing, and closes a voice that was still opening', async () => {
+    const p = await setup();
+    p.pipeline.replaceTts(p.next, () => undefined);
+    await p.pipeline.close();
+    await flushMicrotasks();
+    expect(p.next.closed).toBe(1);
+    await p.replace();
+    expect(p.next.opens).toBe(1);
+    expect(p.failed()).toBe(0);
+  });
+});

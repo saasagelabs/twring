@@ -221,6 +221,14 @@ describe('Indonesian trial: TTS router (ADR-059)', () => {
     expect(made).toEqual([`cartesia ${GALANG} id`, 'xai eve id']);
   });
 
+  it('speaks Tamil with the default Cartesia voice, or the caller’s own Cartesia one (ADR-069)', () => {
+    const { r, made } = router();
+    const archie = CARTESIA_VOICES.find((v) => v.id === 'cartesia-archie-en')!.voiceUuid;
+    r.forCall('flux-gemma-en', { language: 'ta' }, { primaryFirst: true });
+    r.forCall('cartesia-archie-en', { language: 'ta' }, { primaryFirst: true });
+    expect(made).toEqual([`cartesia ${DEFAULT} ta`, `cartesia ${archie} ta`]);
+  });
+
   it('never lets an Indonesian voice read another language: the default voice speaks', () => {
     const { r, made } = router();
     r.forCall('cartesia-siti-en');
@@ -261,5 +269,19 @@ describe('Indonesian trial: Twring lines and approvals (ADR-059)', () => {
     for (const said of ['ya', 'tidak', 'yes', 'no', 'okay', 'boleh'])
       expect(approvalVoiceDecision(said, 'Nova', 'id')).toBeUndefined();
     expect(approvalVoiceDecision('yes', 'Nova', 'fr')).toBe('approve');
+  });
+});
+
+describe('Tamil is never offered (ADR-069)', () => {
+  it('PUT ta is refused with the trial on or off, and no answer names it', async () => {
+    for (const trial of [[], ['id']] as const) {
+      const { get, put } = await app(trial);
+      expect((await put({ language: 'ta' })).statusCode).toBe(400);
+      expect((await get()).body).not.toContain('"ta"');
+    }
+  });
+
+  it('a voice list never names it', () => {
+    expect(JSON.stringify(voiceList({ cartesia: true }))).not.toContain('"ta"');
   });
 });

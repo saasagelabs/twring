@@ -1,7 +1,16 @@
+import type { SpeakerLanguage } from '@twring/contracts';
+
 import type { Scheduler } from '../calls/scheduler';
 
 import { sttReasonCode } from './failover-stt';
-import { DECIDER, LanguageDecider, type Decision, type DetectorTurn } from './language-decider';
+import {
+  DECIDER,
+  LIVE_LANGUAGES,
+  LanguageDecider,
+  type Decision,
+  type DetectorTurn,
+} from './language-decider';
+import { LiveRoute } from './live-route';
 import { STT_SAMPLE_RATE } from './deepgram-stt';
 import { SttBacklog } from './stt-backlog';
 import {
@@ -71,32 +80,84 @@ export interface DetectingSttOptions {
   gate: LanguageDetectGate;
   scheduler: Scheduler;
   logger: LanguageDetectLogger;
+  /**
+   * `live` (ADR-069): the hearing a switched call reopens on after a drop. Absent in shadow, which
+   * only listens.
+   */
+  hearingIn?: (language: SpeakerLanguage) => SttProvider;
 }
 
+/** Finished turns of the second listener kept, in memory, in case the English model joined them. */
+const MAX_EARLIER_TURNS = 4;
+
 /**
- * Language detection, listen and count only (ADR-068). The pipeline gets the English session's
- * events and nothing else. The second listener is opened once per call, behind the first English
- * session, and whatever happens to it only ends the detection.
+ * Language detection (ADR-068). The pipeline gets the English session's events and nothing else.
+ * The second listener is opened once per call, behind the first English session, and whatever
+ * happens to it only ends the detection.
+ *
+ * Live (ADR-069), and only on a call that has a voice for it (`onLanguage`), one clear sentence in
+ * another language makes the second listener the call's hearing: the English session is closed, and
+ * its unfinished turn is replaced by the sentence as it was really said.
  */
 export function createDetectingStt(options: DetectingSttOptions): SttProvider {
   const { english, gate, logger } = options;
   let call: SttCall | undefined;
   let tried = false;
   let detection: Detection | undefined;
+  /** The call's hearing once it switched. */
+  let switched: { hearing: SttProvider; route: LiveRoute; failures: number } | undefined;
+
+  /** A session after the switch, its turns numbered on from the last ones. */
+  async function reopen(
+    onEvent: (event: SttEvent) => void,
+    signal: AbortSignal,
+  ): Promise<SttSession> {
+    const state = switched!;
+    const { route } = state;
+    const base = route.nextTurn;
+    const emit = (event: SttEvent) => {
+      if (event.type === 'error') return onEvent(event);
+      const turnIndex = base + event.turnIndex;
+      route.nextTurn = Math.max(route.nextTurn, turnIndex + 1);
+      onEvent({ ...event, turnIndex });
+    };
+    try {
+      const session = await state.hearing.open(emit, signal);
+      state.failures = 0;
+      return session;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      state.failures += 1;
+      // One hiccup is the pipeline's to retry. After that English hearing beats a lost call.
+      if (errorOf(error).recoverable && state.failures < 2) throw error;
+      logger.info({ event: 'lang_hearing_fallback', call_id: call?.callId });
+      return english.open(emit, signal);
+    }
+  }
+
   return {
     get name() {
-      return english.name;
+      return (switched?.hearing ?? english).name;
     },
     attachCall(attached) {
       call = attached;
       return { detectAudioMs: () => detection?.audioMs };
     },
     async open(onEvent, signal) {
+      if (switched !== undefined) return reopen(onEvent, signal);
       let lost = false;
       let along: Detection | undefined;
+      const route =
+        options.hearingIn !== undefined && call?.onLanguage !== undefined && !tried
+          ? new LiveRoute(onEvent, options.scheduler, (fields) =>
+              logger.info({ event: 'lang_hold', call_id: call?.callId, ...fields }),
+            )
+          : undefined;
       const session = await english.open((event) => {
+        if (route?.taken) return; // the English session is closed: nothing of it counts any more
         if (event.type === 'error') lost = true;
-        onEvent(event);
+        if (route === undefined) onEvent(event);
+        else route.english(event, along?.liveSoFar() === true);
         if (event.type === 'error') along?.stop('english_ended');
         else along?.english(event);
       }, signal);
@@ -111,20 +172,27 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         });
         return session;
       }
-      const listening = new Detection(options, call, place.leave, signal);
+      const listening = new Detection(options, call, place.leave, signal, route, (hearing) => {
+        switched = { hearing, route: route!, failures: 0 };
+        closeQuietly(session);
+      });
       detection = along = listening;
       return {
         sendAudio(samples) {
+          if (listening.adopted !== undefined) return listening.adopted.sendAudio(samples);
           session.sendAudio(samples);
           listening.audio(samples);
         },
         ...(session.updateKeyterms !== undefined && {
           updateKeyterms(keyterms: readonly string[]) {
+            if (listening.adopted !== undefined)
+              return listening.adopted.updateKeyterms?.(keyterms);
             session.updateKeyterms?.(keyterms);
             listening.keyterms(keyterms);
           },
         }),
         close() {
+          if (listening.adopted !== undefined) return listening.adopted.close();
           listening.stop(lost ? 'english_ended' : 'call_ended');
           return session.close();
         },
@@ -133,7 +201,10 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
   };
 }
 
-/** One call's second listener, from its opening to its decision or end. Nothing in it throws. */
+/**
+ * One call's second listener, from its opening to its decision or end. Nothing in it throws. With a
+ * `route` its decision can switch the call, and then its session goes on as the call's hearing.
+ */
 class Detection {
   private readonly decider: LanguageDecider;
   private readonly ring = new SttBacklog(RING_SAMPLES);
@@ -148,6 +219,9 @@ class Detection {
   private turns = 0;
   private counted = 0;
   private done = false;
+  /** The second listener's session, once it is the call's hearing. */
+  adopted: SttSession | undefined;
+  private earlier: { startedAt: number; text: string }[] = [];
   private readonly onAbort = () => this.stop('call_ended');
 
   constructor(
@@ -155,6 +229,8 @@ class Detection {
     private readonly call: SttCall,
     private readonly leave: () => void,
     private readonly signal: AbortSignal,
+    private readonly route: LiveRoute | undefined,
+    private readonly onSwitched: (hearing: SttProvider) => void,
   ) {
     const { scheduler } = options;
     this.startedAt = scheduler.now();
@@ -171,6 +247,11 @@ class Detection {
 
   english(event: SttEvent): void {
     this.guard(() => this.decider.english(event));
+  }
+
+  /** A turn that sounds like a live language is going on: an English turn may wait for its end. */
+  liveSoFar(): boolean {
+    return !this.done && this.decider.liveSoFar();
   }
 
   audio(samples: Int16Array): void {
@@ -200,10 +281,10 @@ class Detection {
     // The promise also turns a provider that throws at once into a plain failure.
     void new Promise<SttSession>((resolve) =>
       resolve(
-        this.options.detector.open(
-          (event) => this.guard(() => this.onDetector(event)),
-          this.controller.signal,
-        ),
+        this.options.detector.open((event) => {
+          if (this.adopted !== undefined) this.route?.adopted(event);
+          else this.guard(() => this.onDetector(event));
+        }, this.controller.signal),
       ),
     ).then(
       (session) => {
@@ -235,17 +316,91 @@ class Detection {
       return;
     }
     const turn = this.decider.detector(event, () => this.call.agentAudible());
+    if (this.route !== undefined) {
+      if (turn !== undefined && event.type === 'turn_ended') {
+        const language = this.decider.takeoverNow(turn, event.text);
+        if (language !== undefined) {
+          this.switchTo(language, turn, event, this.route);
+          return;
+        }
+        // Speech over the agent may be the agent's own voice.
+        if (!turn.agentAudible)
+          this.earlier = [
+            ...this.earlier.slice(1 - MAX_EARLIER_TURNS),
+            { startedAt: turn.startedAt, text: event.text },
+          ];
+      }
+      if (!this.decider.liveSoFar()) this.route.letGo('not_live_language');
+    }
     if (turn === undefined) return;
     this.pending.add(turn);
     this.after(DECIDER.spanMs, () => this.judge(turn));
   }
 
+  /**
+   * The call goes on in `language`, in this very tick. Everything that can refuse comes first, while
+   * the English session still hears the call: then nothing has changed.
+   */
+  private switchTo(
+    language: SpeakerLanguage,
+    turn: DetectorTurn,
+    event: Extract<SttEvent, { type: 'turn_ended' }>,
+    route: LiveRoute,
+  ): void {
+    const { session } = this;
+    if (session === undefined) return;
+    this.log('lang_turn', this.judged(turn).fields);
+    const firstTurn = route.fate(turn);
+    let hearing: SttProvider;
+    try {
+      hearing = this.options.hearingIn!(language);
+      session.updateLanguageHints?.(['en', language]);
+      this.call.onLanguage!(language);
+    } catch {
+      this.log('lang_switch_rolled_back', { language, reason_code: 'exception' });
+      this.off('switch_failed');
+      return;
+    }
+    const { earlier } = this;
+    this.adopted = session;
+    this.session = undefined;
+    this.release();
+    this.onSwitched(hearing);
+    this.log('lang_decision', {
+      type: 'takeover',
+      language,
+      ...this.tally(),
+      shadow: false,
+      first_turn: firstTurn,
+    });
+    try {
+      route.take(turn, event, earlier);
+    } catch {
+      this.log('lang_first_turn_failed', { first_turn: firstTurn });
+    }
+  }
+
   private judge(turn: DetectorTurn): void {
     if (this.done || !this.pending.delete(turn)) return;
+    const { decision, fields } = this.judged(turn);
+    this.log('lang_turn', fields);
+    // On a live call its own rule switches to a live language, so the listening goes on.
+    const own =
+      this.route !== undefined &&
+      decision?.type === 'takeover' &&
+      LIVE_LANGUAGES.some((language) => language === decision.language);
+    if (decision !== undefined && !own) this.decided(decision);
+    else if (this.counted >= DETECT_WINDOW_TURNS) this.decided(this.decider.windowEnd());
+  }
+
+  private judged(turn: DetectorTurn): {
+    decision: Decision | undefined;
+    fields: Record<string, unknown>;
+  } {
     this.turns += 1;
     const judged = this.decider.judge(turn);
     if (judged.countable) this.counted += 1;
-    this.log('lang_turn', {
+    const fields = {
       turn: this.turns,
       words: turn.words,
       langs: turn.listed.join(','),
@@ -260,9 +415,8 @@ class Detection {
       foreign_strong: judged.foreign !== undefined,
       english_strong: judged.english,
       agent_audible: turn.agentAudible,
-    });
-    if (judged.decision !== undefined) this.decided(judged.decision);
-    else if (this.counted >= DETECT_WINDOW_TURNS) this.decided(this.decider.windowEnd());
+    };
+    return { decision: judged.decision, fields };
   }
 
   private judgePending(): void {
@@ -274,14 +428,15 @@ class Detection {
     if (!this.done) this.decided(this.decider.windowEnd());
   }
 
-  /** What a live switch would have done; in shadow it is only logged. */
+  /** The listening is over without a switch: what one would have done, for the log. */
   private decided({ type, language }: Decision): void {
     this.release();
+    this.route?.letGo('listening_ended');
     this.log('lang_decision', {
       type,
       ...(language !== undefined && { language }),
       ...this.tally(),
-      shadow: true,
+      shadow: this.route === undefined,
     });
   }
 
@@ -296,6 +451,7 @@ class Detection {
 
   private off(reason: string): void {
     this.release();
+    this.route?.letGo(reason);
     this.log('lang_detect_off', { reason_code: reason, ...this.tally() });
   }
 
@@ -315,9 +471,10 @@ class Detection {
     for (const cancel of this.timers) cancel();
     this.timers.clear();
     this.pending.clear();
+    this.earlier = [];
     this.ring.clear();
     this.signal.removeEventListener('abort', this.onAbort);
-    this.controller.abort();
+    if (this.adopted === undefined) this.controller.abort();
     const session = this.session;
     this.session = undefined;
     if (session !== undefined) closeQuietly(session);
