@@ -117,7 +117,6 @@ AI chat apps can't take calls, but they can ring you and message you in Twring. 
 
 | Twring's own service, 23 October to 27 December 2026 | |
 | --- | --- |
-| People who made a call | **250+** |
 | Calls | **2,000+** |
 | Minutes talked | **5,000+** |
 
