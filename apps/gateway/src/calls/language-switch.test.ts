@@ -266,6 +266,48 @@ describe('a call that switches to Tamil (ADR-069)', () => {
     });
   }
 
+  /** Two short Tamil turns; `heard` says whether the English model made a turn of the first. */
+  async function shortTurns(c: Call, heard: boolean) {
+    c.listener.send({ type: 'speech_started', turnIndex: 1 });
+    if (heard) {
+      c.hear.start(1);
+      c.scheduler.advance(300);
+      c.hear.english(1, NONSENSE, 'partial');
+    }
+    c.scheduler.advance(700);
+    if (heard) c.hear.english(1, NONSENSE);
+    c.hear.listener(1, 'நாளைக்கு மழை பெய்யுமா', 'ta', 'turn_ended');
+    c.scheduler.advance(1_500);
+    await settle();
+    if (heard) await c.finishAnswer(c.oldVoice);
+    else c.scheduler.advance(8_000);
+    c.hear.start(2);
+    c.scheduler.advance(400);
+    c.hear.english(2, 'male', 'partial');
+    c.hear.listener(2, 'சென்னையில் மழை பெய்யுமா', 'ta', 'partial');
+    c.scheduler.advance(400);
+    c.hear.english(2, 'male');
+    c.hear.listener(2, 'சென்னையில் மழை பெய்யுமா', 'ta', 'turn_ended');
+    c.scheduler.advance(1_500);
+    await settle();
+  }
+
+  it('two short Tamil turns: the one the English model never heard reaches the agent too', async () => {
+    const c = await call();
+    await c.greet();
+    await shortTurns(c, false);
+    expect(c.heard).toEqual([GREETING, 'நாளைக்கு மழை பெய்யுமா சென்னையில் மழை பெய்யுமா']);
+    expect(c.newVoice.calls.join(' ')).toContain('First sentence of it.');
+    expect(JSON.stringify(c.logger.events)).not.toMatch(/\p{Script=Tamil}/u);
+  });
+
+  it('two short Tamil turns: one the agent was already asked about is not sent again', async () => {
+    const c = await call();
+    await c.greet();
+    await shortTurns(c, true);
+    expect(c.heard).toEqual([GREETING, NONSENSE, 'சென்னையில் மழை பெய்யுமா']);
+  });
+
   it('Twring’s own lines are Tamil after it', async () => {
     const c = await call();
     await c.greet();

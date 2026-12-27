@@ -2675,7 +2675,10 @@ Waiting for a second sentence would mean a first answer to nonsense.
   call at once: hearing, Twring's own lines, and the voice (Cartesia). Allowed in production, refused on
   self-hosted servers.
 - **The sentence:** 5 words or more, 80% of them tagged `ta` (90% once an English sentence was heard) and
-  80% in Tamil letters, confidence 0.90 or more, begun while the agent was silent. The two-witness rule of
+  80% in Tamil letters, confidence 0.90 or more, begun while the agent was silent. Shorter turns add up
+  (2026-12-28, after a real call of 3 and 4 word turns never switched): two or more in a row, 5 words
+  together, each of 2 words or more, all of them Tamil, confidence 0.85 or more. A first one the English
+  model never heard goes to the agent with the last. The two-witness rule of
   ADR-068 stays for the log only.
 - **Hearing:** the second listener's open session becomes the call's, told to expect `en` and `ta`. The
   English session is closed. Its end-of-turn confidence is 0.7 in live mode, before and after the switch.

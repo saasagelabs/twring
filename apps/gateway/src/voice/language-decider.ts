@@ -58,6 +58,12 @@ export const ONE = {
   holdWords: 4,
 } as const;
 
+/**
+ * Short turns switch it too, a sentence's worth of them in a row: real callers say 3 or 4 joined Tamil
+ * words at a time, which the English model often does not hear at all. Every word must be the language's.
+ */
+export const RUN = { turns: 2, minWords: 2, words: 5, confidence: 0.85 } as const;
+
 /** The share of words with a letter of the language's own script. */
 export function scriptShare(text: string, language: LiveLanguage): number {
   const words = text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
@@ -202,6 +208,9 @@ export class LanguageDecider {
   private current: { startedAt: number; agentAudible: boolean } | undefined;
   /** The turn in progress sounds like a live language so far. */
   private live = false;
+  /** Short turns in a live language, one after another. */
+  private short:
+    { language: LiveLanguage; since: number; turns: number; words: number } | undefined;
   /** The many-language model heard an English sentence. */
   private englishSentence = false;
   private lastEnded = -1;
@@ -263,7 +272,12 @@ export class LanguageDecider {
     this.live =
       event.type === 'partial' &&
       !current.agentAudible &&
-      liveLanguage(event.text, event.languages, ONE.holdWords, ONE.share) !== undefined;
+      liveLanguage(
+        event.text,
+        event.languages,
+        this.short === undefined ? ONE.holdWords : RUN.minWords,
+        ONE.share,
+      ) !== undefined;
     if (event.type !== 'turn_ended') return undefined;
     this.lastEnded = event.turnIndex;
     this.current = undefined;
@@ -282,8 +296,19 @@ export class LanguageDecider {
     return this.live;
   }
 
-  /** The language a live call switches to on this finished turn, decided at once (ADR-069). */
-  takeoverNow(turn: DetectorTurn, text: string): LiveLanguage | undefined {
+  /**
+   * The language a live call switches to on this finished turn, decided at once (ADR-069). `since` is
+   * when the first of a run of short turns began, if it took more than one.
+   */
+  takeoverNow(
+    turn: DetectorTurn,
+    text: string,
+  ): { language: LiveLanguage; since?: number } | undefined {
+    const language = this.sentence(turn, text);
+    return language === undefined ? this.shortTurns(turn, text) : { language };
+  }
+
+  private sentence(turn: DetectorTurn, text: string): LiveLanguage | undefined {
     const share = this.englishSentence ? ONE.shareAfterEnglish : ONE.share;
     if (
       turn.words >= DECIDER.minWords &&
@@ -293,6 +318,30 @@ export class LanguageDecider {
     if (turn.agentAudible || turn.confidence === undefined || turn.confidence < ONE.confidence)
       return undefined;
     return liveLanguage(text, turn, ONE.minWords, share);
+  }
+
+  private shortTurns(
+    turn: DetectorTurn,
+    text: string,
+  ): { language: LiveLanguage; since: number } | undefined {
+    // One word, or speech over the agent, says nothing either way.
+    if (turn.agentAudible || turn.words < RUN.minWords) return undefined;
+    const language =
+      (turn.confidence ?? 0) >= RUN.confidence
+        ? liveLanguage(text, turn, RUN.minWords, 1)
+        : undefined;
+    if (language === undefined) {
+      this.short = undefined;
+      return undefined;
+    }
+    if (this.short?.language !== language)
+      this.short = { language, since: turn.startedAt, turns: 0, words: 0 };
+    const { short } = this;
+    short.turns += 1;
+    short.words += turn.words;
+    return short.turns >= RUN.turns && short.words >= RUN.words
+      ? { language, since: short.since }
+      : undefined;
   }
 
   /** Judges a finished turn, `spanMs` after it ended. */

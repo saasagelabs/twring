@@ -81,16 +81,18 @@ export class LiveRoute {
   /**
    * The switch: the sentence takes the place of the English model's unfinished (or held) turn. When
    * the agent was already asked with the English words, nothing is sent again. `earlier` are turns
-   * the second listener ended before: any the English model had joined to this one go with it.
+   * the second listener ended before: any the English model had joined to this one go with it, and
+   * any of a run of short turns, begun at `since`, that it never heard.
    */
   take(
     turn: DetectorTurn,
     event: Extract<SttEvent, { type: 'turn_ended' }>,
     earlier: readonly { startedAt: number; text: string }[],
+    since?: number,
   ): void {
     const kept = this.fate(turn) === 'kept';
     this.endHold(kept ? 'kept' : 'replaced');
-    const { open } = this;
+    const { open, asked } = this;
     this.taken = true;
     this.open = undefined;
     const turnIndex = open?.index ?? this.nextTurn;
@@ -101,10 +103,12 @@ export class LiveRoute {
     }
     this.from = { index: event.turnIndex, shift: turnIndex - event.turnIndex };
     this.nextTurn = Math.max(this.nextTurn, turnIndex + 1);
-    const joined =
-      open === undefined
-        ? []
-        : earlier.filter((one) => one.startedAt >= open.startedAt - DECIDER.spanMs);
+    const lastAsked = asked?.wordsAt ?? asked?.startedAt ?? Number.NEGATIVE_INFINITY;
+    const joined = earlier.filter(
+      ({ startedAt }) =>
+        (open !== undefined && startedAt >= open.startedAt - DECIDER.spanMs) ||
+        (since !== undefined && startedAt >= since && startedAt > lastAsked),
+    );
     if (open === undefined) this.emit({ type: 'speech_started', turnIndex });
     this.emit({
       ...event,
