@@ -230,6 +230,7 @@ export class LanguageDecider {
   private began(): number {
     const now = this.now();
     const { replay } = this;
+    this.replay = undefined; // only the first turn can have begun in the kept audio unseen
     return replay !== undefined && now - replay.at <= replay.ms ? replay.at - replay.ms : now;
   }
 
@@ -254,7 +255,7 @@ export class LanguageDecider {
     confidence?: number;
     pending: boolean;
   } {
-    const from = Math.min(turn.startedAt, Math.max(turn.startedAt - DECIDER.spanMs, this.judgedTo));
+    const from = Math.max(turn.startedAt - DECIDER.spanMs, Math.min(this.judgedTo, turn.endedAt));
     const to = turn.endedAt + DECIDER.spanMs;
     this.judgedTo = to;
     let words = 0;

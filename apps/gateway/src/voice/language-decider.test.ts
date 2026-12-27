@@ -330,6 +330,26 @@ describe('matching the two models in time', () => {
     expect(next?.startedAt).toBe(9_000);
   });
 
+  it('counts no English word twice when two turns come out of kept audio together', () => {
+    const { decider, at } = clocked();
+    at(1_000);
+    decider.english(ended(0, 6, 0.9));
+    at(3_000);
+    decider.replayed(3_000);
+    at(3_200);
+    decider.detector({ type: 'speech_started', turnIndex: 0 }, () => false);
+    const first = decider.detector(hindi, () => false)!;
+    at(3_400);
+    decider.detector({ type: 'speech_started', turnIndex: 1 }, () => false);
+    at(3_700);
+    expect(decider.judge(first).englishWords).toBe(6);
+    at(4_400);
+    decider.english(ended(1, 3, 0.9));
+    const second = decider.detector({ ...hindi, turnIndex: 1 }, () => false)!;
+    at(4_900);
+    expect(decider.judge(second).englishWords).toBe(3);
+  });
+
   it('gives the English words between two close turns to the first only', () => {
     const { decider, at } = clocked();
     decider.detector({ type: 'speech_started', turnIndex: 0 }, () => false);
