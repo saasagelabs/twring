@@ -18,9 +18,9 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 try:  # loaded by Hermes as a package
-    from .twring_core import AGENT_ID, AGENT_KIND, AGENT_LABEL
+    from .twring_core import AGENT_ID, AGENT_KIND, AGENT_LABEL, no_em_dashes
 except ImportError:  # loaded directly (tests)
-    from twring_core import AGENT_ID, AGENT_KIND, AGENT_LABEL
+    from twring_core import AGENT_ID, AGENT_KIND, AGENT_LABEL, no_em_dashes
 
 TOKEN_PATTERN = re.compile(r"^cct_[A-Za-z0-9_-]{43}$")
 POLL_TOKEN_PATTERN = re.compile(r"^clp_[A-Za-z0-9_-]{43}$")
@@ -211,6 +211,7 @@ async def post_chat_message(
     turn_id: str | None = None,
     file_ids: list[str] | None = None,
     idempotency_key: str | None = None,
+    exact: bool = False,
 ) -> Posted:
     """Posts Hermes's text to the owner's Twring chat with Hermes; returns the message's id, how
     Twring delivered it (`ring`, `push` or `none`) and, for `none`, why when Twring says (`on_call`
@@ -218,8 +219,8 @@ async def post_chat_message(
     `origin` `call_turn` with the call's `turn_id` is a reply that finished after the owner hung up:
     Twring rings with its first sentence when the owner's ring settings allow. `file_ids` are one to
     five uploaded files; `text` may then be empty. A post sent again with the same
-    `idempotency_key` is never shown twice."""
-    body: dict[str, Any] = {"local_agent": AGENT_ID, "text": text, "origin": origin}
+    `idempotency_key` is never shown twice. `exact` keeps em dashes (see `ReplyStream.final`)."""
+    body: dict[str, Any] = {"local_agent": AGENT_ID, "text": text if exact else no_em_dashes(text), "origin": origin}
     if turn_id is not None:
         body["turn_id"] = turn_id
     if file_ids:

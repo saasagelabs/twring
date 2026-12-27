@@ -283,8 +283,9 @@ Everything else is as for a short card: one per turn, `expires_in_s`, `approval.
   to the computer. `{decision: "deny"}` always works.
 - The app says `approval_detail` in `x-twring-features` (comma separated, with `sealed_chat`) on
   `GET /v1/threads`, `GET` and `POST /v1/agents/:agentId/messages`, the decision, and the phone
-  socket's connect request. The first three set what the server believes of the person's app: the
-  app used last counts, and one that says nothing has none.
+  socket's connect request. Reading or writing in a chat sets what the server believes of the
+  person's app: the app used last counts, and one that says nothing has none. The list only ever adds
+  the feature, because an old phone that is merely signed in reads it with every message.
 - An app that does not say it gets the same card with a note after the `description`: the request is
   too long for this version, update Twring to read and allow it, deny works here. Its Allow answers
   409 `approval_unread`.

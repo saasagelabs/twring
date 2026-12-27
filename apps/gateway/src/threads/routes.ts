@@ -153,8 +153,8 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
   const agentFor = async (userId: string, agentId: string) =>
     agentIdSchema.safeParse(agentId).success && (await options.agents.get(userId, agentId));
   /**
-   * Notes what the app in use can show, for the next long approval. Only on the requests where
-   * every app sends its features, so silence means an app that has none.
+   * Notes what the app in use can show, for the next long approval. Only where someone is in a
+   * chat, and where every app sends its features, so silence means an app that has none.
    */
   const appFor = (request: FastifyRequest, userId: string): ReadonlySet<string> => {
     const features = clientFeatures(request.headers);
@@ -325,13 +325,17 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
   app.get('/v1/threads', async (request, reply) => {
     const userId = userFor(request);
     if (!reads.tryAcquire(userId)) return limited(reply);
-    const features = appFor(request, userId);
+    const features = clientFeatures(request.headers);
     const threads = await options.store.listThreads(userId);
     const existing = await Promise.all(
       threads.map(async (thread) =>
         (await options.agents.get(userId, thread.agent_id)) ? thread : undefined,
       ),
     );
+    // Any phone still signed in reads the list with every message, in the background too: that never
+    // says the person went back to an old app. Someone without a chat (or account) leaves no note.
+    if (features.has(APPROVAL_DETAIL_FEATURE) && existing.some((thread) => thread !== undefined))
+      appFor(request, userId);
     return threadListResponseSchema.parse({
       threads: existing
         .filter((v) => v !== undefined)
@@ -728,6 +732,8 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
   // The full text of a long request: to its owner, while the card waits. Never in a list or frame.
   app.get<{ Params: { agentId: string; messageId: string } }>(
     '/v1/agents/:agentId/approvals/:messageId/detail',
+    // A HEAD would count as read without the text being sent.
+    { exposeHeadRoute: false },
     async (request, reply) => {
       const userId = userFor(request);
       if (

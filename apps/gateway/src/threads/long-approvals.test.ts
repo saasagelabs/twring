@@ -51,7 +51,9 @@ async function until<T>(get: () => T | undefined | false | Promise<T | undefined
 function phone(g: ConnectorGateway, agentId: string, headers = NEW_APP, user = 'alice') {
   const base = `/v1/agents/${agentId}`;
   return {
-    open: () => g.send('GET', '/v1/threads', { user, headers }),
+    /** Opens the chat. */
+    open: () => g.send('GET', `${base}/messages`, { user, headers }),
+    list: () => g.send('GET', '/v1/threads', { user, headers }),
     async cards(): Promise<Card[]> {
       const res = await g.send('GET', `${base}/messages`, { user, headers });
       return messagePageResponseSchema
@@ -193,7 +195,7 @@ describe('long approvals from a computer', () => {
     expect(late.json()).toMatchObject({ message: { status: 'allowed' } });
     expect((await app.cards())[0]).not.toHaveProperty('detail_chars');
 
-    const threads = await app.open();
+    const threads = await app.list();
     for (const seen of [
       JSON.stringify(g.threadFrames),
       JSON.stringify(g.ring!.pushes),
@@ -264,7 +266,7 @@ describe('long approvals from a computer', () => {
     const old = phone(g, c.agentId, OLD_APP);
     const [card] = await old.cards();
     expect(card?.description).toBe(`Hermes wants to change files.\n\n${LONG_APPROVAL_NOTE}`);
-    const threads = threadListResponseSchema.parse((await old.open()).json());
+    const threads = threadListResponseSchema.parse((await old.list()).json());
     expect(threads.threads[0]?.last_message).toMatchObject({ description: card?.description });
     expect(code(await old.decide(id, { decision: 'approve' }))).toBe('approval_unread');
     expect((await old.decide(id, { decision: 'deny' })).statusCode).toBe(200);
@@ -302,6 +304,41 @@ describe('long approvals from a computer', () => {
     const made = await c.ask('max', { detail: longest });
     expect(made.statusCode).toBe(201);
     expect((await app.detail(idOf(made))).json()).toEqual({ detail: longest });
+  });
+
+  it('an old phone that is only signed in does not take long requests away', async () => {
+    const g = await gateway();
+    const c = await computer(g);
+    const [newPhone, oldPhone] = [phone(g, c.agentId), phone(g, c.agentId, OLD_APP)];
+    // Nothing is noted for someone without a chat.
+    await newPhone.list();
+    expect(g.threads!.store.appHas('alice', APPROVAL_DETAIL_FEATURE)).toBe(false);
+    await newPhone.open();
+    await oldPhone.list();
+    expect((await c.ask('r1')).statusCode).toBe(201);
+    await oldPhone.open();
+    expect((await c.ask('r2')).statusCode).toBe(409);
+    await newPhone.list();
+    expect((await c.ask('r2')).statusCode).toBe(201);
+  });
+
+  it('a HEAD of the full text does not count as having read it', async () => {
+    const g = await gateway();
+    const c = await computer(g);
+    await phone(g, c.agentId).open();
+    const id = idOf(await c.ask('r1'));
+    const [card] = await phone(g, c.agentId).cards();
+    const head = await g.app.inject({
+      method: 'HEAD',
+      url: `/v1/agents/${c.agentId}/approvals/${card!.id}/detail`,
+    });
+    expect(head.statusCode).toBe(404);
+    const allowed = await phone(g, c.agentId).decide(card!.id, {
+      decision: 'approve',
+      read: true,
+    });
+    expect(allowed.statusCode).toBe(409);
+    expect(await c.status(id)).toBe('pending');
   });
 
   it('is under the read limit', async () => {
