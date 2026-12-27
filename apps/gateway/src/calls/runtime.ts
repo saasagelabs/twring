@@ -764,7 +764,7 @@ export class CallRuntime {
   }
 
   private toStt(chunks: readonly Int16Array[] | undefined): void {
-    for (const chunk of chunks ?? []) this.voice?.sendCallerAudio(chunk);
+    if (chunks !== undefined && chunks.length > 0) this.voice?.sendCallerReplay(chunks);
   }
 
   private handleCallerCleanFrame(samples16k: Int16Array): void {
@@ -814,6 +814,7 @@ export class CallRuntime {
       this.toStt(
         isolation.plainFrame(now, plain16k, {
           overEchoBar: this.duckDetector?.lastFrameLoud() === true,
+          callerActive: this.duckDetector?.callerActive() === true,
           speechProb: this.speechDetector?.probability(),
           agentAudible: this.duckDetector?.agentAudible(now) === true,
         }),

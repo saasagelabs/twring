@@ -22,6 +22,8 @@ interface Step {
   speech?: boolean;
   agent?: boolean;
   overBar?: boolean;
+  /** The duck detector heard an onset (default: as `overBar`). */
+  active?: boolean;
 }
 
 /** Runs the two streams in step at 20 ms. Every frame object is unique, so order can be checked. */
@@ -40,8 +42,10 @@ function harness(route: AudioRoute | undefined, mode: IsolationMode = 'on') {
   const plain = (step: Step) => {
     const frame = frameAt(step.plain ?? SILENCE);
     plainSent.push(frame);
+    const overEchoBar = step.overBar ?? (step.plain ?? SILENCE) > -35;
     const info: PlainFrameInfo = {
-      overEchoBar: step.overBar ?? (step.plain ?? SILENCE) > -35,
+      overEchoBar,
+      callerActive: step.active ?? overEchoBar,
       speechProb: (step.speech ?? (step.plain ?? SILENCE) > -45) ? 0.9 : 0.1,
       agentAudible: step.agent ?? false,
     };
@@ -138,13 +142,99 @@ describe('VoiceIsolation: plain until proven', () => {
 });
 
 describe('VoiceIsolation at the ear', () => {
-  it('keeps a quieter background voice from STT for as long as it goes on', () => {
+  it('keeps a quieter background voice from STT while the caller goes on talking', () => {
     const h = harness('earpiece');
     h.prove();
-    h.run(30_000, { plain: NEAR - 10, clean: SILENCE });
+    for (let i = 0; i < 10; i += 1) {
+      h.run(2_500, { plain: NEAR - 10, clean: SILENCE });
+      h.run(500, { plain: NEAR, clean: NEAR });
+    }
     expect(h.isolation.feed()).toBe('clean');
     expect(h.trips()).toEqual([]);
-    expect(h.isolation.summary(h.clock.now).isolation_bg_speech_s).toBeGreaterThan(29);
+    expect(h.isolation.summary(h.clock.now).isolation_bg_speech_s).toBeGreaterThan(20);
+  });
+
+  it.each([
+    ['a little', 8, 3_000],
+    ['far', 16, 8_000],
+  ])('bounds the silence for a voice %s under the caller', (_name, under, boundMs) => {
+    const h = harness('earpiece');
+    h.prove();
+    h.run(1_000);
+    const from = h.plainSent.length;
+    h.run(boundMs - 100, { plain: NEAR - under, clean: SILENCE });
+    expect(h.trips()).toEqual([]);
+    h.run(10_000 - boundMs + 100, { plain: NEAR - under, clean: SILENCE });
+    expect(h.trips()).toMatchObject([
+      { reason: 'stale', route: 'held', swallowedMs: boundMs, lostMs: 0, nearDbfs: NEAR },
+    ]);
+    const missing = h.plainSent.slice(from);
+    const got = h.plainInStt().slice(-missing.length);
+    expect(got.every((frame, i) => frame === missing[i])).toBe(true);
+    // Not a failure at the ear, however often.
+    for (let i = 0; i < 3; i += 1) {
+      h.prove();
+      h.run(9_000, { plain: NEAR - under, clean: SILENCE });
+    }
+    expect(h.trips()).toHaveLength(4);
+    expect(h.isolation.locked()).toBe(false);
+  });
+
+  it('joins a quiet caller\'s "hello? hello?" across the pauses', () => {
+    const h = harness('earpiece');
+    h.prove();
+    const from = h.plainSent.length;
+    for (let i = 0; i < 3; i += 1) {
+      h.run(160, { plain: NEAR - 8, clean: SILENCE });
+      h.run(1_000);
+    }
+    expect(h.trips()).toMatchObject([{ reason: 'stale', swallowedMs: 3_000, lostMs: 0 }]);
+    for (const frame of h.plainSent.slice(from)) expect(h.toStt).toContain(frame);
+  });
+
+  it('a quieter voice before the caller speaks again is not held against the proof', () => {
+    const h = harness('earpiece');
+    h.prove();
+    h.run(2_000, { plain: NEAR - 8, clean: SILENCE });
+    h.run(500, { plain: NEAR, clean: NEAR });
+    h.run(10_000);
+    expect(h.trips()).toEqual([]);
+  });
+
+  it('a missing first word is replayed though the next ones came through', () => {
+    const h = harness('earpiece');
+    h.prove();
+    h.run(1_000);
+    const from = h.plainSent.length;
+    h.run(360, { plain: NEAR, clean: SILENCE });
+    h.run(240);
+    h.run(1_500, { plain: NEAR, clean: NEAR });
+    expect(h.trips()).toMatchObject([{ reason: 'mismatch', lostMs: 0 }]);
+    for (const frame of h.plainSent.slice(from, from + 18)) expect(h.toStt).toContain(frame);
+  });
+
+  it('a whisper the speech model does not know is bounded too', () => {
+    const h = harness('earpiece');
+    h.run(3_000, { plain: -60 });
+    h.prove();
+    for (let i = 0; i < 4; i += 1) {
+      h.run(600, { plain: -34, clean: SILENCE, speech: false });
+      h.run(300, { plain: -60 });
+    }
+    expect(h.trips()).toMatchObject([{ reason: 'stale', lostMs: 0 }]);
+  });
+
+  it('steady noise is not, whether it was always there or starts later', () => {
+    const noise: Step = { plain: -28, clean: SILENCE, speech: false };
+    const always = harness('earpiece');
+    always.run(3_000, noise);
+    always.run(600, { plain: NEAR, clean: NEAR });
+    always.run(20_000, noise);
+    expect(always.types()).toEqual(['promoted']);
+    const later = harness('earpiece');
+    later.prove();
+    later.run(20_000, noise);
+    expect(later.types()).toEqual(['promoted']);
   });
 
   it("goes back to plain when the caller's own level is missing, replaying it once and in order", () => {
@@ -165,10 +255,10 @@ describe('VoiceIsolation at the ear', () => {
     expect(got.every((frame, i) => frame === h.plainSent[from - 15 + i])).toBe(true);
   });
 
-  it('a loud missing caller is found behind a background voice that never stops', () => {
+  it('a loud missing caller is found behind a background voice', () => {
     const h = harness('earpiece');
     h.prove();
-    h.run(10_000, { plain: NEAR - 12, clean: SILENCE });
+    h.run(2_000, { plain: NEAR - 14, clean: SILENCE });
     h.run(1_000, { plain: NEAR, clean: SILENCE });
     expect(h.trips()).toMatchObject([{ reason: 'mismatch', lostMs: 0 }]);
   });
@@ -187,8 +277,7 @@ describe('VoiceIsolation at the ear', () => {
     const h = harness('earpiece');
     h.prove();
     h.run(100, { plain: NEAR, clean: SILENCE });
-    h.run(2_000);
-    h.run(2_000, { plain: NEAR, clean: SILENCE, speech: false }); // loud, not speech
+    h.run(10_000);
     expect(h.trips()).toEqual([]);
   });
 
@@ -243,6 +332,34 @@ describe('VoiceIsolation on a loudspeaker', () => {
     for (const frame of h.plainSent.slice(from)) {
       expect(h.toStt.filter((sent) => sent === frame)).toHaveLength(1);
     }
+  });
+
+  it('replays a word of 160 ms too', () => {
+    const h = harness('speaker');
+    h.prove();
+    const from = h.plainSent.length;
+    h.run(160, { plain: NEAR, clean: SILENCE });
+    h.run(3_000);
+    expect(h.trips()).toMatchObject([{ reason: 'stale', lostMs: 0 }]);
+    for (const frame of h.plainSent.slice(from)) expect(h.toStt).toContain(frame);
+  });
+
+  it('replays from a whisper the speech model does not know', () => {
+    const h = harness('speaker');
+    h.prove();
+    const from = h.plainSent.length;
+    h.run(600, { plain: -36, clean: SILENCE, speech: false });
+    h.run(300, { plain: NEAR, clean: SILENCE });
+    h.run(2_500);
+    expect(h.trips()).toMatchObject([{ reason: 'stale', lostMs: 0 }]);
+    for (const frame of h.plainSent.slice(from)) expect(h.toStt).toContain(frame);
+  });
+
+  it("but not from the agent's removed echo", () => {
+    const h = harness('speaker');
+    h.prove();
+    h.run(3_000, { plain: -28, clean: SILENCE, speech: false, agent: true, overBar: false });
+    expect(h.trips()).toMatchObject([{ reason: 'stale', replayMs: 0 }]);
   });
 
   it('never replays plain audio STT already had', () => {
@@ -330,6 +447,18 @@ describe('VoiceIsolation while the agent speaks', () => {
     expect(h.trips()).toMatchObject([{ reason: 'stale' }]);
   });
 
+  it('nor does echo that rises over the bar now and then', () => {
+    const h = harness('speaker');
+    h.run(2_000, { ...echo, overBar: true, active: false });
+    h.run(400, { agent: true });
+    expect(h.events).toEqual([]);
+    // It is in both streams all the same, so nothing is missing from the cleaned one.
+    const ear = harness('earpiece');
+    ear.prove();
+    ear.run(5_000, { ...echo, overBar: true, active: false });
+    expect(ear.trips()).toEqual([]);
+  });
+
   it('a caller louder than the echo does', () => {
     const h = harness('speaker');
     h.run(600, { ...echo, plain: -15, clean: -16, overBar: true });
@@ -404,13 +533,30 @@ describe('VoiceIsolation health', () => {
   });
 
   it('is off for the call after too many trips', () => {
+    const h = harness('earpiece');
+    for (let i = 0; i < MAX_TRIPS + 5; i += 1) {
+      h.prove();
+      // The cleaned stream hangs for 320 ms, then catches up.
+      for (let t = 0; t < 16; t += 1) {
+        h.plain({});
+        h.clock.now += 20;
+      }
+      for (let t = 0; t < 16; t += 1) h.clean({});
+      h.run(2_000);
+    }
+    expect(h.trips()).toHaveLength(MAX_TRIPS);
+    expect(h.trips().every((event) => event.reason === 'stall')).toBe(true);
+    expect(h.events.at(-1)).toEqual({ type: 'locked', reason: 'trip_cap' });
+  });
+
+  it('proof running out is normal, and never counts towards that', () => {
     const h = harness('speaker');
     for (let i = 0; i < MAX_TRIPS + 5; i += 1) {
       h.prove();
       h.run(5_500);
     }
-    expect(h.trips()).toHaveLength(MAX_TRIPS);
-    expect(h.events.at(-1)).toEqual({ type: 'locked', reason: 'trip_cap' });
+    expect(h.trips()).toHaveLength(MAX_TRIPS + 5);
+    expect(h.isolation.locked()).toBe(false);
   });
 
   it('muting (no frames in either stream) changes nothing', () => {
@@ -451,7 +597,7 @@ describe('VoiceIsolation health', () => {
       h.plainSent.length = 0;
       h.cleanSent.length = 0;
     }
-    expect(levels).toBeLessThan(400);
+    expect(levels).toBeLessThan(900);
   });
 });
 

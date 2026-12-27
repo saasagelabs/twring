@@ -84,6 +84,7 @@ export function replayEnvelope(
     duck.callerFrame(now, clip.plainPeak[i]!);
     isolation.plainFrame(now, frameAt(clip.plainRms[i]!), {
       overEchoBar: duck.lastFrameLoud(),
+      callerActive: duck.callerActive(),
       speechProb: clip.speech[i],
       agentAudible: duck.agentAudible(now),
     });

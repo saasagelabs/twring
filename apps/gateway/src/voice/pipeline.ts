@@ -360,6 +360,15 @@ export class VoicePipeline {
     else this.sendStt(this.stt, samples);
   }
 
+  /** Several frames at once: audio held back from STT, all of it kept if STT is reconnecting. */
+  sendCallerReplay(chunks: readonly Int16Array[]): void {
+    if (chunks.length > 1 && this.stt === undefined && this.hearing()) {
+      const samples = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+      this.sttBacklog.reserve(samples + STT_BACKLOG_SAMPLES);
+    }
+    for (const chunk of chunks) this.sendCallerAudio(chunk);
+  }
+
   /** STT reported a caller turn it has not yet committed or discarded. */
   callerInTurn(): boolean {
     return this.callerSpeaking;

@@ -56,6 +56,37 @@ describe('voice isolation on recorded levels', () => {
     },
   );
 
+  it.each(ofKind('echo') as [string, (typeof clips)[number]][])(
+    "%s: the agent's own echo proves nothing",
+    (_name, clip) => {
+      for (const route of ROUTES) {
+        expect(replayEnvelope(clip, route, { agentSpeaking: true }).events).toEqual([]);
+      }
+    },
+  );
+
+  it('a caller talking over the agent can still be proven', () => {
+    // The agent alone first, at a level the duck detector measures as its echo.
+    const lead = <T>(value: T, rest: T[]) => [...Array<T>(100).fill(value), ...rest];
+    const talk = ofKind('talk') as [string, (typeof clips)[number]][];
+    const proven = talk.filter(([, clip]) => {
+      const { events } = replayEnvelope(
+        {
+          name: clip.name,
+          plainRms: lead(-52, clip.plainRms),
+          plainPeak: lead(-42, clip.plainPeak),
+          cleanRms: lead(-52, clip.cleanRms),
+          speech: lead(0, clip.speech),
+        },
+        'speaker',
+        { agentSpeaking: true },
+      );
+      return events[0]?.type === 'promoted';
+    });
+    // In the ninth the second voice before the caller is learned as echo: that call stays on plain.
+    expect(proven.length).toBeGreaterThanOrEqual(talk.length - 1);
+  });
+
   it.each(ofKind('tvnear', 'echo') as [string, (typeof clips)[number]][])(
     '%s: never loses held-back audio',
     (name, clip) => {

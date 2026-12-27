@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { SAMPLES_PER_FRAME } from '../audio/pcm';
 import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/testing';
 
+import { RING_MS } from './isolation';
 import { VoicePipeline } from './pipeline';
 import { SttBacklog } from './stt-backlog';
 import { FakeSttProvider, FakeTtsProvider } from './testing';
@@ -105,6 +106,13 @@ describe('caller audio measured and sent apart (voice isolation, ADR-067)', () =
     await pipeline.close();
   });
 
+  it('a replay goes straight to an open session, in order', async () => {
+    const { stt, pipeline } = await started();
+    pipeline.sendCallerReplay([1, 2].map(() => new Int16Array(SAMPLES_16K_PER_FRAME)));
+    expect(stt.samplesReceived).toBe(2 * SAMPLES_16K_PER_FRAME);
+    await pipeline.close();
+  });
+
   it('a replay while the hearing socket reconnects waits with the rest', async () => {
     const { stt, scheduler, pipeline, frames } = await started();
     stt.send({ type: 'error', error: lost });
@@ -114,6 +122,29 @@ describe('caller audio measured and sent apart (voice isolation, ADR-067)', () =
     scheduler.advance(250);
     await flushMicrotasks();
     expect(stt.samplesReceived).toBe(2 * SAMPLES_16K_PER_FRAME);
+    await pipeline.close();
+  });
+
+  it('a whole replay fits, with 2 s of live audio after it, and only for that reconnect', async () => {
+    const { stt, scheduler, pipeline, frames } = await started();
+    const before = stt.samplesReceived;
+    const replay = Array.from({ length: RING_MS / 20 }, () =>
+      new Int16Array(SAMPLES_16K_PER_FRAME).fill(1),
+    );
+    stt.send({ type: 'error', error: lost });
+    pipeline.sendCallerReplay(replay);
+    frames(100);
+    scheduler.advance(250);
+    await flushMicrotasks();
+    expect(stt.samplesReceived - before).toBe((replay.length + 100) * SAMPLES_16K_PER_FRAME);
+    expect(pipeline.usage().sttAudioDroppedMs).toBe(0);
+    scheduler.advance(20_000);
+    const after = stt.samplesReceived;
+    stt.send({ type: 'error', error: lost });
+    frames(150);
+    scheduler.advance(250);
+    await flushMicrotasks();
+    expect(stt.samplesReceived - after).toBe(32_000);
     await pipeline.close();
   });
 
@@ -127,6 +158,20 @@ describe('caller audio measured and sent apart (voice isolation, ADR-067)', () =
 });
 
 describe('SttBacklog', () => {
+  it('grows for a replay, keeping what it holds in order, until it is emptied', () => {
+    const backlog = new SttBacklog(4);
+    backlog.push(Int16Array.of(1, 2, 3, 4, 5)); // wrapped: 2 3 4 5
+    backlog.reserve(6);
+    backlog.push(Int16Array.of(6, 7));
+    const sent: number[][] = [];
+    backlog.drain((samples) => sent.push([...samples]));
+    expect(sent.flat()).toEqual([2, 3, 4, 5, 6, 7]);
+    // No piece is longer than the usual backlog.
+    expect(Math.max(...sent.map((piece) => piece.length))).toBeLessThanOrEqual(4);
+    backlog.push(Int16Array.of(1, 2, 3, 4, 5));
+    expect(backlog.size).toBe(4);
+  });
+
   it('drains oldest first across the wrap', () => {
     const backlog = new SttBacklog(4);
     backlog.push(Int16Array.from([1, 2, 3]));
