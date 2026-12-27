@@ -620,6 +620,24 @@ describe('VoiceIsolation health', () => {
     },
   );
 
+  it('an old small gap does not make a later replay longer', () => {
+    const h = harness('earpiece');
+    h.prove();
+    // 200 ms skipped: too little to act on, and never made up.
+    for (let i = 0; i < 10; i += 1) {
+      h.plain({});
+      h.clock.now += 20;
+    }
+    h.run(20_000);
+    for (let i = 0; !h.types().includes('reopen'); i += 1) {
+      h.plain({ plain: NEAR });
+      if (i % 3 !== 0) h.clean({ clean: NEAR });
+      h.clock.now += 20;
+    }
+    expect(h.trips()).toMatchObject([{ reason: 'behind', lostMs: 0 }]);
+    expect(h.trips()[0]!.replayMs).toBeLessThan(2_000);
+  });
+
   it('one that falls behind before the first proof is replaced as well', () => {
     const h = harness('earpiece');
     h.run(100);

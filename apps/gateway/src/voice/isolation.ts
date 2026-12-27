@@ -72,8 +72,9 @@ export const STALL_MS = 300;
 export const BEHIND_MS = 300;
 export const BEHIND_FOR_MS = 1_000;
 /**
- * Skipped sound went missing while the backlog grew, not at its end: the replay starts where it first
- * passed this much, though no further back than the cap. Guesses.
+ * Skipped sound went missing while the backlog grew, not at its end: the replay starts where it rose
+ * this much over its lowest in the time below, which is also the furthest back it goes. (An older
+ * skip leaves some backlog for good, so its level alone says nothing.) Guesses.
  */
 export const GROWING_MS = 100;
 export const GROWING_REPLAY_MS = 3_000;
@@ -236,7 +237,8 @@ export class VoiceIsolation {
   /** Smallest lead of the plain stream over the cleaned one: its lead at a standing start. */
   private baseLead: number | undefined;
   private behindSince: number | undefined;
-  private growingSince: number | undefined;
+  /** The backlog after each plain frame of the last GROWING_REPLAY_MS. */
+  private backlogs: { at: number; ms: number }[] = [];
   /** For the whole call: a new track does not forgive them. */
   private behinds = 0;
 
@@ -278,8 +280,8 @@ export class VoiceIsolation {
     this.lagMax = Math.max(this.lagMax, backlogMs);
     if (backlogMs <= BEHIND_MS) this.behindSince = undefined;
     else this.behindSince ??= now;
-    if (backlogMs <= GROWING_MS) this.growingSince = undefined;
-    else this.growingSince ??= now;
+    this.backlogs.push({ at: now, ms: backlogMs });
+    dropBefore(this.backlogs, now - GROWING_REPLAY_MS);
     if (this.current === 'plain') {
       if (this.isBehind(now)) this.fellBehind(now);
       return [samples];
@@ -400,6 +402,7 @@ export class VoiceIsolation {
         this.pending.length +
         this.heldBack.length +
         this.blocks.length +
+        this.backlogs.length +
         this.missed.length,
     };
   }
@@ -661,8 +664,9 @@ export class VoiceIsolation {
   }
 
   private fellBehindAt(now: number): number {
-    const grew = (this.growingSince ?? now) - GROWING_MS;
-    return Math.min(now - this.backlogMs(), Math.max(grew, now - GROWING_REPLAY_MS));
+    const lowest = Math.min(...this.backlogs.map((backlog) => backlog.ms));
+    const grew = this.backlogs.findLast((backlog) => backlog.ms <= lowest + GROWING_MS)?.at ?? now;
+    return Math.min(now - this.backlogMs(), grew - GROWING_MS);
   }
 
   private isBehind(now: number): boolean {
@@ -693,7 +697,7 @@ export class VoiceIsolation {
     this.plainSinceClean = 0;
     this.baseLead = undefined;
     this.behindSince = undefined;
-    this.growingSince = undefined;
+    this.backlogs = [];
   }
 
   /** In shadow mode STT already got every plain frame. */
