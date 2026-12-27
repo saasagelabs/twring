@@ -147,6 +147,8 @@ const SELFHOST_FORBIDDEN = [
   'REVENUECAT_ACCEPT_SANDBOX',
   // Voice isolation (ADR-067) works only with Twring's LiveKit Cloud, and its package is not ours.
   'VOICE_ISOLATION',
+  // Language detection (ADR-068) is tried on hosted Twring's own Deepgram key first.
+  'LANGUAGE_DETECT',
 ] as const;
 
 const SELFHOST_REQUIRED = [
@@ -412,6 +414,11 @@ export const gatewayEnvSchema = z
      * Unset is off.
      */
     VOICE_ISOLATION: z.enum(['off', 'on']).optional(),
+    /**
+     * Language detection (ADR-068): `shadow` lets a second listener hear callers who never chose a
+     * language and logs what it would do. Unset is off.
+     */
+    LANGUAGE_DETECT: z.enum(['off', 'shadow']).optional(),
 
     /** Kill switch: false makes agent connection tests (outbound requests) answer 503. */
     AGENT_TESTS_ENABLED: envBoolean.default(true),
@@ -1168,6 +1175,13 @@ export const gatewayEnvSchema = z
           code: 'custom',
           path: ['VOICE_ISOLATION'],
           message: 'must be off when CORD_ENV=production: approved for staging only (ADR-067)',
+        });
+      }
+      if (env.LANGUAGE_DETECT === 'shadow') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['LANGUAGE_DETECT'],
+          message: 'must be off when CORD_ENV=production: approved for staging only (ADR-068)',
         });
       }
       if (env.TRUST_PROXY === true) {

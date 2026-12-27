@@ -1270,6 +1270,7 @@ describe('loadGatewayEnv self-hosted mode', () => {
     ['REVENUECAT_SECRET_KEY', 'sk_test'],
     ['REVENUECAT_ACCEPT_SANDBOX', 'false'],
     ['VOICE_ISOLATION', 'on'],
+    ['LANGUAGE_DETECT', 'shadow'],
   ])('forbids the hosted setting %s and names it', (key, value) => {
     expect(() => selfhost({ [key]: value })).toThrow(new RegExp(`${key}: .*self-hosted`));
   });
@@ -1499,6 +1500,17 @@ describe('voice isolation (ADR-067)', () => {
     expect(load().VOICE_ISOLATION).toBeUndefined();
     expect(load({ VOICE_ISOLATION: 'on' }).VOICE_ISOLATION).toBe('on');
     expect(() => load({ VOICE_ISOLATION: 'shadow' })).toThrow(/VOICE_ISOLATION/);
+  });
+});
+
+describe('language detection (ADR-068)', () => {
+  it('is unset (off) by default, and only off or shadow', () => {
+    const load = (overrides: Record<string, string> = {}) =>
+      loadGatewayEnv(gatewayEnvFixture(overrides));
+    expect(load().LANGUAGE_DETECT).toBeUndefined();
+    expect(load({ LANGUAGE_DETECT: 'off' }).LANGUAGE_DETECT).toBe('off');
+    expect(load({ LANGUAGE_DETECT: 'shadow' }).LANGUAGE_DETECT).toBe('shadow');
+    expect(() => load({ LANGUAGE_DETECT: 'on' })).toThrow(/LANGUAGE_DETECT/);
   });
 });
 

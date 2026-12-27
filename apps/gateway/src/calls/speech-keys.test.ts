@@ -1,6 +1,6 @@
 import { loadGatewayEnv } from '@twring/config/gateway';
 import { FakeAgentAdapter } from '@twring/agent-adapter';
-import { type CallHistoryItem, errorResponseSchema } from '@twring/contracts';
+import { type CallHistoryItem, DEMO_AGENT_ID, errorResponseSchema } from '@twring/contracts';
 import { gatewayEnvFixture } from '@twring/test-fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -120,6 +120,19 @@ describe('calls on the person’s own speech keys', () => {
       voice_key: 'twring',
     });
     expect(JSON.stringify(logger.events)).not.toContain(OWN_DG);
+  });
+
+  it('never listens for a language on the demo line or the test ring (ADR-068)', async () => {
+    const { registry, stts } = setup();
+    const speech = (): ResolvedSpeech => ({
+      deepgram: { apiKey: 'twring-dg', source: 'twring' },
+      detectLanguage: true,
+    });
+    await registry.create(agentFor('alice'), 'alice', { speech: speech() });
+    await registry.create({ ...agentFor('bob'), agentId: DEMO_AGENT_ID }, 'bob', {
+      speech: speech(),
+    });
+    expect(stts.map((s) => s.speech?.detectLanguage)).toEqual([true, undefined]);
   });
 
   it('keeps no key on the call record once it has started or ended', async () => {

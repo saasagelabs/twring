@@ -1,13 +1,14 @@
 import type { AccountKeyterms, GatewayEnv } from '@twring/config/gateway';
-import type {
-  AgentProtocol,
-  ConnectorEndpoint,
-  CallRecordStatus,
-  CallHistoryItem,
-  CallUsage,
-  CallSummary,
-  CreateCallResponse,
-  CallTranscript,
+import {
+  DEMO_AGENT_ID,
+  type AgentProtocol,
+  type ConnectorEndpoint,
+  type CallRecordStatus,
+  type CallHistoryItem,
+  type CallUsage,
+  type CallSummary,
+  type CreateCallResponse,
+  type CallTranscript,
 } from '@twring/contracts';
 
 import { toSafeError } from '../redact';
@@ -691,6 +692,8 @@ export class CallRegistry {
     const { audio } = this;
     const { ids, agent, speech } = record;
     record.status = 'connecting';
+    // The demo line and the test ring never listen for the caller's language (ADR-068).
+    if (agent?.agentId === DEMO_AGENT_ID) delete speech?.detectLanguage;
     const voice = this.options.voice && {
       stt:
         agent && this.options.sttForKeyterms

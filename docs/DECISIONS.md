@@ -2601,3 +2601,55 @@ television in on two owner tests, and was removed with it.
 ### Rollback
 
 Unset `VOICE_ISOLATION` and restart with no live calls. Nothing is stored for it.
+
+## ADR-068: Language detection, step 1: listen and count only (2026-12-27)
+
+**Status:** accepted for Twring Staging only (owner approved, 2026-12-27). Production needs its own approval.
+
+### Context
+
+A person who never chose a language is heard by the English model (ADR-036). When they speak another
+language, their agent gets nonsense, and they must find a setting to fix it. Before a call may switch by
+itself, we need to know how many people this happens to and whether it can be told reliably.
+
+### Decision
+
+- `LANGUAGE_DETECT` is `off` (unset) or `shadow`. Refused in production and on self-hosted servers.
+- In shadow, a second Deepgram session (`flux-general-multi-v1.5`, no language hint) hears the same
+  audio beside the call's normal hearing. The call only ever gets the normal hearing's events. Nothing
+  is switched, saved or shown: what a live switch would have done is one log line.
+- **Who:** a person with no saved language (choosing English counts as choosing), heard on Twring's main
+  Deepgram key by the English model, on a call to a saved agent. Never on an own key, xAI, the demo line
+  or the test ring, nor while the main key's link is down or the call is on the backup key.
+- **What counts:** two witnesses. A turn is clearly another language when it has 5 words or more, began
+  while the agent was silent, is at least half in one of the languages Twring offers or plans next, and
+  the English model was lost on it (60% of the words or fewer, or confidence under 0.85). From 80% of
+  the words, the tags are enough alone: on real answers the English model wrote Hindi in Latin letters,
+  word for word and sure of itself. Two such turns in a row with 12 words or more would switch; three
+  once a clearly English turn was heard. Greetings and short phrases never count: their language tags
+  are unreliable.
+- **When it stops:** at the decision, after 120 s or 8 turns that count, and when the call or its first
+  hearing session ends. One second listener per call, never reopened.
+- **Failure:** its opening is never waited for (3 s limit). Any failure ends the detection for that call
+  with one log line: no error for the call, no change to the hearing links' health (ADR-056). At most 6
+  calls at once. One 402 or 429, or 3 failures in 10 minutes, turns it off for all calls for 10 minutes,
+  since real calls share the key.
+- **Measured:** language codes, word counts, confidence and milliseconds, never words
+  (OBSERVABILITY_AND_SLOS.md). `detect_audio_s` stays out of billed usage and of people's minutes.
+
+### Consequences
+
+- At most $0.0156 more per call for people who never chose a language.
+- The limits above are first guesses, except the two about the English model and the 80%, which come
+  from recorded clips in synthetic voices. They are to be set from the shadow logs.
+
+### Open before production
+
+- A second listener hears the same sound at Deepgram, which already handles it (training opted out, as
+  for all calls). Whether the privacy page must say so is not decided.
+- Deepgram's limit on sessions at once: the second session takes from the same one as real calls.
+- Real voices, and how well the two models' turns line up in time on real calls.
+
+### Rollback
+
+Unset `LANGUAGE_DETECT` and restart with no live calls. Nothing is stored for it.

@@ -33,6 +33,17 @@ describe('LanguageRepository', () => {
     expect(await store.get('alice')).toBe('en');
   });
 
+  it('an explicit English choice, or a trial no longer offered, counts as chosen', async () => {
+    const rows = new MemoryCollection<LanguageRecord>();
+    const store = new LanguageRepository(rows);
+    expect(await store.neverChose('alice')).toBe(true);
+    await store.put('alice', 'en');
+    await store.put('bob', 'id');
+    expect(await store.neverChose('alice')).toBe(false);
+    expect(await store.neverChose('bob')).toBe(false);
+    expect(await store.neverChose('carol')).toBe(true);
+  });
+
   it('reads a bad stored code as English', async () => {
     const rows = new MemoryCollection<LanguageRecord>();
     await rows.update(() => ({ items: [{ user_id: 'alice', language: 'ta' }], result: 0 }));

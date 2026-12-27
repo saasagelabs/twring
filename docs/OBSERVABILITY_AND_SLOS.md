@@ -301,6 +301,17 @@ Voice isolation adds to `call_usage`, only on calls where it started. The speech
 | `isolation_plain_dbfs`, `isolation_clean_dbfs` | Mean level of that sound before and after. |
 | `isolation_process_ms_avg`, `isolation_process_ms_max` | What a 20 ms frame costs the event loop (about 0.6 ms expected). |
 
+Language detection (ADR-068, `LANGUAGE_DETECT=shadow`) logs codes and counts, never words. A listener that started ends in exactly one `lang_decision` or `lang_detect_off`.
+
+| Event | Fields |
+| --- | --- |
+| `lang_detect_started` | `open_ms`: the second listener is open. |
+| `lang_turn` | One finished turn of the second listener: `words`, `langs` (the provider's list), `lang_words` (words per code), `conf_mean`; `english_words` and `english_conf_mean` for the English model over the same time (the confidence is absent while its turn goes on, `english_pending`); `countable`, `foreign_strong`, `english_strong`; `agent_audible` when the turn began. |
+| `lang_decision` | What a live switch would have done: `type` (`takeover`, `english`, `mixed`, `window_end`), `language`, `turns`, `foreign_turns`, `english_turns`, `at_ms`. |
+| `lang_detect_off` | `reason_code`: `call_ended`, `english_ended`, `open_timeout`, `open_429` and the like, `session_drops`, `exception`; or, when it never started, `cap`, `breaker`, `link_down`. |
+
+`call_usage` adds `detect_audio_s`, the audio sent to the second listener. It is not part of `stt_audio_s`, the cost estimate or anyone's minutes. How many people need detection: distinct callers with a `takeover`.
+
 ## 17. Privacy
 
 Observability is not transcript storage.

@@ -279,6 +279,8 @@ export class CallRuntime {
   private duckOnsetPeak: number | undefined;
   private voice: VoicePipeline | undefined;
   private conversation: ConversationController | undefined;
+  /** The second listener's audio (language detection, ADR-068), when this call may have one. */
+  private languageDetect: { detectAudioMs(): number | undefined } | undefined;
   private capture: SttAudioCapture | undefined;
   private readonly drainedCallbacks: (() => void)[] = [];
   private pumping = false;
@@ -547,6 +549,7 @@ export class CallRuntime {
 
   /** Diagnostics for the call's usage line (not part of billed usage). */
   private diagnostics(): Record<string, unknown> {
+    const detectAudioMs = this.languageDetect?.detectAudioMs();
     return {
       ...(this.firstDevice !== undefined && {
         route: this.firstDevice.route,
@@ -554,6 +557,7 @@ export class CallRuntime {
       }),
       ...this.voice?.speechAudio(),
       ...this.options.transport.isolationSummary?.(),
+      ...(detectAudioMs !== undefined && { detect_audio_s: seconds(detectAudioMs) }),
     };
   }
 
@@ -856,6 +860,10 @@ export class CallRuntime {
     });
     this.voice = pipeline;
     this.conversation = conversation;
+    this.languageDetect = voice.stt.attachCall?.({
+      callId,
+      agentAudible: () => conversation.agentIsAudible(),
+    });
     this.duckDetector = new DuckDetector();
     this.speechDetector = this.options.speechDetector?.({
       onError: (error) =>
