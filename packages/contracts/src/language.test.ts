@@ -14,14 +14,14 @@ describe('speakerLanguageSchema', () => {
     for (const code of SPEAKER_LANGUAGES) expect(speakerLanguageSchema.parse(code)).toBe(code);
   });
   it('accepts the trial languages, kept apart from the ten', () => {
-    expect(TRIAL_LANGUAGES).toEqual(['id']);
+    expect(TRIAL_LANGUAGES).toEqual(['id', 'ta']);
     expect(speakerLanguageSchema.parse('id')).toBe('id');
     expect(SPEAKER_LANGUAGES).not.toContain('id');
     expect(isTrialLanguage('id')).toBe(true);
     expect(isTrialLanguage('en')).toBe(false);
   });
   it('rejects unknown codes', () => {
-    for (const bad of ['ta', 'EN', 'en-US', '', 1, null])
+    for (const bad of ['te', 'EN', 'en-US', '', 1, null])
       expect(speakerLanguageSchema.safeParse(bad).success).toBe(false);
   });
 });
@@ -36,7 +36,7 @@ describe('languageSettingsSchema', () => {
   });
   it('reads trial_languages tolerantly: unknown or open codes dropped, junk ignored', () => {
     expect(
-      languageSettingsSchema.parse({ language: 'en', trial_languages: ['id', 'ta', 'hi'] }),
+      languageSettingsSchema.parse({ language: 'en', trial_languages: ['id', 'te', 'hi'] }),
     ).toEqual({ language: 'en', trial_languages: ['id'] });
     expect(languageSettingsSchema.parse({ language: 'en', trial_languages: 'id' })).toEqual({
       language: 'en',
@@ -54,13 +54,13 @@ describe('voiceSchema languages', () => {
       voiceSchema.parse({ id: 'flux-haley-en', label: 'T', languages: ['en', 'hi'] }).languages,
     ).toEqual(['en', 'hi']);
     expect(
-      voiceSchema.parse({ id: 'flux-haley-en', label: 'T', languages: ['en', 'ta', 'id'] })
+      voiceSchema.parse({ id: 'flux-haley-en', label: 'T', languages: ['en', 'te', 'id'] })
         .languages,
     ).toEqual(['en', 'id']);
   });
   it('reads a voice whose codes are all unknown as speaking none, not English', () => {
     expect(
-      voiceSchema.parse({ id: 'flux-haley-en', label: 'T', languages: ['ta', 'zz'] }).languages,
+      voiceSchema.parse({ id: 'flux-haley-en', label: 'T', languages: ['te', 'zz'] }).languages,
     ).toEqual([]);
   });
 });

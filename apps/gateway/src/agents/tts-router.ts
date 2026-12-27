@@ -35,8 +35,13 @@ export interface TtsRouter {
   /**
    * A call's TTS: never fails; an unusable voice falls back to the default Deepgram voice. Keys
    * come from `speech` when given; a provider on the person's own key never fails over.
+   * `primaryFirst`: see FailoverOptions.
    */
-  forCall(voiceId: string, speech?: ResolvedSpeech): TtsProvider;
+  forCall(
+    voiceId: string,
+    speech?: ResolvedSpeech,
+    options?: { primaryFirst?: boolean },
+  ): TtsProvider;
   /**
    * A voice sample's TTS: exactly that voice, or undefined when it cannot be spoken. Keys come
    * from `speech` when given (a person's own key for a voice the server cannot make).
@@ -96,7 +101,7 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
     ...(speech?.xai && { xai: speech.xai.apiKey }),
   });
   return {
-    forCall(requestedVoiceId, speech) {
+    forCall(requestedVoiceId, speech, { primaryFirst = false } = {}) {
       const keys = keysFor(speech);
       const language = speech?.language;
       const canCartesia = keys.cartesia !== undefined && cartesiaSettings !== undefined;
@@ -137,6 +142,7 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
             : undefined;
         if (backup === undefined) return provider;
         return createFailoverTts(provider, backup, {
+          ...(primaryFirst && { primaryFirst }),
           ...(ownKey && { failsOver: (error: VoiceError) => error.code !== 'auth_failed' }),
           // A dropped primary is reconnected first for every caller (the Deepgram backup speaks
           // English only); one answer the primary cannot speak goes to the backup alone.

@@ -21,8 +21,11 @@ export const SPEAKER_LANGUAGES = [
  * Trial languages (ADR-059): offered only by a server with the trial switched on
  * (`TRIAL_LANGUAGES`), and sent in a response only to a person who already speaks one, since
  * apps before the trial reject any code outside SPEAKER_LANGUAGES.
+ *
+ * Tamil is spoken only inside a call that switched to it by itself (ADR-069): no server offers it,
+ * so it is never stored and never sent in a response.
  */
-export const TRIAL_LANGUAGES = ['id'] as const;
+export const TRIAL_LANGUAGES = ['id', 'ta'] as const;
 export const speakerLanguageSchema = z.enum([...SPEAKER_LANGUAGES, ...TRIAL_LANGUAGES]);
 export type SpeakerLanguage = z.infer<typeof speakerLanguageSchema>;
 export type TrialLanguage = (typeof TRIAL_LANGUAGES)[number];

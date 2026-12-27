@@ -8,14 +8,16 @@
  * the next link; only a probe that opens a session marks the link up again (livekit/agents
  * `stt/fallback_adapter.py` recovers the same way, in the background). Cartesia's ink-preview
  * (Indonesian, ADR-059) has its own link, so a preview outage never takes ink-2 down, and so do
- * Deepgram's Indonesian links (flux v1.5 with the id hint), so a refusal there never moves anyone
- * else's hearing.
+ * Deepgram's Indonesian links (flux v1.5 with the id hint) and the links of a call that switched to
+ * Tamil (flux v1.5, ADR-069), so a refusal there never moves anyone else's hearing.
  */
 export type SttLinkId =
   | 'deepgram'
   | 'deepgram_backup'
   | 'deepgram_id'
   | 'deepgram_id_backup'
+  | 'deepgram_v15'
+  | 'deepgram_v15_backup'
   | 'cartesia'
   | 'cartesia_preview';
 export type SttFailureClass = 'key' | 'outage';

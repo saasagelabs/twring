@@ -35,7 +35,8 @@ describe('Twring lines per language', () => {
   it.each(LANGUAGES)('%s has a short "about one minute left" line', (language) => {
     const line = LINES[language].minuteLeft;
     expect(line.trim()).toBe(line);
-    expect(line.length).toBeLessThan(40);
+    // Vowel signs (Hindi, Tamil) sit on their letter and take no room of their own.
+    expect(line.replace(/\p{M}/gu, '').length).toBeLessThan(40);
     if (language !== 'en') expect(line).not.toBe(LINES.en.minuteLeft);
     expect(isFloorControl(echoWords(line), language)).toBe(false);
   });

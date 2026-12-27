@@ -1,4 +1,5 @@
 import type { AccountKeyterms, DeepgramConfig } from '@twring/config/gateway';
+import type { SpeakerLanguage } from '@twring/contracts';
 
 import {
   CARTESIA_PREVIEW_STT_MODEL,
@@ -39,8 +40,16 @@ export interface CallSttOptions {
    * Indonesian first, and the server's Cartesia key (ink-preview), whatever STT_FALLBACK says.
    */
   indonesian?: { first: 'cartesia' | 'deepgram'; cartesia?: { apiKey: string } };
-  /** LANGUAGE_DETECT=shadow (ADR-068); absent means no second listener is ever built. */
-  detect?: { gate: LanguageDetectGate; scheduler: Scheduler; logger: LanguageDetectLogger };
+  /**
+   * LANGUAGE_DETECT (ADR-068); absent means no second listener is ever built. `live` lets it switch
+   * the call (ADR-069).
+   */
+  detect?: {
+    gate: LanguageDetectGate;
+    scheduler: Scheduler;
+    logger: LanguageDetectLogger;
+    live?: boolean;
+  };
   createDeepgram?: (options: DeepgramSttOptions) => SttProvider;
   createXai?: (options: XaiSttOptions) => SttProvider;
   createCartesia?: (options: CartesiaSttOptions) => SttProvider;
@@ -70,6 +79,11 @@ export const MULTILINGUAL_STT_MODEL = 'flux-general-multi';
 export const INDONESIAN_STT_MODEL = 'flux-general-multi-v1.5';
 /** Deepgram Flux model that names the language of each word (ADR-068). */
 export const LANGUAGE_DETECT_STT_MODEL = 'flux-general-multi-v1.5';
+/**
+ * Its end-of-turn confidence on a live server, and in a call that switched (ADR-069): at the English
+ * setting of 0.85 Tamil turns ended 1.0 to 2.2 s after the speech, at 0.7 in 0.5 to 0.9 s.
+ */
+export const LIVE_EOT_THRESHOLD = 0.7;
 
 /** A call's STT: the resolved listening provider, xAI only on the person's own xAI key. */
 export function createCallStt(
@@ -83,7 +97,7 @@ export function createCallStt(
   const deepgram = options.createDeepgram ?? createDeepgramStt;
   const xai = options.createXai ?? createXaiStt;
   const cartesia = options.createCartesia ?? createCartesiaStt;
-  return (agentTerms, agentName, speech, account) => {
+  const sttFor: ReturnType<typeof createCallStt> = (agentTerms, agentName, speech, account) => {
     const keyterms = options.keyterms(agentTerms, agentName, account);
     const listening = speech?.xai === undefined ? 'deepgram' : (speech.listening ?? 'deepgram');
     switch (listening) {
@@ -105,19 +119,27 @@ export function createCallStt(
         const language = speech?.language;
         const ownKey = speech?.deepgram?.source === 'own';
         const indonesian = language === 'id';
+        // Only a call that switched by itself is in Tamil (ADR-069), and English is still heard.
+        const tamil = language === 'ta';
+        const model = indonesian
+          ? INDONESIAN_STT_MODEL
+          : tamil
+            ? LANGUAGE_DETECT_STT_MODEL
+            : MULTILINGUAL_STT_MODEL;
+        const eotThreshold = tamil ? LIVE_EOT_THRESHOLD : config.sttEotThreshold;
         const deepgramOn = (apiKey: string) =>
           deepgram({
             apiKey,
-            model:
+            model: language === undefined ? config.sttModel : model,
+            ...((indonesian || tamil) && { name: `deepgram-${model}` }),
+            languageHints:
               language === undefined
-                ? config.sttModel
-                : indonesian
-                  ? INDONESIAN_STT_MODEL
-                  : MULTILINGUAL_STT_MODEL,
-            ...(indonesian && { name: `deepgram-${INDONESIAN_STT_MODEL}` }),
-            languageHints: language === undefined ? config.sttLanguageHints : [language],
+                ? config.sttLanguageHints
+                : tamil
+                  ? ['en', language]
+                  : [language],
             keyterms,
-            ...(config.sttEotThreshold !== undefined && { eotThreshold: config.sttEotThreshold }),
+            ...(eotThreshold !== undefined && { eotThreshold }),
             ...(config.sttEotTimeoutMs !== undefined && { eotTimeoutMs: config.sttEotTimeoutMs }),
           });
         const primary = deepgramOn(speech?.deepgram?.apiKey ?? config.apiKey);
@@ -140,25 +162,39 @@ export function createCallStt(
                   model: LANGUAGE_DETECT_STT_MODEL,
                   name: `deepgram-${LANGUAGE_DETECT_STT_MODEL}`,
                   keyterms,
-                  ...(config.sttEotThreshold !== undefined && {
-                    eotThreshold: config.sttEotThreshold,
-                  }),
+                  ...(detect.live === true
+                    ? { eotThreshold: LIVE_EOT_THRESHOLD }
+                    : config.sttEotThreshold !== undefined && {
+                        eotThreshold: config.sttEotThreshold,
+                      }),
                   ...(config.sttEotTimeoutMs !== undefined && {
                     eotTimeoutMs: config.sttEotTimeoutMs,
                   }),
                 }),
                 onMainKey: () => fallback?.health.isDown('deepgram') !== true,
+                ...(detect.live === true && {
+                  hearingIn: (to: SpeakerLanguage) =>
+                    sttFor(agentTerms, agentName, { ...speech, language: to }, account),
+                }),
               });
         if (fallback === undefined) return listeningAlong(primary);
         // Indonesian has its own health links: a v1.5 or id-hint refusal must not take every
-        // other caller's Deepgram link down (ADR-059).
+        // other caller's Deepgram link down (ADR-059). So does a call that switched to Tamil.
         const links: SttLink[] = [
-          { id: indonesian ? 'deepgram_id' : 'deepgram', vendor: 'deepgram', provider: primary },
+          {
+            id: indonesian ? 'deepgram_id' : tamil ? 'deepgram_v15' : 'deepgram',
+            vendor: 'deepgram',
+            provider: primary,
+          },
         ];
         // A person's own key never moves to Twring's backup Deepgram key (ADR-037, ADR-056).
         if (!ownKey && fallback.deepgramBackupApiKey !== undefined)
           links.push({
-            id: indonesian ? 'deepgram_id_backup' : 'deepgram_backup',
+            id: indonesian
+              ? 'deepgram_id_backup'
+              : tamil
+                ? 'deepgram_v15_backup'
+                : 'deepgram_backup',
             vendor: 'deepgram',
             provider: deepgramOn(fallback.deepgramBackupApiKey),
           });
@@ -223,4 +259,5 @@ export function createCallStt(
       }
     }
   };
+  return sttFor;
 }

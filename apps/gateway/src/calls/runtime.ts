@@ -6,6 +6,7 @@ import type {
   DeviceInfoMessage,
   GatewayEndReason,
   ListeningProvider,
+  SpeakerLanguage,
   SpeechProvider,
   CallTranscript,
 } from '@twring/contracts';
@@ -152,6 +153,8 @@ export interface CallRuntimeOptions {
   logger: CallLogger;
   /** Speech providers; required when `audioMode` is `agent` or `repeat`. */
   voice?: { stt: SttProvider; tts: TtsProvider };
+  /** The voice for a caller found to speak another language (ADR-069); absent: no switch. */
+  ttsForLanguage?: (language: SpeakerLanguage) => TtsProvider;
   /** Builds this call's agent; required when `audioMode` holds a conversation. */
   createAgent?: AgentFactory;
   /** Development only (config-enforced): record STT input and captions to this folder. */
@@ -863,6 +866,10 @@ export class CallRuntime {
     this.languageDetect = voice.stt.attachCall?.({
       callId,
       agentAudible: () => conversation.agentIsAudible(),
+      ...(this.options.ttsForLanguage !== undefined && {
+        onLanguage: (language: SpeakerLanguage) =>
+          this.switchLanguage(language, conversation, pipeline),
+      }),
     });
     this.duckDetector = new DuckDetector();
     this.speechDetector = this.options.speechDetector?.({
@@ -908,6 +915,26 @@ export class CallRuntime {
       agent: agent.name,
     });
     return 'ready';
+  }
+
+  /**
+   * Twring's lines and voice move to the caller's language (ADR-069). Throws with nothing changed
+   * when they cannot. A new voice that never works gives both back; hearing stays as it is then,
+   * since it still understands English.
+   */
+  private switchLanguage(
+    language: SpeakerLanguage,
+    conversation: ConversationController,
+    pipeline: VoicePipeline,
+  ): void {
+    const tts = this.options.ttsForLanguage?.(language);
+    if (tts === undefined) throw new Error('no voice for the language');
+    const before = this.options.language ?? 'en';
+    pipeline.replaceTts(tts, () => {
+      conversation.setLanguage(before);
+      this.log('lang_switch_rolled_back', { language, reason_code: 'voice' });
+    });
+    conversation.setLanguage(language);
   }
 
   /** The ending for a refused key on a side that runs on the person's own key, if it is one. */

@@ -1,3 +1,5 @@
+import type { SpeakerLanguage } from '@twring/contracts';
+
 /**
  * Twring-normalized speech provider contracts (VOICE_ARCHITECTURE §18). Provider event shapes never
  * leave the adapter files; the runtime and UI only see these.
@@ -79,7 +81,7 @@ export type SttEvent =
   /** A started turn ended with no words (noise): nothing to commit. */
   | { type: 'speech_discarded'; turnIndex: number }
   /** Interim text for the current turn. Display only; never drives agent work. */
-  | { type: 'partial'; turnIndex: number; text: string }
+  | { type: 'partial'; turnIndex: number; text: string; languages?: TurnLanguages }
   /** The user has yielded the floor; `text` is final for this turn. */
   | {
       type: 'turn_ended';
@@ -98,6 +100,8 @@ export interface SttSession {
    * words then apply from the next session.
    */
   updateKeyterms?(keyterms: readonly string[]): void;
+  /** Tells recognition mid-stream which languages to expect. Absent when the provider cannot. */
+  updateLanguageHints?(hints: readonly string[]): void;
   /** Stops recognition and closes the connection. Idempotent. */
   close(): Promise<void>;
 }
@@ -106,6 +110,11 @@ export interface SttSession {
 export interface SttCall {
   callId: string;
   agentAudible(): boolean;
+  /**
+   * The caller speaks this language: Twring's lines and voice move to it now (ADR-069). It throws
+   * when they cannot, and then nothing changed. Absent when this call has no voice for it.
+   */
+  onLanguage?(language: SpeakerLanguage): void;
 }
 
 export interface SttProvider {

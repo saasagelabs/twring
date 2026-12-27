@@ -174,6 +174,11 @@ class DeepgramSttSession implements SttSession {
     this.socket.send(JSON.stringify({ type: 'Configure', keyterms }));
   }
 
+  updateLanguageHints(hints: readonly string[]): void {
+    if (this.closing || !this.socket.isOpen) return;
+    this.socket.send(JSON.stringify({ type: 'Configure', language_hints: hints }));
+  }
+
   close(): Promise<void> {
     if (this.closing) return Promise.resolve();
     this.closing = true;
@@ -210,16 +215,18 @@ class DeepgramSttSession implements SttSession {
     const turn = turnInfoSchema.safeParse(json);
     if (!turn.success) return; // Connected, metadata, and future message types are ignored.
     const { event, turn_index: turnIndex, transcript, words, languages } = turn.data;
+    const partial = () =>
+      this.emitPartial(turnIndex, transcript, turnLanguages(languages, words).languages);
     switch (event) {
       case 'StartOfTurn':
         this.lastPartial = '';
         this.onEvent({ type: 'speech_started', turnIndex });
-        if (transcript !== '') this.emitPartial(turnIndex, transcript);
+        if (transcript !== '') partial();
         return;
       case 'Update':
       case 'EagerEndOfTurn':
       case 'TurnResumed':
-        if (transcript !== '') this.emitPartial(turnIndex, transcript);
+        if (transcript !== '') partial();
         return;
       case 'EndOfTurn':
         this.lastPartial = '';
@@ -239,10 +246,10 @@ class DeepgramSttSession implements SttSession {
   }
 
   /** Flux repeats unchanged transcripts every ~250 ms; only changes are worth forwarding. */
-  private emitPartial(turnIndex: number, text: string): void {
+  private emitPartial(turnIndex: number, text: string, languages?: TurnLanguages): void {
     if (text === this.lastPartial) return;
     this.lastPartial = text;
-    this.onEvent({ type: 'partial', turnIndex, text });
+    this.onEvent({ type: 'partial', turnIndex, text, ...(languages && { languages }) });
   }
 }
 

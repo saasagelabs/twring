@@ -1,9 +1,12 @@
-import type { SttEvent } from './types';
+import type { SpeakerLanguage } from '@twring/contracts';
+
+import type { SttEvent, TurnLanguages } from './types';
 
 /**
  * Decides whether a caller who never chose a language speaks another one than English (ADR-068),
  * from two witnesses: a many-language model's word tags, and an English model lost on the same
- * words. Pure: the clock is given, and nothing here acts on a decision.
+ * words. Pure: the clock is given, and nothing here acts on a decision. A live switch (ADR-069) has
+ * its own rule, `takeoverNow`: one clear sentence, by the first witness alone, with no waiting.
  */
 
 /** Twring's open languages, and the next ones planned. Any other tag never counts. */
@@ -33,6 +36,49 @@ export const DECIDER = {
   englishCallWords: 25,
   englishCallTurns: 3,
 } as const;
+
+/** The languages a live call may switch to by itself (ADR-069), and the letters each is written in. */
+const LIVE_SCRIPTS = { ta: /\p{Script=Tamil}/u } as const satisfies Partial<
+  Record<SpeakerLanguage, RegExp>
+>;
+type LiveLanguage = keyof typeof LIVE_SCRIPTS;
+export const LIVE_LANGUAGES = Object.keys(LIVE_SCRIPTS) as LiveLanguage[];
+
+/**
+ * One turn like this switches a live call. Measured on synthetic voices: every word was tagged `ta`,
+ * at 0.93 or surer, in Tamil letters, and the model joins words, so 5 is a sentence.
+ */
+export const ONE = {
+  minWords: 5,
+  share: 0.8,
+  shareAfterEnglish: 0.9,
+  confidence: 0.9,
+  scriptShare: 0.8,
+  /** An unfinished turn like it so far, from this many words, makes the English turn wait. */
+  holdWords: 4,
+} as const;
+
+/** The share of words with a letter of the language's own script. */
+export function scriptShare(text: string, language: LiveLanguage): number {
+  const words = text.split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word));
+  const own = words.filter((word) => LIVE_SCRIPTS[language].test(word)).length;
+  return words.length === 0 ? 0 : own / words.length;
+}
+
+/** The live language that has at least `share` of the words, by its tags and its letters. */
+function liveLanguage(
+  text: string,
+  languages: Pick<TurnLanguages, 'words' | 'byCode'> | undefined,
+  minWords: number,
+  share: number,
+): LiveLanguage | undefined {
+  if (languages === undefined || languages.words < minWords) return undefined;
+  return LIVE_LANGUAGES.find(
+    (code) =>
+      (languages.byCode[code] ?? 0) / languages.words >= share &&
+      scriptShare(text, code) >= ONE.scriptShare,
+  );
+}
 
 /** English turns remembered for the comparison; a turn is judged half a second after it ends. */
 const MAX_ENGLISH_TURNS = 16;
@@ -83,6 +129,10 @@ interface EnglishTurn {
 export class LanguageDecider {
   private readonly englishTurns: EnglishTurn[] = [];
   private current: { startedAt: number; agentAudible: boolean } | undefined;
+  /** The turn in progress sounds like a live language so far. */
+  private live = false;
+  /** The many-language model heard an English sentence. */
+  private englishSentence = false;
   private lastEnded = -1;
   private replay: { at: number; ms: number } | undefined;
   /** Up to here the English model's words belong to a turn already judged. */
@@ -135,9 +185,14 @@ export class LanguageDecider {
     if (event.type === 'speech_discarded') {
       this.lastEnded = event.turnIndex;
       this.current = undefined;
+      this.live = false;
       return undefined;
     }
     const current = (this.current ??= { startedAt: this.began(), agentAudible: agentAudible() });
+    this.live =
+      event.type === 'partial' &&
+      !current.agentAudible &&
+      liveLanguage(event.text, event.languages, ONE.holdWords, ONE.share) !== undefined;
     if (event.type !== 'turn_ended') return undefined;
     this.lastEnded = event.turnIndex;
     this.current = undefined;
@@ -149,6 +204,24 @@ export class LanguageDecider {
       byCode: event.languages?.byCode ?? {},
       ...(event.confidence !== undefined && { confidence: event.confidence.mean }),
     };
+  }
+
+  /** The many-language model is in the middle of a turn that sounds like a live language. */
+  liveSoFar(): boolean {
+    return this.live;
+  }
+
+  /** The language a live call switches to on this finished turn, decided at once (ADR-069). */
+  takeoverNow(turn: DetectorTurn, text: string): LiveLanguage | undefined {
+    const share = this.englishSentence ? ONE.shareAfterEnglish : ONE.share;
+    if (
+      turn.words >= DECIDER.minWords &&
+      (turn.byCode.en ?? 0) / turn.words >= DECIDER.englishShare
+    )
+      this.englishSentence = true;
+    if (turn.agentAudible || turn.confidence === undefined || turn.confidence < ONE.confidence)
+      return undefined;
+    return liveLanguage(text, turn, ONE.minWords, share);
   }
 
   /** Judges a finished turn, `spanMs` after it ended. */

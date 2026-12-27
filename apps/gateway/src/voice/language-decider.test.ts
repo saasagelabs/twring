@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import clips from '../../test/fixtures/language-clips.json';
 
-import { LanguageDecider, countWords, type Judgement } from './language-decider';
+import { LanguageDecider, countWords, scriptShare, type Judgement } from './language-decider';
 import type { SttEvent } from './types';
 
 interface Heard {
@@ -417,5 +417,99 @@ describe('recorded clips', () => {
     const t = harness();
     const last = clips.filter((clip) => clip.lang === 'en').map((clip) => t.say(hear(clip)));
     expect(last.findIndex((judged) => judged.decision?.type === 'english')).toBe(2);
+  });
+});
+
+describe('one sentence is enough on a live call (ADR-069)', () => {
+  const TAMIL = ['எனக்கு', 'நாளைக்கு', 'சென்னையில்', 'மழை', 'பெய்யுமா,', 'கொஞ்சம்', 'சொல்லுங்க'];
+  const LATIN = ['please', 'check', 'the', 'weather', 'today'];
+  interface Said {
+    ta: number;
+    en?: number;
+    /** Words written in Latin letters though tagged `ta`. */
+    latin?: number;
+    confidence?: number;
+    agentAudible?: boolean;
+  }
+  const line = ({ ta, en = 0, latin = 0 }: Said) =>
+    [...TAMIL.slice(0, ta - latin), ...LATIN.slice(0, en + latin)].join(' ');
+  function live() {
+    const decider = new LanguageDecider(() => 0);
+    let index = 0;
+    const start = (said: Said) => {
+      const turnIndex = index++;
+      decider.detector({ type: 'speech_started', turnIndex }, () => said.agentAudible === true);
+      const languages = {
+        codes: ['ta'],
+        words: said.ta + (said.en ?? 0),
+        byCode: { ta: said.ta, en: said.en ?? 0 },
+      };
+      return { turnIndex, text: line(said), languages };
+    };
+    return {
+      decider,
+      partial: (said: Said) => {
+        decider.detector({ type: 'partial', ...start(said) }, () => false);
+        return decider.liveSoFar();
+      },
+      end: (said: Said) => {
+        const heard = start(said);
+        const turn = decider.detector(
+          { type: 'turn_ended', ...heard, confidence: summary(said.confidence ?? 0.95) },
+          () => false,
+        );
+        return decider.takeoverNow(turn!, heard.text);
+      },
+    };
+  }
+
+  it.each<[string, Said, string | undefined]>([
+    ['five Tamil words', { ta: 5 }, 'ta'],
+    ['four are too few', { ta: 4 }, undefined],
+    ['one English word in seven', { ta: 6, en: 1 }, 'ta'],
+    ['two English words in seven', { ta: 5, en: 2 }, undefined],
+    ['the model not sure enough', { ta: 6, confidence: 0.89 }, undefined],
+    ['just sure enough', { ta: 6, confidence: 0.9 }, 'ta'],
+    ['tagged Tamil but in Latin letters', { ta: 6, latin: 2 }, undefined],
+    ['begun over the agent', { ta: 7, agentAudible: true }, undefined],
+    ['English', { ta: 0, en: 5 }, undefined],
+  ])('%s', (_name, said, language) => {
+    expect(live().end(said)).toBe(language);
+  });
+
+  it('asks for 90% once an English sentence was heard, by the turn after it', () => {
+    const t = live();
+    expect(t.end({ ta: 0, en: 5 })).toBeUndefined();
+    expect(t.end({ ta: 6, en: 1 })).toBeUndefined();
+    expect(t.end({ ta: 7 })).toBe('ta');
+    const short = live();
+    short.end({ ta: 0, en: 4 });
+    expect(short.end({ ta: 6, en: 1 })).toBe('ta');
+  });
+
+  it('an unfinished turn sounds Tamil from four words, and no longer once it does not', () => {
+    expect(live().partial({ ta: 3 })).toBe(false);
+    expect(live().partial({ ta: 4 })).toBe(true);
+    expect(live().partial({ ta: 4, en: 2 })).toBe(false);
+    expect(live().partial({ ta: 5, latin: 2 })).toBe(false);
+    expect(live().partial({ ta: 5, agentAudible: true })).toBe(false);
+    const t = live();
+    t.partial({ ta: 5 });
+    t.end({ ta: 5 });
+    expect(t.decider.liveSoFar()).toBe(false);
+  });
+
+  it('a turn without tags or confidence never switches', () => {
+    const decider = new LanguageDecider(() => 0);
+    decider.detector({ type: 'speech_started', turnIndex: 0 }, () => false);
+    const said = TAMIL.join(' ');
+    const turn = decider.detector({ type: 'turn_ended', turnIndex: 0, text: said }, () => false);
+    expect(decider.takeoverNow(turn!, said)).toBeUndefined();
+  });
+
+  it('counts words by script, not punctuation', () => {
+    expect(scriptShare('ஹலோ, நான் பேசுறது கேக்குதா?', 'ta')).toBe(1);
+    expect(scriptShare('ஹலோ - world', 'ta')).toBe(0.5);
+    expect(scriptShare('', 'ta')).toBe(0);
   });
 });
