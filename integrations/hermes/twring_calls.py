@@ -40,8 +40,9 @@ class Waiter(Protocol):
     def release(self, request_id: str) -> None:
         """The phone card is settled."""
 
-    def settled(self, request_id: str, by: str) -> None:
-        """Hermes stopped waiting by itself: `by` is 'timeout' or 'cancelled'."""
+    def settled(self, request_id: str, by: str, decision: str) -> None:
+        """The request ended without this plugin: `by` is 'owner' (answered somewhere else, as
+        `decision` says), 'timeout' or 'cancelled' (both a 'deny')."""
 
 
 _waiters: list[Waiter] = []
@@ -106,9 +107,33 @@ def release_turn(request_id: str) -> None:
     _tell_waiters("release", request_id)
 
 
-def request_settled(request_id: str, by: str) -> None:
+def request_settled(request_id: str, by: str, decision: str = "deny") -> None:
     """Hermes stopped waiting for `request_id` by itself: a card for it on a typed turn closes."""
-    _tell_waiters("settled", request_id, by)
+    _tell_waiters("settled", request_id, by, decision)
+
+
+#: Per Hermes thread: the (session key, request id) that just got an answer, until its choice is known.
+_answered = threading.local()
+
+
+def note_answered(session_key: str, request_id: str) -> None:
+    """Hermes got an answer to `request_id`. It says which request on this thread first, and which
+    answer right after, in a hook that names no request (see `note_choice`)."""
+    _answered.request = (session_key, request_id)
+
+
+def note_choice(session_key: str, choice: str) -> None:
+    """Hermes's post_approval_response hook, on the same thread: how that request really ended."""
+    session, request_id = getattr(_answered, "request", None) or ("", "")
+    _answered.request = None
+    if not request_id or session != session_key:
+        return
+    if choice in ("once", "session", "always"):
+        request_settled(request_id, "owner", "approve")
+    elif choice == "deny":
+        request_settled(request_id, "owner")
+    else:
+        request_settled(request_id, "timeout" if choice == "timeout" else "cancelled")
 
 
 def register_finder(fn: Finder) -> None:

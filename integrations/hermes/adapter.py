@@ -21,6 +21,7 @@ import contextlib
 import contextvars
 import datetime
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -62,7 +63,9 @@ try:  # loaded by Hermes as a package
         pairing_revoked,
         restart_delay,
         channel_message,
+        MAX_KEPT_REPLY,
         connector_hello,
+        control_command,
         parse_frame,
         session_ready,
         tool_name,
@@ -88,6 +91,7 @@ try:  # loaded by Hermes as a package
     )
     from .twring_link import LinkError, Posted, check_server, post_chat_message, post_ring
     from .twring_calls import (
+        note_answered,
         register_asker,
         register_finder,
         register_waiter,
@@ -112,7 +116,9 @@ except ImportError:  # loaded directly (tests)
         pairing_revoked,
         restart_delay,
         channel_message,
+        MAX_KEPT_REPLY,
         connector_hello,
+        control_command,
         parse_frame,
         session_ready,
         tool_name,
@@ -138,6 +144,7 @@ except ImportError:  # loaded directly (tests)
     )
     from twring_link import LinkError, Posted, check_server, post_chat_message, post_ring  # type: ignore[no-redef]
     from twring_calls import (  # type: ignore[no-redef]
+        note_answered,
         register_asker,
         register_finder,
         register_waiter,
@@ -190,6 +197,28 @@ ACTIVITY_EVERY_S = 10.0
 READY_TIMEOUT_S = 20.0
 #: How long Hermes waits for an approval when it does not say (its own `approvals.timeout` default).
 APPROVAL_WAIT_S = 300
+#: How long a typed command that went past the running turn waits for Hermes's reply before it ends
+#: without one (Twring gives it 60 s). A later reply is its own chat message.
+CONTROL_REPLY_S = 5.0
+#: A request shown this briefly before `/approve` came was not read: the owner meant the one before it.
+READ_S = 3.0
+#: How long after "it was answered" Hermes's hook may take to say with what.
+CHOICE_S = 5.0
+#: How long new turns wait for a typed `/stop` to end the run (Hermes gives that about 5 s).
+STOP_HOLD_S = 10.0
+#: What the plugin itself answers to a typed `/approve` or `/deny`.
+APPROVE_ALONE = "Only /approve on its own works here: it allows one command, once. Nothing was approved."
+DENY_ALONE = "/deny says no to one request, so all, session and always don't work here. Nothing was changed."
+NOTHING_RUNS = "Nothing is running."
+NOTHING_WAITS = "Nothing in this conversation is waiting for your OK."
+NOT_FROM_HERE = "That request can't be answered from here. Answer it at the computer."
+NOT_APPROVED_HERE = (
+    "That request can't be approved from here, so nothing was approved. "
+    "Type /deny to say no, or answer it at the computer."
+)
+USE_THE_BUTTONS = "Use the buttons on the card to answer that one."
+JUST_ASKED = "Another request has just come up, so nothing was approved. Read it, then answer it."
+SEVERAL_WAIT = "More than one request is waiting, so nothing was approved. "
 #: How long a turn Hermes returned from unanswered waits for the answer Hermes owes it.
 AWAIT_ANSWER_S = 600.0
 #: A reply this short, this soon after the hang-up, that no tool worked for is the end of the talk.
@@ -318,6 +347,11 @@ class TwringAdapter(BasePlatformAdapter):
         self._approvals: dict[str, tuple[str, str, Optional[concurrent.futures.Future]]] = {}
         # approval id -> (typed turn, task that says it waits), while a phone card for it waits.
         self._holds: dict[str, tuple[TurnState, asyncio.Task]] = {}
+        # approval id -> when its typed card had gone out (loop time, and place among the arrivals).
+        self._card_at: dict[str, tuple[float, int]] = {}
+        # approval id -> [session key, command, when the owner got it], for requests Hermes asks in
+        # its own words. None until that message, with the whole command in it, went out.
+        self._in_words: dict[str, list[Any]] = {}
         self._waiter = ApprovalWaiter(self)
         self._orphan_text: dict[str, str] = {}  # turn key -> reply text after its call hung up
         # turn key -> the start of that text already sent to the chat without an answer, its
@@ -328,6 +362,15 @@ class TwringAdapter(BasePlatformAdapter):
         self._runs: dict[asyncio.Task, str] = {}  # Hermes's task for a turn -> the turn's key
         self._stopped: set[str] = set()  # turn keys the owner cancelled, so Hermes was stopped
         self._own_ids: set[str] = set()  # message ids of the plugin's own `/stop` commands
+        # Typed commands sent past the running turn. Never in `_turns`: nothing Hermes says for the
+        # running turn may land on one, and a reply to one never lands on the running turn.
+        self._controls: dict[str, TurnState] = {}  # turn key -> command still owed an answer
+        # Turn keys of commands, answered ones too, oldest first -> whether Twring cancelled it.
+        self._control_ids: dict[str, bool] = {}
+        # Order of arrival, for what was there before a command. Not a clock: on Windows two frames
+        # in a row can have the same time.
+        self._arrivals = itertools.count(1)
+        self._opened_as: dict[str, int] = {}  # channel -> its place in that order
         self._files_noted = False  # FILES_NOTE goes out once per start
         self._tasks_told: set[str] = set()  # session ids looked at for TASKS_NOTE since this start
         self._fresh: dict[str, asyncio.Task] = {}  # channel -> the new conversation it waits for
@@ -518,9 +561,17 @@ class TwringAdapter(BasePlatformAdapter):
         self._deny_lost_cards()
         self._release_call_approvals()
         self._end_holds()
+        self._drop_controls()
         self._channels.clear()
+        self._opened_as.clear()
         self._call_ids.clear()
         self._not_fresh.clear()
+
+    def _drop_controls(self, channel: Optional[str] = None) -> None:
+        """Commands on a closed channel (or on all of them) can no longer be answered there."""
+        for key, turn in list(self._controls.items()):
+            if channel in (None, turn.channel):
+                self._controls.pop(key, None)
 
     # ── Twring → Hermes ───────────────────────────────────────────────────────────────────────
 
@@ -535,15 +586,18 @@ class TwringAdapter(BasePlatformAdapter):
                 await self._send({"type": "channel.close", "channel": channel})
                 return
             self._channels[channel] = ""
+            self._opened_as[channel] = next(self._arrivals)
             if frame.get("fresh_session") is True:
                 self._fresh[channel] = task = self._spawn(self._start_fresh(channel))
                 task.add_done_callback(lambda _: self._fresh.pop(channel, None))
             return
         if kind == "channel.close":
             self._channels.pop(channel, None)
+            self._opened_as.pop(channel, None)
             self._call_ids.pop(channel, None)
             self._not_fresh.pop(channel, None)
             self._end_holds(channel)
+            self._drop_controls(channel)
             for key, turn in self._turns.items():
                 if turn.channel == channel and not turn.finished:
                     # Hung up mid-answer: the rest of the reply goes to the chat (and may ring).
@@ -585,6 +639,10 @@ class TwringAdapter(BasePlatformAdapter):
         as Twring's own connector aborts it; a hang-up (`call_ended`) lets Hermes finish (ADR-030)
         and its answer goes to the chat."""
         key = _turn_key(channel, str(message.get("turn_id")))
+        if key in self._control_ids:  # only that command ends, never the turn it was typed beside
+            self._control_ids[key] = True
+            await self._end_control(key, status="cancelled")
+            return
         turn = self._turns.get(key)
         if turn is None or turn.finished:
             return
@@ -623,6 +681,215 @@ class TwringAdapter(BasePlatformAdapter):
                 timestamp=datetime.datetime.now(),
             )
         )
+
+    # ── Typed commands while Hermes works (`delivery: "control"` on user.turn) ────────────────
+
+    async def _run_control(self, key: str, command: str, text: str) -> None:
+        """`/stop`, `/approve`, `/deny` or `/status` typed while another turn runs: done at once and
+        answered on its own turn. Hermes runs the first and last. The plugin gives the answers to
+        requests itself: Hermes's own `/approve` takes the oldest one, and can allow more than once."""
+        self._spawn(self._end_quiet_control(key))
+        try:
+            if not self._message_handler:
+                await self._end_control(key, status="failed")
+            elif command in ("approve", "deny"):
+                await self._end_control(key, await self._answer_typed(key, command, text.split()[1:]))
+            else:
+                event = MessageEvent(
+                    text=text.strip(),
+                    message_type=MessageType.TEXT,
+                    source=self._owner_source(),
+                    message_id=key,
+                    timestamp=datetime.datetime.now(),
+                )
+                await (self._run_stop(key, event) if command == "stop" else self.handle_message(event))
+        except Exception as error:
+            logger.warning("Twring: /%s failed (%s)", command, type(error).__name__)
+            await self._end_control(key, status="failed")
+
+    async def _end_control(self, key: str, text: str = "", status: str = "completed") -> bool:
+        """Answers the command `key`, or ends it without words. False when it has ended already."""
+        turn = self._controls.pop(key, None)
+        if turn is None:
+            return False
+        await self._emit(turn, [*turn.text(text), *turn.finish(status)])
+        return True
+
+    async def _end_quiet_control(self, key: str) -> None:
+        await asyncio.sleep(CONTROL_REPLY_S)
+        await self._end_control(key)
+
+    def _work_before(self, channel: str) -> tuple[dict[str, TurnState], bool]:
+        """What was going on when the owner typed the command that came on `channel` (its own one):
+        the open typed turns, and whether Hermes has work to stop. The server starts the next message
+        as soon as a turn ends, so one that came later is not what the owner meant."""
+        typed = self._opened_as.get(channel, 0)  # 0: its channel is gone, and with it the command
+        turns = {
+            key: turn
+            for key, turn in self._turns.items()
+            if turn.surface == "text" and not turn.finished and turn.arrival < typed
+        }
+        current = self._current  # a call's work that went on after the hang-up, too
+        with_hermes = (
+            any(key not in self._opening for key in turns)
+            or (current is not None and current.arrival < typed)
+            # Work of Hermes's own in this chat, which came with no turn.
+            or any(not t.done() and k not in self._turns and k not in self._control_ids for t, k in self._runs.items())
+        )
+        return turns, with_hermes
+
+    async def _run_stop(self, key: str, event: MessageEvent) -> None:
+        """Ends what was open as stopped, so none of its leftovers reach the phone, and has Hermes stop
+        it. Hermes's line about it is the answer; with nothing left for it to do, the plugin's is."""
+        turn = self._controls.get(key)
+        if turn is None:
+            return
+        turns, with_hermes = self._work_before(turn.channel)
+        if with_hermes:
+            # Turns that come meanwhile wait, as during a `/new`: Hermes's `/stop` would take them along.
+            async with self._reset_lock:
+                if self._control_ids.get(key):
+                    return  # the owner took it back meanwhile
+                turns, with_hermes = self._work_before(turn.channel)  # an earlier `/stop` may have ended it
+                if with_hermes:
+                    if self._current is not None and self._current.arrival < self._opened_as.get(turn.channel, 0):
+                        self._stopped.add(_turn_key(self._current.channel, self._current.turn_id))
+                    await self._close_stopped(turns)
+                    stopping = self._spawn(self.handle_message(event))
+                    await asyncio.wait({stopping}, timeout=STOP_HOLD_S)
+                    if stopping.done():
+                        stopping.result()
+                    return
+        await self._close_stopped(turns)  # Hermes never got these
+        await self._end_control(key, "Stopped." if turns else NOTHING_RUNS)
+
+    async def _close_stopped(self, turns: dict[str, TurnState]) -> None:
+        closing: list[tuple[TurnState, list[dict[str, Any]]]] = []
+        for key, turn in turns.items():
+            events = []
+            for approval_id, (_, turn_key, waiting) in list(self._approvals.items()):
+                if turn_key == key:  # not run: Hermes ends its own wait as it stops
+                    self._approvals.pop(approval_id, None)
+                    _answer(waiting, "deny")
+                    events.append(
+                        turn.event("approval.resolved", approval_id=approval_id, decision="deny", by="cancelled")
+                    )
+            closing.append((turn, [*events, *turn.finish("cancelled")]))
+            self._end_holds(key=key)
+            self._orphan_text.pop(key, None)
+            opening = self._opening.pop(key, None)
+            if opening is not None:
+                opening.cancel()
+                self._turns.pop(key, None)
+                continue
+            self._stopped.add(key)
+            if key in self._awaiting:  # Hermes already returned from it
+                self._awaiting.pop(key, None)
+                self._turns.pop(key, None)
+                self._started.discard(key)
+        for turn, events in closing:
+            await self._emit(turn, events)
+
+    def _pending_with_hermes(self) -> list[str]:
+        """The ids of the requests Hermes itself waits on in this chat, oldest first."""
+        try:
+            from tools.approval import list_gateway_approvals
+
+            sessions = dict.fromkeys([self._session_key(), *(asked[0] for asked in self._in_words.values())])
+            pending = [entry.get("request_id") for key in sessions for entry in list_gateway_approvals(key)]
+        except Exception as error:
+            logger.warning("Twring: could not list the waiting approvals (%s)", type(error).__name__)
+            return []
+        return [request_id for request_id in pending if isinstance(request_id, str)]
+
+    def _was_read(self, shown: Optional[tuple[float, int]], opened: int) -> bool:
+        """Whether the owner had a request in front of them when they typed the command whose channel
+        opened as `opened`. One that is still going out was not read."""
+        return shown is not None and shown[1] < opened and asyncio.get_running_loop().time() - shown[0] >= READ_S
+
+    def _shown_now(self) -> tuple[float, int]:
+        return asyncio.get_running_loop().time(), next(self._arrivals)
+
+    async def _answer_typed(self, key: str, command: str, args: list[str]) -> str:
+        """Answers the one request the owner can mean, by its id, and returns what to tell them. ""
+        when its card already says it."""
+        approve = command == "approve"
+        turn = self._controls.get(key)
+        opened = self._opened_as.get(turn.channel, 0) if turn is not None else 0
+        if args and (approve or args[0].lower() in ("all", "session", "always")):
+            return APPROVE_ALONE if approve else DENY_ALONE
+        cards = [
+            request_id
+            for request_id, (_, turn_key, _) in self._approvals.items()
+            if (asked := self._turns.get(turn_key)) is not None and asked.surface == "text" and not asked.finished
+        ]
+        pending = self._pending_with_hermes()
+        for request_id in [known for known in self._in_words if known not in pending]:
+            del self._in_words[request_id]
+        words = [request_id for request_id in pending if request_id in self._in_words]
+        waiting = [*cards, *words, *self._holds]
+        if not waiting:
+            return NOT_FROM_HERE if pending else NOTHING_WAITS
+        if approve and len(waiting) > 1:
+            first = "Answer the card with its buttons first." if len(words) < len(waiting) else (
+                "Type /deny to say no to the oldest one first."
+            )
+            return SEVERAL_WAIT + first
+        request_id = waiting[0]
+        if request_id not in cards and request_id not in words:
+            return USE_THE_BUTTONS  # a phone card: its answer is kept on Twring's server
+        if approve and request_id in words and self._in_words[request_id][2] is None:
+            return NOT_APPROVED_HERE  # the owner has not seen all of it; a no is always safe
+        shown = self._in_words[request_id][2] if request_id in words else self._card_at.get(request_id)
+        if approve and not self._was_read(shown, opened):
+            return JUST_ASKED
+        logger.info("Twring: /%s answers one waiting request", command)
+        if request_id in cards:
+            done = await self._settle_card(request_id, command)
+        else:
+            done = self._answer_in_words(self._in_words[request_id][0], request_id, command)
+            if not done and request_id in self._pending_with_hermes():
+                return NOT_APPROVED_HERE if approve else NOT_FROM_HERE  # Hermes refused, and still waits
+            self._in_words.pop(request_id, None)
+            self.resume_typing_for_chat(CHAT_ID)  # paused by Hermes while it asked
+        if not done:
+            return "That request had already ended" + (", so nothing was approved." if approve else ".")
+        said = "" if request_id in cards else ("Approved, once." if approve else "Denied.")
+        if args:
+            said = "Denied. Your note was not passed on."
+        return "Denied. Another request is still waiting." if len(waiting) > 1 else said
+
+    def _answer_in_words(self, session_key: str, request_id: str, decision: str) -> bool:
+        """Answers a request Hermes asked in its own words, as its own `/approve` would, but only that
+        one and only once. False when it no longer waits, or Hermes does not let the owner answer it."""
+        from gateway.approval_actor import answerable_request_ids
+        from tools import approval
+
+        choice = approval_choice(decision)
+        allowed, _ = answerable_request_ids(
+            session_key, OWNER_ID, request_id=request_id, extra=getattr(self.config, "extra", None), choice=choice
+        )
+        if request_id not in allowed:
+            return False
+        typed = getattr(approval, "approve_gateway_text_requests", None)  # not in Hermes 0.23.2
+        if choice != "deny" and typed is not None:
+            return bool(typed(session_key, choice, [request_id]))
+        return bool(approval.resolve_gateway_approval(session_key, choice, request_id=request_id))
+
+    def _asked_in_words(self, prompt: ExecApprovalPrompt) -> None:
+        """Hermes will ask this one in its own words: remembered, so `/approve` can answer just it."""
+        if not prompt.request_id:
+            return
+        while len(self._in_words) >= 64:
+            del self._in_words[next(iter(self._in_words))]
+        self._in_words[prompt.request_id] = [prompt.session_key, prompt.command, None]
+
+    def _said_in_words(self, content: str) -> None:
+        """One of Hermes's own approval messages is whole in the chat. Only a request whose whole
+        command is in it can be approved from here: nobody approves what they cannot read."""
+        for asked in self._in_words.values():
+            if asked[2] is None and asked[1].strip() and asked[1] in content:
+                asked[2] = self._shown_now()
 
     # ── A new conversation (`fresh_session` on channel.open) ──────────────────────────────────
 
@@ -711,7 +978,7 @@ class TwringAdapter(BasePlatformAdapter):
         box = FreshBox()
         run = self._spawn(self._run_new(channel, box))
         while not run.done():
-            on_call = any(self._on_call(c) for c in self._channels)
+            on_call = any(self._on_call(c) for c, session in self._channels.items() if session)
             if clock() - since >= (FRESH_CALL_RESET_S if on_call else FRESH_RESET_S):
                 break
             await asyncio.wait({run}, timeout=0.1)
@@ -832,8 +1099,22 @@ class TwringAdapter(BasePlatformAdapter):
         key = _turn_key(channel, turn_id)
         if self._dedup.is_duplicate(key):
             return
+        if message.get("delivery") == "control":
+            control = control_command(message)
+            logger.info("Twring: /%s typed while Hermes works, as %s", control or "(unknown)", turn_id)
+            self._controls[key] = TurnState(channel, turn_id, "text")
+            self._control_ids[key] = False
+            while len(self._control_ids) > 200:
+                del self._control_ids[next(iter(self._control_ids))]
+            if control is None:  # not ours to take, and never part of the running turn
+                await self._end_control(key, status="failed")
+                return
+            # On its own task: Hermes's `/stop` returns only once the run has ended.
+            self._spawn(self._run_control(key, control, text))
+            return
         surface = "text" if message.get("surface") == "text" else "call"
         turn = TurnState(channel, turn_id, surface)
+        turn.arrival = next(self._arrivals)
         turn.asked_on = self._call_ids.get(channel)
         self._turns[key] = turn
         logger.info("Twring: %s turn %s on %s", surface, turn_id, channel)
@@ -988,13 +1269,18 @@ class TwringAdapter(BasePlatformAdapter):
         await self.handle_message(event)
 
     async def _on_approval_decision(self, message: dict[str, Any]) -> None:
-        approval_id = str(message.get("approval_id") or "")
+        decision = "approve" if message.get("decision") == "approve" else "deny"
+        await self._settle_card(str(message.get("approval_id") or ""), decision)
+
+    async def _settle_card(self, approval_id: str, decision: str) -> bool:
+        """Gives the owner's answer to the one request of this card and closes the card with what
+        came of it. False when the request had ended already."""
         entry = self._approvals.pop(approval_id, None)
+        self._card_at.pop(approval_id, None)
         if entry is None:
-            return
+            return False
         session_key, turn_key, waiting = entry
         turn = self._turns.get(turn_key)
-        decision = "approve" if message.get("decision") == "approve" else "deny"
         if waiting is not None:
             # Asked for the phone-approval transport: it hands the choice to Hermes itself.
             try:
@@ -1004,14 +1290,17 @@ class TwringAdapter(BasePlatformAdapter):
                 # The wait ran out first. A chat keeps its card, which must not go on saying Allowed;
                 # a call's card is gone with the tap, so nothing is said there.
                 if turn is None or turn.surface != "text":
-                    return
+                    return False
                 resolved = False
         else:
             resolved = self._answer_hermes(session_key, approval_id, decision)
         if turn is not None and not turn.finished:
             by = "owner" if resolved else "timeout"
             final = decision if resolved else "deny"
+            if turn.surface == "text":
+                self.resume_typing_for_chat(CHAT_ID)  # paused by Hermes while it asked
             await self._emit(turn, [turn.event("approval.resolved", approval_id=approval_id, decision=final, by=by)])
+        return resolved
 
     def _answer_hermes(self, session_key: str, approval_id: str, decision: str) -> bool:
         """Answers an approval Hermes itself waits on; False when it no longer does."""
@@ -1107,6 +1396,7 @@ class TwringAdapter(BasePlatformAdapter):
         turn = self._turns.get(key)
         logger.info("Twring: Hermes finished %s (%s, known turn: %s)", event.message_id, outcome, turn is not None)
         if turn is None:
+            await self._end_control(key)  # a command that came just after the run it was about
             return
         if self._current is turn:
             self._current = None
@@ -1161,14 +1451,15 @@ class TwringAdapter(BasePlatformAdapter):
         if len(self._stopped) > 200:
             self._stopped.clear()
 
-    async def _deliver_text(self, turn: TurnState, delta: str) -> None:
+    async def _deliver_text(self, turn: TurnState, delta: str) -> bool:
+        """Whether `delta` went out on the turn, not kept for later."""
         if not delta:
-            return
+            return False
         key = _turn_key(turn.channel, turn.turn_id)
         if key in self._orphan_text or turn.channel not in self._channels:
             self._orphan_text[key] = self._orphan_text.get(key, "") + delta
-            return
-        await self._emit(turn, turn.text(delta))
+            return False
+        return await self._emit(turn, turn.text(delta))
 
     def _is_parting(self, turn: TurnState, text: str) -> bool:
         """Whether an answer after the hang-up only ends the talk ("Fair enough, no rush."): a
@@ -1241,14 +1532,24 @@ class TwringAdapter(BasePlatformAdapter):
         if (metadata or {}).get("job_id"):
             # A scheduled job's result is its own chat message, and it rings; never part of a turn.
             return await self._deliver_proactive(content, metadata)
+        if reply_to in self._control_ids:
+            if await self._end_control(reply_to, content):
+                return SendResult(success=True, message_id=f"{reply_to}-m")
+            if self._control_ids[reply_to]:  # the owner no longer wants it
+                return SendResult(success=True, message_id=f"{reply_to}-note")
+            return await self._deliver_proactive(content)  # too late for its turn
         if self._is_note(reply_to) or winding_down:
             logger.info("Twring: kept Hermes's note of %d chars about %s off the phone", len(content), reply_to)
             return SendResult(success=True, message_id=f"{reply_to}-note")
+        asks = bool(self._in_words) and bool((metadata or {}).get("is_approval_prompt"))
         turn = self._turn_for()
         logger.info("Twring: reply of %d chars for %s", len(content), turn.turn_id if turn else "no open turn")
         if turn is not None and not turn.finished:
-            await self._deliver_text(turn, turn.reply.final(content))
+            delta = turn.reply.final(content)
+            sent = await self._deliver_text(turn, delta)
             key = _turn_key(turn.channel, turn.turn_id)
+            if asks and sent and turn.surface == "text" and turn.written <= MAX_KEPT_REPLY:
+                self._said_in_words(delta)
             # Twring saves a turn's reply itself and never tells this computer its id.
             message_id: Optional[str] = f"{turn.turn_id}-m"
             if key in self._awaiting:
@@ -1501,9 +1802,13 @@ class TwringAdapter(BasePlatformAdapter):
     async def _send_exec_approval_prompt(self, prompt: ExecApprovalPrompt) -> SendResult:
         turn = self._turn_for()
         if turn is None or turn.finished or _turn_key(turn.channel, turn.turn_id) in self._orphan_text:
+            self._asked_in_words(prompt)
             return SendResult(success=False, error="No Twring call or chat is open for this approval")
         if turn.surface == "text":
-            return await self._ask_in_chat(turn, prompt)
+            shown = await self._ask_in_chat(turn, prompt)
+            if not shown.success:
+                self._asked_in_words(prompt)
+            return shown
         if "once" not in prompt.choices or not prompt.request_id:
             # Hermes could not show the whole command on the card: nobody approves what they cannot read.
             await self._deliver_text(
@@ -1540,7 +1845,12 @@ class TwringAdapter(BasePlatformAdapter):
         if not await self._emit(turn, [card]):
             self._approvals.pop(request_id, None)
             return SendResult(success=False, error="Twring is not connected")
+        self._card_shown(request_id)
         return SendResult(success=True, message_id=request_id)
+
+    def _card_shown(self, request_id: str) -> None:
+        self._card_at = {known: at for known, at in self._card_at.items() if known in self._approvals}
+        self._card_at[request_id] = self._shown_now()
 
     def _has_card(self, key: str) -> bool:
         """Whether the turn `key` shows an approval now. Twring takes one a turn and denies a second at
@@ -1549,28 +1859,35 @@ class TwringAdapter(BasePlatformAdapter):
 
     def _watch_approval(self, session_key: str, request_id: str) -> bool:
         """Closes the card when Hermes stops waiting (its timeout, `/stop`, an answer given somewhere
-        else). False when it already has. Hermes's approval hook does not say which request ended."""
+        else). False when it already has. Hermes says here which request ended, and only in its
+        approval hook, next on the same thread, what the answer was."""
         try:
             from tools.approval import observe_gateway_settle
         except ImportError:
             return True  # an older Hermes: the card closes with its turn
 
         def ended(reason: str) -> None:
+            if reason == "resolved":
+                note_answered(session_key, request_id)
+                self._waiter.settled_unless_told(request_id, CHOICE_S)
+                return
             self._waiter.settled(request_id, "timeout" if reason == "timeout" else "cancelled")
 
         return bool(observe_gateway_settle(session_key, request_id, ended))
 
-    async def _close_chat_approval(self, request_id: str, by: str) -> None:
-        """Hermes no longer waits for a request shown on a typed turn. It is closed as denied, whatever
-        ended it: only the owner's tap on this card shows as an approval. Calls keep their own way."""
+    async def _close_chat_approval(self, request_id: str, by: str, decision: str = "deny") -> None:
+        """Hermes no longer waits for a request shown on a typed turn. The card closes with what came of
+        it: allowed only when the owner allowed it somewhere else. Calls keep their own way."""
         entry = self._approvals.get(request_id)
         turn = self._turns.get(entry[1]) if entry is not None else None
         if entry is None or (turn is not None and turn.surface != "text"):
             return
         self._approvals.pop(request_id, None)
+        self._card_at.pop(request_id, None)
         _answer(entry[2], "deny")
         if turn is not None and not turn.finished:
-            await self._emit(turn, [turn.event("approval.resolved", approval_id=request_id, decision="deny", by=by)])
+            self.resume_typing_for_chat(CHAT_ID)
+            await self._emit(turn, [turn.event("approval.resolved", approval_id=request_id, decision=decision, by=by)])
 
     def _drop_chat_approvals(self, key: str) -> None:
         """The typed turn `key` was cancelled: nothing it asked can be answered any more."""
@@ -1660,6 +1977,7 @@ class TwringAdapter(BasePlatformAdapter):
             if not await self._emit(turn, [card]):
                 self._approvals.pop(request_id, None)
                 return None
+            self._card_shown(request_id)
             return waiting
         self._approvals[request_id] = (session_key, key, waiting)
         await self._emit(turn, [approval_required(turn, request_id, command, description)])
@@ -1720,12 +2038,17 @@ class ApprovalWaiter:
     def release(self, request_id: str) -> None:
         self._on_loop(self._adapter._release_chat_turn, request_id)
 
-    def settled(self, request_id: str, by: str) -> None:
-        self._on_loop(self._close, request_id, by)
+    def settled(self, request_id: str, by: str, decision: str = "deny") -> None:
+        self._on_loop(self._close, request_id, by, decision)
 
-    def _close(self, request_id: str, by: str) -> None:
+    def settled_unless_told(self, request_id: str, after: float) -> None:
+        """Answered, but a Hermes whose hook the plugin could not register never says with what: the
+        card must still close. Nothing happens when `settled` has closed it by then."""
+        self._on_loop(lambda: asyncio.get_running_loop().call_later(after, self._close, request_id, "cancelled"))
+
+    def _close(self, request_id: str, by: str, decision: str = "deny") -> None:
         self._adapter._release_chat_turn(request_id)
-        self._adapter._spawn(self._adapter._close_chat_approval(request_id, by))
+        self._adapter._spawn(self._adapter._close_chat_approval(request_id, by, decision))
 
 
 def _is_twring_session(session_key: str) -> bool:
