@@ -145,7 +145,7 @@ export function createCallStt(
         const primary = deepgramOn(speech?.deepgram?.apiKey ?? config.apiKey);
         const fallback = options.fallback;
         const detect = options.detect;
-        /** Adds the second listener for a person who never chose a language (ADR-068). */
+        /** Adds the second listener for a person who chose no language, or English (ADR-068). */
         const listeningAlong = (hearing: SttProvider): SttProvider =>
           detect === undefined ||
           speech?.detectLanguage !== true ||

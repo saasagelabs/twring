@@ -415,8 +415,8 @@ export const gatewayEnvSchema = z
      */
     VOICE_ISOLATION: z.enum(['off', 'on']).optional(),
     /**
-     * Language detection (ADR-068): `shadow` lets a second listener hear callers who never chose a
-     * language and logs what it would do; `live` also moves the call to Tamil when it hears one
+     * Language detection (ADR-068): `shadow` lets a second listener hear callers with no language or
+     * English chosen and logs what it would do; `live` also moves the call to Tamil when it hears one
      * clear Tamil sentence (ADR-069). Unset is off.
      */
     LANGUAGE_DETECT: z.enum(['off', 'shadow', 'live']).optional(),

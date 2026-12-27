@@ -2609,7 +2609,7 @@ Unset `VOICE_ISOLATION` and restart with no live calls. Nothing is stored for it
 
 ### Context
 
-A person who never chose a language (or chose English, since ADR-069) is heard by the English model (ADR-036). When they speak another
+A person who never chose a language is heard by the English model (ADR-036). When they speak another
 language, their agent gets nonsense, and they must find a setting to fix it. Before a call may switch by
 itself, we need to know how many people this happens to and whether it can be told reliably.
 
@@ -2620,8 +2620,8 @@ itself, we need to know how many people this happens to and whether it can be to
 - In shadow, a second Deepgram session (`flux-general-multi-v1.5`, no language hint) hears the same
   audio beside the call's normal hearing. The call only ever gets the normal hearing's events. Nothing
   is switched, saved or shown: what a live switch would have done is one log line.
-- **Who:** a person with no saved language (choosing English counts as choosing), heard on Twring's main
-  Deepgram key by the English model, on a call to a saved agent. Never on an own key, xAI, the demo line
+- **Who:** a person with no saved language, or with English saved (since 2026-12-28, ADR-069; before, that
+  counted as choosing), heard on Twring's main Deepgram key by the English model, on a call to a saved agent. Never on an own key, xAI, the demo line
   or the test ring, nor while the main key's link is down or the call is on the backup key.
 - **What counts:** two witnesses. A turn is clearly another language when it has 5 words or more, began
   while the agent was silent, is at least half in one of the languages Twring offers or plans next, and
@@ -2641,7 +2641,8 @@ itself, we need to know how many people this happens to and whether it can be to
 
 ### Consequences
 
-- At most $0.0156 more per call for people who never chose a language.
+- At most $0.0156 more per call for people who never chose a language or chose English, so
+  for nearly every English caller. The limit of 6 at once has to be looked at again before production.
 - The limits above are first guesses, except the two about the English model and the 80%, which come
   from recorded clips in synthetic voices. They are to be set from the shadow logs.
 

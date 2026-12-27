@@ -3,7 +3,7 @@ import type { SpeakerLanguage } from '@twring/contracts';
 import type { SttEvent, TurnLanguages } from './types';
 
 /**
- * Decides whether a caller who never chose a language speaks another one than English (ADR-068),
+ * Decides whether a caller who chose no language, or English, speaks another one than English (ADR-068),
  * from two witnesses: a many-language model's word tags, and an English model lost on the same
  * words. Pure: the clock is given, and nothing here acts on a decision. A live switch (ADR-069) has
  * its own rule, `takeoverNow`: one clear sentence, by the first witness alone, with no waiting.

@@ -39,6 +39,11 @@ describe('LanguageRepository', () => {
     expect(await store.mayDetect('alice')).toBe(true);
     await store.put('alice', 'en');
     await store.put('bob', 'id');
+    await rows.update((items) => ({
+      items: [...items, { user_id: 'dave', language: 'xx' }],
+      result: 0,
+    }));
+    expect(await store.mayDetect('dave')).toBe(false);
     expect(await store.mayDetect('alice')).toBe(true);
     expect(await store.mayDetect('bob')).toBe(false);
     expect(await store.mayDetect('carol')).toBe(true);
