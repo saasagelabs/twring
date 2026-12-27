@@ -73,13 +73,6 @@ export const BEHIND_MS = 300;
 export const BEHIND_FOR_MS = 1_000;
 /** Times the cleaned stream may fall behind before the call goes on without it. Guess. */
 export const BEHIND_LOCK = 5;
-/**
- * After that, the two streams must stop speaking together, this close, in this many pauses in a row
- * before STT may hear the cleaned one again: a stream that skipped sound does, a late one does not.
- * Measured lateness 0 to 30 ms; the limits are guesses.
- */
-export const ALIGNED_MS = 120;
-export const ALIGNED_PAUSES = 2;
 /** Isolation removing the caller at the ear this often is off for the call. */
 export const HELD_FAIL_LOCK = 2;
 /** So is one that keeps changing its mind (`stale` aside: proof running out is normal). */
@@ -141,6 +134,8 @@ export type IsolationEvent =
       backlogMs: number;
       route: RouteClass;
     }
+  /** The cleaned stream is no longer to be trusted: open a new one on the same audio. */
+  | { type: 'reopen'; behinds: number }
   | { type: 'locked'; reason: LockReason };
 
 /** Fields of the call's usage line: counts, times and levels, never words. */
@@ -160,7 +155,7 @@ export interface IsolationSummary {
   /** Background speech kept from STT. */
   isolation_bg_speech_s: number;
   isolation_lag_ms_max: number;
-  /** Times it fell behind and had to be proven again. */
+  /** Times it fell behind and was opened anew. */
   isolation_behinds: number;
   /** Most matching cleaned frames in one proof window: how close a call that never proved came. */
   isolation_near_frames_max: number;
@@ -237,8 +232,6 @@ export class VoiceIsolation {
   private behindSince: number | undefined;
   /** For the whole call: a new track does not forgive them. */
   private behinds = 0;
-  /** Pauses still to match before the cleaned stream counts as level again. */
-  private pausesToMatch = 0;
 
   private fedMs = 0;
   private promotions = 0;
@@ -310,9 +303,6 @@ export class VoiceIsolation {
     this.recentClean.push({ at: now, dbfs });
     dropBefore(this.recentClean, now - MISMATCH_WINDOW_MS);
     this.quietCleanFrames = dbfs <= CLEAN_SPEECH_DBFS ? this.quietCleanFrames + 1 : 0;
-    if (this.pausesToMatch > 0 && this.quietCleanFrames * FRAME_MS === PROMOTE_QUIET_MS) {
-      this.pausesToMatch = this.pausedTogether() ? this.pausesToMatch - 1 : ALIGNED_PAUSES;
-    }
     if (this.carriesPlain(now, dbfs)) {
       this.goodAt.push(now);
       dropTimesBefore(this.goodAt, now - 3 * LEVEL_SLOP_MS);
@@ -351,19 +341,11 @@ export class VoiceIsolation {
     if (this.isLocked) return [];
     const replay = this.current === 'clean' ? this.trip(now, 'restart') : [];
     this.clearProof();
+    this.forgetClean();
     this.nearDbfs = undefined;
     this.recentPlain = [];
-    this.recentClean = [];
     this.blocks = [];
     this.block = { frames: 0, power: 0 };
-    this.goodAt = [];
-    this.quietCleanFrames = 0;
-    this.plainFrames = 0;
-    this.cleanFrames = 0;
-    this.plainSinceClean = 0;
-    this.baseLead = undefined;
-    this.behindSince = undefined;
-    this.pausesToMatch = 0;
     return this.output(replay);
   }
 
@@ -439,7 +421,6 @@ export class VoiceIsolation {
   private canPromote(now: number): boolean {
     return (
       this.current === 'plain' &&
-      this.pausesToMatch === 0 &&
       this.lastNearAt !== undefined &&
       (this.route === 'held' || now - this.lastNearAt <= STALE_OPEN_MS) &&
       this.quietCleanFrames * FRAME_MS >= PROMOTE_QUIET_MS &&
@@ -676,27 +657,28 @@ export class VoiceIsolation {
 
   /**
    * A hiccup makes the cleaned stream skip sound for good, so the count stays off although the two
-   * run level again (seen in a real room, 2026-12-27). Measure from here on and ask for new proof,
-   * also that the two are level: the count can no longer tell. One that keeps falling behind is
-   * given up.
+   * run level again (seen in a real room, 2026-12-27). A stream that is truly late looks the same and
+   * would delay every turn. So neither is used again: a fresh stream is asked for, whose count tells
+   * the truth, and has to be proven like the first. One that keeps falling behind is given up.
    */
   private fellBehind(now: number): void {
     this.clearProof();
-    this.baseLead = this.plainFrames - this.cleanFrames;
-    this.behindSince = undefined;
+    this.forgetClean();
     this.behinds += 1;
-    this.pausesToMatch = ALIGNED_PAUSES;
     if (this.behinds >= BEHIND_LOCK) this.lock(now, 'behind');
+    else this.onEvent({ type: 'reopen', behinds: this.behinds });
   }
 
-  /** The caller's voice stopped in both streams at about the same time. */
-  private pausedTogether(): boolean {
-    if (this.nearDbfs === undefined) return false;
-    const bar = this.nearDbfs - CLEAN_MATCH_DB;
-    const plain = this.recentPlain.findLast((frame) => frame.dbfs >= bar);
-    const clean = this.recentClean.findLast((frame) => frame.dbfs >= bar);
-    if (plain === undefined || clean === undefined) return false;
-    return Math.abs(clean.at - plain.at) <= ALIGNED_MS;
+  /** The next cleaned frame comes from a new stream. */
+  private forgetClean(): void {
+    this.recentClean = [];
+    this.goodAt = [];
+    this.quietCleanFrames = 0;
+    this.plainFrames = 0;
+    this.cleanFrames = 0;
+    this.plainSinceClean = 0;
+    this.baseLead = undefined;
+    this.behindSince = undefined;
   }
 
   /** In shadow mode STT already got every plain frame. */

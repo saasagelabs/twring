@@ -117,6 +117,11 @@ export class FakeTransport implements MediaTransport {
   }
 
   isolationStops = 0;
+  isolationRestarts = 0;
+
+  restartIsolation(): void {
+    this.isolationRestarts += 1;
+  }
 
   stopIsolation(): void {
     this.isolationStops += 1;

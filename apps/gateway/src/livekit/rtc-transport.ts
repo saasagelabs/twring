@@ -43,6 +43,7 @@ type FrameReader = ReadableStreamDefaultReader<AudioFrame>;
 
 /** The caller's audio with background voices removed (ADR-067), beside the plain stream. */
 interface CleanStream {
+  track: RemoteTrack;
   sid: string;
   reader: FrameReader;
   started: boolean;
@@ -276,19 +277,7 @@ export class LiveKitRtcTransport implements MediaTransport {
         }
         this.lease = lease;
       }
-      const stream = new AudioStream(track, {
-        sampleRate: CLEAN_SAMPLE_RATE,
-        numChannels: 1,
-        frameSizeMs: FRAME_MS,
-        noiseCancellation: this.lease.filter,
-      });
-      this.clean = {
-        sid,
-        reader: stream.getReader(),
-        started: false,
-        plainFrames: 0,
-        framesOver: 0,
-      };
+      this.clean = this.openClean(track, sid, this.lease);
     } catch {
       this.isolationFailed({ type: 'isolation_unavailable', reason: 'start_failed' });
       return;
@@ -297,6 +286,36 @@ export class LiveKitRtcTransport implements MediaTransport {
     // come no sooner than the next microtask, after the event.
     void this.readClean(this.clean);
     this.handlers?.onEvent({ type: restarted ? 'caller_audio_restarted' : 'isolation_started' });
+  }
+
+  restartIsolation(): void {
+    const { clean, lease } = this;
+    if (this.closed || clean === undefined || lease === undefined) return;
+    this.cancelClean();
+    try {
+      this.clean = this.openClean(clean.track, clean.sid, lease);
+    } catch {
+      this.isolationFailed({ type: 'isolation_unavailable', reason: 'start_failed' });
+      return;
+    }
+    void this.readClean(this.clean);
+  }
+
+  private openClean(track: RemoteTrack, sid: string, lease: IsolationLease): CleanStream {
+    const stream = new AudioStream(track, {
+      sampleRate: CLEAN_SAMPLE_RATE,
+      numChannels: 1,
+      frameSizeMs: FRAME_MS,
+      noiseCancellation: lease.filter,
+    });
+    return {
+      track,
+      sid,
+      reader: stream.getReader(),
+      started: false,
+      plainFrames: 0,
+      framesOver: 0,
+    };
   }
 
   private async readClean(clean: CleanStream): Promise<void> {

@@ -501,73 +501,121 @@ describe('VoiceIsolation health', () => {
     expect(h.isolation.locked()).toBe(false);
   });
 
-  /** Sound is skipped for good: 600 ms of cleaned frames never come, then the two run level. */
-  const hiccup = (h: ReturnType<typeof harness>) => {
-    for (let i = 0; i < 90; i += 1) {
-      h.plain({});
-      if (i % 3 !== 0) h.clean({});
-      h.clock.now += 20;
-    }
-    h.run(1_000);
+  /** Pseudo-random, the same every run. */
+  const random = (seed: number) => () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
   };
 
-  it.each(['earpiece', 'speaker'] as const)(
-    'a hiccup that skips cleaned sound, on %s: plain, then isolated again on new proof',
-    (route) => {
-      const h = harness(route);
-      h.prove();
-      hiccup(h);
-      expect(h.trips()).toMatchObject([{ reason: 'behind', lostMs: 0 }]);
-      h.run(2_000);
-      h.prove();
-      // One pause together may be chance.
-      expect(h.isolation.feed()).toBe('plain');
-      h.prove();
-      expect(h.isolation.feed()).toBe('clean');
-      expect(h.isolation.locked()).toBe(false);
-      expect(h.isolation.summary(h.clock.now).isolation_behinds).toBe(1);
-    },
-  );
+  /** A caller speaking and pausing for random times in these ranges, one level per 20 ms. */
+  const speech = (seed: number, talk: [number, number], pause: [number, number], ms: number) => {
+    const next = random(seed);
+    const levels: number[] = [];
+    while (levels.length * 20 < ms) {
+      const span = ([from, to]: [number, number]) => (from + next() * (to - from)) / 20;
+      for (let i = span(talk); i > 0; i -= 1) levels.push(NEAR);
+      for (let i = span(pause); i > 0; i -= 1) levels.push(SILENCE);
+    }
+    return levels;
+  };
 
-  it('a hiccup before the first proof does not keep the call from being isolated', () => {
-    const h = harness('earpiece');
-    h.run(100);
-    hiccup(h);
-    h.prove();
-    h.prove();
-    expect(h.types()).toEqual(['promoted']);
+  /**
+   * A call as the transport runs it. At `at` the cleaned stream goes wrong for good: `late` by
+   * `byMs`, or that much sound skipped (`byMs` of frames missing). A reopened stream is a sound one.
+   */
+  const call = (
+    route: AudioRoute,
+    levels: number[],
+    fault: { kind: 'late' | 'skip'; at: number; byMs: number },
+  ) => {
+    const h = harness(route);
+    const oldFrames = new Set<Int16Array>();
+    /** Cleaned frames that came on time, by what was said when. */
+    const onTime = new Map<number, Int16Array>();
+    let fresh = false;
+    levels.forEach((level, i) => {
+      const now = i * 20;
+      h.plain({ plain: level });
+      fresh ||= h.types().includes('reopen');
+      if (fresh || now < fault.at) {
+        h.clean({ clean: level });
+        onTime.set(i, h.cleanSent.at(-1)!);
+      }
+      if (!fresh && now >= fault.at + fault.byMs) {
+        h.clean({ clean: fault.kind === 'late' ? levels[i - fault.byMs / 20]! : level });
+        if (fault.kind === 'late') oldFrames.add(h.cleanSent.at(-1)!);
+      }
+      h.clock.now += 20;
+    });
+    const heard = new Set(h.toStt);
+    const lateHeard = [...oldFrames].filter((frame) => heard.has(frame));
+    /** What the caller said that reached STT neither as plain nor as cleaned audio. */
+    const missing = levels.filter((level, i) => {
+      const clean = onTime.get(i);
+      return (
+        level === NEAR && !heard.has(h.plainSent[i]!) && !(clean !== undefined && heard.has(clean))
+      );
+    });
+    return { ...h, lateHeard, missing };
+  };
+
+  const PATTERNS: [string, [number, number], [number, number]][] = [
+    ['short words', [200, 450], [300, 700]],
+    ['mixed', [200, 2_500], [220, 2_500]],
+    ['long sentences', [400, 3_000], [250, 1_500]],
+  ];
+
+  describe.each(['speaker', 'earpiece'] as const)('on %s', (route) => {
+    it.each(PATTERNS)('a late stream is replaced and never heard: %s', (_name, talk, pause) => {
+      for (const byMs of [400, 600, 1_000, 1_500]) {
+        for (let seed = 1; seed <= 20; seed += 1) {
+          const levels = speech(seed, talk, pause, 60_000);
+          const h = call(route, levels, { kind: 'late', at: 5_000, byMs });
+          expect(h.lateHeard).toEqual([]);
+          expect(h.types().filter((type) => type === 'reopen')).toHaveLength(1);
+          expect(h.types().slice(h.types().indexOf('reopen'))).toContain('promoted');
+          expect(h.trips().every((trip) => trip.lostMs === 0)).toBe(true);
+          expect(h.missing).toEqual([]);
+        }
+      }
+    });
+
+    it('one that skipped sound is replaced too, and the call isolated again', () => {
+      const levels = speech(3, [400, 3_000], [250, 1_500], 30_000);
+      const h = call(route, levels, { kind: 'skip', at: 5_000, byMs: 600 });
+      expect(h.types().filter((type) => type === 'reopen')).toHaveLength(1);
+      expect(h.types().slice(h.types().indexOf('reopen'))).toContain('promoted');
+      expect(h.isolation.summary(h.clock.now)).toMatchObject({
+        isolation_behinds: 1,
+        isolation_lost_ms: 0,
+      });
+    });
   });
 
-  it.each([
-    ['speaker', 400],
-    ['speaker', 800],
-    ['speaker', 1_500],
-    ['earpiece', 400],
-    ['earpiece', 800],
-    ['earpiece', 1_500],
-  ] as const)('a truly late stream is never heard again, on %s, %i ms late', (route, lateMs) => {
-    const h = harness(route);
-    h.prove();
-    // The caller: 1.6 s of speech, 700 ms of pause, over and over.
-    const level = (at: number) => (at >= 0 && at % 2_300 < 1_600 ? NEAR : SILENCE);
-    const waiting: number[] = [];
-    for (let at = 0; at < 60_000; at += 20) {
-      h.plain({ plain: level(at) });
-      waiting.push(level(at));
-      if (waiting.length * 20 > lateMs) h.clean({ clean: waiting.shift()! });
+  it('one that falls behind before the first proof is replaced as well', () => {
+    const h = harness('earpiece');
+    h.run(100);
+    for (let i = 0; i < 80; i += 1) {
+      h.plain({});
       h.clock.now += 20;
     }
-    expect(h.types().filter((type) => type === 'promoted')).toHaveLength(1);
-    const heard = new Set(h.toStt);
-    expect(h.plainSent.slice(-2_900).every((frame) => heard.has(frame))).toBe(true);
-    expect(h.trips()).toMatchObject([{ lostMs: 0 }]);
+    expect(h.types()).toEqual(['reopen']);
+    h.prove();
+    expect(h.types()).toEqual(['reopen', 'promoted']);
   });
 
   it('one that keeps falling behind is off for the call the fifth time', () => {
     const h = harness('earpiece');
-    for (let i = 0; i < 4; i += 1) hiccup(h);
-    expect(h.isolation.locked()).toBe(false);
-    hiccup(h);
+    const fall = () => {
+      h.run(100);
+      for (let i = 0; i < 80; i += 1) {
+        h.plain({});
+        h.clock.now += 20;
+      }
+    };
+    for (let i = 0; i < 4; i += 1) fall();
+    expect(h.types()).toEqual(['reopen', 'reopen', 'reopen', 'reopen']);
+    fall();
     expect(h.events.at(-1)).toEqual({ type: 'locked', reason: 'behind' });
   });
 

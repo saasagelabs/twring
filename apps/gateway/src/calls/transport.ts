@@ -60,6 +60,8 @@ export interface MediaTransport {
   setGatewayState(state: GatewayState, endReason?: GatewayEndReason): Promise<void>;
   /** Lossy by default (fine for periodic stats); `reliable` for captions and speech state. */
   sendStatus(message: StatusMessage, options?: { reliable?: boolean }): Promise<void>;
+  /** Replaces the isolated stream with a fresh one: no frame of the old one comes after this. */
+  restartIsolation?(): void;
   /** Stops voice isolation for the rest of the call. Idempotent. */
   stopIsolation?(): void;
   /** Leaves the room. Idempotent. */

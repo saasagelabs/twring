@@ -272,6 +272,45 @@ describe('LiveKitRtcTransport caller audio', () => {
     expect(frames.clean).toBe(1);
   });
 
+  it('restartIsolation opens a fresh isolated stream on the same track, in the same place', async () => {
+    const { provider, state } = fakeProvider();
+    const { transport, track, stream, frames, events } = await connected(provider);
+    transport.restartIsolation();
+    track('TR_1');
+    const old = stream('TR_1', true);
+    // On its way when the restart comes: the old stream's sound must not follow it.
+    old.frame(320);
+    transport.restartIsolation();
+    await flushMicrotasks();
+    expect(old.cancelled).toBe(true);
+    expect(frames.clean).toBe(0);
+    const streams = sdk.streams.filter((s) => s.clean);
+    expect(streams).toHaveLength(2);
+    streams[1]!.frame(320);
+    stream('TR_1', false).frame(960);
+    await flushMicrotasks();
+    expect(frames).toEqual({ plain: 1, clean: 1 });
+    expect(events).toEqual([{ type: 'isolation_started' }]);
+    expect(state).toEqual({ active: 1, failed: 0, acquired: 1 });
+    transport.stopIsolation();
+    transport.restartIsolation();
+    expect(sdk.streams.filter((s) => s.clean)).toHaveLength(2);
+    expect(state.active).toBe(0);
+  });
+
+  it('a fresh isolated stream that will not open ends isolation, not the call', async () => {
+    const { provider, state } = fakeProvider();
+    const { transport, track, stream, frames, events } = await connected(provider);
+    track('TR_1');
+    sdk.refuseClean = true;
+    transport.restartIsolation();
+    expect(events.at(-1)).toEqual({ type: 'isolation_unavailable', reason: 'start_failed' });
+    expect(state).toMatchObject({ active: 0, failed: 1 });
+    stream('TR_1', false).frame(960);
+    await flushMicrotasks();
+    expect(frames.plain).toBe(1);
+  });
+
   it('stopIsolation ends only the isolated stream, for good', async () => {
     const { provider, state } = fakeProvider();
     const { transport, track, stream, frames, events } = await connected(provider);

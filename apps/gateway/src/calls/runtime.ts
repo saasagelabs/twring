@@ -755,6 +755,10 @@ export class CallRuntime {
           stt_in_turn: this.voice?.callerInTurn() === true,
         });
         return;
+      case 'reopen':
+        this.log('isolation_reopened', { mode, behinds: event.behinds });
+        this.options.transport.restartIsolation?.();
+        return;
       case 'locked':
         this.log('isolation_locked', { mode, reason: event.reason });
         // Nothing listens to the cleaned stream any more: it costs CPU and LiveKit minutes.
