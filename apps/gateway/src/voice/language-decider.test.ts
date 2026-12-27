@@ -590,6 +590,13 @@ describe('asking for English', () => {
     'இங்கிலீஷ்ல பேசுங்க',
     'இங்கிலீஷில் பேசு',
     'ஆங்கிலத்தில் பேசுங்கள்',
+    // In a sentence.
+    'can you please speak English',
+    'Can we switch back to English now?',
+    'I want to speak in English, can you hear me?',
+    'Okay, now talk to me in English.',
+    'Change to English and tell me the weather',
+    'speak English சரி',
   ])('%s', (said) => expect(asksForEnglish(said)).toBe(true));
 
   it.each([
@@ -599,11 +606,13 @@ describe('asking for English', () => {
     "don't speak English",
     'do not speak English',
     'I speak English',
-    'can you please speak English',
     'speak English to my brother tomorrow',
     'wrong language model',
     'speak Englishman',
-    'speak English சரி',
+    'they speak in English there',
+    'please do not switch to English',
+    'what is the English word for this',
+    'send the mail in English',
     'இங்கிலீஷ்',
     'ஆங்கிலம்',
     'தமிழ்ல பேசுங்க',
@@ -646,14 +655,14 @@ describe('the turns after a switch (ADR-069)', () => {
     ['8 of 10 words', [EN, [{ en: 8, ta: 2 }]], false],
     ['short English turns do not count', [EN, [{ en: 4 }], [{ en: 4 }]], false],
     ['and do not break the run', [EN, [{ en: 1 }], EN], true],
-    ['a Tamil word between breaks it', [EN, [{ ta: 1 }], EN], false],
+    ['one Tamil word between does not', [EN, [{ ta: 1 }], EN], true],
+    ['nor a short mixed turn', [EN, [{ ta: 1, en: 2 }], EN], true],
+    ['a short Tamil turn breaks it', [EN, [{ ta: 3 }, 0.5], EN], false],
     ['a long turn in another language breaks it', [EN, [{ es: 6 }], EN], false],
-    ['two clear Tamil words settle it', [[{ ta: 2 }, 0.8], EN, EN, EN], false],
-    ['also after one English turn', [EN, [{ ta: 2 }], EN, EN], false],
-    ['not when unsure', [[{ ta: 2 }, 0.79], EN, EN], true],
-    ['not when mixed', [[{ ta: 5, en: 1 }], EN, EN], true],
+    ['after clear Tamil too', [[{ ta: 6 }], [{ ta: 5 }], EN, EN], true],
+    ['clear Tamil starts the count again', [EN, [{ ta: 2 }], EN], false],
     ['the agent’s own English does not count', [EN, [{ en: 6 }, 0.95, true]], false],
-    ['nor does its own Tamil settle it', [[{ ta: 4 }, 0.95, true], EN, EN], true],
+    ['nor does its own Tamil break the run', [EN, [{ ta: 4 }, 0.95, true], EN], true],
   ])('%s', (_name, turns, undone) => {
     const { last, early } = run(turns);
     expect(early).toBe(false);

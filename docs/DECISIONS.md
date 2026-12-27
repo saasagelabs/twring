@@ -2695,12 +2695,12 @@ Waiting for a second sentence would mean a first answer to nonsense.
 - **Approvals** asked in Tamil are answered on the phone only. One already asked in English becomes phone
   only at the switch, and both stay so after the call goes back to English (the question is then asked in
   English, to answer on the phone). One asked after that takes a spoken yes or no again.
-- **Undo, at most once in a call.** Until the switch is confirmed, two English turns in a row (5 words or
-  more, 90% `en`) undo it. One later Tamil turn (2 words or more, all `ta`, confidence 0.80 or more)
-  confirms it. At any time a whole turn of at most 4 words asking for English ("speak English", "speak in
-  English", "switch to English", "English please", "in English please", "wrong language") undoes it, also
-  in Tamil letters ("ஸ்பீக் இங்கிலீஷ்") or asked in Tamil ("இங்கிலீஷ்ல பேசுங்க"): the model wrote it so on
-  the owner's call of 2026-12-28, and the call stayed in Tamil. The
+- **Undo, at most once in a call.** Two English sentences in a row (5 words or more, 90% `en`) undo it, at
+  any time: a clear Tamil turn starts the count again, a single word between them does not. (Until
+  2026-12-28 one clear Tamil turn ended this for good; the owner then spoke English for a minute and the
+  call stayed in Tamil.) Asking for English undoes it at once: "speak English", "can we switch to
+  English?", "English please", "wrong language", in a turn of at most 16 words without a "not", also in
+  Tamil letters ("ஸ்பீக் இங்கிலீஷ்", as the model may write it) or in Tamil ("இங்கிலீஷ்ல பேசுங்க"). The
   agent's own voice, by the echo check of ADR-015, counts for none of this. The turn still reaches the
   agent; during an approval it waits behind it. Nothing listens for a language afterwards.
 - **What an undo does:** lines and voice go back just before that turn goes out. An answer in progress is
@@ -2735,7 +2735,7 @@ Waiting for a second sentence would mean a first answer to nonsense.
 ### Still open
 
 - Real voices, mixed Tamil and English, and other languages of India taken for Tamil.
-- Once Tamil is confirmed, English sentences alone do not bring the call back: only asking does.
+- After going back to English, nothing listens for Tamil again in that call.
 - The old voice is closed at the switch: if both voices are out at once, the call ends as for any lost voice.
 
 ### Rollback

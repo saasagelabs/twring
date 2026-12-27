@@ -98,22 +98,15 @@ export function writtenIn(text: string, language: SpeakerLanguage): boolean {
   return LIVE_LANGUAGES.some((live) => live === language && LIVE_SCRIPTS[live].test(text));
 }
 
-const ENGLISH_ASKED = new Set([
-  'speak english',
-  'speak in english',
-  'switch to english',
-  'wrong language',
-]);
-/** These ask for it only with a "please". */
-const ENGLISH_ASKED_PLEASE = new Set(['english', 'in english']);
-
+const ENGLISH_ASKED_WHOLE = new Set(['wrong language', 'english please', 'in english please']);
+/** Asked in a sentence: "can you switch to English?", "I want to speak in English". */
+const ENGLISH_ASKED =
+  /(?<!\b(?:i|we|he|she|they|people|who) )\b(?:speak|talk|reply|respond|answer|continue|switch|change|back)(?: (?:to|with) me)?(?: back)?(?: (?:in|to|into))? english\b(?! (?:to|with|for) (?!me\b))/;
 /** The same asked in Tamil, where the verb comes last. */
-const ENGLISH_ASKED_IN_TAMIL = new Set([
-  'english speak',
-  'in english speak',
-  'english switch',
-  'in english switch',
-]);
+const ENGLISH_ASKED_IN_TAMIL = /\benglish (?:speak|switch)\b/;
+const NOT_ASKED = /\b(?:not|never|don['’]?t|can['’]?t|cannot|won['’]?t|didn['’]?t|doesn['’]?t)\b/;
+/** Longer turns are about something else. */
+const ENGLISH_ASKED_MAX_WORDS = 16;
 
 /**
  * The many-language model writes English said with a Tamil accent in Tamil letters ("ஸ்பீக் இங்கிலீஷ்",
@@ -136,30 +129,30 @@ function inLatinLetters(word: string): string {
   return TAMIL_LETTERS.find(([letters]) => letters.test(word))?.[1] ?? word;
 }
 
-/** A whole turn of at most 4 words asking for English ("speak English", "English please"). */
+/** A turn that asks for English: "speak English", "English please", "can we switch to English?". */
 export function asksForEnglish(text: string): boolean {
-  const words = (
+  const words =
     text
       .normalize('NFC')
       .toLowerCase()
-      .match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? []
-  ).map(inLatinLetters);
-  if (words.length > 4) return false;
-  const rest = words.filter((word) => word !== 'please');
-  const phrase = rest.join(' ');
+      .match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? [];
+  if (words.length > ENGLISH_ASKED_MAX_WORDS) return false;
+  const phrase = words.map(inLatinLetters).join(' ');
+  if (NOT_ASKED.test(phrase)) return false;
   return (
-    ENGLISH_ASKED.has(phrase) ||
-    ENGLISH_ASKED_IN_TAMIL.has(phrase) ||
-    (rest.length < words.length && ENGLISH_ASKED_PLEASE.has(phrase))
+    ENGLISH_ASKED_WHOLE.has(phrase) ||
+    ENGLISH_ASKED.test(phrase) ||
+    ENGLISH_ASKED_IN_TAMIL.test(phrase)
   );
 }
 
-/** When a switch is undone by itself, and what settles it for good (ADR-069). */
+/** When a switch is undone by itself, and what shows that it was right (ADR-069). */
 export const UNDO = { englishTurns: 2, confirmWords: 2, confirmConfidence: 0.8 } as const;
 
 /**
- * The turns after a switch: was it wrong? Until one clear turn in the new language confirms it, two
- * English turns in a row undo it. Asking for English undoes it at any time.
+ * The turns after a switch: two English sentences in a row undo it, and so does asking for English.
+ * The caller may have really changed to the new language and back (the owner's call, 2026-12-28), so
+ * a clear turn in it (`confirmed`) is only for the log.
  */
 export class SwitchWatch {
   confirmed = false;
@@ -184,18 +177,18 @@ export class SwitchWatch {
     const english = words >= DECIDER.minWords && (byCode.en ?? 0) / words >= DECIDER.englishShare;
     if (english) this.englishTurns += 1;
     if (asksForEnglish(event.text)) return 'asked';
-    if (this.confirmed) return undefined;
     if (
       words >= UNDO.confirmWords &&
       own === words &&
       (event.confidence?.mean ?? 0) >= UNDO.confirmConfidence
     ) {
       this.confirmed = true;
+      this.run = 0;
       return undefined;
     }
-    // A short turn in no clear language leaves the run as it was.
+    // One word ("yes" in Tamil letters) or a short turn in no clear language leaves the run as it was.
     if (english) this.run += 1;
-    else if (own > 0 || words >= DECIDER.minWords) this.run = 0;
+    else if (words >= DECIDER.minWords || (words > 1 && own * 2 > words)) this.run = 0;
     return this.run >= UNDO.englishTurns ? 'english' : undefined;
   }
 }
