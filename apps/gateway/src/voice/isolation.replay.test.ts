@@ -38,21 +38,23 @@ describe('voice isolation on recorded levels', () => {
   it.each(ofKind('clean', 'noise', 'talk') as [string, (typeof clips)[number]][])(
     '%s: a near caller is proven, and nothing is lost',
     (_name, clip) => {
-      const held = replayEnvelope(clip, 'earpiece');
-      expect(held.events.map((event) => event.type)).toEqual(['promoted']);
-      const open = replayEnvelope(clip, 'speaker');
-      expect(open.events[0]?.type).toBe('promoted');
-      // On a loudspeaker the proof runs out; nothing else may go wrong.
-      for (const event of open.events.slice(1)) {
-        expect(event).toMatchObject({ type: 'tripped', reason: 'stale', lostMs: 0 });
+      for (const route of ROUTES) {
+        const { events, summary } = replayEnvelope(clip, route);
+        expect(events[0]?.type).toBe('promoted');
+        // The second voice may stop before the clip does; nothing else may happen.
+        expect(events.slice(1).every((event) => event.type === 'kept_out')).toBe(true);
+        expect(summary.isolation_lost_ms).toBe(0);
+        expect(summary.isolation_final).toBe('clean');
       }
     },
   );
 
   it.each(ofKind('talk') as [string, (typeof clips)[number]][])(
-    '%s: at the ear, the second voice is kept from STT',
+    '%s: the second voice is kept from STT',
     (_name, clip) => {
-      expect(replayEnvelope(clip, 'earpiece').summary.isolation_bg_speech_s).toBeGreaterThan(0.5);
+      for (const route of ROUTES) {
+        expect(replayEnvelope(clip, route).summary.isolation_bg_speech_s).toBeGreaterThan(0.5);
+      }
     },
   );
 

@@ -113,9 +113,11 @@ Voice isolation (ADR-067, staging only), counts and levels only, never words:
 
 - `isolation_started` (`mode`, `route`), `isolation_unavailable` (`reason`: `cap`, `load`, `disabled`, `start_failed`), `isolation_ended` (`reason`: `error`, `ended`).
 - `isolation_promoted`: STT now hears the isolated audio (`at_ms`, `near_dbfs`: the caller's own level, `route`: `held` or `open`, `trips_before`).
-- `isolation_tripped`: back to plain audio. `reason` is `mismatch` (the caller's voice was missing), `stale` (normal: proof ran out on an open route, or at the ear a quieter voice was missing for 3 to 8 s; compare `plain_dbfs` with `near_dbfs` to tune that), `route`, `stall`, `behind`, `clean_ended` or `restart`; `swallowed_ms` (how late the oldest held-back audio reached STT), `replay_ms`, `lost_ms`, `plain_dbfs`, `clean_dbfs`, `near_dbfs`, `since_near_ms`, `fed_ms`, `backlog_ms`, `route`, `stt_in_turn` (a word may repeat).
+- `isolation_tripped`: back to plain audio. `reason` is `mismatch` (the caller's voice was missing), `route`, `stall`, `behind`, `clean_ended` or `restart`; `swallowed_ms` (how late the oldest held-back audio reached STT), `replay_ms`, `lost_ms`, `plain_dbfs`, `clean_dbfs`, `near_dbfs`, `since_near_ms`, `fed_ms`, `backlog_ms`, `route`, `stt_in_turn` (a word may repeat).
+- `isolation_released`: a quieter voice that was held back stopped for 1.2 s and was given to STT (`replay_ms`, `voice_dbfs`, `near_dbfs`, `route`). Often with a television on: the rule is too weak.
+- `isolation_kept_out`: one that had talked on for 8 s or more stopped, and was dropped.
 - `isolation_reopened`: the isolated stream fell behind and was replaced (`behinds`: how many times so far).
-- `isolation_locked`: off for the rest of the call (`reason`: `held_failures`, `trip_cap`, `health`, `behind`).
+- `isolation_locked`: off for the rest of the call (`reason`: `failures`, `trip_cap`, `health`, `behind`).
 - Once for the process: `isolation_off` (`not_cloud`), `isolation_package_unavailable`, `isolation_disabled` (three faulty streams in ten minutes).
 
 Each per-call event carries `mode`; with `shadow` nothing changed for the caller.
@@ -302,7 +304,7 @@ Voice isolation adds to `call_usage`, only on calls where it ran:
 | `isolation_mode`, `isolation_final` | Did it run for real or in shadow; which audio STT ended on (`plain`, `clean`, `locked`). |
 | `isolation_s` | Isolation minutes used: how long the isolated stream ran. |
 | `isolation_fed_s`, `isolation_bg_speech_s` | Did it help: time STT heard isolated audio, and background speech kept from it. |
-| `isolation_promotions`, `isolation_trips`, `isolation_trips_mismatch`, `isolation_trips_stale`, `isolation_trips_health` | How often the safety net acted, and why. |
+| `isolation_promotions`, `isolation_trips`, `isolation_trips_mismatch`, `isolation_trips_health`, `isolation_releases`, `isolation_kept_out` | How often the safety net acted, and why. |
 | `isolation_swallowed_ms`, `isolation_lost_ms` | Audio that reached STT late, and audio that never did (must be 0). |
 | `isolation_near_frames_max` | On a call that never proved: how close it came (10 proves). |
 | `isolation_lag_ms_max` | Did the isolated stream fall behind or skip sound (a busy server). |

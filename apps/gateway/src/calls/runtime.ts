@@ -755,6 +755,24 @@ export class CallRuntime {
           stt_in_turn: this.voice?.callerInTurn() === true,
         });
         return;
+      case 'released':
+        this.log('isolation_released', {
+          mode,
+          replay_ms: event.replayMs,
+          voice_dbfs: event.voiceDbfs,
+          near_dbfs: event.nearDbfs,
+          route: event.route,
+          stt_in_turn: this.voice?.callerInTurn() === true,
+        });
+        return;
+      case 'kept_out':
+        this.log('isolation_kept_out', {
+          mode,
+          voice_dbfs: event.voiceDbfs,
+          near_dbfs: event.nearDbfs,
+          route: event.route,
+        });
+        return;
       case 'reopen':
         this.log('isolation_reopened', { mode, behinds: event.behinds });
         this.options.transport.restartIsolation?.();
