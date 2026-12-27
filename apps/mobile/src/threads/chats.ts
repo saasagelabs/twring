@@ -13,6 +13,7 @@ import { AppState } from 'react-native';
 import { twringApi, ApiError, type TwringApi } from '@/api';
 import { addBeforeSignOut, apiAuth, authController, authHeaders } from '@/auth';
 import { mobileEnv } from '@/config/env';
+import { APP_FEATURES_HEADER } from '../api/features';
 import { activeServerUrl, onActiveServerChanged } from '../servers/active';
 import { profileStore } from '../servers/profiles';
 import { STATUS_POLL_MS } from '@/hooks/useResource';
@@ -123,6 +124,8 @@ export class ChatController {
   private shareHistory?: (privateAgentIds: string[]) => void;
   private readonly sealedFiles: SealedFiles;
   private readonly tasks: TaskStore;
+  /** Allows of long requests on their way, by message id. */
+  private readonly allowing = new Map<string, Promise<ThreadMessage>>();
   /** Opened private messages per chat, in memory only, for the messages list they came from. */
   private readonly opened = new Map<
     string,
@@ -562,7 +565,7 @@ export class ChatController {
     if (this.socket || !this.socketOptions || this.availability === false) return;
     this.socket = connectThreadSocket({
       ...this.socketOptions,
-      headers: authHeaders,
+      headers: () => ({ ...authHeaders(), ...APP_FEATURES_HEADER }),
       refreshAuth: () => apiAuth()?.refresh() ?? Promise.resolve(undefined),
       onFrame: (frame) => this.frame(frame),
       onState: (state) => {
@@ -917,20 +920,69 @@ export class ChatController {
     this.put(agentId, upsert(this.getChat(agentId), [message]));
   }
 
+  /**
+   * Resolves to the card as it is after the answer. `read`: this phone showed the full text of a
+   * long request; while such an Allow is on its way, pressing it again waits for the same one.
+   */
   async decideApproval(
     agentId: string,
     messageId: string,
     decision: 'approve' | 'deny',
-  ): Promise<void> {
+    read = false,
+  ): Promise<ThreadMessage> {
+    if (!read || decision !== 'approve') return this.sendDecision(agentId, messageId, decision);
+    const sent = this.allowing.get(messageId);
+    if (sent) return sent;
+    const sending = this.sendDecision(agentId, messageId, decision, true).finally(() =>
+      this.allowing.delete(messageId),
+    );
+    this.allowing.set(messageId, sending);
+    return sending;
+  }
+  private async sendDecision(
+    agentId: string,
+    messageId: string,
+    decision: 'approve' | 'deny',
+    read = false,
+  ): Promise<ThreadMessage> {
     const epoch = this.epoch;
     try {
-      const message = await this.api.decideChatApproval(agentId, messageId, decision);
+      const message = await (read
+        ? this.api.decideChatApproval(agentId, messageId, decision, undefined, true)
+        : this.api.decideChatApproval(agentId, messageId, decision));
       if (epoch === this.epoch) this.put(agentId, upsert(this.getChat(agentId), [message]));
+      return message;
     } catch (error) {
       if (error instanceof ApiError && error.status === 409 && error.currentMessage) {
         if (epoch === this.epoch)
           this.put(agentId, upsert(this.getChat(agentId), [error.currentMessage]));
-        return;
+        return error.currentMessage;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The full text of a long request (ADR-065), handed over and never kept here. Undefined when the
+   * request is over; the card then shows how it ended.
+   */
+  async loadApprovalText(
+    agentId: string,
+    messageId: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    if (!this.api.approvalDetail) throw new Error('Full text unavailable');
+    const epoch = this.epoch;
+    try {
+      const text = await this.api.approvalDetail(agentId, messageId, signal);
+      // Signed out or switched meanwhile: nothing of the old account is shown.
+      if (epoch !== this.epoch) throw new ApiError('cancelled');
+      return text;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409 && error.currentMessage) {
+        if (epoch === this.epoch)
+          this.put(agentId, upsert(this.getChat(agentId), [error.currentMessage]));
+        return undefined;
       }
       throw error;
     }
@@ -1247,8 +1299,14 @@ export function useChat(agentId: string) {
     retry: (clientId: string) => active?.retry(clientId),
     discard: (clientId: string) => active?.discard(clientId),
     stop: (messageId: string) => active?.stop(agentId, messageId),
-    decideApproval: (messageId: string, decision: 'approve' | 'deny') =>
-      active?.decideApproval(agentId, messageId, decision),
+    decideApproval: (messageId: string, decision: 'approve' | 'deny', read?: boolean) =>
+      active
+        ? active.decideApproval(agentId, messageId, decision, read)
+        : Promise.reject(new Error('Not configured')),
+    loadApprovalText: (messageId: string, signal: AbortSignal) =>
+      active
+        ? active.loadApprovalText(agentId, messageId, signal)
+        : Promise.reject(new Error('Not configured')),
     decideSealedApproval: (messageId: string, approvalId: string, decision: 'approve' | 'deny') =>
       active?.decideSealedApproval(agentId, messageId, approvalId, decision),
     loadOlder: () => active?.loadOlder(agentId),

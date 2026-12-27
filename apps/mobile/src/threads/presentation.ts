@@ -110,6 +110,20 @@ export function rowTime(date: string, now: Date = new Date()): string {
   return day.getFullYear() === now.getFullYear() ? short : `${short}, ${day.getFullYear()}`;
 }
 
+/** How a request ended, as its card says it: "Allowed · 14:02", "Expired: denied". */
+export function approvalOutcome(
+  status: 'allowed' | 'denied' | 'expired' | 'answered',
+  updatedAt: string,
+): string {
+  if (status === 'expired') return 'Expired: denied';
+  const time = new Date(updatedAt).toLocaleTimeString('en', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  return `${{ allowed: 'Allowed', denied: 'Denied', answered: 'Answered' }[status]} · ${time}`;
+}
+
 export function approvalCountdown(expiresAt: string, now = Date.now()): string {
   const seconds = Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;

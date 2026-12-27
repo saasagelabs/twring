@@ -51,9 +51,8 @@ export function StatusLine({
       accessibilityLiveRegion="polite"
       accessibilityLabel={
         content.kind === 'working'
-          ? content.label
-            ? `${name} is working: ${content.label}`
-            : `${name} is working`
+          ? (content.spoken ??
+            (content.label ? `${name} is working: ${content.label}` : `${name} is working`))
           : undefined
       }
       pointerEvents={content.kind === 'empty' ? 'none' : 'auto'}

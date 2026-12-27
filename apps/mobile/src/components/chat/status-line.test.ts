@@ -1,5 +1,5 @@
 import type { ThreadMessage } from '@twring/contracts';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { latestOwn, statusLineContent } from './status-line';
 
@@ -267,4 +267,18 @@ it('an agent timeout says so', () => {
   expect(
     statusLineContent({ ...base, latest: { status: 'failed', errorCode: 'agent_timeout' } }),
   ).toMatchObject({ text: "Didn't go through: the agent took too long to reply" });
+});
+
+describe('while a request waits for Allow or Deny', () => {
+  const asking = { ...base, working: true, asking: true, activity: 'terminal' };
+  it('says so instead of Working, on its own', () => {
+    expect(statusLineContent(asking)).toEqual({
+      kind: 'working',
+      text: 'Waiting for your OK',
+      spoken: 'Hermes is waiting for your OK',
+    });
+  });
+  it('says nothing when no answer runs, as before', () => {
+    expect(statusLineContent({ ...asking, working: false })).toEqual({ kind: 'empty' });
+  });
 });
