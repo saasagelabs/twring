@@ -2559,20 +2559,27 @@ alone, "a television was removed" and "the caller was removed" look the same.
   never mixed or aligned; only their levels are compared.
 - **Plain until proven.** STT hears plain audio until the isolated stream has carried the caller's
   voice at its own level, and changes over in a pause. Any doubt goes back to plain and replays what
-  was held back, from a 3.3 s buffer, to STT only. A wrong decision lets background words through, as
-  without isolation; it does not silence the caller.
-- **At the ear** (earpiece, headset) proof lasts until speech at the caller's own level (within 6 dB)
-  is missing, or the route changes. **Anywhere else** (loudspeaker, Bluetooth, not reported) it lasts
-  3 s after their last near speech: they can walk away, and level cannot tell them from a television.
-- The agent's echo passes isolation, so while the agent can be heard only a voice over the echo bar
-  (ADR-015) proves anything.
+  was held back, from an 8.3 s buffer, to STT only. A wrong decision lets background words through, as
+  without isolation; the caller may be heard late, for a bounded time.
+- **At the ear** (earpiece, headset) proof lasts until a voice is missing. At the caller's own level
+  (within 6 dB) 400 ms of it is enough, or a shorter word (200 ms or more) once it is over; two such
+  misses end isolation for the call. A quieter voice may be somebody else, or the caller speaking
+  softly: unless the caller is proven again, STT goes without it for at most 3 s when its mean level is
+  within 12 dB of theirs, 8 s when it is further under, pauses included. That is no miss. The 12 dB,
+  3 s and 8 s are guesses, to be tuned on the levels the trips log.
+- **Anywhere else** (loudspeaker, Bluetooth, not reported) proof lasts 3 s after their last near
+  speech: they can walk away, and level cannot tell them from a television.
+- A whisper is no speech to the speech model. At the ear, missing sound over -40 dBFS also counts as a
+  voice when it stands 8 dB over the quietest 200 ms of the last 3 s, which steady noise does not.
+- The agent's echo passes isolation, so while the agent can be heard only a voice the duck detector
+  (ADR-015) takes for the caller proves anything: three loud frames in a row on a measured bar.
 - Duck, voice pause, speech gate, echo floor, voice episodes and speech level always hear the plain
   audio, once and live. ADR-015 is unchanged.
 - `VOICE_ISOLATION` is `off` (unset), `shadow` (same decisions and logs, STT always on plain) or `on`.
   Refused in production and on self-hosted servers; stays off when `LIVEKIT_URL` is not LiveKit Cloud.
 - At most `VOICE_ISOLATION_MAX_CALLS` calls (4) at once, and none started on a loaded server. A call
-  gives it up after two misses at the ear, 30 changes of mind, or a faulty stream; the process after
-  three faulty streams in ten minutes.
+  gives it up after two misses at the ear, 30 changes of mind (proof running out is none), or a faulty
+  stream; the process after three faulty streams in ten minutes.
 - The package and its stream stay in `src/livekit`; the decisions are pure code in `src/voice/isolation.ts`.
 - **Packaging:** `@livekit/noise-cancellation-node` is under LiveKit's terms, not open source. It is an
   optional dependency, loaded only when isolation is on, by a name the bundler does not see, and
@@ -2581,13 +2588,23 @@ alone, "a television was removed" and "the caller was removed" look the same.
 ### Consequences
 
 - Modest help on a loudspeaker, and a television before the caller's first words still reaches STT.
+- On a loudspeaker, when proof runs out STT gets everything since the first sound held back after the
+  caller's last near speech, however short: a "yes", a whisper, the television, steady noise. Sound
+  held back before near speech that did pass is not replayed: a far first word, then near ones, loses
+  the first.
+- At the ear too, a second voice that goes on for 3 s (8 s when far under the caller) without the caller
+  speaking reaches STT, late, and STT stays on plain until the caller is proven again. Isolation there
+  mostly removes voices around the caller's own speech, not a television they listen past.
 - A television can still duck or pause the agent. STT no longer confirms it, so the false budgets of
   ADR-015 can run out, and barge-in then waits for STT for the rest of the call.
 - A second voice as loud as the caller, or one nearer the phone than the caller, passes isolation.
   On an open route it keeps the proof fresh, so a caller further away than it may go unheard; plain
   audio loses that caller to it too.
 - At the ear, a caller whom isolation removes while they speak more than 6 dB under their own level is
-  taken for background.
+  heard 3 to 8 s late. Quiet words are lost if they speak up near the phone within that time, and so
+  is under 200 ms of missing sound (a click), or a whisper no louder than steady noise.
+- A far caller talking over the agent's echo is heard on plain audio: echo proves nothing, so it cannot
+  move STT to a stream without them.
 - About 5% of a core for each isolated call, and LiveKit isolation minutes for as long as it runs.
 - Not confirmed: that BVC sends audio to nobody new. It loads a model file from the package and uses our
   CPU, which points to local processing, but LiveKit's documentation does not say so. Settle this, and
