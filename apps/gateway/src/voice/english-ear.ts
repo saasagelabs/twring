@@ -44,25 +44,29 @@ export function splitWords(text: string): string[] {
 
 /**
  * How many of `words` are the words of `before`, heard earlier in the same turn. The model corrects
- * what it already wrote (`The` became `Can you check`), so they are compared, not counted. When
- * nothing of `before` is left, none are: a word too many is better than a lost one.
+ * what it already wrote (`The` became `Can you check`), so they are compared, not counted. In place of
+ * a word that is gone stands its correction, not a new word; but when nothing of `before` is left, all
+ * words are new.
  */
 export function wordsOf(before: readonly string[], words: readonly string[]): number {
-  let costs = Array.from({ length: words.length + 1 }, (_, index) => index);
-  for (const [row, old] of before.entries()) {
-    const next = [row + 1];
-    for (const [column, word] of words.entries())
-      next.push(
-        Math.min(
-          costs[column]! + (plain(old) === plain(word) ? 0 : 1),
-          costs[column + 1]! + 1,
-          next[column]! + 1,
-        ),
-      );
+  const old = before.map(plain);
+  const now = words.map(plain);
+  let same = 0;
+  while (same < old.length && same < now.length && old[same] === now[same]) same += 1;
+  if (same === old.length) return same;
+  // The edit distance from the rest of `before` to each beginning of the rest of `words`.
+  let costs = Array.from({ length: now.length - same + 1 }, (_, index) => index);
+  for (let row = same; row < old.length; row += 1) {
+    const next = [row - same + 1];
+    for (let column = same; column < now.length; column += 1) {
+      const at = column - same;
+      const changed = costs[at]! + (old[row] === now[column] ? 0 : 1);
+      next.push(Math.min(changed, costs[at + 1]! + 1, next[at]! + 1));
+    }
     costs = next;
   }
   const least = Math.min(...costs);
-  return least < before.length ? costs.lastIndexOf(least) : 0;
+  return same > 0 || least < old.length ? same + costs.lastIndexOf(least) : 0;
 }
 
 function plain(word: string): string {

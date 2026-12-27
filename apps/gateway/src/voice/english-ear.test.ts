@@ -128,6 +128,8 @@ describe('words heard before, after a correction', () => {
     ['other marks and capitals', 'Check the time', 'check the time, and', 3],
     ['one word corrected inside', 'check the thyme now', 'check the time now please', 4],
     ['the last word corrected', 'what is my next meal', 'what is my next meeting', 5],
+    ['a correction in place of the last word, and more', 'a b', 'a c d', 2],
+    ['nothing left but the first', 'a b c', 'a', 1],
     ['a word taken back', 'in general', 'in', 1],
     ['nothing left of them', 'the', 'can you check', 0],
     ['nothing left of several', 'in general', 'can you check', 0],
