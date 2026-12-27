@@ -101,6 +101,15 @@ auditConfig:
     # css-select that takes domutils 4.0.3 or newer.
     - GHSA-42h4-gpjh-8xhf # domutils 3.2.2 (via react-native-svg > css-select)
     - GHSA-67qx-9g9r-35qr # domutils 3.2.2 (via react-native-svg > css-select)
+    # 2026-12-28. The medium advisories on domutils and css-what: same path, same reason (css-what is
+    # fixed only in 8.1.0, and css-select 5 needs 6.x). Remove together with the two above.
+    - GHSA-f3vc-4w2g-4762 # domutils 3.2.2 (via react-native-svg > css-select)
+    - GHSA-5pwf-qwq7-cwxj # domutils 3.2.2 (via react-native-svg > css-select)
+    - GHSA-pvqx-4ghw-x6gp # domutils 3.2.2 (via react-native-svg > css-select)
+    - GHSA-qx47-vpjg-465w # domutils 3.2.2 (via react-native-svg > css-select)
+    - GHSA-4x64-245j-54h4 # css-what 6.2.2 (via react-native-svg > css-select)
+    - GHSA-2xp8-p559-r942 # css-what 6.2.2 (via react-native-svg > css-select)
+    - GHSA-9j36-46c5-8qff # css-what 6.2.2 (via react-native-svg > css-select)
     # 2026-12-23. plist <5.0.1 (crash on a crafted binary plist): the flaw is in parseBinary, which
     # 3.1.1 does not have (it reads XML only). It is build tooling (Expo config plugins > xcode >
     # simple-plist) reading our own iOS project files. Fixed only in the ESM-only 5.x. Remove once
