@@ -206,6 +206,8 @@ Your agent can ring your phone like a real call, full screen even when it's lock
 
 - Turn on notifications for Twring on your phone. Rings can't reach you without them.
 
+New to this? Start with [how to call your AI agent from your phone](https://twring.com/blog/call-your-ai-agent-from-your-phone/). Choosing a tool for Claude or ChatGPT? See [MCP servers that can ring your phone, compared](https://twring.com/blog/mcp-servers-that-ring-your-phone/).
+
 ### How each agent rings you
 
 #### Claude Code and Codex: ask them
@@ -306,7 +308,7 @@ People mean four different things by "talk to Claude Code", and each has a diffe
 
 - Talk with the Claude Code on your computer, from your phone. This is what Twring does: a live call with the Claude Code running in your own folder, where you talk and it talks back, with your hands and eyes free.
 
-If typing on your phone is fine, Remote Control is official, free with your plan, and lets you drive the exact session open in your terminal. If your work runs in Anthropic's cloud sessions, Claude Code's own voice calls may be all you need. Twring is for talking to the Claude Code on your own computer while you're away from it: walking, driving, cooking, or just thinking out loud.
+If typing on your phone is fine, Remote Control is official, free with your plan, and lets you drive the exact session open in your terminal. If your work runs in Anthropic's cloud sessions, Claude Code's own voice calls may be all you need. Twring is for talking to the Claude Code on your own computer while you're away from it: walking, driving, cooking, or just thinking out loud. [All the Claude Code voice options, compared](https://twring.com/alternatives/claude-code-voice-mode/).
 
 ### Set it up
 
@@ -685,6 +687,8 @@ A connector is how you add tools to an AI app. Most use MCP, the standard way AI
 
 Twring fits when you want a ring you can't miss, a reply channel in the same place, and no phone number or carrier setup.
 
+Comparing them? See [MCP servers that can ring your phone, compared](https://twring.com/blog/mcp-servers-that-ring-your-phone/), and [Twring vs CallMeMCP](https://twring.com/vs/callmemcp/).
+
 ### When it doesn't ring
 
 - Check the account. The connector and the phone app must be signed in to the same Twring account.
@@ -930,6 +934,8 @@ LiveKit carries the live audio. Deepgram, Cartesia and xAI turn speech into text
 
 ### Where Twring is today
 
+See [what changed each week](https://twring.com/changelog/).
+
 On Android (from [twring.com](https://twring.com/downloads/), not yet on Google Play) and iPhone (through TestFlight, not yet on the App Store). It's open to join, and it has a [Free plan](https://twring.com/pricing/).
 
 ### Contact
@@ -976,7 +982,7 @@ Don't write `sudo TWRING_SPEECH_KEY=... sh`: that puts the key where other peopl
 
 - A speech account key: Deepgram or xAI.
 
-The [server guide](https://twring.com/self-hosting/guide/) covers ports and firewalls, updates, backups, removing people and phones, and what to do when something doesn't work.
+The [server guide](https://twring.com/self-hosting/guide/) covers ports and firewalls, updates, backups, removing people and phones, and what to do when something doesn't work. For the short version, read [run your own Twring server](https://twring.com/blog/self-host-voice-for-your-agents/).
 
 ### Why self-hosting may have a yearly charge later
 
@@ -1168,6 +1174,8 @@ Twring is a phone app that lets you call the AI agent you already run and talk t
 - [Twring vs Claude Code Remote Control](https://twring.com/vs/claude-code-remote-control/). Remote Control is for typing to and steering your Claude Code session from the Claude app. Twring is for talking to it and getting rung.
 
 - [Twring vs Codex in the ChatGPT app](https://twring.com/vs/codex-chatgpt-mobile/). OpenAI's app is for typing to Codex, approving its commands and reading diffs on an iPhone. Twring is for talking to the Codex CLI on any phone, and getting rung.
+
+- [Twring vs CallMeMCP](https://twring.com/vs/callmemcp/). CallMeMCP lets almost any AI agent ring you and hear your spoken answer. Twring lets you call your own agent and talk to it live.
 
 - [Twring vs Pushary](https://twring.com/vs/pushary/). Pushary is for approving your agents' requests from your phone, with a phone call if you miss the push. Twring is for talking to your agent and getting rung.
 

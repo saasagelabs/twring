@@ -73,7 +73,7 @@ curl -fsSL https://twring.com/install.sh | sudo -E sh</code></pre>
         <li>Ports 80 and 443 open, plus 7881 (TCP) and 7882 (UDP) for call audio. If the audio ports can't be opened, as in most cloud sandboxes, Twring's audio service carries your calls instead.</li>
         <li>A speech account key: Deepgram or xAI.</li>
       </ul>
-      <p>The <a href="/self-hosting/guide/">server guide</a> covers ports and firewalls, updates, backups, removing people and phones, and what to do when something doesn't work.</p>
+      <p>The <a href="/self-hosting/guide/">server guide</a> covers ports and firewalls, updates, backups, removing people and phones, and what to do when something doesn't work. For the short version, read <a href="/blog/self-host-voice-for-your-agents/">run your own Twring server</a>.</p>
 
       <h2 id="yearly-charge">Why self-hosting may have a yearly charge later</h2>
       <p>When your phone is locked, only Apple and Google can make it ring, and they deliver those rings only to Twring's app, sent with Twring's keys. A server you run yourself can't hold those keys. So rings for every self-hosted server go through a ring service that Twring runs and maintains, together with the app itself.</p>

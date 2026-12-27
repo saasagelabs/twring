@@ -43,6 +43,7 @@ Twring is made by SaaSage Labs. It has a Free plan with 15 voice minutes a month
 - [Twring vs Codex in the ChatGPT app](https://twring.com/vs/codex-chatgpt-mobile/): OpenAI's iPhone app for typing to Codex and approving commands vs talking to the Codex CLI on any phone
 - [Twring vs agentring](https://twring.com/vs/agentring/): both ring an app with no phone number; agentring's voice AI talks for your agent, Twring lets you talk to your agent itself
 - [Twring vs ntfy](https://twring.com/vs/ntfy/): push notifications vs a full-screen ring you can answer and talk through
+- [Twring vs CallMeMCP](https://twring.com/vs/callmemcp/): a hosted MCP server that rings you and returns your spoken answer to almost any AI agent (subscription) vs calling your own agent live, with a Free plan and self-hosting
 - [Twring vs Pushary](https://twring.com/vs/pushary/): Pushary's approvals from the phone (rules, audit, a real phone call in 8 countries if you miss the push) vs a live call with the agent itself and app rings in any country
 - [Twring vs Happy](https://twring.com/vs/happy/): Happy's app for typing to, approving and reviewing Claude Code, Codex and other agents (with voice calls on a monthly allowance) vs talking to your agent and getting rung
 - [Twring vs Claude Code Remote Control](https://twring.com/vs/claude-code-remote-control/): typing and steering your session (Remote Control) vs talking and getting rung (Twring)
@@ -59,6 +60,7 @@ Twring is made by SaaSage Labs. It has a Free plan with 15 voice minutes a month
 - [Blog](https://twring.com/blog/): all guides
 - [How to call your AI agent from your phone](https://twring.com/blog/call-your-ai-agent-from-your-phone/): Call Claude Code, Codex or Hermes from your iPhone or Android phone, with no phone number. Setup in five steps, live calls versus rings, and the limits.
 - [Every way to reach your coding agent from your phone, compared](https://twring.com/blog/reach-your-coding-agent-from-your-phone/): Type, dictate, talk live or get rung: the ways to reach Claude Code, Codex and other coding agents from your phone as of November 2026, and which to pick.
+- [MCP servers that can ring your phone, compared](https://twring.com/blog/mcp-servers-that-ring-your-phone/): Twring, CallMeMCP, agentring and Echobell: setup, how your answer gets back, phones and prices
 - [Claude Code permission notifications on your phone: four ways compared](https://twring.com/blog/claude-code-permission-notifications/): Remote Control push (approve in the Claude app), ntfy and Pushover hooks, or a Twring ring you can answer; cost and setup for each
 - [Make Claude Code ring your phone when it needs you](https://twring.com/blog/claude-code-call-me-when-done/): A Claude Code notification hook that rings your phone, full screen even when it's locked, when Claude Code needs permission or is waiting for you.
 - [Call your Hermes agent from your phone, and let its scheduled jobs ring you](https://twring.com/blog/hermes-agent-phone-call/): Install the Twring plugin in Hermes to talk to it in a live call from your phone, approve its commands by voice, and get rung when a scheduled job ends.
