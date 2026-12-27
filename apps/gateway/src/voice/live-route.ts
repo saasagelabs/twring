@@ -26,6 +26,8 @@ interface EnglishTurn {
 export class LiveRoute {
   /** The second listener has taken over. */
   taken = false;
+  /** English hears the call again: nothing of the second listener counts any more. */
+  left = false;
   /** Above every turn index sent so far. */
   nextTurn = 0;
   private open: EnglishTurn | undefined;
@@ -119,6 +121,7 @@ export class LiveRoute {
 
   /** An event of the second listener after the switch. */
   adopted(event: SttEvent): void {
+    if (this.left) return;
     if (event.type === 'error') {
       this.emit(event);
       return;

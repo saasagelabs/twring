@@ -2698,13 +2698,16 @@ Waiting for a second sentence would mean a first answer to nonsense.
 - **Undo, at most once in a call.** Until the switch is confirmed, two English turns in a row (5 words or
   more, 90% `en`) undo it. One later Tamil turn (2 words or more, all `ta`, confidence 0.80 or more)
   confirms it. At any time a whole turn of at most 4 words asking for English ("speak English", "speak in
-  English", "switch to English", "English please", "in English please", "wrong language") undoes it. The
+  English", "switch to English", "English please", "in English please", "wrong language") undoes it, also
+  in Tamil letters ("ஸ்பீக் இங்கிலீஷ்") or asked in Tamil ("இங்கிலீஷ்ல பேசுங்க"): the model wrote it so on
+  the owner's call of 2026-12-28, and the call stayed in Tamil. The
   agent's own voice, by the echo check of ADR-015, counts for none of this. The turn still reaches the
   agent; during an approval it waits behind it. Nothing listens for a language afterwards.
 - **What an undo does:** lines and voice go back just before that turn goes out. An answer in progress is
   treated as for any turn of the caller: what was heard stays, an English one not heard yet is said by the
-  old voice, a Tamil one is only on the screen. Hearing stays on the many-language session, which hears
-  English; if it drops, the English chain opens. If the old voice cannot open, the Tamil one goes on.
+  old voice, a Tamil one is only on the screen. The English chain opens beside the many-language session
+  and takes over the hearing between two turns: the many-language model may go on writing accented English
+  in Tamil letters. If it cannot open, that session goes on with English as its only hint. If the old voice cannot open, the Tamil one goes on.
 - **Failure:** if any part of the switch throws, the call goes on in English. If the new voice cannot open
   (tried twice), or breaks for good at any time, the old voice and the English lines come back first, and
   the answer waiting or playing is dropped for one English line ("I can't read that answer out loud. It's
@@ -2732,7 +2735,7 @@ Waiting for a second sentence would mean a first answer to nonsense.
 ### Still open
 
 - Real voices, mixed Tamil and English, and other languages of India taken for Tamil.
-- "Speak English" is known only in Latin letters: the many-language model may write it in Tamil ones.
+- Once Tamil is confirmed, English sentences alone do not bring the call back: only asking does.
 - The old voice is closed at the switch: if both voices are out at once, the call ends as for any lost voice.
 
 ### Rollback

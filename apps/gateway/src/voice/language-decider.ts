@@ -107,14 +107,50 @@ const ENGLISH_ASKED = new Set([
 /** These ask for it only with a "please". */
 const ENGLISH_ASKED_PLEASE = new Set(['english', 'in english']);
 
+/** The same asked in Tamil, where the verb comes last. */
+const ENGLISH_ASKED_IN_TAMIL = new Set([
+  'english speak',
+  'in english speak',
+  'english switch',
+  'in english switch',
+]);
+
+/**
+ * The many-language model writes English said with a Tamil accent in Tamil letters ("ஸ்பீக் இங்கிலீஷ்",
+ * the owner's call, 2026-12-28), with the vowels long or short. The Tamil words for it are here too.
+ */
+const TAMIL_LETTERS: readonly (readonly [RegExp, string])[] = [
+  [/^(?:(?:இங்|இன்)(?:கி|க்|கு)?ல[ீி](?:ஷ்|ஸ்|ச்|ஷு|ஸு|சு)|ஆங்கிலம்)$/u, 'english'],
+  [
+    /^(?:(?:இங்|இன்)(?:கி|க்|கு)?ல[ீி](?:ஷ்|ஸ்|ச்)?(?:ல|லே|லில்|ஷில்|ஸில்)|ஆங்கிலத்(?:தில்|துல|தில))$/u,
+    'in english',
+  ],
+  [/^(?:ஸ்ப[ீி]க்(?:கு)?|பேசு(?:ங்க|ங்கள்|ங்களேன்)?)$/u, 'speak'],
+  [/^(?:(?:ஸ்|சு)வ[ிீ](?:ட்)?ச்|மா(?:த்து|ற்று)(?:ங்க|ங்கள்)?)$/u, 'switch'],
+  [/^இன்$/u, 'in'],
+  [/^ட[ுூ]$/u, 'to'],
+  [/^ப[்ி]ள[ீி]ஸ்$/u, 'please'],
+];
+
+function inLatinLetters(word: string): string {
+  return TAMIL_LETTERS.find(([letters]) => letters.test(word))?.[1] ?? word;
+}
+
 /** A whole turn of at most 4 words asking for English ("speak English", "English please"). */
 export function asksForEnglish(text: string): boolean {
-  const words = text.toLowerCase().match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? [];
+  const words = (
+    text
+      .normalize('NFC')
+      .toLowerCase()
+      .match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? []
+  ).map(inLatinLetters);
   if (words.length > 4) return false;
   const rest = words.filter((word) => word !== 'please');
   const phrase = rest.join(' ');
   return (
-    ENGLISH_ASKED.has(phrase) || (rest.length < words.length && ENGLISH_ASKED_PLEASE.has(phrase))
+    ENGLISH_ASKED.has(phrase) ||
+    ENGLISH_ASKED_IN_TAMIL.has(phrase) ||
+    (rest.length < words.length && ENGLISH_ASKED_PLEASE.has(phrase))
   );
 }
 

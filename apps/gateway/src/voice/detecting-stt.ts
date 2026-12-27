@@ -7,6 +7,7 @@ import {
   DECIDER,
   LanguageDecider,
   SwitchWatch,
+  scriptShare,
   type Decision,
   type DetectorTurn,
 } from './language-decider';
@@ -98,8 +99,8 @@ const MAX_EARLIER_TURNS = 4;
  * Live (ADR-069), and only on a call that has a voice for it (`onLanguage`), one clear sentence in
  * another language makes the second listener the call's hearing: the English session is closed, and
  * its unfinished turn is replaced by the sentence as it was really said. A wrong switch is undone once
- * (`SwitchWatch`), and nothing listens for a language after that. Hearing stays on the many-language
- * session, which hears English too; if it drops after an undo, the English chain opens instead.
+ * (`SwitchWatch`), and nothing listens for a language after that. The English chain then hears the
+ * call again (`SwitchedHearing`): the many-language model may write accented English in Tamil letters.
  */
 export function createDetectingStt(options: DetectingSttOptions): SttProvider {
   const { english, gate, logger } = options;
@@ -116,20 +117,33 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         /** Until the switch was undone, or could not be any more. */
         watch?: SwitchWatch;
         undone: boolean;
+        /** The many-language session of now, and the way back from it. */
+        session?: SwitchedHearing;
+        /** The English chain hears the call again. */
+        english: boolean;
       }
     | undefined;
 
   /** After the switch: undoes it just before the turn that shows it was wrong goes out. */
   function checkSwitch(event: SttEvent): void {
     const state = switched;
-    const watch = state?.watch;
-    if (state === undefined || watch === undefined || event.type !== 'turn_ended') return;
+    if (state === undefined || event.type !== 'turn_ended') return;
+    const { watch } = state;
+    if (watch === undefined) return;
     try {
+      logger.info({
+        event: 'lang_turn_after',
+        call_id: call?.callId,
+        words: event.languages?.words ?? 0,
+        lang_words: event.languages?.byCode ?? {},
+        own_letters: round2(scriptShare(event.text, 'ta')),
+      });
       const reason = watch.turn(event, () => call?.ownVoice?.(event.text) === true);
       if (reason === undefined) return;
       state.watch = undefined;
       state.undone = call?.undoLanguage?.() === true;
       if (!state.undone) return;
+      state.session?.goBack();
       logger.info({
         event: 'lang_reverted',
         call_id: call?.callId,
@@ -147,6 +161,33 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     }
   }
 
+  /** Hearing on the many-language session after the switch, which can go back to English. */
+  function switchedHearing(
+    many: SttSession,
+    route: LiveRoute,
+    onEvent: (event: SttEvent) => void,
+    signal: AbortSignal,
+  ): SwitchedHearing {
+    return new SwitchedHearing(many, english, signal, {
+      emit: onEvent,
+      nextTurn: () => route.nextTurn,
+      sent: (turnIndex) => {
+        route.nextTurn = Math.max(route.nextTurn, turnIndex + 1);
+      },
+      back(error) {
+        if (error === undefined) {
+          route.left = true;
+          switched!.english = true;
+        }
+        logger.info({
+          event: error === undefined ? 'lang_hearing_back' : 'lang_hearing_back_failed',
+          call_id: call?.callId,
+          ...(error !== undefined && { reason_code: sttReasonCode(error, 'open') }),
+        });
+      },
+    });
+  }
+
   /** A session after the switch, its turns numbered on from the last ones. */
   async function reopen(
     onEvent: (event: SttEvent) => void,
@@ -155,19 +196,28 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     const state = switched!;
     const { route } = state;
     const base = route.nextTurn;
+    let hearing: SwitchedHearing | undefined;
     const emit = (event: SttEvent) => {
+      if (hearing?.isBack) return;
       if (event.type === 'error') return onEvent(event);
       const turnIndex = base + event.turnIndex;
       route.nextTurn = Math.max(route.nextTurn, turnIndex + 1);
       const numbered = { ...event, turnIndex };
       checkSwitch(numbered);
       onEvent(numbered);
+      hearing?.sent(numbered);
     };
-    if (state.undone) return english.open(emit, signal);
+    state.session = undefined;
+    if (state.undone) {
+      state.english = true;
+      return english.open(emit, signal);
+    }
     try {
       const session = await state.hearing.open(emit, signal);
       state.failures = 0;
-      return session;
+      hearing = switchedHearing(session, route, onEvent, signal);
+      state.session = hearing;
+      return hearing;
     } catch (error) {
       if (signal.aborted) throw error;
       state.failures += 1;
@@ -180,7 +230,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
 
   return {
     get name() {
-      return (switched?.hearing ?? english).name;
+      return (switched === undefined || switched.english ? english : switched.hearing).name;
     },
     attachCall(attached) {
       call = attached;
@@ -193,10 +243,15 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         return english.open(onEvent, signal);
       let lost = false;
       let along: Detection | undefined;
-      const route =
+      /** This session's hearing once the call switched. */
+      let after: SwitchedHearing | undefined;
+      const route: LiveRoute | undefined =
         options.hearingIn !== undefined && !tried
           ? new LiveRoute(
-              onEvent,
+              (event) => {
+                onEvent(event);
+                after?.sent(event);
+              },
               options.scheduler,
               (fields) => logger.info({ event: 'lang_hold', call_id: call?.callId, ...fields }),
               checkSwitch,
@@ -227,7 +282,8 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         place.leave,
         signal,
         route,
-        (hearing, language) => {
+        (hearing, language, many) => {
+          after = switchedHearing(many, route!, onEvent, signal);
           switched = {
             hearing,
             route: route!,
@@ -235,6 +291,8 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
             at: options.scheduler.now(),
             watch: new SwitchWatch(language),
             undone: false,
+            session: after,
+            english: false,
           };
           closeQuietly(session);
         },
@@ -242,20 +300,19 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       detection = along = listening;
       return {
         sendAudio(samples) {
-          if (listening.adopted !== undefined) return listening.adopted.sendAudio(samples);
+          if (after !== undefined) return after.sendAudio(samples);
           session.sendAudio(samples);
           listening.audio(samples);
         },
         ...(session.updateKeyterms !== undefined && {
           updateKeyterms(keyterms: readonly string[]) {
-            if (listening.adopted !== undefined)
-              return listening.adopted.updateKeyterms?.(keyterms);
+            if (after !== undefined) return after.updateKeyterms(keyterms);
             session.updateKeyterms?.(keyterms);
             listening.keyterms(keyterms);
           },
         }),
         close() {
-          if (listening.adopted !== undefined) return listening.adopted.close();
+          if (after !== undefined) return after.close();
           listening.stop(lost ? 'english_ended' : 'call_ended');
           return session.close();
         },
@@ -293,7 +350,11 @@ class Detection {
     private readonly leave: () => void,
     private readonly signal: AbortSignal,
     private readonly route: LiveRoute | undefined,
-    private readonly onSwitched: (hearing: SttProvider, language: SpeakerLanguage) => void,
+    private readonly onSwitched: (
+      hearing: SttProvider,
+      language: SpeakerLanguage,
+      session: SttSession,
+    ) => void,
   ) {
     const { scheduler } = options;
     this.startedAt = scheduler.now();
@@ -429,7 +490,7 @@ class Detection {
     this.adopted = session;
     this.session = undefined;
     this.release();
-    this.onSwitched(hearing, language);
+    this.onSwitched(hearing, language, session);
     this.log('lang_decision', {
       type: 'takeover',
       language,
@@ -573,6 +634,133 @@ class Detection {
 
   private log(event: string, fields: Record<string, unknown>): void {
     this.options.logger.info({ event, call_id: this.call.callId, ...fields });
+  }
+}
+
+/** Audio since the last turn ended, for the start of a word the English session would miss. */
+const BACK_RING_SAMPLES = STT_SAMPLE_RATE;
+
+/**
+ * The call's hearing after a switch: the many-language session, until an undo brings the English
+ * chain back. That one opens beside it and takes over between two turns, so no turn is cut or heard
+ * twice. When it cannot open, the many-language session goes on, told to expect English.
+ */
+class SwitchedHearing implements SttSession {
+  private way: 'none' | 'opening' | 'failed' | 'back' = 'none';
+  private readonly controller = new AbortController();
+  private readonly recent = new SttBacklog(BACK_RING_SAMPLES);
+  private next: SttSession | undefined;
+  private closed = false;
+  private speaking = false;
+  private keyterms: readonly string[] | undefined;
+  /** Added to the English session's turn indexes. */
+  private base = 0;
+
+  constructor(
+    private current: SttSession,
+    private readonly english: SttProvider,
+    private readonly signal: AbortSignal,
+    private readonly call: {
+      emit(event: SttEvent): void;
+      nextTurn(): number;
+      sent(turnIndex: number): void;
+      /** English hears the call again, or `error` says why not. */
+      back(error?: VoiceError): void;
+    },
+  ) {}
+
+  /** The many-language session is closed: nothing of it counts any more. */
+  get isBack(): boolean {
+    return this.way === 'back';
+  }
+
+  sendAudio(samples: Int16Array): void {
+    if (this.way === 'opening') this.recent.push(samples);
+    this.current.sendAudio(samples);
+  }
+
+  updateKeyterms(keyterms: readonly string[]): void {
+    this.keyterms = keyterms;
+    this.current.updateKeyterms?.(keyterms);
+  }
+
+  close(): Promise<void> {
+    this.closed = true;
+    this.controller.abort();
+    this.dropNext();
+    return this.current.close();
+  }
+
+  /** An event of the many-language session went out. */
+  sent(event: SttEvent): void {
+    if (this.isBack || event.type === 'error') return;
+    this.speaking = event.type === 'speech_started' || event.type === 'partial';
+    if (this.speaking) return;
+    this.recent.clear();
+    this.takeOver();
+  }
+
+  /** The switch was undone. */
+  goBack(): void {
+    if (this.way !== 'none' || this.closed) return;
+    this.way = 'opening';
+    this.current.updateLanguageHints?.(['en']);
+    const signal = AbortSignal.any([this.signal, this.controller.signal]);
+    // The promise also turns a provider that throws at once into a plain failure.
+    void new Promise<SttSession>((resolve) =>
+      resolve(this.english.open((event) => this.onEnglish(event), signal)),
+    ).then(
+      (session) => {
+        if (this.closed || this.way !== 'opening') {
+          closeQuietly(session);
+          return;
+        }
+        this.next = session;
+        this.takeOver();
+      },
+      (error: unknown) => this.failed(errorOf(error)),
+    );
+  }
+
+  private onEnglish(event: SttEvent): void {
+    if (this.closed) return;
+    if (event.type === 'error') {
+      if (this.isBack) this.call.emit(event);
+      else this.failed(event.error);
+      return;
+    }
+    if (!this.isBack) return;
+    const turnIndex = this.base + event.turnIndex;
+    this.call.sent(turnIndex);
+    this.call.emit({ ...event, turnIndex });
+  }
+
+  private failed(error: VoiceError): void {
+    if (this.closed || this.way !== 'opening') return;
+    this.way = 'failed';
+    this.dropNext();
+    this.call.back(error);
+  }
+
+  private dropNext(): void {
+    this.recent.clear();
+    const { next } = this;
+    this.next = undefined;
+    if (next !== undefined) closeQuietly(next);
+  }
+
+  /** Between two turns only. */
+  private takeOver(): void {
+    const { next, current } = this;
+    if (next === undefined || this.speaking) return;
+    this.next = undefined;
+    this.way = 'back';
+    this.base = this.call.nextTurn();
+    this.current = next;
+    if (this.keyterms !== undefined) next.updateKeyterms?.(this.keyterms);
+    this.recent.drain((samples) => next.sendAudio(samples));
+    this.call.back();
+    closeQuietly(current);
   }
 }
 

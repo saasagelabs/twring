@@ -578,8 +578,97 @@ describe('undoing a wrong switch (ADR-069)', () => {
       }),
     ]);
     expect(JSON.stringify(t.logger.events)).not.toMatch(/weather|எனக்கு/);
-    // The many-language session still hears the call.
+    // The English chain hears the call again, from the next turn on.
+    await flushMicrotasks();
+    expect([t.english.opens, t.listener.closed]).toEqual([2, 1]);
+  });
+
+  it('after it the English chain hears the call, numbered on, in Latin letters only', async () => {
+    const t = await setup();
+    detectorFirst(t);
+    t.hears.start(1);
+    t.hears.end(1, 'ஸ்பீக் இங்கிலீஷ்', 'ta');
+    expect(t.named('lang_reverted')).toMatchObject([{ reason_code: 'asked' }]);
+    expect(t.listener.hints.at(-1)).toEqual(['en']);
+    // Said while the English session opens: that turn stays with the many-language one, whole.
+    t.hears.start(2);
+    await flushMicrotasks();
     expect(t.listener.closed).toBe(0);
+    t.english.send(started(0));
+    t.hears.end(2, 'thank you');
+    expect(t.listener.closed).toBe(1);
+    const before = t.english.samplesReceived;
+    t.session.sendAudio(new Int16Array(320));
+    expect(t.english.samplesReceived - before).toBe(320);
+    t.hears.start(3);
+    t.hears.end(3, TAMIL, 'ta');
+    t.english.send(started(0));
+    t.english.send(ended(0, 'what is the weather'));
+    expect(t.short().slice(-4)).toEqual([
+      'speech_started 2',
+      'turn_ended 2 thank you',
+      'speech_started 3',
+      'turn_ended 3 what is the weather',
+    ]);
+    expectRising(t.events);
+    expect(t.stt.name).toBe('english');
+    expect(t.named('lang_hearing_back')).toHaveLength(1);
+    // A drop after it is an English call's drop.
+    t.english.send({ type: 'error', error: DROP });
+    await t.session.close();
+    expect(t.english.closed).toBe(2);
+    await t.open();
+    t.english.send(started(0));
+    expect(t.short().at(-1)).toBe('speech_started 4');
+  });
+
+  it('the start of a word said while English opens is not lost', async () => {
+    const t = await setup();
+    detectorFirst(t);
+    say(t, 1, 'Speak English.');
+    const before = t.english.samplesReceived;
+    t.session.sendAudio(new Int16Array(640));
+    await flushMicrotasks();
+    expect(t.english.samplesReceived - before).toBe(640);
+  });
+
+  it('English cannot open: the many-language session goes on, told to expect English', async () => {
+    const t = await setup();
+    detectorFirst(t);
+    t.english.failNextOpen = DROP;
+    say(t, 1, 'Speak English.');
+    await flushMicrotasks();
+    expect(t.named('lang_hearing_back_failed')).toHaveLength(1);
+    expect(t.listener.closed).toBe(0);
+    say(t, 2, 'hello there');
+    expect(t.short().at(-1)).toBe('turn_ended 2 hello there');
+  });
+
+  it('the call ends while English opens: both are closed', async () => {
+    const t = await setup();
+    detectorFirst(t);
+    say(t, 1, 'Speak English.');
+    const closed = t.english.closed;
+    await t.session.close();
+    await flushMicrotasks();
+    expect(t.listener.closed).toBe(1);
+    expect(t.english.closed).toBe(closed + 1);
+    expect(t.named('lang_hearing_back')).toEqual([]);
+  });
+
+  it('undone on a session reopened after a drop: English hears the call from there', async () => {
+    const t = await setup();
+    detectorFirst(t);
+    t.listener.send({ type: 'error', error: DROP });
+    await t.session.close();
+    await t.open();
+    t.hearing.send(started(0));
+    t.hearing.send(ended(0, 'ஸ்பீக் இன் இங்கிலீஷ்'));
+    await flushMicrotasks();
+    expect([t.hearing.closed, t.english.opens]).toEqual([1, 2]);
+    t.english.send(started(0));
+    expect(t.short().at(-1)).toBe('speech_started 2');
+    expectRising(t.events);
   });
 
   it('asked for by voice, over a confirmed switch', async () => {
@@ -638,7 +727,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
     t.listener.send({ type: 'error', error: DROP });
     await t.session.close();
     await t.open();
-    expect([t.english.opens, t.listener.opens, t.hearing.opens]).toEqual([2, 1, 0]);
+    expect([t.english.opens, t.listener.opens, t.hearing.opens]).toEqual([3, 1, 0]);
     t.english.send(started(0));
     t.english.send(ended(0, 'hello'));
     expect(t.short().slice(-2)).toEqual(['speech_started 2', 'turn_ended 2 hello']);

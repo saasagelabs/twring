@@ -318,6 +318,8 @@ Language detection (ADR-068, `LANGUAGE_DETECT=shadow`) logs codes and counts, ne
 | --- | --- |
 | `lang_decision` (`takeover`) | `first_turn`: `replaced` (the sentence ended the English model's turn, or was a turn of its own), `held_replaced` (that turn had ended and was waiting), `kept` (the agent was already asked with the English words). |
 | `lang_hold` | An English turn's end that waited: `held_ms`, and `ended`: `replaced`, `kept`, `not_live_language`, `timeout`, `new_turn`, `english_ended`, `call_ended`, or a `lang_detect_off` reason. |
+| `lang_turn_after` | A finished turn after the switch, until an undo: `words`, `lang_words`, `own_letters` (share of words in Tamil letters). |
+| `lang_hearing_back`, `lang_hearing_back_failed` | After an undo the English chain hears the call again, or could not open (`reason_code`) and the many-language session goes on. |
 | `lang_switch_rolled_back` | `language`, `reason_code`: `exception` (nothing changed; also `lang_detect_off` with `switch_failed`) or `voice` (the new voice could not open or broke for good: the old voice and lines are back). |
 | `lang_reverted` | A wrong switch was undone: `language`, `reason_code` (`english`: two English turns in a row; `asked`: the caller asked for English), `turns` and `english_turns` since the switch, `confirmed`, `after_ms`. `lang_revert_failed`: the undo threw. |
 | `answer_unread` | An answer dropped at going back and left on the screen: `reason` is `voice_failed` or `undone`. |

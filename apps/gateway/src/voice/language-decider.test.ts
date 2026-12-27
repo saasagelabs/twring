@@ -579,6 +579,17 @@ describe('asking for English', () => {
     'in English please',
     'Please speak in English',
     'Wrong language.',
+    // English in Tamil letters, as the many-language model may write it.
+    'ஸ்பீக் இங்கிலீஷ்',
+    'ஸ்பிக் இங்கிலிஷ்.',
+    'ஸ்பீக் இன் இங்கிலீஷ்',
+    'ஸ்விட்ச் டு இங்கிலீஷ்',
+    'இங்கிலீஷ் ப்ளீஸ்',
+    'Speak இங்கிலீஷ்',
+    // Asked in Tamil.
+    'இங்கிலீஷ்ல பேசுங்க',
+    'இங்கிலீஷில் பேசு',
+    'ஆங்கிலத்தில் பேசுங்கள்',
   ])('%s', (said) => expect(asksForEnglish(said)).toBe(true));
 
   it.each([
@@ -593,6 +604,11 @@ describe('asking for English', () => {
     'wrong language model',
     'speak Englishman',
     'speak English சரி',
+    'இங்கிலீஷ்',
+    'ஆங்கிலம்',
+    'தமிழ்ல பேசுங்க',
+    'இங்கிலீஷ் படம் பாரு',
+    'எனக்கு இங்கிலீஷ்ல பேச வராது',
   ])('not: %s', (said) => expect(asksForEnglish(said)).toBe(false));
 });
 
