@@ -336,50 +336,17 @@ export class VoicePipeline {
 
   /** One 20 ms, 48 kHz frame of caller audio. */
   pushCallerAudio(samples: Int16Array): void {
-    const downsampled = this.observeCallerAudio(samples);
-    if (downsampled !== undefined) this.sendCallerAudio(downsampled);
-  }
-
-  /**
-   * The measuring half of `pushCallerAudio`: barge-in onset, speech level and the downsampling, for
-   * one frame as the phone sent it. Returns the 16 kHz audio, or undefined when nothing can hear it.
-   */
-  observeCallerAudio(samples: Int16Array): Int16Array | undefined {
-    if (!this.hearing()) return undefined;
+    if (this.closed) return;
+    // While the hearing socket reconnects the caller keeps talking: hold that audio (bounded) and
+    // send it first on the new session, instead of losing the words.
+    const holding = this.stt === undefined && this.reconnecting.stt;
+    if (this.stt === undefined && !holding) return;
     this.trackOnset(samples);
     const downsampled = this.downsampler.process(samples);
     this.speechStats.add(downsampled);
-    return downsampled;
-  }
-
-  /** The sending half: 16 kHz caller audio to STT, live or replayed (voice isolation, ADR-067). */
-  sendCallerAudio(samples: Int16Array): void {
-    if (!this.hearing()) return;
-    this.options.capture?.write(samples);
-    if (this.stt === undefined) this.sttBacklog.push(samples);
-    else this.sendStt(this.stt, samples);
-  }
-
-  /** Several frames at once: audio held back from STT, all of it kept if STT is reconnecting. */
-  sendCallerReplay(chunks: readonly Int16Array[]): void {
-    if (chunks.length > 1 && this.stt === undefined && this.hearing()) {
-      const samples = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-      this.sttBacklog.reserve(samples + STT_BACKLOG_SAMPLES);
-    }
-    for (const chunk of chunks) this.sendCallerAudio(chunk);
-  }
-
-  /** STT reported a caller turn it has not yet committed or discarded. */
-  callerInTurn(): boolean {
-    return this.callerSpeaking;
-  }
-
-  /**
-   * STT is open, or reconnecting: while the socket reconnects the caller keeps talking, so that
-   * audio is held (bounded) and sent first on the new session, instead of losing the words.
-   */
-  private hearing(): boolean {
-    return !this.closed && (this.stt !== undefined || this.reconnecting.stt);
+    this.options.capture?.write(downsampled);
+    if (this.stt === undefined) this.sttBacklog.push(downsampled);
+    else this.sendStt(this.stt, downsampled);
   }
 
   /** Caller speech level and bandwidth over the call; undefined if they never spoke. */

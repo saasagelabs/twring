@@ -187,17 +187,6 @@ describe('DuckDetector', () => {
   });
 });
 
-describe('DuckDetector.agentAudible', () => {
-  it('lasts until the agent has died away at the phone, before it is armed too', () => {
-    const detector = new DuckDetector();
-    expect(detector.agentAudible(0)).toBe(false);
-    detector.agentFrame(1_000);
-    expect(detector.agentAudible(1_000)).toBe(true);
-    expect(detector.agentAudible(1_800)).toBe(true);
-    expect(detector.agentAudible(1_820)).toBe(false);
-  });
-});
-
 describe('applyGain', () => {
   it('returns the same frame at unity gain', () => {
     const frame = new Int16Array([1, 2, 3]);

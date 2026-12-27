@@ -107,6 +107,14 @@ auditConfig:
     # xcode or simple-plist takes it.
     - GHSA-rwwr-mcmf-whxp # plist 3.1.1 (via @expo/config-plugins > xcode > simple-plist)
 
+# The ai-coustics plugin (ADR-067) needs LiveKit Agents only for a voice detector the gateway does not
+# use and replaces with empty classes. Installed, it would bring 96 MB and a second @livekit/rtc-node.
+packageExtensions:
+  '@livekit/plugins-ai-coustics':
+    peerDependenciesMeta:
+      '@livekit/agents':
+        optional: true
+
 patchedDependencies:
   '@livekit/react-native@3.0.0': patches/@livekit__react-native@3.0.0.patch
   expo-modules-core@57.0.26: patches/expo-modules-core@57.0.26.patch

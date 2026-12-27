@@ -86,11 +86,6 @@ const ONSET_FRAMES = 3;
 const FLOOR_FRAMES = 2_000 / FRAME_MS;
 /** A caller frame counts as echo evidence only this soon after an agent frame went out. */
 const ECHO_RECENT_MS = 300;
-/**
- * The agent may still be heard in the caller's microphone this long after its last frame went out:
- * the transport's queue (200 ms), the phone's own buffer, and the way back.
- */
-const AGENT_TAIL_MS = 800;
 /** Armed only once this much agent audio went out within WARM_WINDOW_MS: echo has been measured. */
 const WARM_FRAMES = 1_000 / FRAME_MS;
 const WARM_WINDOW_MS = 1_500;
@@ -150,12 +145,6 @@ export class DuckDetector {
   agentFrame(now: number): void {
     this.agentFrames.push(now);
     if (this.agentFrames.length > WARM_FRAMES) this.agentFrames.shift();
-  }
-
-  /** The agent's voice may be in the caller's audio now (it is speaking, or only just stopped). */
-  agentAudible(now: number): boolean {
-    const last = this.agentFrames[this.agentFrames.length - 1];
-    return last !== undefined && now - last <= AGENT_TAIL_MS;
   }
 
   /**
