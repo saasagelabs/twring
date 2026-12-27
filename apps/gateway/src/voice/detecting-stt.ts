@@ -142,9 +142,14 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       if (reason === undefined) return;
       state.watch = undefined;
       // Hearing goes back whatever the voice does: the Tamil one may have failed and gone before.
-      state.undone = true;
-      state.session?.goBack();
-      if (call?.undoLanguage?.() !== true) return;
+      let undone = false;
+      try {
+        undone = call?.undoLanguage?.() === true;
+      } finally {
+        state.undone = true;
+        state.session?.goBack();
+      }
+      if (!undone) return;
       logger.info({
         event: 'lang_reverted',
         call_id: call?.callId,

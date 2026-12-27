@@ -2699,7 +2699,7 @@ Waiting for a second sentence would mean a first answer to nonsense.
   any time: a clear Tamil turn starts the count again, a single word between them does not. (Until
   2026-12-28 one clear Tamil turn ended this for good; the owner then spoke English for a minute and the
   call stayed in Tamil.) Asking for English undoes it at once: "speak English", "can we switch to
-  English?", "English please", "wrong language", in a turn of at most 16 words without a "not", also in
+  English?", "English please", "wrong language", as a clause of its own (not "write the reply in English"), also in
   Tamil letters ("ஸ்பீக் இங்கிலீஷ்", as the model may write it) or in Tamil ("இங்கிலீஷ்ல பேசுங்க"). The
   agent's own voice, by the echo check of ADR-015, counts for none of this. The turn still reaches the
   agent; during an approval it waits behind it. Nothing listens for a language afterwards.

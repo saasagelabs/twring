@@ -98,15 +98,28 @@ export function writtenIn(text: string, language: SpeakerLanguage): boolean {
   return LIVE_LANGUAGES.some((live) => live === language && LIVE_SCRIPTS[live].test(text));
 }
 
-const ENGLISH_ASKED_WHOLE = new Set(['wrong language', 'english please', 'in english please']);
-/** Asked in a sentence: "can you switch to English?", "I want to speak in English". */
-const ENGLISH_ASKED =
-  /(?<!\b(?:i|we|he|she|they|people|who) )\b(?:speak|talk|reply|respond|answer|continue|switch|change|back)(?: (?:to|with) me)?(?: back)?(?: (?:in|to|into))? english\b(?! (?:to|with|for) (?!me\b))/;
+const LEAD = '(?:(?:ok|okay|now|so|hey|hi|hello|please|just|sorry|and|but|yes|no) )*';
+const TAIL =
+  '(?: (?:please|now|again|only|instead|ok|okay|thanks|thank you|to me|with me|from now on))*(?: and .*)?';
+const WANTED = [
+  '(?:can|could|shall|will|would|may|should) (?:you|we|i) ',
+  "let(?:'?s| us) ",
+  "i(?: want| need|'d like| would like)(?: you)? to ",
+].join('|');
+const VERB = [
+  '(?:speak|talk|switch)(?: (?:to|with) me)?(?: back)?(?: (?:in|to|into))?',
+  '(?:continue|reply|respond|answer|change|go|come|get)(?: (?:to|with) me)?(?: back)? (?:in|to|into)',
+].join('|');
+/**
+ * What asks for English, as a whole clause: "can we switch to English now". Anything else in it
+ * makes it work for the agent ("write the reply in English") or a fact ("they speak English").
+ */
+const ENGLISH_ASKED = new RegExp(
+  `^${LEAD}(?:(?:${WANTED})?${LEAD}(?:${VERB}) english${TAIL}|(?:in )?english please|please (?:in )?english|wrong language)$`,
+);
 /** The same asked in Tamil, where the verb comes last. */
-const ENGLISH_ASKED_IN_TAMIL = /\benglish (?:speak|switch)\b/;
-const NOT_ASKED = /\b(?:not|never|don['’]?t|can['’]?t|cannot|won['’]?t|didn['’]?t|doesn['’]?t)\b/;
-/** Longer turns are about something else. */
-const ENGLISH_ASKED_MAX_WORDS = 16;
+const ENGLISH_ASKED_IN_TAMIL =
+  /^(?:please |you |now |to me )*(?:in )?english (?:to me )?(?:speak|switch)(?: please)?$/;
 
 /**
  * The many-language model writes English said with a Tamil accent in Tamil letters ("ஸ்பீக் இங்கிலீஷ்",
@@ -121,6 +134,9 @@ const TAMIL_LETTERS: readonly (readonly [RegExp, string])[] = [
   [/^(?:ஸ்ப[ீி]க்(?:கு)?|பேசு(?:ங்க|ங்கள்|ங்களேன்)?)$/u, 'speak'],
   [/^(?:(?:ஸ்|சு)வ[ிீ](?:ட்)?ச்|மா(?:த்து|ற்று)(?:ங்க|ங்கள்)?)$/u, 'switch'],
   [/^இன்$/u, 'in'],
+  [/^(?:என்கிட்ட|என்னிடம்|என்னோட|என்னுடன்)$/u, 'to me'],
+  [/^(?:நீ|நீங்க|நீங்கள்)$/u, 'you'],
+  [/^(?:இனி|இனிமே|இப்போ|இப்ப|இப்போது)$/u, 'now'],
   [/^ட[ுூ]$/u, 'to'],
   [/^ப[்ி]ள[ீி]ஸ்$/u, 'please'],
 ];
@@ -129,21 +145,18 @@ function inLatinLetters(word: string): string {
   return TAMIL_LETTERS.find(([letters]) => letters.test(word))?.[1] ?? word;
 }
 
-/** A turn that asks for English: "speak English", "English please", "can we switch to English?". */
+/** A turn that asks for English: "speak English", "Okay, can we switch to English?". */
 export function asksForEnglish(text: string): boolean {
-  const words =
-    text
-      .normalize('NFC')
-      .toLowerCase()
-      .match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? [];
-  if (words.length > ENGLISH_ASKED_MAX_WORDS) return false;
-  const phrase = words.map(inLatinLetters).join(' ');
-  if (NOT_ASKED.test(phrase)) return false;
-  return (
-    ENGLISH_ASKED_WHOLE.has(phrase) ||
-    ENGLISH_ASKED.test(phrase) ||
-    ENGLISH_ASKED_IN_TAMIL.test(phrase)
-  );
+  return text
+    .normalize('NFC')
+    .toLowerCase()
+    .replaceAll('’', "'")
+    .replace(/,(?= ?please)|(?<=please),/g, ' ')
+    .split(/[.,!?;:]+/)
+    .some((clause) => {
+      const phrase = (clause.match(/[\p{L}\p{M}\p{N}']+/gu) ?? []).map(inLatinLetters).join(' ');
+      return ENGLISH_ASKED.test(phrase) || ENGLISH_ASKED_IN_TAMIL.test(phrase);
+    });
 }
 
 /** When a switch is undone by itself, and what shows that it was right (ADR-069). */
