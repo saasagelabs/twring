@@ -103,23 +103,33 @@ describe('one turn', () => {
     ],
     [
       'English model at 60% of the words is lost',
-      { byCode: { es: 10 }, englishWords: 6, englishConfidence: 0.99 },
+      { byCode: { es: 7, en: 3 }, englishWords: 6, englishConfidence: 0.99 },
       { foreign: 'es' },
     ],
     [
       'English model over 60% and sure is not lost',
-      { byCode: { es: 10 }, englishWords: 7, englishConfidence: 0.85 },
+      { byCode: { es: 7, en: 3 }, englishWords: 7, englishConfidence: 0.85 },
       { countable: true },
     ],
     [
       'English model over 60% but unsure is lost',
-      { byCode: { es: 10 }, englishWords: 10, englishConfidence: 0.84 },
+      { byCode: { es: 7, en: 3 }, englishWords: 10, englishConfidence: 0.84 },
       { foreign: 'es' },
     ],
     [
       'English model over 60% with no confidence says nothing',
-      { byCode: { es: 10 }, englishWords: 10 },
+      { byCode: { es: 7, en: 3 }, englishWords: 10 },
       { countable: true },
+    ],
+    [
+      '80% of the words is enough alone, however sure the English model is',
+      { byCode: { hi: 8, en: 2 }, englishWords: 10, englishConfidence: 0.99 },
+      { foreign: 'hi' },
+    ],
+    [
+      'one word with a stray tag does not spoil an English turn',
+      { byCode: { en: 9, sl: 1 }, englishWords: 10, englishConfidence: 0.99 },
+      { countable: true, english: true },
     ],
     [
       'English at exactly 90%, 80% and 0.85 is English',
@@ -190,9 +200,15 @@ describe('a call', () => {
     ).toEqual([undefined, undefined, undefined, { type: 'takeover', language: 'pt' }]);
   });
 
-  it('a countable turn that is not clear breaks the run', () => {
-    const unclear: Heard = { byCode: { hi: 8 }, englishWords: 8, englishConfidence: 0.95 };
-    expect(decisions([foreign('hi', 8), unclear, foreign('hi', 8)]).at(-1)).toBeUndefined();
+  it('a turn half in the language without proof leaves the run, a mostly English one breaks it', () => {
+    const half: Heard = { byCode: { hi: 5, en: 3 }, englishWords: 8, englishConfidence: 0.95 };
+    const mostlyEnglish: Heard = { ...half, byCode: { hi: 3, en: 5 } };
+    expect(decisions([foreign('hi', 8), half, foreign('hi', 8)])).toEqual([
+      undefined,
+      undefined,
+      HI,
+    ]);
+    expect(decisions([foreign('hi', 8), mostlyEnglish, foreign('hi', 8)]).at(-1)).toBeUndefined();
   });
 
   it('needs three in a row once an English turn was heard, before or between', () => {
@@ -260,6 +276,11 @@ describe('matching the two models in time', () => {
     expect(decider.judge(turn)).toMatchObject({ englishWords: 3, foreign: 'hi' });
   });
 
+  const halfHindi: SttEvent = {
+    ...hindi,
+    languages: { codes: ['hi', 'en'], words: 8, byCode: { hi: 5, en: 3 } },
+  };
+
   it('counts the new words of an English turn that began long before', () => {
     const { decider, at } = clocked();
     decider.english({ type: 'partial', turnIndex: 0, text: text(10) });
@@ -267,23 +288,62 @@ describe('matching the two models in time', () => {
     decider.detector({ type: 'speech_started', turnIndex: 0 }, () => false);
     at(3_000);
     decider.english({ type: 'partial', turnIndex: 0, text: text(17) });
-    const turn = decider.detector(hindi, () => false)!;
+    const turn = decider.detector(halfHindi, () => false)!;
     at(3_500);
     const judged = decider.judge(turn);
     // Its confidence is not known while it goes on, so it proves nothing yet.
-    expect(judged).toMatchObject({ englishWords: 7, english: false });
+    expect(judged).toMatchObject({ englishWords: 7, english: false, englishPending: true });
     expect(judged.englishConfidence).toBeUndefined();
     expect(judged.foreign).toBeUndefined();
   });
 
-  it('forgets a discarded English turn, and ignores repeated ends', () => {
+  it('keeps what the English model heard before it dropped a turn, and ignores repeated ends', () => {
     const { decider, at } = clocked();
-    decider.english({ type: 'partial', turnIndex: 0, text: text(9) });
+    decider.english({ type: 'partial', turnIndex: 0, text: text(8) });
     decider.english({ type: 'speech_discarded', turnIndex: 0 });
-    const turn = decider.detector(hindi, () => false)!;
-    expect(decider.detector(hindi, () => false)).toBeUndefined();
+    const turn = decider.detector(halfHindi, () => false)!;
+    expect(decider.detector(halfHindi, () => false)).toBeUndefined();
     at(500);
-    expect(decider.judge(turn)).toMatchObject({ englishWords: 0, foreign: 'hi' });
+    const judged = decider.judge(turn);
+    expect(judged).toMatchObject({ englishWords: 8, englishPending: false });
+    expect(judged.foreign).toBeUndefined();
+  });
+
+  it('a turn heard late from kept audio is matched with the words spoken then', () => {
+    const { decider, at } = clocked();
+    at(500);
+    decider.english({ type: 'partial', turnIndex: 0, text: text(4) });
+    at(2_000);
+    decider.english(ended(0, 8, 0.97));
+    decider.replayed(2_000);
+    at(2_600);
+    decider.detector({ type: 'speech_started', turnIndex: 0 }, () => false);
+    const turn = decider.detector(halfHindi, () => false)!;
+    at(3_100);
+    const judged = decider.judge(turn);
+    expect(judged).toMatchObject({ englishWords: 8, englishConfidence: 0.97 });
+    expect(judged.foreign).toBeUndefined();
+    // Long after the replay, a turn begins when it is heard.
+    at(9_000);
+    decider.detector({ type: 'speech_started', turnIndex: 1 }, () => false);
+    const next = decider.detector({ ...hindi, turnIndex: 1 }, () => false);
+    expect(next?.startedAt).toBe(9_000);
+  });
+
+  it('gives the English words between two close turns to the first only', () => {
+    const { decider, at } = clocked();
+    decider.detector({ type: 'speech_started', turnIndex: 0 }, () => false);
+    at(1_000);
+    const first = decider.detector(hindi, () => false)!;
+    at(1_300);
+    decider.english(ended(0, 6, 0.9));
+    at(1_600);
+    decider.detector({ type: 'speech_started', turnIndex: 1 }, () => false);
+    expect(decider.judge(first).englishWords).toBe(6);
+    at(2_600);
+    const second = decider.detector({ ...hindi, turnIndex: 1 }, () => false)!;
+    at(3_100);
+    expect(decider.judge(second).englishWords).toBe(0);
   });
 
   it('starts nothing from a discarded detector turn or an error', () => {

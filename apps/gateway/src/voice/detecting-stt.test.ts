@@ -328,6 +328,7 @@ describe('listening along', () => {
       conf_mean: 0.95,
       english_words: 2,
       english_conf_mean: 0.51,
+      english_pending: false,
       countable: true,
       foreign_strong: true,
       english_strong: false,
@@ -356,23 +357,23 @@ describe('listening along', () => {
     expect(t.named('lang_detect_off')).toEqual([]);
   });
 
-  it('a late open misses nothing: the last 2 s go first, in order', async () => {
+  it('a late open misses nothing: the last 3 s go first, in order', async () => {
     const detector = new ManualDetector(false);
     const t = setup({ detector });
     const session = await t.open();
-    for (let i = 0; i < 125; i += 1) session.sendAudio(new Int16Array(320).fill(i)); // 2.5 s
+    for (let i = 0; i < 175; i += 1) session.sendAudio(new Int16Array(320).fill(i)); // 3.5 s
     session.updateKeyterms!(['Acme']);
     expect(t.usage.detectAudioMs()).toBe(0);
     detector.accept();
     await flushMicrotasks();
-    session.sendAudio(new Int16Array(320).fill(125));
-    expect(detector.audio).toHaveLength(32_000 + 320);
-    expect([detector.audio[0], detector.audio[31_999], detector.audio.at(-1)]).toEqual([
-      25, 124, 125,
+    session.sendAudio(new Int16Array(320).fill(175));
+    expect(detector.audio).toHaveLength(48_000 + 320);
+    expect([detector.audio[0], detector.audio[47_999], detector.audio.at(-1)]).toEqual([
+      25, 174, 175,
     ]);
     expect(detector.keyterms).toEqual([['Acme']]);
-    expect(t.english.samplesReceived).toBe(126 * 320);
-    expect(t.usage.detectAudioMs()).toBe(2_020);
+    expect(t.english.samplesReceived).toBe(176 * 320);
+    expect(t.usage.detectAudioMs()).toBe(3_020);
   });
 
   it('stops after 120 s', async () => {
@@ -389,13 +390,15 @@ describe('listening along', () => {
     expect(t.scheduler.pending).toBe(0);
   });
 
-  it('stops after 8 turns, greetings included', async () => {
+  it('stops after 8 turns that count; greetings do not use them up', async () => {
     const t = setup();
     await t.open();
-    for (let i = 0; i < 7; i += 1) hears(t, i, 'hi', 2);
+    for (let i = 0; i < 10; i += 1) hears(t, i, 'hi', 2);
+    // One language after the other never makes two in a row.
+    for (let i = 10; i < 17; i += 1) hears(t, i, i % 2 ? 'hi' : 'ta', 7);
     expect(t.named('lang_decision')).toEqual([]);
-    hears(t, 7, 'hi', 2);
-    expect(t.named('lang_decision')).toMatchObject([{ type: 'window_end', turns: 8 }]);
+    hears(t, 17, 'hi', 7);
+    expect(t.named('lang_decision')).toMatchObject([{ type: 'window_end', turns: 18 }]);
     expect(t.detector.closed).toBe(1);
   });
 

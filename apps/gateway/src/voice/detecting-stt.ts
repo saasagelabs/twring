@@ -16,11 +16,11 @@ import {
 /** Calls that may have a second listener at once. */
 export const MAX_DETECTING_CALLS = 6;
 export const DETECTOR_OPEN_TIMEOUT_MS = 3_000;
-/** The listening window: this long, or this many turns. */
+/** The listening window: this long, or this many turns long and clear enough to count. */
 export const DETECT_WINDOW_MS = 120_000;
 export const DETECT_WINDOW_TURNS = 8;
 /** Audio kept while the second listener opens. */
-const RING_SAMPLES = STT_SAMPLE_RATE * 2;
+const RING_SAMPLES = (STT_SAMPLE_RATE * DETECTOR_OPEN_TIMEOUT_MS) / 1000;
 const BREAKER_FAILURES = 3;
 const BREAKER_MS = 10 * 60_000;
 
@@ -146,6 +146,7 @@ class Detection {
   private newKeyterms: readonly string[] | undefined;
   private samples = 0;
   private turns = 0;
+  private counted = 0;
   private done = false;
   private readonly onAbort = () => this.stop('call_ended');
 
@@ -216,6 +217,7 @@ class Detection {
           this.log('lang_detect_started', { open_ms: this.elapsed() });
           if (this.newKeyterms !== undefined) session.updateKeyterms?.(this.newKeyterms);
           this.ring.drain((samples) => this.send(session, samples));
+          this.decider.replayed(this.audioMs);
         });
       },
       (error: unknown) => this.guard(() => this.failWith(errorOf(error), 'open')),
@@ -242,6 +244,7 @@ class Detection {
     if (this.done || !this.pending.delete(turn)) return;
     this.turns += 1;
     const judged = this.decider.judge(turn);
+    if (judged.countable) this.counted += 1;
     this.log('lang_turn', {
       turn: this.turns,
       words: turn.words,
@@ -252,13 +255,14 @@ class Detection {
       ...(judged.englishConfidence !== undefined && {
         english_conf_mean: round2(judged.englishConfidence),
       }),
+      english_pending: judged.englishPending,
       countable: judged.countable,
       foreign_strong: judged.foreign !== undefined,
       english_strong: judged.english,
       agent_audible: turn.agentAudible,
     });
     if (judged.decision !== undefined) this.decided(judged.decision);
-    else if (this.turns >= DETECT_WINDOW_TURNS) this.decided(this.decider.windowEnd());
+    else if (this.counted >= DETECT_WINDOW_TURNS) this.decided(this.decider.windowEnd());
   }
 
   private judgePending(): void {

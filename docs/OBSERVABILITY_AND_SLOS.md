@@ -306,7 +306,7 @@ Language detection (ADR-068, `LANGUAGE_DETECT=shadow`) logs codes and counts, ne
 | Event | Fields |
 | --- | --- |
 | `lang_detect_started` | `open_ms`: the second listener is open. |
-| `lang_turn` | One finished turn of the second listener: `words`, `langs` (the provider's list), `lang_words` (words per code), `conf_mean`; `english_words` and `english_conf_mean` for the English model over the same time (the confidence is absent while its turn goes on); `countable`, `foreign_strong`, `english_strong`; `agent_audible` when the turn began. |
+| `lang_turn` | One finished turn of the second listener: `words`, `langs` (the provider's list), `lang_words` (words per code), `conf_mean`; `english_words` and `english_conf_mean` for the English model over the same time (the confidence is absent while its turn goes on, `english_pending`); `countable`, `foreign_strong`, `english_strong`; `agent_audible` when the turn began. |
 | `lang_decision` | What a live switch would have done: `type` (`takeover`, `english`, `mixed`, `window_end`), `language`, `turns`, `foreign_turns`, `english_turns`, `at_ms`. |
 | `lang_detect_off` | `reason_code`: `call_ended`, `english_ended`, `open_timeout`, `open_429` and the like, `session_drops`, `exception`; or, when it never started, `cap`, `breaker`, `link_down`. |
 

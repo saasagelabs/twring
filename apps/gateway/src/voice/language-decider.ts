@@ -12,12 +12,14 @@ export const DECIDABLE_LANGUAGES: ReadonlySet<string> = new Set([
   ...['ta', 'te', 'kn', 'bn', 'mr'],
 ]);
 
-/** First guesses, except the English model's two limits, which were measured on recorded clips. */
+/** First guesses, except the English model's two limits and `clearShare`, measured on recorded clips. */
 export const DECIDER = {
   /** Shorter turns never count: their tags are unreliable. */
   minWords: 5,
   minConfidence: 0.8,
   foreignShare: 0.5,
+  /** This share is enough alone: the English model writes Hindi in Latin letters, and is sure of it. */
+  clearShare: 0.8,
   /** The English model is lost at this share of the words or fewer, or under this confidence. */
   lostShare: 0.6,
   lostConfidence: 0.85,
@@ -53,6 +55,8 @@ export interface Judgement {
   englishWords: number;
   /** Absent when it heard nothing, or its turn has not ended yet. */
   englishConfidence?: number;
+  /** Its turn over these words is still open: English speech it knows usually ends sooner. */
+  englishPending: boolean;
   /** Long, clear and quiet enough to count at all. */
   countable: boolean;
   /** Clearly this other language. */
@@ -80,6 +84,9 @@ export class LanguageDecider {
   private readonly englishTurns: EnglishTurn[] = [];
   private current: { startedAt: number; agentAudible: boolean } | undefined;
   private lastEnded = -1;
+  private replay: { at: number; ms: number } | undefined;
+  /** Up to here the English model's words belong to a turn already judged. */
+  private judgedTo = Number.NEGATIVE_INFINITY;
   private run: { language: string; turns: number; words: number } | undefined;
   private countableTurns = 0;
   private englishWords = 0;
@@ -107,13 +114,19 @@ export class LanguageDecider {
         return;
       }
       case 'speech_discarded': {
-        const at = this.englishTurns.findIndex((turn) => turn.index === event.turnIndex);
-        if (at !== -1 && !this.englishTurns[at]!.ended) this.englishTurns.splice(at, 1);
+        // It heard those words before it dropped them, so it was not lost on them.
+        const turn = this.englishTurns.find((known) => known.index === event.turnIndex);
+        if (turn !== undefined) turn.ended = true;
         return;
       }
       case 'error':
         return;
     }
+  }
+
+  /** The many-language model now gets `ms` of older audio at once: a turn in it began earlier. */
+  replayed(ms: number): void {
+    this.replay = { at: this.now(), ms };
   }
 
   /** An event of the many-language model; returns the turn it finished, for `judge`. */
@@ -124,7 +137,7 @@ export class LanguageDecider {
       this.current = undefined;
       return undefined;
     }
-    const current = (this.current ??= { startedAt: this.now(), agentAudible: agentAudible() });
+    const current = (this.current ??= { startedAt: this.began(), agentAudible: agentAudible() });
     if (event.type !== 'turn_ended') return undefined;
     this.lastEnded = event.turnIndex;
     this.current = undefined;
@@ -141,19 +154,25 @@ export class LanguageDecider {
   /** Judges a finished turn, `spanMs` after it ended. */
   judge(turn: DetectorTurn): Judgement {
     const { words: n, byCode, confidence } = turn;
-    const { words: englishWords, confidence: englishConfidence } = this.englishOver(turn);
+    const {
+      words: englishWords,
+      confidence: englishConfidence,
+      pending: englishPending,
+    } = this.englishOver(turn);
     const e = byCode.en ?? 0;
     const [language, x] = topForeign(byCode);
+    const mostlyForeign = x / n >= DECIDER.foreignShare;
     const countable =
       n >= DECIDER.minWords &&
       !turn.agentAudible &&
       confidence !== undefined &&
       confidence >= DECIDER.minConfidence &&
-      (language === undefined || DECIDABLE_LANGUAGES.has(language));
+      (language === undefined || !mostlyForeign || DECIDABLE_LANGUAGES.has(language));
     const lost =
       englishWords <= DECIDER.lostShare * n ||
       (englishConfidence !== undefined && englishConfidence < DECIDER.lostConfidence);
-    const foreign = countable && x / n >= DECIDER.foreignShare && lost ? language : undefined;
+    const proven = lost || x / n >= DECIDER.clearShare;
+    const foreign = countable && mostlyForeign && proven ? language : undefined;
     const english =
       n >= DECIDER.minWords &&
       e / n >= DECIDER.englishShare &&
@@ -165,10 +184,11 @@ export class LanguageDecider {
       this.englishWords += e;
     }
     if (english) this.englishTurnsHeard += 1;
-    const decision = this.decide(foreign, n, countable || english);
+    const decision = this.decide(foreign, n, (countable || english) && !mostlyForeign);
     return {
       englishWords,
       ...(englishConfidence !== undefined && { englishConfidence }),
+      englishPending,
       countable,
       ...(foreign !== undefined && { foreign }),
       english,
@@ -183,10 +203,13 @@ export class LanguageDecider {
       : { type: 'window_end' };
   }
 
-  /** A turn that does not count (too short, over the agent) neither adds to a run nor breaks it. */
-  private decide(foreign: string | undefined, n: number, counts: boolean): Decision | undefined {
+  /**
+   * Only a turn that counts and is mostly English breaks a run. One that does not count (too short,
+   * over the agent), or is mostly foreign without proof, leaves it as it was.
+   */
+  private decide(foreign: string | undefined, n: number, breaks: boolean): Decision | undefined {
     if (foreign === undefined) {
-      if (counts) this.run = undefined;
+      if (breaks) this.run = undefined;
       return this.foreignTurns === 0 &&
         this.countableTurns >= DECIDER.englishCallTurns &&
         this.englishWords >= DECIDER.englishCallWords
@@ -202,6 +225,12 @@ export class LanguageDecider {
     return this.run.turns >= needed && this.run.words >= DECIDER.runWords
       ? { type: 'takeover', language: foreign }
       : undefined;
+  }
+
+  private began(): number {
+    const now = this.now();
+    const { replay } = this;
+    return replay !== undefined && now - replay.at <= replay.ms ? replay.at - replay.ms : now;
   }
 
   private englishTurn(index: number): EnglishTurn {
@@ -220,22 +249,29 @@ export class LanguageDecider {
   }
 
   /** What the English model heard over the turn's time; its confidence only once its turns ended. */
-  private englishOver(turn: DetectorTurn): { words: number; confidence?: number } {
-    const from = turn.startedAt - DECIDER.spanMs;
+  private englishOver(turn: DetectorTurn): {
+    words: number;
+    confidence?: number;
+    pending: boolean;
+  } {
+    const from = Math.min(turn.startedAt, Math.max(turn.startedAt - DECIDER.spanMs, this.judgedTo));
     const to = turn.endedAt + DECIDER.spanMs;
+    this.judgedTo = to;
     let words = 0;
     let weighted = 0;
     let known = true;
+    let pending = false;
     for (const english of this.englishTurns) {
       const upTo = english.counts.findLast((count) => count.at <= to)?.words ?? 0;
       const before = english.counts.findLast((count) => count.at < from)?.words ?? 0;
       const heard = Math.max(0, upTo - before);
       if (heard === 0) continue;
       words += heard;
+      if (!english.ended) pending = true;
       if (!english.ended || english.confidence === undefined) known = false;
       else weighted += english.confidence * heard;
     }
-    return { words, ...(known && words > 0 && { confidence: weighted / words }) };
+    return { words, pending, ...(known && words > 0 && { confidence: weighted / words }) };
   }
 }
 
