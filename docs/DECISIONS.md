@@ -2129,7 +2129,7 @@ ten languages: any other code in a response breaks the whole parse.
 ### Decision
 
 - `TRIAL_LANGUAGES` (comma list, only known trial codes, default none) lists the trial languages a
-  server offers; today only `id`. Off, the server behaves exactly as before: a `PUT` of `id` is a
+  server offers; `id`, and since 2026-12-28 `ta` (ADR-069). Off, the server behaves exactly as before: a `PUT` of `id` is a
   400 like any unknown language, and a stored `id` reads as English (in the language repository,
   the one place that decides).
 - On, `PUT /v1/me/language` accepts `id`, and both language answers carry `trial_languages`. The
@@ -2620,8 +2620,8 @@ itself, we need to know how many people this happens to and whether it can be to
 - In shadow, a second Deepgram session (`flux-general-multi-v1.5`, no language hint) hears the same
   audio beside the call's normal hearing. The call only ever gets the normal hearing's events. Nothing
   is switched, saved or shown: what a live switch would have done is one log line.
-- **Who:** a person with no saved language (choosing English counts as choosing), heard on Twring's main
-  Deepgram key by the English model, on a call to a saved agent. Never on an own key, xAI, the demo line
+- **Who:** a person with no saved language, or with English saved (since 2026-12-28, ADR-069; before, that
+  counted as choosing), heard on Twring's main Deepgram key by the English model, on a call to a saved agent. Never on an own key, xAI, the demo line
   or the test ring, nor while the main key's link is down or the call is on the backup key.
 - **What counts:** two witnesses. A turn is clearly another language when it has 5 words or more, began
   while the agent was silent, is at least half in one of the languages Twring offers or plans next, and
@@ -2641,7 +2641,8 @@ itself, we need to know how many people this happens to and whether it can be to
 
 ### Consequences
 
-- At most $0.0156 more per call for people who never chose a language.
+- At most $0.0156 more per call for people who never chose a language or chose English, so
+  for nearly every English caller. The limit of 6 at once has to be looked at again before production.
 - The limits above are first guesses, except the two about the English model and the 80%, which come
   from recorded clips in synthetic voices. They are to be set from the shadow logs.
 
@@ -2671,7 +2672,9 @@ Waiting for a second sentence would mean a first answer to nonsense.
 
 ### Decision
 
-- `LANGUAGE_DETECT=live`: the same people and limits as ADR-068, but one sentence in Tamil switches the
+- `LANGUAGE_DETECT=live`: the same people and limits as ADR-068, but the listening goes on until the call
+  switches or ends (owner, 2026-12-28: people start in English and change later; at most 2 minutes before),
+  for about $0.0078 a minute, and one sentence in Tamil switches the
   call at once: hearing, Twring's own lines, and the voice (Cartesia). Allowed in production, refused on
   self-hosted servers.
 - **The sentence:** 5 words or more, 80% of them tagged `ta` (90% once an English sentence was heard) and
@@ -2710,8 +2713,15 @@ Waiting for a second sentence would mean a first answer to nonsense.
   backup speaks English only. Hearing stays, since it understands English. If Tamil hearing cannot reopen after a drop, English hearing takes over.
 - **After going back** the old voice never gets words in Tamil letters: the answer stops there, stays on the
   screen, and the same English line follows it.
-- `ta` is a trial code (ADR-059) that no server offers: `TRIAL_LANGUAGES` refuses it, it is never saved,
-  and no response names it, as today's apps reject unknown codes.
+- `ta` is a trial code (ADR-059). A switch by itself is never saved, and no response names it.
+- **Choosing Tamil** (2026-12-28): a server with `TRIAL_LANGUAGES=ta` also lists it under "Language you
+  speak", for apps from 1.1.1 on. Calls then start in Tamil, on the hearing and voice a switched call
+  uses (a Deepgram or Grok voice gives way to the default Cartesia voice), voice notes are written down in
+  Tamil, and approvals are answered on the phone. `ta` needs the server's
+  Deepgram and Cartesia keys, and Deepgram hears it even for a person who chose Grok hearing, as xAI
+  does not list Tamil. Nothing listens for a language on such a call.
+  Someone who picks English again is listened to like a person who never chose: tapping through the list
+  must not switch the automatic change off for good.
 
 ### Consequences
 

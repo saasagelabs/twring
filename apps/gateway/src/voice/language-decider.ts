@@ -3,7 +3,7 @@ import type { SpeakerLanguage } from '@twring/contracts';
 import type { SttEvent, TurnLanguages } from './types';
 
 /**
- * Decides whether a caller who never chose a language speaks another one than English (ADR-068),
+ * Decides whether a caller who chose no language, or English, speaks another one than English (ADR-068),
  * from two witnesses: a many-language model's word tags, and an English model lost on the same
  * words. Pure: the clock is given, and nothing here acts on a decision. A live switch (ADR-069) has
  * its own rule, `takeoverNow`: one clear sentence, by the first witness alone, with no waiting.
@@ -318,7 +318,8 @@ export class LanguageDecider {
 
   private sentence(turn: DetectorTurn, text: string): LiveLanguage | undefined {
     const share = this.englishSentence ? ONE.shareAfterEnglish : ONE.share;
-    if (englishSentence(turn)) this.englishSentence = true;
+    // Over the agent it may be the agent's own English.
+    if (!turn.agentAudible && englishSentence(turn)) this.englishSentence = true;
     if (turn.agentAudible || turn.confidence === undefined || turn.confidence < ONE.confidence)
       return undefined;
     return liveLanguage(text, turn, ONE.minWords, share);

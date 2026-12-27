@@ -122,6 +122,20 @@ describe('the listening provider', () => {
     expect(speech.deepgram).toEqual({ apiKey: 'twring-dg', source: 'twring' });
   });
 
+  it('listens on Deepgram for Tamil, which xAI does not list, whatever was chosen', async () => {
+    const listeningFor = async (language: 'ta' | 'hi') => {
+      const resolver = createSpeechResolver({
+        enabled: true,
+        vault: { ...vault({ xai: 'own-xai' }), getListening: () => Promise.resolve('xai') },
+        languageFor: () => Promise.resolve(language),
+        ...TWRING,
+      });
+      return (await resolver.resolve('alice')).listening;
+    };
+    expect(await listeningFor('ta')).toBe('deepgram');
+    expect(await listeningFor('hi')).toBe('xai');
+  });
+
   it('falls back to Deepgram when the choice is xAI but no xAI key is left', async () => {
     const resolver = createSpeechResolver({
       enabled: true,
@@ -198,7 +212,7 @@ describe('who may be listened to for their language (ADR-068)', () => {
       enabled: true,
       vault: vault({}),
       ...TWRING,
-      neverChoseLanguage: () => Promise.resolve(true),
+      mayDetectLanguage: () => Promise.resolve(true),
       ...options,
     })
       .resolve('alice')
@@ -214,9 +228,9 @@ describe('who may be listened to for their language (ADR-068)', () => {
   });
 
   it('nobody who chose, whose choice cannot be read, or who brings a key', async () => {
-    expect(await resolve({ neverChoseLanguage: () => Promise.resolve(false) })).toBeUndefined();
+    expect(await resolve({ mayDetectLanguage: () => Promise.resolve(false) })).toBeUndefined();
     expect(
-      await resolve({ neverChoseLanguage: () => Promise.reject(new Error('disk')) }),
+      await resolve({ mayDetectLanguage: () => Promise.reject(new Error('disk')) }),
     ).toBeUndefined();
     expect(await resolve({ languageFor: () => Promise.resolve('hi') })).toBeUndefined();
     expect(await resolve({ vault: vault({ deepgram: 'own-dg-key' }) })).toBeUndefined();

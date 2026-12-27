@@ -176,8 +176,9 @@ export interface VoiceListOptions {
   /** With `xaiServer`: the caller has their own Deepgram key. */
   deepgram?: boolean;
   /**
-   * The caller's language. Only `id` changes the list (ADR-059): the Indonesian voices are added
-   * and Grok voices list `id` too. The repository reads `id` only while the trial is on.
+   * The caller's language. Only a trial language changes the list (ADR-059): for `id` the Indonesian
+   * voices are added and Grok voices list it too; for `ta` the Cartesia voices list it. The
+   * repository reads either only while this server offers it.
    */
   language?: SpeakerLanguage;
 }
@@ -197,8 +198,10 @@ export function voiceList(options: VoiceListOptions = { cartesia: false }): Voic
     options.xaiServer && !options.deepgram
       ? []
       : DEEPGRAM_VOICES.map(({ id, label }): Voice => ({ id, label, languages: ENGLISH_ONLY }));
-  // `id` appears only in an Indonesian speaker's list: apps before the trial reject the code.
+  // `id` and `ta` appear only in their speaker's list: apps before the trial reject the codes.
   const indonesian = options.language === 'id';
+  const cartesiaLanguages: Voice['languages'] =
+    options.language === 'ta' ? [...SPEAKER_LANGUAGES, 'ta'] : ALL_LANGUAGES;
   const cartesia = options.cartesia
     ? [
         ...(indonesian
@@ -208,7 +211,11 @@ export function voiceList(options: VoiceListOptions = { cartesia: false }): Voic
               languages: ['id'],
             }))
           : []),
-        ...CARTESIA_VOICES.map(({ id, label }): Voice => ({ id, label, languages: ALL_LANGUAGES })),
+        ...CARTESIA_VOICES.map(({ id, label }): Voice => ({
+          id,
+          label,
+          languages: cartesiaLanguages,
+        })),
       ]
     : [];
   const xaiLanguages: Voice['languages'] = indonesian

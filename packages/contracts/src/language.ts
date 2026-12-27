@@ -22,8 +22,8 @@ export const SPEAKER_LANGUAGES = [
  * (`TRIAL_LANGUAGES`), and sent in a response only to a person who already speaks one, since
  * apps before the trial reject any code outside SPEAKER_LANGUAGES.
  *
- * Tamil is spoken only inside a call that switched to it by itself (ADR-069): no server offers it,
- * so it is never stored and never sent in a response.
+ * A call can also switch to Tamil by itself (ADR-069), whether or not the server offers it here;
+ * that is never stored and never sent in a response.
  */
 export const TRIAL_LANGUAGES = ['id', 'ta'] as const;
 export const speakerLanguageSchema = z.enum([...SPEAKER_LANGUAGES, ...TRIAL_LANGUAGES]);

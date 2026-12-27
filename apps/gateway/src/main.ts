@@ -534,7 +534,7 @@ const speechResolver = createSpeechResolver({
   enabled: env.SPEECH_KEYS_ENABLED,
   languageFor: (userId) => languages.get(userId),
   ...(languageDetect && {
-    neverChoseLanguage: (userId: string) => languages.neverChose(userId),
+    mayDetectLanguage: (userId: string) => languages.mayDetect(userId),
   }),
   ...(stores && { vault: stores.speechKeys }),
   ...(deepgram && { deepgram }),

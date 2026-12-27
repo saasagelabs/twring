@@ -466,6 +466,19 @@ describe('which speech providers each call used (speech_providers)', () => {
     expect(item.speech_providers).toEqual({ tts: 'cartesia' });
   });
 
+  it('records a Grok voice as Cartesia for a Tamil caller (ADR-069), and as Grok without Cartesia', async () => {
+    const speech: ResolvedSpeech = {
+      deepgram: { apiKey: 'twring-dg', source: 'twring' },
+      xai: { apiKey: 'own-xai', source: 'own' },
+      language: 'ta',
+    };
+    const grok = XAI_VOICES[0]!.id;
+    const cartesia = { apiKey: 'twring-ct', source: 'twring' } as const;
+    const item = await endedWith(grok, { ...speech, cartesia });
+    expect(item.speech_providers).toEqual({ stt: 'deepgram', tts: 'cartesia' });
+    expect((await endedWith(grok, speech)).speech_providers?.tts).toBe('xai');
+  });
+
   it('records a call that moved to the backup voice', async () => {
     const item = await endedWith(cartesiaId, own(OWN_DG), false, true);
     expect(item.speech_providers).toEqual({

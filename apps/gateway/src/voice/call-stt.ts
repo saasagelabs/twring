@@ -119,7 +119,7 @@ export function createCallStt(
         const language = speech?.language;
         const ownKey = speech?.deepgram?.source === 'own';
         const indonesian = language === 'id';
-        // Only a call that switched by itself is in Tamil (ADR-069), and English is still heard.
+        // Tamil callers mix in English, and a call that switched by itself may go back (ADR-069).
         const tamil = language === 'ta';
         const model = indonesian
           ? INDONESIAN_STT_MODEL
@@ -145,7 +145,7 @@ export function createCallStt(
         const primary = deepgramOn(speech?.deepgram?.apiKey ?? config.apiKey);
         const fallback = options.fallback;
         const detect = options.detect;
-        /** Adds the second listener for a person who never chose a language (ADR-068). */
+        /** Adds the second listener for a person who chose no language, or English (ADR-068). */
         const listeningAlong = (hearing: SttProvider): SttProvider =>
           detect === undefined ||
           speech?.detectLanguage !== true ||

@@ -33,15 +33,20 @@ describe('LanguageRepository', () => {
     expect(await store.get('alice')).toBe('en');
   });
 
-  it('an explicit English choice, or a trial no longer offered, counts as chosen', async () => {
+  it('listens for a language when none or English is chosen, not over another choice', async () => {
     const rows = new MemoryCollection<LanguageRecord>();
     const store = new LanguageRepository(rows);
-    expect(await store.neverChose('alice')).toBe(true);
+    expect(await store.mayDetect('alice')).toBe(true);
     await store.put('alice', 'en');
     await store.put('bob', 'id');
-    expect(await store.neverChose('alice')).toBe(false);
-    expect(await store.neverChose('bob')).toBe(false);
-    expect(await store.neverChose('carol')).toBe(true);
+    await rows.update((items) => ({
+      items: [...items, { user_id: 'dave', language: 'xx' }],
+      result: 0,
+    }));
+    expect(await store.mayDetect('dave')).toBe(false);
+    expect(await store.mayDetect('alice')).toBe(true);
+    expect(await store.mayDetect('bob')).toBe(false);
+    expect(await store.mayDetect('carol')).toBe(true);
   });
 
   it('reads a bad stored code as English', async () => {

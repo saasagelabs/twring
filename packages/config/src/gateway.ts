@@ -415,8 +415,8 @@ export const gatewayEnvSchema = z
      */
     VOICE_ISOLATION: z.enum(['off', 'on']).optional(),
     /**
-     * Language detection (ADR-068): `shadow` lets a second listener hear callers who never chose a
-     * language and logs what it would do; `live` also moves the call to Tamil when it hears one
+     * Language detection (ADR-068): `shadow` lets a second listener hear callers with no language or
+     * English chosen and logs what it would do; `live` also moves the call to Tamil when it hears one
      * clear Tamil sentence (ADR-069). Unset is off.
      */
     LANGUAGE_DETECT: z.enum(['off', 'shadow', 'live']).optional(),
@@ -632,9 +632,8 @@ export const gatewayEnvSchema = z
      */
     STT_FALLBACK: z.enum(['cartesia', 'off']).optional(),
     /**
-     * Trial languages this server offers (ADR-059), comma-separated, e.g. `id`. Only known trial
-     * codes are accepted, and not `ta`: today's apps cannot show it (ADR-069). Unset: none, and the
-     * language list is exactly the ten open languages.
+     * Trial languages this server offers (ADR-059), comma-separated, e.g. `id,ta`. Only known trial
+     * codes are accepted; `ta` needs the Deepgram and Cartesia keys. Unset: none, and the language list is exactly the ten open languages.
      */
     TRIAL_LANGUAGES: z
       .string()
@@ -645,7 +644,7 @@ export const gatewayEnvSchema = z
           .map((entry) => entry.trim())
           .filter((entry) => entry !== ''),
       )
-      .pipe(z.array(z.enum(TRIAL_LANGUAGES).exclude(['ta'])))
+      .pipe(z.array(z.enum(TRIAL_LANGUAGES)))
       .transform((codes) => [...new Set(codes)]),
     /**
      * Which service hears Indonesian first on calls (ADR-059): `cartesia` (ink-preview, the
@@ -810,6 +809,15 @@ export const gatewayEnvSchema = z
       .optional(),
   })
   .superRefine((env, ctx) => {
+    if (
+      env.TRIAL_LANGUAGES.includes('ta') &&
+      (!env.DEEPGRAM_API_KEY?.trim() || !env.CARTESIA_API_KEY?.trim())
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TRIAL_LANGUAGES'],
+        message: 'ta needs DEEPGRAM_API_KEY to hear Tamil and CARTESIA_API_KEY to speak it',
+      });
     if ((env.SERVICE_NOTICE_ID === undefined) !== (env.SERVICE_NOTICE_TEXT === undefined))
       ctx.addIssue({
         code: 'custom',

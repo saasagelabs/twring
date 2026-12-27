@@ -38,7 +38,7 @@ Onboarding: "Call the agent you already use.", then "Twring needs your microphon
     title: 'Agents tab (home)',
     keywords: ['home', 'agents', 'tabs', 'demo', 'search', 'call button'],
     text: `Bottom tabs: "Agents", "Recents", "Settings".
-Agents lists your agents with a call button on each row. Tap a row to open its chat. The search button at the top right is "Search your chats". With none: "No agents yet. Connect one to call it." The row "Connect an agent" (or "Connect another agent") opens Connect. The Twring demo line is listed too; a few demo calls a day are allowed, and the row says when they are back.`,
+Agents lists your agents with a call button on each row. Tap a row to open its chat. The search button at the top right is "Search your chats". With none: "No agents yet. Connect one to call it." The row "Connect an agent" (or "Connect another agent") opens Connect. Touch and hold an agent for "Pin to top" or "Unpin". The Twring demo line is listed too; a few demo calls a day are allowed, and the row says when they are back.`,
   },
   {
     id: 'add-agent',
@@ -112,8 +112,9 @@ Settings, "Connected AI apps" lists them with when each was last used. "Remove" 
   {
     id: 'language',
     title: 'Language',
-    keywords: ['language', 'hindi', 'spanish', 'speak'],
-    text: `Settings, "Language you speak" opens the list of languages; pick the one you speak on calls. Some voices speak English only; the voice list notes which.`,
+    keywords: ['language', 'hindi', 'spanish', 'tamil', 'speak'],
+    text: `Settings, "Language you speak" opens the list of languages; pick the one you speak on calls. Some voices speak English only; the voice list notes which.
+Tamil is in the list only when it shows "தமிழ்" (scroll down, it is near the end). Then calls start in Tamil, and what the agent asks permission for is answered on the phone's screen. With English chosen, or nothing chosen, a call can also change to Tamil by itself when you speak it; say "speak English" to go back. That lasts for one call.`,
   },
   {
     id: 'chats',
@@ -146,7 +147,7 @@ Settings, "Connected AI apps" lists them with when each was last used. "Remove" 
       'test ring',
       'ready to ring',
     ],
-    text: `An agent rings full screen, even when locked, with its "Reason". Answer, "Decline", or "Reply instead" (a quick reply or up to 60 typed characters, then "Send reply and decline"). A ring lasts about 30 seconds; each agent can ring at most 6 times an hour.
+    text: `An agent rings full screen, even when locked, with its "Reason". Answer, "Decline", or "Reply instead" (a quick reply or up to 60 typed characters, then "Send reply and decline"). A ring lasts about 30 seconds; each agent can ring at most 6 times an hour. An agent that rings while you are on a call rings after you hang up.
 Settings, Calls: "Ready to ring" lists what to allow: "Microphone", "Notifications", "Calls on the lock screen", on Android "Battery: unrestricted", optional "Ring in Do Not Disturb". "Send me a test ring" rings once. "Do not disturb": agents cannot ring you. "Quiet hours": no rings between "Starts" and "Ends". "When work finishes": "Ring me" or "Send a message". Ask Claude Code or Codex in a call or chat to ring you when a job is done.`,
   },
   {
@@ -160,8 +161,10 @@ Settings, Calls: "Ready to ring" lists what to allow: "Microphone", "Notificatio
       'transcripts',
       'calling time',
       'about',
+      'username',
+      'twring id',
     ],
-    text: `Top to bottom: "Signed in as" and "Sign out" (any call ends; agents stay saved). Calls: "Today's calling", "Ready to ring", "Send me a test ring", "Do not disturb", "Quiet hours", "When work finishes", "Call transcripts in chat" (what was said appears on the call in its chat, not in private chats). "Language you speak". "Connected AI apps". Help: "Try the demo call", "Send feedback" (type what happened and on which phone, then "Send"), "Privacy". Advanced: "Use your own voice service", "Private chats", "Use my own server". "Delete my data", "Delete account". About: "Version and build", "Terms", "Privacy policy", "Open-source licences".`,
+    text: `Top to bottom: "Signed in as" and "Sign out" (any call ends; agents stay saved). When they show there: "Username" (optional, only you and Twring support see it) and "Twring ID" (tap to copy; give it to support so they can find your account). Calls: "Today's calling", "Ready to ring", "Send me a test ring", "Do not disturb", "Quiet hours", "When work finishes", "Call transcripts in chat" (what was said appears on the call in its chat, not in private chats). "Language you speak". "Connected AI apps". Help: "Try the demo call", "Send feedback" (type what happened and on which phone, then "Send"), "Privacy". Advanced: "Use your own voice service", "Private chats", "Use my own server". "Delete my data", "Delete account". About: "Version and build", "Terms", "Privacy policy", "Open-source licences".`,
   },
   {
     id: 'voice-accounts',
