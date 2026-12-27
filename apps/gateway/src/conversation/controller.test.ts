@@ -5716,6 +5716,22 @@ describe('ConversationController an agent that fails before any words', () => {
     expect(failedLine(p.speech)).toHaveLength(1);
   });
 
+  it('is dropped by any words, even ones that never become a turn', async () => {
+    const p = setup(undefined, undefined, undefined, { shortTurnHoldMs: 800 });
+    p.conversation.userTurn('tell me about the build');
+    await flushMicrotasks();
+    p.conversation.userSpeechStarted();
+    p.adapter.channels[0]!.push({ type: 'error', code: 'agent_failed' });
+    await flushMicrotasks();
+    p.conversation.userTurn('hello');
+    p.conversation.userTurn('stop');
+    p.scheduler.advance(30_000);
+    p.conversation.userSpeechStarted();
+    p.conversation.userSpeechDiscarded();
+    expect(failedLine(p.speech)).toEqual([]);
+    expect(p.adapter.channels).toHaveLength(1);
+  });
+
   it('waits for a Twring notice that is playing instead of cutting it', async () => {
     const p = await asked();
     expect(p.conversation.sayNotice('minuteLeft')).toBe(true);

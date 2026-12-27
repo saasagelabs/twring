@@ -1372,8 +1372,10 @@ export class ConversationController {
     const startedAt = this.speechStartedAt ?? this.wallClock();
     this.speechStartedAt = undefined;
     this.userSpeaking = false;
-    // The caller said something: the answer they cut stays on what they heard.
+    // The caller said something: the answer they cut stays on what they heard, and a line still owed
+    // about an earlier failure is out of date.
     this.cutReply = undefined;
+    this.owedLine = undefined;
     const held = this.heldShort;
     if (held === undefined && cut) {
       // ADR-017: a barge-in is often only "stop", or a clipped first word; the cut is done already.
