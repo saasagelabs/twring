@@ -1955,12 +1955,24 @@ class TwringAdapter(BasePlatformAdapter):
             await self._emit(turn, [turn.event("approval.resolved", approval_id=request_id, decision=decision, by=by)])
 
     def _drop_chat_approvals(self, key: str) -> None:
-        """The typed turn `key` was cancelled: nothing it asked can be answered any more."""
+        """The typed turn `key` was cancelled: nothing it asked can be answered any more. Hermes is told
+        so too, or a later typed `/approve` would allow what a closed card asked."""
         self._end_holds(key=key)
-        for approval_id, (_, turn_key, waiting) in list(self._approvals.items()):
-            if turn_key == key and waiting is not None:
-                self._approvals.pop(approval_id, None)
+        for approval_id, (session_key, turn_key, waiting) in list(self._approvals.items()):
+            if turn_key != key:
+                continue
+            self._approvals.pop(approval_id, None)
+            self._card_at.pop(approval_id, None)
+            if waiting is not None:
                 _answer(waiting, "deny")
+            else:
+                self._deny_in_hermes(session_key, approval_id)
+
+    def _deny_in_hermes(self, session_key: str, approval_id: str) -> None:
+        try:
+            self._answer_hermes(session_key, approval_id, "deny")
+        except Exception as error:  # Hermes's own timeout still ends it as a no
+            logger.warning("Twring: could not end a waiting approval (%s)", type(error).__name__)
 
     def _hold_chat_turn(self, session_key: str, request_id: str) -> None:
         """A phone card waits for the typed turn Hermes runs: Twring would end the turn as quiet."""
@@ -2077,10 +2089,7 @@ class TwringAdapter(BasePlatformAdapter):
             if waiting is not None or turn is None or turn.surface != "text":
                 continue
             self._approvals.pop(approval_id, None)
-            try:
-                self._answer_hermes(session_key, approval_id, "deny")
-            except Exception as error:  # Hermes's own timeout still ends it as a no
-                logger.warning("Twring: could not end a waiting approval (%s)", type(error).__name__)
+            self._deny_in_hermes(session_key, approval_id)
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         return {"name": "Twring", "type": "dm", "chat_id": chat_id}

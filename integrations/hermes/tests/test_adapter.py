@@ -1508,6 +1508,26 @@ def real_template(monkeypatch):
 
 
 @server_takes_detail
+@pytest.mark.parametrize("returned", [True, False])
+async def test_a_cancelled_turn_leaves_no_long_request_to_approve(linked, gate, real_template, returned):
+    """Also when Hermes had already returned from the turn, so that nothing is stopped: a later typed
+    `/approve` must not allow what the closed card asked."""
+    adapter, fake, _ = linked
+    event = await long_run(linked)
+    if returned:
+        await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    await long_card(linked, gate)
+    await fake.agent({"type": "turn.cancel", "turn_id": "t40", "reason": "superseded"})
+    await until(lambda: gate.answers)
+    assert gate.answers == [(TWRING_SESSION, "deny", "req1")]
+    assert adapter._approvals == {} and adapter._card_at == {}
+    # A tap already on its way grants nothing.
+    await fake.agent({"type": "approval.decision", "turn_id": "t40", "approval_id": "req1", "decision": "approve"})
+    await asyncio.sleep(0.05)
+    assert gate.answers == [(TWRING_SESSION, "deny", "req1")]
+
+
+@server_takes_detail
 @pytest.mark.parametrize("decision, choice", [("approve", "once"), ("deny", "deny")])
 async def test_a_long_request_is_a_card_with_its_whole_text(linked, gate, real_template, decision, choice):
     adapter, fake, _ = linked

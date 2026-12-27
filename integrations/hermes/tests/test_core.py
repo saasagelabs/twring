@@ -415,3 +415,11 @@ def test_the_plugins_own_words_stand_apart_from_hermess():
     deltas += [e["delta"] for e in turn.text(turn.reply.final("Hermes speaks.")) if "delta" in e]
     deltas += [e["delta"] for e in turn.paragraph("Another.") if "delta" in e]
     assert "".join(deltas) == "A note.\n\nHermes speaks.\n\nAnother."
+
+
+def test_a_scheduled_job_is_shown_once_with_its_reason():
+    job = "Every day at 9: check the logs\nand mail them"
+    assert approval_detail(job, f"{job}\nAsked by a rule") == f"{job}\n\nWhy: Asked by a rule"
+    assert approval_detail(job, f"{job}\n") == job
+    # Only the job itself, on lines of its own, is left out: a reason that starts alike stays whole.
+    assert approval_detail("rm", "rm deletes files") == "rm\n\nWhy: rm deletes files"

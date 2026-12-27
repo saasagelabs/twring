@@ -372,6 +372,10 @@ def approval_detail(command: str, description: str) -> str | None:
     if not any(not char.isspace() and char != "\ufeff" for char in command):
         return None
     reason = str(description or "").strip()
+    # For a scheduled job Hermes gives the job again, then its reason on the next line.
+    repeated = command.strip() + "\n"
+    if reason.startswith(repeated):
+        reason = reason[len(repeated) :].strip()
     text = command if reason in ("", command.strip()) else f"{command}\n\nWhy: {reason}"
     if _js_len(text) > MAX_APPROVAL_DETAIL:
         return None
