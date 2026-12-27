@@ -537,6 +537,10 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
     const short = live();
     short.end({ ta: 0, en: 4 });
     expect(short.end({ ta: 6, en: 1 })).toBe('ta');
+    // The agent's own English over the speaker is not the caller's.
+    const echo = live();
+    echo.end({ ta: 0, en: 6, agentAudible: true });
+    expect(echo.end({ ta: 6, en: 1 })).toBe('ta');
   });
 
   it('an unfinished turn sounds Tamil from four words, and no longer once it does not', () => {

@@ -318,7 +318,8 @@ export class LanguageDecider {
 
   private sentence(turn: DetectorTurn, text: string): LiveLanguage | undefined {
     const share = this.englishSentence ? ONE.shareAfterEnglish : ONE.share;
-    if (englishSentence(turn)) this.englishSentence = true;
+    // Over the agent it may be the agent's own English.
+    if (!turn.agentAudible && englishSentence(turn)) this.englishSentence = true;
     if (turn.agentAudible || turn.confidence === undefined || turn.confidence < ONE.confidence)
       return undefined;
     return liveLanguage(text, turn, ONE.minWords, share);

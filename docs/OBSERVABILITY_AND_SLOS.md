@@ -312,7 +312,7 @@ Language detection (ADR-068, `LANGUAGE_DETECT=shadow`) logs codes and counts, ne
 
 `call_usage` adds `detect_audio_s`, the audio sent to the second listener. It is not part of `stt_audio_s`, the cost estimate or anyone's minutes. How many people need detection: distinct callers with a `takeover`.
 
-`LANGUAGE_DETECT=live` (ADR-069) switches the call at a Tamil sentence. The lines above stay the same, except `lang_decision` comes only for a real switch (`takeover`, `shadow: false`): the listening has no other end than the call's, a `lang_detect_off`. After it the second listener's audio counts in `stt_audio_s`, no longer in `detect_audio_s`.
+`LANGUAGE_DETECT=live` (ADR-069) switches the call at a Tamil sentence. The lines above stay the same, except `lang_decision` comes only for a real switch (`takeover`, `shadow: false`): without a switch the listening ends with the call, its first hearing session or a failure, as a `lang_detect_off`. `detect_audio_s` can be as long as the call. After it the second listener's audio counts in `stt_audio_s`, no longer in `detect_audio_s`.
 
 | Event | Fields |
 | --- | --- |
