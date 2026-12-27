@@ -200,6 +200,19 @@ describe('CallRuntime voice isolation (ADR-067)', () => {
     expect(transport.isolationStops).toBe(0);
   });
 
+  it('a replacement that cannot open leaves the call on plain, every frame heard', async () => {
+    const { transport, run, prove, logged, stt } = await started({ isolationMode: 'on' });
+    transport.isolationRestartFails = true;
+    transport.emit({ type: 'isolation_started' });
+    prove();
+    run(1_800, LOUD);
+    expect(logged('isolation_unavailable')).toMatchObject([{ reason: 'load' }]);
+    expect(logged('isolation_locked')).toMatchObject([{ reason: 'health' }]);
+    stt.chunks.length = 0;
+    run(200, LOUD);
+    expect(stt.chunks).toHaveLength(10);
+  });
+
   it('an isolated stream that stops leaves the call on plain and gives its place back', async () => {
     const { runtime, transport, run, prove, logged, stt } = await started({ isolationMode: 'on' });
     transport.emit({ type: 'isolation_started' });

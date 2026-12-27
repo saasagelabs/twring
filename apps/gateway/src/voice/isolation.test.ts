@@ -592,6 +592,34 @@ describe('VoiceIsolation health', () => {
     });
   });
 
+  it.each(['speaker', 'earpiece'] as const)(
+    'sound missing here and there while the caller speaks, on %s: all of it is replayed',
+    (route) => {
+      for (let seed = 1; seed <= 20; seed += 1) {
+        const h = harness(route);
+        h.prove();
+        const levels = speech(seed, [800, 2_500], [250, 700], 4_000);
+        const from = h.plainSent.length;
+        const answered = new Set<number>();
+        levels.forEach((level, i) => {
+          h.plain({ plain: level });
+          if (i % 3 !== 0 && !h.types().includes('reopen')) {
+            h.clean({ clean: level });
+            if (h.isolation.feed() === 'clean') answered.add(i);
+          }
+          h.clock.now += 20;
+        });
+        expect(h.trips()[0]).toMatchObject({ reason: 'behind', lostMs: 0 });
+        const heard = new Set(h.toStt);
+        const lost = levels.filter(
+          (level, i) => level === NEAR && !heard.has(h.plainSent[from + i]!) && !answered.has(i),
+        );
+        // What is missing before the backlog counts as growing (100 ms, five frames) is accepted.
+        expect(lost.length).toBeLessThanOrEqual(5);
+      }
+    },
+  );
+
   it('one that falls behind before the first proof is replaced as well', () => {
     const h = harness('earpiece');
     h.run(100);

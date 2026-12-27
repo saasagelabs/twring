@@ -71,6 +71,12 @@ export const SHORT_BURST_FRAMES = 10;
 export const STALL_MS = 300;
 export const BEHIND_MS = 300;
 export const BEHIND_FOR_MS = 1_000;
+/**
+ * Skipped sound went missing while the backlog grew, not at its end: the replay starts where it first
+ * passed this much, though no further back than the cap. Guesses.
+ */
+export const GROWING_MS = 100;
+export const GROWING_REPLAY_MS = 3_000;
 /** Times the cleaned stream may fall behind before the call goes on without it. Guess. */
 export const BEHIND_LOCK = 5;
 /** Isolation removing the caller at the ear this often is off for the call. */
@@ -230,6 +236,7 @@ export class VoiceIsolation {
   /** Smallest lead of the plain stream over the cleaned one: its lead at a standing start. */
   private baseLead: number | undefined;
   private behindSince: number | undefined;
+  private growingSince: number | undefined;
   /** For the whole call: a new track does not forgive them. */
   private behinds = 0;
 
@@ -271,6 +278,8 @@ export class VoiceIsolation {
     this.lagMax = Math.max(this.lagMax, backlogMs);
     if (backlogMs <= BEHIND_MS) this.behindSince = undefined;
     else this.behindSince ??= now;
+    if (backlogMs <= GROWING_MS) this.growingSince = undefined;
+    else this.growingSince ??= now;
     if (this.current === 'plain') {
       if (this.isBehind(now)) this.fellBehind(now);
       return [samples];
@@ -468,7 +477,7 @@ export class VoiceIsolation {
       return this.trip(now, 'stall', this.afterLastClean());
     }
     if (this.isBehind(now)) {
-      const replay = this.trip(now, 'behind', now - this.backlogMs());
+      const replay = this.trip(now, 'behind', this.fellBehindAt(now));
       this.fellBehind(now);
       return replay;
     }
@@ -651,6 +660,11 @@ export class VoiceIsolation {
     return Math.max(0, (this.plainFrames - this.cleanFrames - this.baseLead) * FRAME_MS);
   }
 
+  private fellBehindAt(now: number): number {
+    const grew = (this.growingSince ?? now) - GROWING_MS;
+    return Math.min(now - this.backlogMs(), Math.max(grew, now - GROWING_REPLAY_MS));
+  }
+
   private isBehind(now: number): boolean {
     return this.behindSince !== undefined && now - this.behindSince >= BEHIND_FOR_MS;
   }
@@ -679,6 +693,7 @@ export class VoiceIsolation {
     this.plainSinceClean = 0;
     this.baseLead = undefined;
     this.behindSince = undefined;
+    this.growingSince = undefined;
   }
 
   /** In shadow mode STT already got every plain frame. */

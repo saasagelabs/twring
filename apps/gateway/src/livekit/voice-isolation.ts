@@ -28,6 +28,8 @@ export interface IsolationLease {
 
 export interface VoiceIsolationProvider {
   acquire(): IsolationLease | { refused: 'cap' | 'load' | 'disabled' };
+  /** Whether the server has room for the work of a fresh stream under a lease it gave. */
+  canReopen(): boolean;
   /** A stream would not start, or stopped by itself. */
   streamFailed(): void;
   /** Leases out now. */
@@ -89,6 +91,7 @@ export async function loadVoiceIsolation(options: {
         },
       };
     },
+    canReopen: () => !disabled && loadPerCore() <= MAX_LOAD_PER_CORE,
     streamFailed() {
       if (disabled) return;
       const at = now();

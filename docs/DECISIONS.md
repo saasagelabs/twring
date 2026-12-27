@@ -2583,7 +2583,8 @@ alone, "a television was removed" and "the caller was removed" look the same.
 - A busy moment on the server makes the isolated stream skip up to 600 ms of sound for good, while what
   follows is no later than before (20 to 30 ms, measured in a real room). That is a change back to plain,
   not the end of isolation. A stream that is truly late would delay every turn and looks the same, so
-  neither is used again: the gateway opens a fresh one, to be proven like the first. The fifth time in
+  neither is used again: the gateway opens a fresh one, to be proven like the first. Not while the
+  server is still busy: then isolation ends for the call. The fifth time in
   one call ends isolation.
 - The package and its stream stay in `src/livekit`; the decisions are pure code in `src/voice/isolation.ts`.
 - **Packaging:** `@livekit/noise-cancellation-node` is under LiveKit's terms, not open source. It is an

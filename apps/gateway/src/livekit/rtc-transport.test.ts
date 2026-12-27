@@ -88,6 +88,7 @@ const CALLER = { identity: 'caller', trackPublications: new Map() };
 
 function fakeProvider(refused?: 'cap') {
   const state = { active: 0, failed: 0, acquired: 0 };
+  const server = { busy: false };
   const provider: VoiceIsolationProvider = {
     acquire() {
       if (refused !== undefined) return { refused };
@@ -100,12 +101,13 @@ function fakeProvider(refused?: 'cap') {
         },
       };
     },
+    canReopen: () => !server.busy,
     streamFailed: () => {
       state.failed += 1;
     },
     active: () => state.active,
   };
-  return { provider, state };
+  return { provider, state, server };
 }
 
 async function connected(
@@ -309,6 +311,46 @@ describe('LiveKitRtcTransport caller audio', () => {
     stream('TR_1', false).frame(960);
     await flushMicrotasks();
     expect(frames.plain).toBe(1);
+  });
+
+  it('no fresh isolated stream on a busy server: isolation ends, and is no fault', async () => {
+    const { provider, state, server } = fakeProvider();
+    const { transport, track, stream, events } = await connected(provider);
+    track('TR_1');
+    server.busy = true;
+    transport.restartIsolation();
+    expect(events.at(-1)).toEqual({ type: 'isolation_unavailable', reason: 'load' });
+    expect(stream('TR_1', true).cancelled).toBe(true);
+    expect(sdk.streams.filter((s) => s.clean)).toHaveLength(1);
+    expect(state).toEqual({ active: 0, failed: 0, acquired: 1 });
+  });
+
+  it('a fresh isolated stream that never delivers is a failed start', async () => {
+    const { provider, state } = fakeProvider();
+    const { transport, track, stream, events } = await connected(provider);
+    track('TR_1');
+    stream('TR_1', true).frame(320);
+    await flushMicrotasks();
+    transport.restartIsolation();
+    for (let i = 0; i < 100; i += 1) stream('TR_1', false).frame(960);
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toEqual({ type: 'isolation_unavailable', reason: 'start_failed' }),
+    );
+    expect(state).toMatchObject({ active: 0, failed: 1 });
+  });
+
+  it('after a track change restartIsolation replaces the new track’s stream', async () => {
+    const { provider, state } = fakeProvider();
+    const { transport, track } = await connected(provider);
+    track('TR_1');
+    track('TR_2');
+    transport.restartIsolation();
+    expect(sdk.streams.filter((s) => s.clean).map((s) => [s.sid, s.cancelled])).toEqual([
+      ['TR_1', true],
+      ['TR_2', true],
+      ['TR_2', false],
+    ]);
+    expect(state).toEqual({ active: 1, failed: 0, acquired: 1 });
   });
 
   it('stopIsolation ends only the isolated stream, for good', async () => {

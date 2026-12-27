@@ -291,6 +291,12 @@ export class LiveKitRtcTransport implements MediaTransport {
   restartIsolation(): void {
     const { clean, lease } = this;
     if (this.closed || clean === undefined || lease === undefined) return;
+    if (this.isolation?.canReopen() !== true) {
+      // A busy server is what made it fall behind. Nobody's fault, so not counted as a failure.
+      this.stopIsolation();
+      this.handlers?.onEvent({ type: 'isolation_unavailable', reason: 'load' });
+      return;
+    }
     this.cancelClean();
     try {
       this.clean = this.openClean(clean.track, clean.sid, lease);
