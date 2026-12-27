@@ -229,7 +229,7 @@ function enhancerFactory(module: unknown): () => Enhancer {
       : undefined;
   if (!isFactory(create)) throw new Error('audioEnhancement missing');
   return () => {
-    const enhancer = create({ model: MODEL, modelParameters: { enhancementLevel: 0.8 } });
+    const enhancer = create({ model: MODEL, modelParameters: { enhancementLevel: 1 } });
     if (!isEnhancer(enhancer)) throw new Error('unexpected ai-coustics enhancer');
     return enhancer;
   };

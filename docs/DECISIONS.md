@@ -2554,7 +2554,8 @@ the agent as a question, and it ducks, pauses and cuts the agent off.
 ### Decision
 
 - The gateway filters the caller's one audio stream inline, frame by frame, with ai-coustics Voice
-  Focus S at level 0.8, before anything else hears it. It keeps the voice near the phone and removes
+  Focus S at level 1 (its strongest; at 0.8 more of a television came through on the bench and no more
+  of a caller in a quiet room), before anything else hears it. It keeps the voice near the phone and removes
   the rest. It adds about 30 ms and takes about 4% of a core per call, on the event loop (0.6 ms for a
   20 ms frame).
 - Every consumer (STT, duck, voice pause, speech gate, speech statistics) hears the cleaned audio, so a
@@ -2592,6 +2593,9 @@ television in on two owner tests, and was removed with it.
 - The licence terms.
 - What leaves the server: the package is given the room's LiveKit token, and what it sends is not confirmed.
 - Languages, and real rooms with real phones.
+- A fault inside the native library ends the whole process and every call on it. Seen once on the bench,
+  when two filters had the same room, person and track, which the gateway never does.
+- Closing the last filter in use blocks the event loop for about 160 ms (measured on Windows).
 
 ### Rollback
 

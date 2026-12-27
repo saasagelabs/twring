@@ -83,12 +83,12 @@ describe('loadVoiceIsolation', () => {
     expect(logger.names()).toEqual(['isolation_package_unavailable']);
   });
 
-  it('asks for Voice Focus S at 0.8, refuses the fifth call and frees a place on close', async () => {
+  it('asks for Voice Focus S at full strength, refuses the fifth call and frees a place on close', async () => {
     const { fake, provider, acquire } = await loaded();
     const filters = [acquire(), acquire(), acquire(), acquire()];
     expect(fake.created.at(-1)).toEqual({
       model: 'quailVfS',
-      modelParameters: { enhancementLevel: 0.8 },
+      modelParameters: { enhancementLevel: 1 },
     });
     expect(provider.acquire()).toEqual({ refused: 'cap' });
     filters[0]!.close();
