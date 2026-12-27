@@ -136,7 +136,7 @@ export async function runAdminCli(
       break;
     default:
       out(
-        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], billing:show <id>, billing:grant <id>, billing:testers, billing:founding, billing:backfill, account:find <email>, account:delete <email> --user <id> --yes, ip, register, address, probe, unregister',
+        'Commands: code admin|member, people, remove <id>, status, first-admin, connector-code <id>, usage [days], billing:show <id>, billing:grant <id>, billing:testers, billing:founding, billing:backfill, account:find <email> (or --twring-id <code>, --username <name>), account:delete <email> --user <id> --yes, ip, register, address, probe, unregister',
       );
       return 2;
   }

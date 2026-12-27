@@ -59,6 +59,11 @@ export interface MeRoutesOptions {
    * keeps it, so a person who only clears their data is not sent back through the daily limit.
    */
   places?: { forget(userId: string, email: string | undefined): Promise<number> };
+  /**
+   * The Twring ID and username (ADR-066). Only Delete account removes them, leaving a keyed hash
+   * of the username. Throws when it cannot, so the deletion is seen to fail and repeated.
+   */
+  identity?: { forget(userId: string): number };
   /** Self-hosted: the person and their paired phones go last, so their token stops working. */
   selfhost?: { deletePerson(userId: string): Promise<void> };
 }
@@ -77,7 +82,7 @@ function sendError(
  * The calling user's own data (SECURITY §20). `DELETE /v1/me/data` removes their saved agents,
  * sealed credentials, and call history, after ending any call still running, and reports counts.
  * Chat messages (with any opt-in call transcripts) are removed here; call audio is never kept.
- * `?scope=account` (Delete account) also removes the person's place.
+ * `?scope=account` (Delete account) also removes the person's place, Twring ID and username.
  */
 export function registerMeRoutes(app: FastifyInstance, options: MeRoutesOptions): void {
   const { stores } = options;
@@ -263,6 +268,7 @@ export function createUserDataDeleter(
     await options.notes?.deleteAllForUser(userId);
     await options.speechUsage?.deleteAllForUser(userId);
     await options.billing?.deleteAllForUser(userId);
+    const identities = scope === undefined ? 0 : (options.identity?.forget(userId) ?? 0);
     // Last of the hosted stores: a Delete account whose sign-in step then fails leaves a working
     // account, which simply asks for a place again (subject to the daily limit).
     const places =
@@ -278,6 +284,7 @@ export function createUserDataDeleter(
         speech_keys: speechKeys,
         scope: scope === undefined ? 'data' : 'account',
         places,
+        identities,
       },
       'user data deleted',
     );

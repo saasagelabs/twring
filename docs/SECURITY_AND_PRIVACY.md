@@ -276,7 +276,7 @@ Agent credential removal must immediately stop future use. The gateway enforces 
 
 When someone asks by email to delete their account, the operator runs the app's own Delete account sequence inside the running gateway, with no restart. It needs `ACCOUNT_ADMIN_SOCKET` set (a Unix socket, mode 0600, never TCP). On the server, as the user that runs the gateway:
 
-1. `node dist/admin-cli.js account:find <email>` lists matching accounts (user id, joined date, live calls, counts). Check it is the right person.
+1. `node dist/admin-cli.js account:find <email>` lists matching accounts (user id, joined date, live calls, counts, and with `IDENTITY_ENABLED` the Twring ID and username). `account:find --twring-id <code>` and `account:find --username <name>` find the same account; `matched_old_username` means the person has since left that name. Check it is the right person.
 2. `node dist/admin-cli.js account:delete <email> --user <id>` prints what would go and deletes nothing. Add `--yes` to delete. A person on a call is refused unless `--end-live-calls` is added. If an earlier run already removed the place, repeat with `--allow-missing-place` (the sequence is safe to repeat).
 3. Delete before the nightly backup when possible. Otherwise backups keep a copy until they rotate; say so in the reply.
 4. Delete the sign-in account (the Supabase auth user) right after.

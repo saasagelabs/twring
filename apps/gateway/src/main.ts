@@ -19,6 +19,7 @@ import {
   type CallTranscript,
 } from '@twring/contracts';
 
+import { existsSync } from 'node:fs';
 import { statfs, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
@@ -38,6 +39,7 @@ import {
   startAccountAdminSocket,
   type AccountAdminDeps,
 } from './me/account-admin';
+import { openIdentityStore } from './me/identity-store';
 import { buildSelfhost, ringPushWiring } from './selfhost/wiring';
 import { ConnectorHub } from './connectors/hub';
 import { E2eDeviceStore } from './e2e/devices-store';
@@ -757,6 +759,25 @@ const e2eDevices =
   env.PRIVATE_CHATS_ENABLED && threadStore
     ? new E2eDeviceStore(join(env.CORD_DATA_DIR, 'e2e.db'))
     : undefined;
+// Twring ID and username (ADR-066). Config requires BILLING_HASH_KEY with the flag. With the flag
+// off, a file left from when it was on is still opened, so Delete account clears it too. A file
+// that cannot be opened never stops startup: the routes answer 503.
+const identityDbPath = join(env.CORD_DATA_DIR, 'identity.db');
+const identityStore =
+  env.BILLING_HASH_KEY !== undefined && (env.IDENTITY_ENABLED || existsSync(identityDbPath))
+    ? openIdentityStore(identityDbPath, { hashKey: env.BILLING_HASH_KEY }, (error) => {
+        storeLogger.error(
+          { event: 'identity_store_unavailable', err: toSafeError(error) },
+          'identity.db could not be opened',
+        );
+        void ownerAlert?.(
+          'Twring: Twring IDs and usernames are off',
+          `identity.db in ${env.CORD_DATA_DIR} could not be opened. Calls and chats work, but ` +
+            'Settings cannot show the Twring ID or username, and Delete account fails while ' +
+            'IDENTITY_ENABLED is on. Repair the file, or turn IDENTITY_ENABLED off, and restart.',
+        );
+      })
+    : undefined;
 const fileService =
   env.FILES_ENABLED && threadStore && keys
     ? new FileService(
@@ -1160,6 +1181,11 @@ const app = buildApp({
     enabled: env.SPEECH_KEYS_ENABLED,
     writeRatePerMinute: env.SPEECH_KEY_WRITE_RATE_PER_MINUTE,
   },
+  identity: {
+    enabled: env.IDENTITY_ENABLED,
+    store: identityStore,
+    readRatePerMinute: env.API_READ_RATE_PER_MINUTE,
+  },
   usage: {
     dailyLimits,
     demoLine: { enabled: env.DEMO_LINE_ENABLED, limits: demoLimits },
@@ -1264,6 +1290,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
         if (fileSweepTimer) clearInterval(fileSweepTimer);
         await threadStore?.close();
         e2eDevices?.close();
+        identityStore?.close();
         ringService.close();
         if (adminServer) await adminServer.close();
         if (accountAdminServer) await accountAdminServer.close();

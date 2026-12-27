@@ -189,7 +189,7 @@ function validateSelfhost(
         | 'XAI_API_KEY',
         string
       >
-    > & { CALL_MAX_DURATION_S?: number; BILLING_MODE?: string },
+    > & { CALL_MAX_DURATION_S?: number; BILLING_MODE?: string; IDENTITY_ENABLED?: boolean },
   ctx: z.RefinementCtx,
 ): void {
   const issue = (key: string, message: string) =>
@@ -206,6 +206,11 @@ function validateSelfhost(
     issue(
       'BILLING_MODE',
       'must be off: paid plans are a hosted setting, not for a self-hosted server',
+    );
+  if (env.IDENTITY_ENABLED === true)
+    issue(
+      'IDENTITY_ENABLED',
+      'must be off: Twring IDs are a hosted setting, not for a self-hosted server',
     );
   if (env.DEEPGRAM_API_KEY === undefined && env.XAI_API_KEY === undefined) {
     issue('DEEPGRAM_API_KEY', 'or XAI_API_KEY is required when TWRING_MODE=selfhost');
@@ -505,8 +510,16 @@ export const gatewayEnvSchema = z
       .datetime({ offset: true })
       .transform((value) => new Date(value))
       .optional(),
-    /** Server secret for hashing emails and phone ids (HMAC-SHA256). Never logged. */
+    /**
+     * Server secret for hashing emails, phone ids and the usernames of deleted accounts
+     * (HMAC-SHA256). Never logged, and never changed: the kept hashes would stop matching.
+     */
     BILLING_HASH_KEY: z.string().min(32).optional(),
+    /**
+     * The Twring ID and username in Settings (ADR-066). Off: the routes answer 404. Needs
+     * BILLING_HASH_KEY. Hosted only.
+     */
+    IDENTITY_ENABLED: envBoolean.default(false),
     /** Accounts never limited or charged (the owner only; never a store review login). Ids. */
     BILLING_COMPLIMENTARY_USERS: userIdList,
     /**
@@ -877,6 +890,13 @@ export const gatewayEnvSchema = z
         code: 'custom',
         path: ['BILLING_HASH_KEY'],
         message: `is required when BILLING_MODE=${env.BILLING_MODE}`,
+      });
+    }
+    if (!selfhost && env.IDENTITY_ENABLED && env.BILLING_HASH_KEY === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BILLING_HASH_KEY'],
+        message: 'is required when IDENTITY_ENABLED=true',
       });
     }
     if (env.REVENUECAT_WEBHOOK_AUTH !== undefined && env.REVENUECAT_SECRET_KEY === undefined) {

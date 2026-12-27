@@ -358,6 +358,7 @@ describe('loadGatewayEnv', () => {
       APPLE_SIGNIN_CLIENT_ID: 'com.twring.app',
       SERVICE_DAILY_CALL_SECONDS: 0,
       BILLING_MODE: 'off',
+      IDENTITY_ENABLED: false,
       GUIDE_PRICING_PHASE: 'today',
       TESTER_MONTH_ENDS_AT: new Date('2027-03-02T23:59:59Z'),
       LIVEKIT_MONTHLY_PARTICIPANT_MINUTES: 0,
@@ -1253,6 +1254,11 @@ describe('loadGatewayEnv self-hosted mode', () => {
       expect(() => selfhost({ BILLING_MODE: mode })).toThrow(/BILLING_MODE: .*self-hosted/);
     }
   });
+  it('has no Twring IDs or usernames (ADR-066)', () => {
+    expect(selfhost().IDENTITY_ENABLED).toBe(false);
+    expect(selfhost({ IDENTITY_ENABLED: 'false' }).IDENTITY_ENABLED).toBe(false);
+    expect(() => selfhost({ IDENTITY_ENABLED: 'true' })).toThrow(/IDENTITY_ENABLED: .*self-hosted/);
+  });
   it.each([
     ['BILLING_START_AT', '2027-02-01T00:00:00Z'],
     ['BILLING_HASH_KEY', 'k'.repeat(32)],
@@ -1465,6 +1471,23 @@ describe('paid plans settings at the edges (ADR-057)', () => {
   });
   it('reports both missing settings for on at once', () => {
     expect(() => load({ BILLING_MODE: 'on' })).toThrow(/BILLING_HASH_KEY[\s\S]*BILLING_START_AT/);
+  });
+});
+
+describe('Twring ID and username (ADR-066)', () => {
+  const load = (overrides: Record<string, string | undefined> = {}) =>
+    loadGatewayEnv(gatewayEnvFixture(overrides));
+
+  it('is off by default and needs the hash key when on', () => {
+    expect(load().IDENTITY_ENABLED).toBe(false);
+    expect(() => load({ IDENTITY_ENABLED: 'true' })).toThrow(/BILLING_HASH_KEY/);
+    expect(() => load({ IDENTITY_ENABLED: 'true', BILLING_HASH_KEY: '' })).toThrow(
+      /BILLING_HASH_KEY/,
+    );
+    const env = load({ IDENTITY_ENABLED: 'true', BILLING_HASH_KEY: 'k'.repeat(32) });
+    expect(env.IDENTITY_ENABLED).toBe(true);
+    // Paid plans stay as they were.
+    expect(env.BILLING_MODE).toBe('off');
   });
 });
 
