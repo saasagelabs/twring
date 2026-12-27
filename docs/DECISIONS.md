@@ -2714,7 +2714,9 @@ Waiting for a second sentence would mean a first answer to nonsense.
 - **Choosing Tamil** (2026-12-28): a server with `TRIAL_LANGUAGES=ta` also lists it under "Language you
   speak", for apps from 1.1.1 on. Calls then start in Tamil, on the hearing and voice a switched call
   uses (a Deepgram or Grok voice gives way to the default Cartesia voice), voice notes are written down in
-  Tamil, and approvals are answered on the phone. Nothing listens for a language on such a call, nor
+  Tamil, and approvals are answered on the phone. `ta` needs the server's
+  Deepgram and Cartesia keys, and Deepgram hears it even for a person who chose Grok hearing, as xAI
+  does not list Tamil. Nothing listens for a language on such a call, nor
   for anyone who chose English again.
 
 ### Consequences

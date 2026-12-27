@@ -273,7 +273,8 @@ describe('Indonesian trial: Twring lines and approvals (ADR-059)', () => {
 
   it('takes no spoken answer as a decision, not even English', () => {
     for (const said of ['ya', 'tidak', 'yes', 'no', 'okay', 'boleh'])
-      expect(approvalVoiceDecision(said, 'Nova', 'id')).toBeUndefined();
+      for (const language of ['id', 'ta'] as const)
+        expect(approvalVoiceDecision(said, 'Nova', language)).toBeUndefined();
     expect(approvalVoiceDecision('yes', 'Nova', 'fr')).toBe('approve');
   });
 });

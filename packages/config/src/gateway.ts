@@ -633,7 +633,7 @@ export const gatewayEnvSchema = z
     STT_FALLBACK: z.enum(['cartesia', 'off']).optional(),
     /**
      * Trial languages this server offers (ADR-059), comma-separated, e.g. `id,ta`. Only known trial
-     * codes are accepted. Unset: none, and the language list is exactly the ten open languages.
+     * codes are accepted; `ta` needs the Deepgram and Cartesia keys. Unset: none, and the language list is exactly the ten open languages.
      */
     TRIAL_LANGUAGES: z
       .string()
@@ -809,6 +809,15 @@ export const gatewayEnvSchema = z
       .optional(),
   })
   .superRefine((env, ctx) => {
+    if (
+      env.TRIAL_LANGUAGES.includes('ta') &&
+      (!env.DEEPGRAM_API_KEY?.trim() || !env.CARTESIA_API_KEY?.trim())
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TRIAL_LANGUAGES'],
+        message: 'ta needs DEEPGRAM_API_KEY to hear Tamil and CARTESIA_API_KEY to speak it',
+      });
     if ((env.SERVICE_NOTICE_ID === undefined) !== (env.SERVICE_NOTICE_TEXT === undefined))
       ctx.addIssue({
         code: 'custom',

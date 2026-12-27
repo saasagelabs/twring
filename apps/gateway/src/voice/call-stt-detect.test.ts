@@ -55,6 +55,27 @@ function build({ detect = true, sttModel = 'flux-general-en', live = false } = {
   return { call, sttFor, made, detectors, health, logger, scheduler };
 }
 
+describe('a call that starts in Tamil (ADR-069)', () => {
+  it('hears Tamil and English on v1.5 at 0.7, then on the backup key, never Cartesia', () => {
+    const t = build({ live: true });
+    t.sttFor([], undefined, {
+      deepgram: { apiKey: 'twring-dg', source: 'twring' },
+      listening: 'deepgram',
+      language: 'ta',
+    });
+    expect(t.made.map((m) => m.options)).toEqual(
+      ['twring-dg', 'dg-backup'].map((apiKey) => ({
+        apiKey,
+        model: DETECTOR,
+        name: `deepgram-${DETECTOR}`,
+        languageHints: ['en', 'ta'],
+        keyterms: [],
+        eotThreshold: 0.7,
+      })),
+    );
+  });
+});
+
 describe('who is listened to for their language (ADR-068)', () => {
   it('a person who never chose one: a second session with no hint, on the same key', async () => {
     const t = build();

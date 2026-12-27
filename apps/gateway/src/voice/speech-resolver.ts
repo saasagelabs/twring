@@ -136,6 +136,8 @@ export function createSpeechResolver(options: {
       // A server on its own xAI key hears on xAI unless the person's own Deepgram key is here.
       if (options.xai !== undefined && resolved.deepgram === undefined) resolved.listening = 'xai';
       const language = await readLanguage(userId);
+      // xAI does not list Tamil, so Deepgram hears it whatever the person chose (ADR-069).
+      if (language === 'ta' && resolved.deepgram !== undefined) resolved.listening = 'deepgram';
       if (language !== 'en') resolved.language = language;
       else if (
         options.neverChoseLanguage !== undefined &&

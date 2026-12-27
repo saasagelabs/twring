@@ -1406,7 +1406,16 @@ describe('trial languages (ADR-059)', () => {
   it('reads a comma list of known trial codes', () => {
     expect(load({ TRIAL_LANGUAGES: 'id' }).TRIAL_LANGUAGES).toEqual(['id']);
     expect(load({ TRIAL_LANGUAGES: ' id , id' }).TRIAL_LANGUAGES).toEqual(['id']);
-    expect(load({ TRIAL_LANGUAGES: 'id,ta' }).TRIAL_LANGUAGES).toEqual(['id', 'ta']);
+  });
+  it('offers Tamil only where Deepgram can hear it and Cartesia speak it (ADR-069)', () => {
+    const keys = { DEEPGRAM_API_KEY: 'dg', CARTESIA_API_KEY: 'ct' };
+    expect(load({ ...keys, TRIAL_LANGUAGES: 'id,ta' }).TRIAL_LANGUAGES).toEqual(['id', 'ta']);
+    for (const missing of Object.keys(keys))
+      expect(() => load({ ...keys, [missing]: undefined, TRIAL_LANGUAGES: 'ta' })).toThrow(
+        /TRIAL_LANGUAGES/,
+      );
+  });
+  it('reads the hearing service', () => {
     expect(load({ TRIAL_ID_STT: 'deepgram' }).TRIAL_ID_STT).toBe('deepgram');
   });
   it('refuses an open language, an unknown code or an unknown hearing service', () => {

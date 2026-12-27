@@ -176,8 +176,9 @@ export interface VoiceListOptions {
   /** With `xaiServer`: the caller has their own Deepgram key. */
   deepgram?: boolean;
   /**
-   * The caller's language. Only `id` changes the list (ADR-059): the Indonesian voices are added
-   * and Grok voices list `id` too. The repository reads `id` only while the trial is on.
+   * The caller's language. Only a trial language changes the list (ADR-059): for `id` the Indonesian
+   * voices are added and Grok voices list it too; for `ta` the Cartesia voices list it. The
+   * repository reads either only while this server offers it.
    */
   language?: SpeakerLanguage;
 }
