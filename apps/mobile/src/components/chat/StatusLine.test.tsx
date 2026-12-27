@@ -1,4 +1,4 @@
-import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { Children, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 
 vi.mock('react-native', () => ({
@@ -17,8 +17,8 @@ vi.mock('react-native-reanimated', () => ({
   withRepeat: () => 0,
   withTiming: () => 0,
 }));
-vi.mock('@/components/GhostButton', () => ({ GhostButton: () => null }));
 vi.mock('@/theme/tokens', () => ({
+  radius: { pill: 999 },
   usePalette: () => ({ accent: 'a', danger: 'd', textTertiary: 't', textSecondary: 's' }),
   type: { body: { fontSize: 15 }, microLabel: { fontSize: 11 }, caption: { fontSize: 12 } },
 }));
@@ -53,4 +53,34 @@ it('the working line still keeps to one line', () => {
     label: 'Reading files',
   });
   expect(working.props.numberOfLines).toBe(1);
+});
+
+it('Stop sits right after the working words, with a full touch target', () => {
+  const onStop = vi.fn();
+  const line = StatusLine({
+    name: 'Hermes',
+    content: { kind: 'working', text: 'Working…' },
+    onStop,
+    onRetry: vi.fn(),
+    onDelete: vi.fn(),
+  });
+  type Any = {
+    children?: ReactNode;
+    accessibilityLabel?: string;
+    onPress?: () => void;
+    style?: { flex?: number; minHeight?: number };
+  };
+  const parts = Children.toArray((line as ReactElement<Any>).props.children)
+    .flatMap((part) =>
+      isValidElement<Any>(part) && part.type === Fragment
+        ? Children.toArray(part.props.children)
+        : [part],
+    )
+    .filter((part) => isValidElement<Any>(part));
+  const at = parts.findIndex((part) => part.props.accessibilityLabel === 'Stop');
+  // Words, dots, Stop: nothing between them that could push Stop to the other side.
+  expect(parts.slice(at - 2, at).some((part) => part.props.style?.flex)).toBe(false);
+  expect(parts[at].props.style?.minHeight).toBeGreaterThanOrEqual(48);
+  parts[at].props.onPress?.();
+  expect(onStop).toHaveBeenCalledOnce();
 });

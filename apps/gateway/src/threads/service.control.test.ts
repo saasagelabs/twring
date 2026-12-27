@@ -399,6 +399,18 @@ describe('control turns: beside the running turn', () => {
     });
   });
 
+  it('still shows the latest progress when its timer fires just before the clock says so', async () => {
+    const t = setup();
+    const main = await working(t);
+    main.adapter.push(ev('activity', { label: 'Reading files' }));
+    await settle(); // the frame now waits for its timer
+    const clock = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => clock() - 60);
+    await until(() => progressOf(t).some((f) => 'activity' in f));
+    // While it still works: a turn that ends sends what is left anyway.
+    expect(await statusOf(t, main.message.id)).toBe('working');
+  });
+
   it('repeats nothing once the running turn is over', async () => {
     const t = setup();
     const main = await working(t);

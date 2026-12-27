@@ -2125,7 +2125,14 @@ export class ThreadService {
         this.options.notify(userId, progressFrame());
       } else {
         progressPending = true;
-        progressTimer ??= setTimeout(progress, 250 - (now - lastProgress));
+        // A timer can fire a millisecond before the clock says so: it must then be set again.
+        progressTimer ??= setTimeout(
+          () => {
+            progressTimer = undefined;
+            progress();
+          },
+          250 - (now - lastProgress),
+        );
       }
     };
     const timed = async <T>(promise: Promise<T>, ms: number): Promise<T> => {

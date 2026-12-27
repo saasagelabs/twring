@@ -9,9 +9,8 @@ import Animated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import { GhostButton } from '@/components/GhostButton';
 import { font } from '@/theme/fonts';
-import { usePalette, type } from '@/theme/tokens';
+import { radius, usePalette, type } from '@/theme/tokens';
 import type { StatusLineContent } from './status-line';
 
 function Dot({ delay, color, still }: { delay: number; color: string; still: boolean }) {
@@ -24,8 +23,9 @@ function Dot({ delay, color, still }: { delay: number; color: string; still: boo
   return <Animated.View style={[styles.dot, { backgroundColor: color }, motion]} />;
 }
 
-/** The room the newest message keeps free for the status line. */
-export const STATUS_LINE_ROOM = 40;
+/** The room the newest message keeps free for the status line: a full touch target, so Stop never
+ * lies over a message. */
+export const STATUS_LINE_ROOM = 48;
 
 /**
  * Lies over the bottom of the list, so status changes never move the list or the keyboard and an
@@ -75,8 +75,29 @@ export function StatusLine({
             <Dot delay={150} color={palette.accent} still={reduced} />
             <Dot delay={300} color={palette.accent} still={reduced} />
           </View>
-          <View style={styles.spacer} />
-          <GhostButton label="Stop" accessibilityHint={`Stops ${name}`} onPress={onStop} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Stop"
+            accessibilityHint={`Stops ${name}`}
+            style={styles.stop}
+            onPress={onStop}
+          >
+            {({ pressed }) => (
+              <View
+                style={[
+                  styles.stopPill,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.border,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <View style={[styles.stopMark, { backgroundColor: palette.textPrimary }]} />
+                <Text style={[styles.stopLabel, { color: palette.textPrimary }]}>Stop</Text>
+              </View>
+            )}
+          </Pressable>
         </>
       )}
       {content.kind === 'status' && (
@@ -129,7 +150,19 @@ const styles = StyleSheet.create({
   working: { flexShrink: 1, fontSize: type.body.fontSize, fontStyle: 'italic' },
   dots: { flexDirection: 'row', gap: 3 },
   dot: { width: 5, height: 5, borderRadius: 3 },
-  spacer: { flex: 1 },
+  // Beside the words it belongs to, on the agent's side: at the right it met the person's own bubble.
+  stop: { minHeight: STATUS_LINE_ROOM, justifyContent: 'center', paddingHorizontal: 6 },
+  stopPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    minHeight: 32,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+  },
+  stopMark: { width: 9, height: 9, borderRadius: 2 },
+  stopLabel: { fontFamily: font.bodyEmphasis, fontSize: type.caption.fontSize },
   status: { flex: 1, fontFamily: font.mono, fontSize: type.microLabel.fontSize },
   retry: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 8 },
   retryLabel: { fontFamily: font.bodyEmphasis, fontSize: type.caption.fontSize },
