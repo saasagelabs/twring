@@ -197,8 +197,10 @@ export function voiceList(options: VoiceListOptions = { cartesia: false }): Voic
     options.xaiServer && !options.deepgram
       ? []
       : DEEPGRAM_VOICES.map(({ id, label }): Voice => ({ id, label, languages: ENGLISH_ONLY }));
-  // `id` appears only in an Indonesian speaker's list: apps before the trial reject the code.
+  // `id` and `ta` appear only in their speaker's list: apps before the trial reject the codes.
   const indonesian = options.language === 'id';
+  const cartesiaLanguages: Voice['languages'] =
+    options.language === 'ta' ? [...SPEAKER_LANGUAGES, 'ta'] : ALL_LANGUAGES;
   const cartesia = options.cartesia
     ? [
         ...(indonesian
@@ -208,7 +210,11 @@ export function voiceList(options: VoiceListOptions = { cartesia: false }): Voic
               languages: ['id'],
             }))
           : []),
-        ...CARTESIA_VOICES.map(({ id, label }): Voice => ({ id, label, languages: ALL_LANGUAGES })),
+        ...CARTESIA_VOICES.map(({ id, label }): Voice => ({
+          id,
+          label,
+          languages: cartesiaLanguages,
+        })),
       ]
     : [];
   const xaiLanguages: Voice['languages'] = indonesian

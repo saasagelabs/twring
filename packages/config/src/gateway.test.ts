@@ -1406,10 +1406,11 @@ describe('trial languages (ADR-059)', () => {
   it('reads a comma list of known trial codes', () => {
     expect(load({ TRIAL_LANGUAGES: 'id' }).TRIAL_LANGUAGES).toEqual(['id']);
     expect(load({ TRIAL_LANGUAGES: ' id , id' }).TRIAL_LANGUAGES).toEqual(['id']);
+    expect(load({ TRIAL_LANGUAGES: 'id,ta' }).TRIAL_LANGUAGES).toEqual(['id', 'ta']);
     expect(load({ TRIAL_ID_STT: 'deepgram' }).TRIAL_ID_STT).toBe('deepgram');
   });
   it('refuses an open language, an unknown code or an unknown hearing service', () => {
-    for (const value of ['en', 'ta', 'id,xx'])
+    for (const value of ['en', 'te', 'id,xx'])
       expect(() => load({ TRIAL_LANGUAGES: value })).toThrow(/TRIAL_LANGUAGES/);
     expect(() => load({ TRIAL_ID_STT: 'xai' })).toThrow(/TRIAL_ID_STT/);
   });

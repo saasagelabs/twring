@@ -4,6 +4,7 @@ import {
   updateAgentRequestSchema,
   voiceIdSchema,
   voiceListResponseSchema,
+  type TrialLanguage,
 } from '@twring/contracts';
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
@@ -45,13 +46,13 @@ const oldVoiceListSchema = z.object({
   default_voice_id: z.string(),
 });
 
-async function stored(language: string, trial: readonly 'id'[] = []) {
+async function stored(language: string, trial: readonly TrialLanguage[] = []) {
   const rows = new MemoryCollection<LanguageRecord>();
   await rows.update(() => ({ items: [{ user_id: 'alice', language }], result: 0 }));
   return new LanguageRepository(rows, trial);
 }
 
-async function app(trial: readonly 'id'[]) {
+async function app(trial: readonly TrialLanguage[]) {
   const store = new LanguageRepository(new MemoryCollection(), trial);
   const server = Fastify();
   registerLanguageRoutes(server, {
@@ -226,7 +227,12 @@ describe('Indonesian trial: TTS router (ADR-059)', () => {
     const archie = CARTESIA_VOICES.find((v) => v.id === 'cartesia-archie-en')!.voiceUuid;
     r.forCall('flux-gemma-en', { language: 'ta' }, { noBackup: true });
     r.forCall('cartesia-archie-en', { language: 'ta' }, { noBackup: true });
-    expect(made).toEqual([`cartesia ${DEFAULT} ta`, `cartesia ${archie} ta`]);
+    r.forCall('xai-eve-en', { language: 'ta', xai: { apiKey: 'x', source: 'own' } });
+    expect(made).toEqual([
+      `cartesia ${DEFAULT} ta`,
+      `cartesia ${archie} ta`,
+      `cartesia ${DEFAULT} ta`,
+    ]);
   });
 
   it('never lets an Indonesian voice read another language: the default voice speaks', () => {
@@ -272,16 +278,44 @@ describe('Indonesian trial: Twring lines and approvals (ADR-059)', () => {
   });
 });
 
-describe('Tamil is never offered (ADR-069)', () => {
-  it('PUT ta is refused with the trial on or off, and no answer names it', async () => {
+describe('Tamil in the language list (ADR-069)', () => {
+  it('is refused, and named in no answer, where the server does not offer it', async () => {
     for (const trial of [[], ['id']] as const) {
       const { get, put } = await app(trial);
       expect((await put({ language: 'ta' })).statusCode).toBe(400);
       expect((await get()).body).not.toContain('"ta"');
     }
+    expect(await (await stored('ta', ['id'])).get('alice')).toBe('en');
   });
 
-  it('a voice list never names it', () => {
-    expect(JSON.stringify(voiceList({ cartesia: true }))).not.toContain('"ta"');
+  it('is listed and saved where the server offers it', async () => {
+    const { get, put } = await app(['id', 'ta']);
+    expect((await get()).json()).toEqual({ language: 'en', trial_languages: ['id', 'ta'] });
+    expect((await put({ language: 'ta' })).json()).toMatchObject({ language: 'ta' });
+    expect((await get()).json()).toMatchObject({ language: 'ta' });
+  });
+
+  it('is offered without Indonesian, whose voices stay away', async () => {
+    const { put } = await app(['ta']);
+    expect((await put({ language: 'id' })).statusCode).toBe(400);
+    expect(isAllowedVoice('cartesia-siti-en', ['ta'])).toBe(false);
+  });
+
+  it('an old app parses the answers and voices of anyone not on Tamil', async () => {
+    const { get, put } = await app(['id', 'ta']);
+    expect(oldLanguageSettingsSchema.safeParse((await get()).json()).success).toBe(true);
+    const saved: unknown = (await put({ language: 'es' })).json();
+    expect(oldLanguageSettingsSchema.safeParse(saved).success).toBe(true);
+    expect(JSON.stringify(voiceList({ cartesia: true, xai: true, language: 'hi' }))).not.toContain(
+      '"ta"',
+    );
+  });
+
+  it('only Cartesia voices say they speak it, in a Tamil speaker’s list', () => {
+    const list = voiceList({ cartesia: true, xai: true, language: 'ta' });
+    expect(voiceListResponseSchema.parse(list).voices).toHaveLength(list.voices.length);
+    for (const voice of list.voices)
+      expect(voice.languages?.includes('ta'), voice.id).toBe(voice.id.startsWith('cartesia-'));
+    expect(list.voices.some((voice) => isIndonesianVoice(voice.id))).toBe(false);
   });
 });

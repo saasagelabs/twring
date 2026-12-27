@@ -106,7 +106,8 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
       // Cartesia voice instead when Cartesia can speak, else the Deepgram voice as before.
       // Indonesian (ADR-059): only the Indonesian voices and Grok voices speak it, so any other
       // voice is spoken by Siti; an Indonesian voice never reads another language, so it gives
-      // way to the default voice when its owner no longer speaks Indonesian.
+      // way to the default voice when its owner no longer speaks Indonesian. Grok voices are not
+      // known to speak Tamil, so they give way to the default Cartesia voice too.
       const voiceId =
         language === 'id'
           ? canCartesia &&
@@ -118,7 +119,8 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
             ? CARTESIA_DEFAULT_VOICE_ID
             : language !== undefined &&
                 canCartesia &&
-                DEEPGRAM_VOICES.some((voice) => voice.id === requestedVoiceId)
+                (DEEPGRAM_VOICES.some((voice) => voice.id === requestedVoiceId) ||
+                  (language === 'ta' && xaiVoice(requestedVoiceId) !== undefined))
               ? CARTESIA_DEFAULT_VOICE_ID
               : requestedVoiceId;
       const defaultDeepgram = () =>

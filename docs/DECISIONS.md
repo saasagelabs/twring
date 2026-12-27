@@ -2129,7 +2129,7 @@ ten languages: any other code in a response breaks the whole parse.
 ### Decision
 
 - `TRIAL_LANGUAGES` (comma list, only known trial codes, default none) lists the trial languages a
-  server offers; today only `id`. Off, the server behaves exactly as before: a `PUT` of `id` is a
+  server offers; `id`, and since 2026-12-28 `ta` (ADR-069). Off, the server behaves exactly as before: a `PUT` of `id` is a
   400 like any unknown language, and a stored `id` reads as English (in the language repository,
   the one place that decides).
 - On, `PUT /v1/me/language` accepts `id`, and both language answers carry `trial_languages`. The
@@ -2710,8 +2710,12 @@ Waiting for a second sentence would mean a first answer to nonsense.
   backup speaks English only. Hearing stays, since it understands English. If Tamil hearing cannot reopen after a drop, English hearing takes over.
 - **After going back** the old voice never gets words in Tamil letters: the answer stops there, stays on the
   screen, and the same English line follows it.
-- `ta` is a trial code (ADR-059) that no server offers: `TRIAL_LANGUAGES` refuses it, it is never saved,
-  and no response names it, as today's apps reject unknown codes.
+- `ta` is a trial code (ADR-059). A switch by itself is never saved, and no response names it.
+- **Choosing Tamil** (2026-12-28): a server with `TRIAL_LANGUAGES=ta` also lists it under "Language you
+  speak", for apps from 1.1.1 on. Calls then start in Tamil, on the hearing and voice a switched call
+  uses (a Deepgram or Grok voice gives way to the default Cartesia voice), voice notes are written down in
+  Tamil, and approvals are answered on the phone. Nothing listens for a language on such a call, nor
+  for anyone who chose English again.
 
 ### Consequences
 

@@ -1010,14 +1010,16 @@ function speechSides(
       tts: { provider: tts, source: sourceOf(tts) },
     };
   }
+  // Grok voices give way to Cartesia's for Tamil, as in the TTS router (ADR-069).
+  const tamilOnCartesia = speech.language === 'ta' && speech.cartesia !== undefined;
   const tts =
-    xaiVoice(voiceId) !== undefined && speech.xai !== undefined
+    xaiVoice(voiceId) !== undefined && speech.xai !== undefined && !tamilOnCartesia
       ? 'xai'
       : cartesiaVoice(voiceId) !== undefined && speech.cartesia !== undefined
         ? 'cartesia'
         : speech.language !== undefined &&
             speech.cartesia !== undefined &&
-            DEEPGRAM_VOICES.some((voice) => voice.id === voiceId)
+            (tamilOnCartesia || DEEPGRAM_VOICES.some((voice) => voice.id === voiceId))
           ? 'cartesia'
           : 'deepgram';
   const stt = speech.listening === 'xai' && speech.xai !== undefined ? 'xai' : 'deepgram';

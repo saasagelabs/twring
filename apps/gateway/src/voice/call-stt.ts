@@ -119,7 +119,7 @@ export function createCallStt(
         const language = speech?.language;
         const ownKey = speech?.deepgram?.source === 'own';
         const indonesian = language === 'id';
-        // Only a call that switched by itself is in Tamil (ADR-069), and English is still heard.
+        // Tamil callers mix in English, and a call that switched by itself may go back (ADR-069).
         const tamil = language === 'ta';
         const model = indonesian
           ? INDONESIAN_STT_MODEL

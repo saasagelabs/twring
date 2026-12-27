@@ -632,9 +632,8 @@ export const gatewayEnvSchema = z
      */
     STT_FALLBACK: z.enum(['cartesia', 'off']).optional(),
     /**
-     * Trial languages this server offers (ADR-059), comma-separated, e.g. `id`. Only known trial
-     * codes are accepted, and not `ta`: today's apps cannot show it (ADR-069). Unset: none, and the
-     * language list is exactly the ten open languages.
+     * Trial languages this server offers (ADR-059), comma-separated, e.g. `id,ta`. Only known trial
+     * codes are accepted. Unset: none, and the language list is exactly the ten open languages.
      */
     TRIAL_LANGUAGES: z
       .string()
@@ -645,7 +644,7 @@ export const gatewayEnvSchema = z
           .map((entry) => entry.trim())
           .filter((entry) => entry !== ''),
       )
-      .pipe(z.array(z.enum(TRIAL_LANGUAGES).exclude(['ta'])))
+      .pipe(z.array(z.enum(TRIAL_LANGUAGES)))
       .transform((codes) => [...new Set(codes)]),
     /**
      * Which service hears Indonesian first on calls (ADR-059): `cartesia` (ink-preview, the
