@@ -399,7 +399,11 @@ No agents:
 
 No history:
 
-> Your completed calls will appear here.
+> No recent calls. Your calls and missed calls show up here.
+
+Under it, "Call an agent": up to three agents that can be called now, as faces side by side in the
+order of the Agents tab. A tap calls. With large text they are rows. A person with no agents gets
+`Connect an agent` instead.
 
 ## 21. Accessibility
 

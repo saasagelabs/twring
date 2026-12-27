@@ -17,6 +17,10 @@ export function offlineLine(agent: Agent): string {
     : "Its web address isn't answering";
 }
 
+/** The agent's computer is away or no longer linked. A web address reports nothing. */
+export const isOffline = (agent: Agent): boolean =>
+  agent.connector_online === false || agent.connector_removed === true;
+
 export interface HomeRow {
   line: string;
   /** A status or next step may wrap to two lines; a chat preview stays on one. */
@@ -43,7 +47,7 @@ export function homeRow(
   /** A private chat's opened last-message preview, when the phone has one. */
   opened?: string,
 ): HomeRow {
-  const offline = agent.connector_online === false || agent.connector_removed === true;
+  const offline = isOffline(agent);
   const aiApp = isAiApp(agent);
   const missed = unseenMissedAgents.has(agent.id);
   let line: string;
