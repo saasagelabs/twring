@@ -30,6 +30,9 @@ RUN pnpm --config.inject-workspace-packages=true --filter @twring/gateway \
     deploy --prod --frozen-lockfile /deploy \
   && rm -rf /deploy/node_modules/onnxruntime-node/bin/napi-v*/darwin \
     /deploy/node_modules/onnxruntime-node/bin/napi-v*/win32
+# Voice isolation (ADR-067) is LiveKit's own package, not open source, and works only on hosted
+# Twring's LiveKit Cloud: it is never part of this image. The gateway runs without it.
+RUN find /deploy/node_modules -depth -name '*noise-cancellation*' -exec rm -rf {} +
 
 FROM node:24-slim AS runtime
 # The published version (scripts/publish-image.sh), reported by /health as the release.
@@ -50,6 +53,8 @@ COPY --from=build /src/apps/gateway/dist ./dist
 # Fails the build if a package the bundles import is missing or has no binary for this platform.
 RUN --mount=type=bind,from=build,source=/src/apps/gateway/scripts/check-dist-deps.mjs,target=/tmp/check-dist-deps.mjs \
   node /tmp/check-dist-deps.mjs /app
+# Fails the build if any of LiveKit's voice isolation package is left (see the deps stage).
+RUN test -z "$(find /app/node_modules -name '*noise-cancellation*' -print -quit)"
 USER 10001:10001
 VOLUME ["/data"]
 EXPOSE 8080

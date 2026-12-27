@@ -21,11 +21,39 @@ import {
 } from '@livekit/rtc-node';
 
 import { FRAME_MS, SAMPLE_RATE, SAMPLES_PER_FRAME } from '../audio/pcm';
-import type { MediaTransport, TransportHandlers, TransportParams } from '../calls/transport';
+import type {
+  MediaTransport,
+  TransportEvent,
+  TransportHandlers,
+  TransportParams,
+} from '../calls/transport';
 import { CallerDataReader } from './caller-data';
+import type { IsolationLease, VoiceIsolationProvider } from './voice-isolation';
 
 /** How much gateway audio LiveKit may buffer ahead of playout. Small keeps barge-in snappy later. */
 const OUTPUT_QUEUE_MS = 200;
+/** The isolated stream runs at the STT rate. */
+const CLEAN_SAMPLE_RATE = 16_000;
+/** No isolated frame after this many plain ones (2 s): it did not start. */
+const CLEAN_START_FRAMES = 2_000 / FRAME_MS;
+/** Plain frames after the isolated stream stopped that may still be the track's own end (250 ms). */
+const CLEAN_OVER_FRAMES = Math.floor(250 / FRAME_MS);
+
+type FrameReader = ReadableStreamDefaultReader<AudioFrame>;
+
+/** The caller's audio with background voices removed (ADR-067), beside the plain stream. */
+interface CleanStream {
+  track: RemoteTrack;
+  sid: string;
+  reader: FrameReader;
+  started: boolean;
+  /** Plain frames read since it was opened. */
+  plainFrames: number;
+  /** It stopped by itself. Only a plain stream still going makes that a fault (see `checkClean`). */
+  over?: 'error' | 'ended';
+  /** Plain frames read since then. */
+  framesOver: number;
+}
 
 /**
  * MediaTransport over a LiveKit room via the Rust-backed Node SDK. All `@livekit/rtc-node` types
@@ -39,8 +67,19 @@ export class LiveKitRtcTransport implements MediaTransport {
   private handlers: TransportHandlers | undefined;
   private readingTrackSid: string | undefined;
   private closed = false;
+  /** Every caller stream being read, to cancel before the room goes. */
+  private readonly readers = new Set<FrameReader>();
+  private lease: IsolationLease | undefined;
+  private clean: CleanStream | undefined;
+  /** Voice isolation is over for this call (refused, failed or stopped). */
+  private isolationOff: boolean;
 
-  constructor(private readonly params: TransportParams) {}
+  constructor(
+    private readonly params: TransportParams,
+    private readonly isolation?: VoiceIsolationProvider,
+  ) {
+    this.isolationOff = isolation === undefined;
+  }
 
   async connect(handlers: TransportHandlers, signal: AbortSignal): Promise<void> {
     this.handlers = handlers;
@@ -123,10 +162,20 @@ export class LiveKitRtcTransport implements MediaTransport {
     });
   }
 
+  stopIsolation(): void {
+    this.isolationOff = true;
+    this.cancelClean();
+    this.lease?.release();
+    this.lease = undefined;
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.room.removeAllListeners();
+    // Native streams go before the room they read from.
+    this.stopIsolation();
+    await Promise.all([...this.readers].map((reader) => reader.cancel().catch(() => undefined)));
     try {
       await this.room.disconnect();
     } finally {
@@ -153,6 +202,7 @@ export class LiveKitRtcTransport implements MediaTransport {
       .on(RoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
         if (participant.identity !== callerIdentity) return;
         this.readingTrackSid = undefined;
+        this.cancelClean();
         emit({ type: 'caller_left' });
       })
       .on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
@@ -184,6 +234,7 @@ export class LiveKitRtcTransport implements MediaTransport {
     if (this.readingTrackSid === track.sid) return;
     this.readingTrackSid = track.sid;
     void this.readCallerAudio(track, track.sid);
+    this.isolate(track, track.sid);
   }
 
   /** Pumps the caller's microphone into the runtime until the track changes or the call closes. */
@@ -193,15 +244,129 @@ export class LiveKitRtcTransport implements MediaTransport {
       numChannels: 1,
       frameSizeMs: FRAME_MS,
     });
+    // A reader, not `for await`: a locked stream can only be cancelled through its reader.
+    const reader = stream.getReader();
+    this.readers.add(reader);
     try {
-      for await (const frame of stream) {
-        if (this.closed || this.readingTrackSid !== sid) break;
+      for (;;) {
+        const { done, value: frame } = await reader.read();
+        if (done || this.closed || this.readingTrackSid !== sid) break;
         this.handlers?.onCallerFrame(frame.data);
+        this.checkClean(sid);
       }
     } catch {
       // The stream ends with an error when the track is unpublished; the room events report why.
     } finally {
-      await stream.cancel().catch(() => undefined);
+      this.readers.delete(reader);
+      await reader.cancel().catch(() => undefined);
     }
+  }
+
+  /** Opens the isolated stream of a track, when this call has (or gets) a place under the cap. */
+  private isolate(track: RemoteTrack, sid: string): void {
+    if (this.isolationOff || this.closed || this.isolation === undefined) return;
+    this.cancelClean();
+    const restarted = this.lease !== undefined;
+    try {
+      if (this.lease === undefined) {
+        const lease = this.isolation.acquire();
+        if ('refused' in lease) {
+          this.isolationOff = true;
+          this.handlers?.onEvent({ type: 'isolation_unavailable', reason: lease.refused });
+          return;
+        }
+        this.lease = lease;
+      }
+      this.clean = this.openClean(track, sid, this.lease);
+    } catch {
+      this.isolationFailed({ type: 'isolation_unavailable', reason: 'start_failed' });
+      return;
+    }
+    // Reading first: a handler that throws must not leave a native stream filling up. Its frames
+    // come no sooner than the next microtask, after the event.
+    void this.readClean(this.clean);
+    this.handlers?.onEvent({ type: restarted ? 'caller_audio_restarted' : 'isolation_started' });
+  }
+
+  restartIsolation(): void {
+    const { clean, lease } = this;
+    if (this.closed || clean === undefined || lease === undefined) return;
+    this.cancelClean();
+    try {
+      this.clean = this.openClean(clean.track, clean.sid, lease);
+    } catch {
+      this.isolationFailed({ type: 'isolation_unavailable', reason: 'start_failed' });
+      return;
+    }
+    void this.readClean(this.clean);
+  }
+
+  private openClean(track: RemoteTrack, sid: string, lease: IsolationLease): CleanStream {
+    const stream = new AudioStream(track, {
+      sampleRate: CLEAN_SAMPLE_RATE,
+      numChannels: 1,
+      frameSizeMs: FRAME_MS,
+      noiseCancellation: lease.filter,
+    });
+    return {
+      track,
+      sid,
+      reader: stream.getReader(),
+      started: false,
+      plainFrames: 0,
+      framesOver: 0,
+    };
+  }
+
+  private async readClean(clean: CleanStream): Promise<void> {
+    const { reader } = clean;
+    this.readers.add(reader);
+    try {
+      for (;;) {
+        const { done, value: frame } = await reader.read();
+        if (this.closed || this.clean !== clean) break;
+        if (done) {
+          clean.over = 'ended';
+          break;
+        }
+        clean.started = true;
+        this.handlers?.onCallerCleanFrame?.(frame.data);
+      }
+    } catch {
+      clean.over = 'error';
+    } finally {
+      this.readers.delete(reader);
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+
+  /**
+   * After each plain frame: an isolated stream that ended, or never began, while the caller's audio
+   * goes on is a fault. (A track that is gone ends both, in either order, some frames apart, and is
+   * none.)
+   */
+  private checkClean(sid: string): void {
+    const { clean } = this;
+    if (clean?.sid !== sid) return;
+    clean.plainFrames += 1;
+    if (clean.over !== undefined) {
+      clean.framesOver += 1;
+      if (clean.framesOver <= CLEAN_OVER_FRAMES) return;
+      this.isolationFailed({ type: 'isolation_ended', reason: clean.over });
+    } else if (!clean.started && clean.plainFrames >= CLEAN_START_FRAMES) {
+      this.isolationFailed({ type: 'isolation_unavailable', reason: 'start_failed' });
+    }
+  }
+
+  private isolationFailed(event: TransportEvent): void {
+    this.stopIsolation();
+    this.isolation?.streamFailed();
+    this.handlers?.onEvent(event);
+  }
+
+  private cancelClean(): void {
+    const { clean } = this;
+    this.clean = undefined;
+    void clean?.reader.cancel().catch(() => undefined);
   }
 }

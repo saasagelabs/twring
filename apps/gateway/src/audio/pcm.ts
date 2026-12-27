@@ -20,6 +20,14 @@ export function peakDbfs(samples: Int16Array): number {
   return Math.max(SILENCE_DBFS, 20 * Math.log10(peak / 32768));
 }
 
+/** RMS level of one frame in dBFS (0 = full scale). */
+export function rmsDbfs(samples: Int16Array): number {
+  let sum = 0;
+  for (const sample of samples) sum += sample * sample;
+  if (sum === 0) return SILENCE_DBFS;
+  return Math.max(SILENCE_DBFS, 10 * Math.log10(sum / samples.length / 32768 ** 2));
+}
+
 export interface ToneSegment {
   frequencyHz: number;
   durationMs: number;

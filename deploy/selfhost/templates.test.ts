@@ -173,6 +173,14 @@ function hardened(compose: Compose) {
   expect(twring.cap_add).toBeUndefined();
 }
 
+describe('hosted-only settings', () => {
+  it('the kit never asks for voice isolation (ADR-067): the server would refuse to start', () => {
+    for (const file of ['compose.own.yml', 'compose.twring.yml', 'install.sh', 'twring']) {
+      expect(read(file), file).not.toContain('VOICE_ISOLATION');
+    }
+  });
+});
+
 describe('hardening', () => {
   it('rotates logs, drops capabilities and forbids privilege gain on every service', () => {
     hardened(own);
