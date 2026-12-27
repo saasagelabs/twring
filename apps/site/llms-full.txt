@@ -1169,6 +1169,8 @@ Twring is a phone app that lets you call the AI agent you already run and talk t
 
 - [Twring vs Codex in the ChatGPT app](https://twring.com/vs/codex-chatgpt-mobile/). OpenAI's app is for typing to Codex, approving its commands and reading diffs on an iPhone. Twring is for talking to the Codex CLI on any phone, and getting rung.
 
+- [Twring vs Pushary](https://twring.com/vs/pushary/). Pushary is for approving your agents' requests from your phone, with a phone call if you miss the push. Twring is for talking to your agent and getting rung.
+
 - [Twring vs Happy](https://twring.com/vs/happy/). Happy is for typing to your agents, approving and reviewing changes, with voice calls on a monthly allowance. Twring is for talking to your agent and getting rung.
 
 - [Twring vs agentring](https://twring.com/vs/agentring/). Both ring an app with no phone number. In agentring a voice AI talks for your agent; in Twring you talk to your agent itself.
