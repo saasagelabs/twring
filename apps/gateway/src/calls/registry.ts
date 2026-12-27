@@ -54,6 +54,7 @@ export interface CallRegistryOptions {
     | 'AGENT_TURN_MAX_S'
     | 'GATEWAY_AUDIO_TEST_MODE'
     | 'DEBUG_AUDIO_CAPTURE_DIR'
+    | 'VOICE_ISOLATION'
   > &
     Partial<Pick<GatewayEnv, 'PRESENCE_CUES' | 'PRESENCE_ACK' | 'SHORT_TURN_HOLD_MS'>> &
     RateEnv;
@@ -768,6 +769,8 @@ export class CallRegistry {
       scheduler,
       logger,
       ...(this.options.speechDetector && { speechDetector: this.options.speechDetector }),
+      ...(env.VOICE_ISOLATION !== undefined &&
+        env.VOICE_ISOLATION !== 'off' && { isolationMode: env.VOICE_ISOLATION }),
       onCallerJoined: () => {
         record.callerJoined = true;
         delete record.answer;

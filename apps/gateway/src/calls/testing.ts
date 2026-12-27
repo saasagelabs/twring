@@ -111,6 +111,16 @@ export class FakeTransport implements MediaTransport {
   frame(samples: Int16Array): void {
     this.handlers?.onCallerFrame(samples);
   }
+
+  cleanFrame(samples16k: Int16Array): void {
+    this.handlers?.onCallerCleanFrame?.(samples16k);
+  }
+
+  isolationStops = 0;
+
+  stopIsolation(): void {
+    this.isolationStops += 1;
+  }
 }
 
 export interface LoggedEvent {

@@ -28,12 +28,25 @@ export type TransportEvent =
   /** The caller's phone reported its device and audio route (validated; newer apps only). */
   | { type: 'device_info'; info: DeviceInfoMessage }
   /** The caller is sending far more data packets than the app ever does. */
-  | { type: 'caller_data_flood' };
+  | { type: 'caller_data_flood' }
+  /** Voice isolation (ADR-067) runs on the caller's audio: `onCallerCleanFrame` follows. */
+  | { type: 'isolation_started' }
+  /** It was asked for and does not run; the call goes on without it. */
+  | { type: 'isolation_unavailable'; reason: 'cap' | 'load' | 'disabled' | 'start_failed' }
+  /** It ran and stopped by itself, for the rest of the call. */
+  | { type: 'isolation_ended'; reason: 'error' | 'ended' }
+  /** The caller's audio starts over on a new track, isolated as before (replaced, or a rejoin). */
+  | { type: 'caller_audio_restarted' };
 
 export interface TransportHandlers {
   onEvent(event: TransportEvent): void;
   /** One 20 ms mono 48 kHz frame of caller microphone audio. */
   onCallerFrame(samples: Int16Array): void;
+  /**
+   * One 20 ms mono 16 kHz frame of the same audio with background voices removed, only while voice
+   * isolation runs. It comes a little after the plain frame and is not aligned with it.
+   */
+  onCallerCleanFrame?(samples16k: Int16Array): void;
 }
 
 export interface MediaTransport {
@@ -47,6 +60,8 @@ export interface MediaTransport {
   setGatewayState(state: GatewayState, endReason?: GatewayEndReason): Promise<void>;
   /** Lossy by default (fine for periodic stats); `reliable` for captions and speech state. */
   sendStatus(message: StatusMessage, options?: { reliable?: boolean }): Promise<void>;
+  /** Stops voice isolation for the rest of the call. Idempotent. */
+  stopIsolation?(): void;
   /** Leaves the room. Idempotent. */
   close(): Promise<void>;
 }

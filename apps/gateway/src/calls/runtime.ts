@@ -2,6 +2,7 @@ import type { SpeechDetector } from '../voice/speech-detector';
 import { isAdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import type { GatewayEnv } from '@twring/config/gateway';
 import type {
+  AudioRoute,
   CallUsage,
   DeviceInfoMessage,
   GatewayEndReason,
@@ -25,6 +26,7 @@ import { ConversationController } from '../conversation/controller';
 import type { LineLanguage } from '../conversation/lines';
 import { toSafeError } from '../redact';
 import { DUCK_GAIN, DuckDetector, UNDUCK_RAMP_FRAMES, applyGain } from '../voice/duck';
+import { VoiceIsolation, type IsolationEvent, type IsolationMode } from '../voice/isolation';
 import { VoiceEpisodeTracker } from '../voice/voice-episode';
 import { VoicePipeline } from '../voice/pipeline';
 import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice/types';
@@ -197,6 +199,11 @@ export interface CallRuntimeOptions {
    * the gate off) keeps the level-only rule.
    */
   speechDetector?: (options: { onError: (error: unknown) => void }) => SpeechDetector | undefined;
+  /**
+   * What to do with the caller's isolated audio (ADR-067) when the transport delivers it: `shadow`
+   * only measures. Absent: ignored.
+   */
+  isolationMode?: IsolationMode;
 }
 
 /** Live (echo) audio older than this is dropped rather than let playback lag behind the caller. */
@@ -260,6 +267,8 @@ export class CallRuntime {
   private duckDetector: DuckDetector | undefined;
   /** Silero speech gate for the voice pause, created with the duck detector. */
   private speechDetector: SpeechDetector | undefined;
+  /** Decides which of the caller's two streams STT hears, once the transport isolates (ADR-067). */
+  private isolation: VoiceIsolation | undefined;
   /** Caller voice episodes over the detector's bar (diagnostics only). */
   private readonly voiceEpisode = new VoiceEpisodeTracker();
   /** Gain on outgoing speech now, and where it is heading (DUCK_GAIN while ducked). */
@@ -288,7 +297,7 @@ export class CallRuntime {
   private everJoined = false;
   private firstCallerFrameLogged = false;
   private firstDevice: DeviceInfoMessage | undefined;
-  private lastRoute: string | undefined;
+  private lastRoute: AudioRoute | undefined;
   private deviceReports = 0;
   private windowFrames = 0;
   private windowPeak = SILENCE_DBFS;
@@ -399,6 +408,7 @@ export class CallRuntime {
         {
           onEvent: (event) => this.handleTransportEvent(event),
           onCallerFrame: (samples) => this.handleCallerFrame(samples),
+          onCallerCleanFrame: (samples) => this.handleCallerCleanFrame(samples),
         },
         connectSignal,
       );
@@ -531,11 +541,14 @@ export class CallRuntime {
    * first report kept for the call's usage line. Metadata only, never words.
    */
   private onDeviceInfo(info: DeviceInfoMessage): void {
+    const changed = info.route !== this.lastRoute;
+    this.lastRoute = info.route;
+    // Never capped: isolation must know when the phone leaves the ear.
+    if (changed) this.toStt(this.isolation?.routeChanged(this.options.scheduler.now(), info.route));
     if (this.deviceReports >= MAX_DEVICE_REPORTS) return;
     this.deviceReports += 1;
     this.firstDevice ??= info;
-    if (info.route === this.lastRoute) return;
-    this.lastRoute = info.route;
+    if (!changed) return;
     this.log('call_route', {
       route: info.route,
       platform: info.platform,
@@ -553,6 +566,7 @@ export class CallRuntime {
         app_build: this.firstDevice.app_build,
       }),
       ...this.voice?.speechAudio(),
+      ...this.isolation?.summary(this.options.scheduler.now()),
     };
   }
 
@@ -586,6 +600,7 @@ export class CallRuntime {
       runtimeTimers: this.cancelTimers.size,
       drainedCallbacks: this.drainedCallbacks.length,
       ...prefixed('voice', this.voice?.retainedState()),
+      ...prefixed('isolation', this.isolation?.retainedState()),
       ...prefixed('conversation', this.conversation?.retainedState()),
     };
   }
@@ -684,7 +699,77 @@ export class CallRuntime {
         );
         void this.end('caller_left');
         return;
+      case 'isolation_started':
+        this.startIsolation();
+        return;
+      case 'isolation_unavailable':
+      case 'isolation_ended':
+        this.log(event.type, { reason: event.reason });
+        this.toStt(this.isolation?.cleanEnded(this.options.scheduler.now()));
+        return;
+      case 'caller_audio_restarted':
+        this.toStt(this.isolation?.restarted(this.options.scheduler.now()));
+        return;
     }
+  }
+
+  private startIsolation(): void {
+    const mode = this.options.isolationMode;
+    if (mode === undefined || this.isolation !== undefined) return;
+    this.isolation = new VoiceIsolation({
+      mode,
+      startedAt: this.options.scheduler.now(),
+      ...(this.lastRoute !== undefined && { route: this.lastRoute }),
+      onEvent: (event) => this.onIsolationEvent(event, mode),
+    });
+    this.log('isolation_started', { mode, route: this.lastRoute });
+  }
+
+  /** Counts and levels only, never words (OBSERVABILITY_AND_SLOS §5). */
+  private onIsolationEvent(event: IsolationEvent, mode: IsolationMode): void {
+    switch (event.type) {
+      case 'promoted':
+        this.log('isolation_promoted', {
+          mode,
+          at_ms: event.atMs,
+          near_dbfs: event.nearDbfs,
+          route: event.route,
+          trips_before: event.tripsBefore,
+        });
+        return;
+      case 'tripped':
+        this.log('isolation_tripped', {
+          mode,
+          reason: event.reason,
+          swallowed_ms: event.swallowedMs,
+          replay_ms: event.replayMs,
+          lost_ms: event.lostMs,
+          plain_dbfs: event.plainDbfs,
+          clean_dbfs: event.cleanDbfs,
+          near_dbfs: event.nearDbfs,
+          since_near_ms: event.sinceNearMs,
+          fed_ms: event.fedMs,
+          backlog_ms: event.backlogMs,
+          route: event.route,
+          // A turn STT already opened on what isolation left: the replay may repeat a word.
+          stt_in_turn: this.voice?.callerInTurn() === true,
+        });
+        return;
+      case 'locked':
+        this.log('isolation_locked', { mode, reason: event.reason });
+        // Nothing listens to the cleaned stream any more: it costs CPU and LiveKit minutes.
+        this.options.transport.stopIsolation?.();
+        return;
+    }
+  }
+
+  private toStt(chunks: readonly Int16Array[] | undefined): void {
+    for (const chunk of chunks ?? []) this.voice?.sendCallerAudio(chunk);
+  }
+
+  private handleCallerCleanFrame(samples16k: Int16Array): void {
+    if (this.ending !== undefined) return;
+    this.toStt(this.isolation?.cleanFrame(this.options.scheduler.now(), samples16k));
   }
 
   private handleCallerFrame(samples: Int16Array): void {
@@ -698,7 +783,12 @@ export class CallRuntime {
     const peak = peakDbfs(samples);
     this.windowPeak = Math.max(this.windowPeak, peak);
 
-    this.voice?.pushCallerAudio(samples);
+    // Everything that measures the caller hears the plain audio, live. Only what STT is sent goes
+    // through isolation, once this frame has met the echo bar below.
+    const { isolation } = this;
+    let plain16k: Int16Array | undefined;
+    if (isolation === undefined) this.voice?.pushCallerAudio(samples);
+    else plain16k = this.voice?.observeCallerAudio(samples);
     this.speechDetector?.push(samples);
     const now = this.options.scheduler.now();
     const wasActive = this.duckDetector?.callerActive() === true;
@@ -719,6 +809,15 @@ export class CallRuntime {
       const sustained = this.voiceEpisode.sustained();
       if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
       if (wasActive && !this.duckDetector.callerActive()) this.conversation?.callerQuiet();
+    }
+    if (isolation !== undefined && plain16k !== undefined) {
+      this.toStt(
+        isolation.plainFrame(now, plain16k, {
+          overEchoBar: this.duckDetector?.lastFrameLoud() === true,
+          speechProb: this.speechDetector?.probability(),
+          agentAudible: this.duckDetector?.agentAudible(now) === true,
+        }),
+      );
     }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
       const delayed = this.echo.push(samples);
