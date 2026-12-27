@@ -19,13 +19,13 @@ from typing import Any, Awaitable, Callable, Optional
 import httpx
 
 try:  # loaded by Hermes as a package
-    from .twring_core import DEFAULT_SERVER, PLUGIN_VERSION
+    from .twring_core import DEFAULT_SERVER, PLUGIN_VERSION, no_em_dashes
     from .twring_files import FILE_TIMEOUT_S, FileRefused, not_sent_line, post_files, read_outbound, upload_file
     from .twring_link import (
         LinkError, cancel_ring, check_server, post_message, post_message_delivery, post_ring,
     )
 except ImportError:  # loaded directly (tests)
-    from twring_core import DEFAULT_SERVER, PLUGIN_VERSION  # type: ignore[no-redef]
+    from twring_core import DEFAULT_SERVER, PLUGIN_VERSION, no_em_dashes  # type: ignore[no-redef]
     from twring_files import (  # type: ignore[no-redef]
         FILE_TIMEOUT_S, FileRefused, not_sent_line, post_files, read_outbound, upload_file,
     )
@@ -88,7 +88,7 @@ def clean_reason(text: str) -> str:
     plain = _MD_LINK.sub(r"\1", str(text or ""))
     plain = _URL.sub("", plain)
     plain = _MD_MARKS.sub("", plain)
-    plain = " ".join(plain.split())
+    plain = no_em_dashes(" ".join(plain.split()))
     return plain[:RING_REASON_MAX].rstrip()
 
 

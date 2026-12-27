@@ -220,7 +220,7 @@ async def test_a_reply_that_finishes_after_hang_up_goes_to_the_chat_as_the_calls
     adapter, fake, events = linked
     posted = []
 
-    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None, exact=False):
         posted.append((text, origin, turn_id))
         return Posted(MESSAGE_ID, "ring")
 
@@ -240,7 +240,7 @@ async def hang_up_then_answer(linked, monkeypatch, text, *, before=None, after=N
     adapter, fake, events = linked
     posted = []
 
-    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None, exact=False):
         posted.append((text, origin))
         return Posted(MESSAGE_ID, "push")
 
@@ -261,6 +261,25 @@ async def hang_up_then_answer(linked, monkeypatch, text, *, before=None, after=N
     await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
     assert [said for said, _ in posted] == [text]
     return posted[0][1]
+
+
+async def test_a_request_for_the_owners_ok_kept_after_a_hang_up_keeps_its_command(linked, monkeypatch):
+    adapter, fake, events = linked
+    posted = []
+
+    async def fake_post(http, server, token, text, *, exact=False, **_):
+        posted.append(text if exact else twring.no_em_dashes(text))
+        return Posted(MESSAGE_ID, "push")
+
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
+    event = await turn(fake, events, "Tidy up", turn_id="t61")
+    await adapter.on_processing_start(event)
+    await fake.send({"type": "channel.close", "channel": "ch_1"})
+    await asyncio.sleep(0.1)
+    await adapter.send("owner", "On it \u2014 one step left.")
+    await adapter.send("owner", "OK to run: rm a \u2014 b?", metadata={"is_approval_prompt": True})
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert "\n".join(posted).split("\n\n") == ["On it, one step left.", "OK to run: rm a \u2014 b?"]
 
 
 async def test_a_short_goodbye_after_the_hang_up_is_a_message_not_a_ring(linked, hooks, monkeypatch):
@@ -332,7 +351,7 @@ async def test_an_answer_after_hang_up_survives_one_lost_connection(linked, monk
     adapter, fake, events = linked
     keys = []
 
-    async def flaky_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+    async def flaky_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None, exact=False):
         keys.append(idempotency_key)
         if len(keys) == 1:
             raise twring.LinkError("Could not reach the Twring server.")
@@ -368,7 +387,7 @@ async def test_only_a_scheduled_job_rings_other_notices_are_quiet_chat_messages(
     adapter, _, _ = linked
     calls = []
 
-    async def fake_deliver(http, server, token, content, *, ring):
+    async def fake_deliver(http, server, token, content, *, ring, exact):
         calls.append((content, ring))
         return {"success": True, "message_id": "m"}
 
@@ -381,6 +400,20 @@ async def test_only_a_scheduled_job_rings_other_notices_are_quiet_chat_messages(
         ("Backup finished: 3 files.", True),
         ("Nightly report.", False),
     ]
+
+
+async def test_a_quiet_message_has_no_em_dash_and_a_request_for_the_owners_ok_keeps_its_own(linked, monkeypatch):
+    adapter, _, _ = linked
+    posted = []
+
+    async def fake_post(http, server, token, text, *, origin, exact=False):
+        posted.append((text, exact))
+        return twring.Posted(message_id="m", delivery="push")
+
+    monkeypatch.setattr(twring, "post_chat_message", fake_post)
+    await adapter.send("owner", "Restarted \u2014 all good.")
+    await adapter.send("owner", "OK to run: rm a \u2014 b?", metadata={"is_approval_prompt": True})
+    assert posted == [("Restarted, all good.", False), ("OK to run: rm a \u2014 b?", True)]
 
 
 async def test_turn_numbers_restart_each_call_so_a_second_call_still_reaches_hermes(linked):
@@ -414,7 +447,7 @@ async def test_hanging_up_mid_answer_keeps_hermes_working_and_saves_the_rest(lin
     adapter, fake, events = linked
     posted, stops = [], []
 
-    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None, exact=False):
         posted.append((text, origin, turn_id))
         return Posted(MESSAGE_ID, "push")
 
@@ -541,7 +574,7 @@ async def test_an_unanchored_leftover_from_a_stopped_run_is_not_posted_to_the_ch
     adapter, fake, events = linked
     posted = []
 
-    async def fake_deliver(http, server, token, content, *, ring):
+    async def fake_deliver(http, server, token, content, *, ring, exact):
         posted.append(content)
         return {"success": True, "message_id": "m"}
 
@@ -595,7 +628,7 @@ async def test_a_scheduled_job_result_rings_even_while_a_turn_is_open(linked, mo
     adapter, fake, events = linked
     calls = []
 
-    async def fake_deliver(http, server, token, content, *, ring):
+    async def fake_deliver(http, server, token, content, *, ring, exact):
         calls.append((content, ring))
         return {"success": True, "message_id": "m"}
 
@@ -612,7 +645,7 @@ async def test_a_delayed_answer_after_hang_up_reaches_the_chat(linked, monkeypat
     adapter, fake, events = linked
     posted = []
 
-    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None, exact=False):
         posted.append((text, origin, turn_id))
         return Posted(MESSAGE_ID, "push")
 
@@ -632,7 +665,7 @@ async def test_hanging_up_before_hermes_returns_still_saves_the_late_answer_as_t
     adapter, fake, events = linked
     posted = []
 
-    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None, exact=False):
         posted.append((text, origin, turn_id))
         return Posted(MESSAGE_ID, "push")
 
@@ -1653,7 +1686,7 @@ async def test_a_notice_during_a_download_is_its_own_message_not_the_answer(link
     adapter, fake, _ = linked
     delivered = []
 
-    async def fake_deliver(http, server, token, content, *, ring):
+    async def fake_deliver(http, server, token, content, *, ring, exact):
         delivered.append(content)
         return {"success": True, "message_id": MESSAGE_ID}
 
@@ -1669,7 +1702,7 @@ async def test_a_link_that_drops_during_a_download_still_gets_the_answer_into_th
     adapter, fake, events = linked
     posted = []
 
-    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None, exact=False):
         posted.append((text, origin, turn_id))
         return Posted(MESSAGE_ID, "push")
 
@@ -1748,7 +1781,7 @@ async def hang_up_before_a_word(adapter, fake, events, turn_id):
 def call_results(monkeypatch):
     posted = []
 
-    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None):
+    async def fake_post(http, server, token, text, *, origin="agent", turn_id=None, idempotency_key=None, exact=False):
         posted.append((text, origin, turn_id))
         return twring.Posted("msg_" + "a2b3c4d5e6" * 2, "ring")
 
