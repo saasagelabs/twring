@@ -90,6 +90,42 @@ describe('caller audio while the hearing socket reconnects', () => {
   });
 });
 
+describe('caller audio measured and sent apart (voice isolation, ADR-067)', () => {
+  it('replayed audio reaches STT and is not measured as speech again', async () => {
+    const { stt, pipeline } = await started();
+    const loud = new Int16Array(SAMPLES_PER_FRAME).fill(8_000);
+    const heard = pipeline.observeCallerAudio(loud);
+    expect(heard).toHaveLength(SAMPLES_16K_PER_FRAME);
+    expect(stt.samplesReceived).toBe(0);
+    const level = pipeline.speechAudio();
+    pipeline.sendCallerAudio(heard!);
+    pipeline.sendCallerAudio(heard!);
+    expect(stt.samplesReceived).toBe(2 * SAMPLES_16K_PER_FRAME);
+    expect(pipeline.speechAudio()).toEqual(level);
+    await pipeline.close();
+  });
+
+  it('a replay while the hearing socket reconnects waits with the rest', async () => {
+    const { stt, scheduler, pipeline, frames } = await started();
+    stt.send({ type: 'error', error: lost });
+    pipeline.sendCallerAudio(new Int16Array(SAMPLES_16K_PER_FRAME));
+    frames(1);
+    expect(stt.samplesReceived).toBe(0);
+    scheduler.advance(250);
+    await flushMicrotasks();
+    expect(stt.samplesReceived).toBe(2 * SAMPLES_16K_PER_FRAME);
+    await pipeline.close();
+  });
+
+  it('nothing is measured or sent once closed', async () => {
+    const { stt, pipeline } = await started();
+    await pipeline.close();
+    expect(pipeline.observeCallerAudio(new Int16Array(SAMPLES_PER_FRAME))).toBeUndefined();
+    pipeline.sendCallerAudio(new Int16Array(SAMPLES_16K_PER_FRAME));
+    expect(stt.samplesReceived).toBe(0);
+  });
+});
+
 describe('SttBacklog', () => {
   it('drains oldest first across the wrap', () => {
     const backlog = new SttBacklog(4);
