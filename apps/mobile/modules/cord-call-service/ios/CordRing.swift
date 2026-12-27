@@ -361,10 +361,12 @@ final class CordRing: NSObject, PKPushRegistryDelegate, CXProviderDelegate,
 
   private var audioObservers: [NSObjectProtocol] = []
 
-  /// While a call is live: the screen goes off at the ear (proximity sensor), and audio route
-  /// changes and interruptions are reported so a call that goes quiet can be diagnosed.
+  /// While a call is live: the phone does not lock itself on its timer, the screen goes off at the
+  /// ear (proximity sensor), and audio route changes and interruptions are reported so a call that
+  /// goes quiet can be diagnosed.
   func setCallActive(_ active: Bool) {
     DispatchQueue.main.async {
+      UIApplication.shared.isIdleTimerDisabled = active
       UIDevice.current.isProximityMonitoringEnabled = active
       self.audioObservers.forEach { NotificationCenter.default.removeObserver($0) }
       self.audioObservers = []

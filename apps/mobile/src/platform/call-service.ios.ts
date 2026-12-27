@@ -18,9 +18,10 @@ let audioEvents: { remove(): void } | undefined;
 
 /**
  * iOS: UIBackgroundModes \`audio\` plus LiveKit's session keep a call running with the screen locked
- * (ADR-019), so there is nothing to start. While a call is live, the proximity sensor turns the
- * screen off at the ear (no cheek taps on the call screen), and audio route changes and
- * interruptions are recorded for crash reports. Android overrides this with call-service.android.ts.
+ * (ADR-019), so there is nothing to start. While a call is live, the phone does not lock itself on
+ * its timer, the proximity sensor turns the screen off at the ear (no cheek taps on the call
+ * screen), and audio route changes and interruptions are recorded for crash reports. Android
+ * overrides this with call-service.android.ts.
  */
 export const callBackgroundService: CallBackgroundService = {
   prepare: () => Promise.resolve(),
@@ -32,7 +33,7 @@ export const callBackgroundService: CallBackgroundService = {
       audioEvents?.remove();
       audioEvents = active ? native?.addListener('onAudioEvent', reportAudioEvent) : undefined;
     } catch {
-      // A missing or old native module only means no proximity: the call itself is unaffected.
+      // A missing or old native module only means no proximity and a screen that locks: the call goes on.
     }
   },
 };
