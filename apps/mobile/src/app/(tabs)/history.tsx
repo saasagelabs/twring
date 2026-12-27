@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import type { Agent } from '@twring/contracts';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import ReanimatedSwipeable, {
   type SwipeableMethods,
@@ -8,6 +8,7 @@ import ReanimatedSwipeable, {
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { savedAgents } from '@/agents/agent-cache';
+import { pinnedAgents, pinnedFirst } from '@/agents/pins';
 import { twringApi } from '@/api';
 import { ApiError } from '@/api/client';
 import { apiErrorCopy, type ErrorCopy } from '@/api/errors';
@@ -16,13 +17,13 @@ import { Avatar } from '@/components/Avatar';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { GhostButton } from '@/components/GhostButton';
 import { ListRow } from '@/components/ListRow';
+import { RecentsEmpty } from '@/components/RecentsEmpty';
 import { Screen } from '@/components/Screen';
 import { Sheet } from '@/components/Sheet';
 import { Skeleton } from '@/components/Skeleton';
 import { TextButton } from '@/components/TextButton';
-import { Waveform } from '@/components/Waveform';
 import { useNow } from '@/hooks/useNow';
-import { useResource, type ResourceCache } from '@/hooks/useResource';
+import { STATUS_POLL_MS, useResource, type ResourceCache } from '@/hooks/useResource';
 import {
   DAY_GROUP_LABELS,
   DAY_GROUPS,
@@ -32,7 +33,7 @@ import {
   withoutRemoved,
 } from '@/ring/history';
 import type { HistoryEntry } from '@/ring/protocol';
-import { callBackRoute, recentsTap, RECENTS_EMPTY } from '@/ring/history-actions';
+import { callBackRoute, recentsOffer, recentsTap } from '@/ring/history-actions';
 import { parseCallBack } from '@/ring/missed';
 import { canPublishShortcuts } from '@/shortcuts/recent-targets';
 import { publishRecentShortcuts } from '@/platform/shortcuts';
@@ -40,6 +41,7 @@ import { markMissedSeen, setMissedEntries } from '@/ring/missed-seen';
 import { useFocusRefresh } from '@/hooks/foreground';
 import { savedScreens } from '@/saved/screens';
 import { useChatList } from '@/threads/chats';
+import { sortChatAgents } from '@/threads/presentation';
 import { space, type, usePalette } from '@/theme/tokens';
 
 const savedHistory: ResourceCache<HistoryEntry[]> = {
@@ -84,7 +86,8 @@ export default function HistoryScreen() {
       const api = twringApi();
       return api ? api.listAgents(signal) : Promise.resolve([]);
     }, []),
-    { cache: savedAgents },
+    // Asked again like on the Agents tab: an empty list offers only agents that are online.
+    { pollMs: STATUS_POLL_MS, cache: savedAgents },
   );
   useEffect(() => {
     // A saved copy is only for show: it must not undo what a newer list already set.
@@ -171,6 +174,13 @@ export default function HistoryScreen() {
     },
   });
 
+  // An empty list offers agents to call, in the order of the Agents tab. They wait for the pins and
+  // the chat list, as that tab does, so they are not first drawn in another order.
+  const pins = useSyncExternalStore(pinnedAgents.subscribe, pinnedAgents.snapshot);
+  const offer = recentsOffer(agents, chats.ready && pins.ready, (list) =>
+    pinnedFirst(sortChatAgents(list, chats.threads), pins.ids),
+  );
+
   const groups = groupHistory(entries, now);
   const summary = historySummary(entries);
   return (
@@ -178,7 +188,10 @@ export default function HistoryScreen() {
       brand
       title="Recents"
       refreshing={history.refreshing}
-      onRefresh={() => history.reload({ refresh: true })}
+      onRefresh={() => {
+        history.reload({ refresh: true });
+        agents.reload({ silent: true });
+      }}
     >
       {summary !== undefined && (
         <View style={styles.summaryRow}>
@@ -207,18 +220,11 @@ export default function HistoryScreen() {
         <ErrorNotice error={history.error} onRetry={() => history.reload()} />
       )}
       {history.data !== undefined && entries.length === 0 && (
-        <View style={styles.empty}>
-          <Waveform
-            width={280}
-            height={80}
-            color={palette.accent}
-            intensity={0.18}
-            animated={false}
-          />
-          <Text style={[type.body, styles.emptyText, { color: palette.textSecondary }]}>
-            {RECENTS_EMPTY}
-          </Text>
-        </View>
+        <RecentsEmpty
+          agents={offer.call}
+          onCall={(agent) => startCall({ agentId: agent.id, name: agent.name })}
+          {...(offer.connect && { onConnect: () => router.push('/connect') })}
+        />
       )}
       {DAY_GROUPS.map(
         (group) =>
@@ -370,8 +376,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
   },
   loading: { gap: space.xs },
-  empty: { alignItems: 'center', gap: space.lg, paddingTop: 72 },
-  emptyText: { textAlign: 'center' },
   group: { gap: space.xs },
   groupLabel: { paddingTop: space.xs },
 });
