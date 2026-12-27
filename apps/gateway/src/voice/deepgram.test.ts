@@ -225,7 +225,23 @@ describe('Deepgram Flux STT', () => {
     expect(events).toEqual([
       { type: 'turn_ended', turnIndex: 0, text: 'hi' },
       { type: 'turn_ended', turnIndex: 1, text: 'long' },
-      { type: 'partial', turnIndex: 2, text: 'interim' },
+      { type: 'partial', turnIndex: 2, text: 'interim', wordConfidences: [0.1] },
+    ]);
+  });
+
+  it('gives each word’s confidence, words so far too, only when every word has one', async () => {
+    const { socket, events } = await openStt();
+    const words = [
+      { word: 'call', confidence: 0.9 },
+      { word: 'mum', confidence: 0.4 },
+    ];
+    socket.receive({ ...turn('Update', 0, 'call mum'), words });
+    socket.receive({ ...turn('EndOfTurn', 0, 'call mum'), words });
+    socket.receive({ ...turn('EndOfTurn', 1, 'call mum'), words: [words[0], { word: 'mum' }] });
+    expect(events.map((e) => (e as { wordConfidences?: unknown }).wordConfidences)).toEqual([
+      [0.9, 0.4],
+      [0.9, 0.4],
+      undefined,
     ]);
   });
 

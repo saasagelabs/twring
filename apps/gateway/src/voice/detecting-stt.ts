@@ -10,18 +10,14 @@ import {
   scriptShare,
   type Decision,
   type DetectorTurn,
+  type EnglishWitness,
 } from './language-decider';
 import { LiveRoute } from './live-route';
 import { STT_SAMPLE_RATE } from './deepgram-stt';
+import { EnglishEar } from './english-ear';
 import { SttBacklog } from './stt-backlog';
-import {
-  VoiceProviderError,
-  type SttCall,
-  type SttEvent,
-  type SttProvider,
-  type SttSession,
-  type VoiceError,
-} from './types';
+import { SwitchedHearing, closeQuietly, errorOf, type SwitchedCall } from './switched-hearing';
+import type { SttCall, SttEvent, SttProvider, SttSession, VoiceError } from './types';
 
 /** Calls that may have a second listener at once. */
 export const MAX_DETECTING_CALLS = 6;
@@ -97,16 +93,18 @@ const MAX_EARLIER_TURNS = 4;
  * happens to it only ends the detection.
  *
  * Live (ADR-069), and only on a call that has a voice for it (`onLanguage`), one clear sentence in
- * another language makes the second listener the call's hearing: the English session is closed, and
- * its unfinished turn is replaced by the sentence as it was really said. A wrong switch is undone once
- * (`SwitchWatch`), and nothing listens for a language after that. The English chain then hears the
- * call again (`SwitchedHearing`): the many-language model may write accented English in Tamil letters.
+ * another language makes the second listener the call's hearing: the English session's unfinished
+ * turn is replaced by the sentence as it was really said, and it goes on beside, as the only one that
+ * can tell accented English (`SwitchedHearing`). A switch is undone once (`SwitchWatch`): the English
+ * session then hears the call again, and nothing listens for a language after that.
  */
 export function createDetectingStt(options: DetectingSttOptions): SttProvider {
   const { english, gate, logger } = options;
   let call: SttCall | undefined;
   let tried = false;
   let detection: Detection | undefined;
+  /** Samples the English session got while it only listened beside. */
+  let besideSamples = 0;
   /** The call's hearing once it switched. */
   let switched:
     | {
@@ -125,7 +123,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     | undefined;
 
   /** After the switch: undoes it just before the turn that shows it was wrong goes out. */
-  function checkSwitch(event: SttEvent): void {
+  function checkSwitch(event: SttEvent, english?: EnglishWitness): void {
     const state = switched;
     if (state === undefined || event.type !== 'turn_ended') return;
     const { watch } = state;
@@ -137,8 +135,11 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         words: event.languages?.words ?? 0,
         lang_words: event.languages?.byCode ?? {},
         own_letters: round2(scriptShare(event.text, 'ta')),
+        english_words: english?.words ?? 0,
+        ...(english !== undefined && { english_conf_mean: round2(english.mean) }),
+        heard_as_english: english?.heard === true,
       });
-      const reason = watch.turn(event, () => call?.ownVoice?.(event.text) === true);
+      const reason = watch.turn(event, () => call?.ownVoice?.(event.text) === true, english);
       if (reason === undefined) return;
       state.watch = undefined;
       // Hearing goes back whatever the voice does: the Tamil one may have failed and gone before.
@@ -155,6 +156,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         call_id: call?.callId,
         language: watch.language,
         reason_code: reason,
+        heard_by: watch.heardBy,
         turns: watch.turns,
         english_turns: watch.englishTurns,
         confirmed: watch.confirmed,
@@ -173,26 +175,35 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     route: LiveRoute,
     onEvent: (event: SttEvent) => void,
     signal: AbortSignal,
+    first?: { session: SttSession; ear: EnglishEar; leave: () => void },
     keyterms?: readonly string[],
   ): SwitchedHearing {
-    return new SwitchedHearing(many, english, signal, keyterms, {
+    const hearingCall: SwitchedCall = {
       emit: onEvent,
       nextTurn: () => route.nextTurn,
       sent: (turnIndex) => {
         route.nextTurn = Math.max(route.nextTurn, turnIndex + 1);
       },
+      check: checkSwitch,
+      ownVoice: (text) => call?.ownVoice?.(text) === true,
+      enter: () => gate.enter(),
+      besideAudio(samples) {
+        besideSamples += samples;
+      },
+      besideLost(reason) {
+        logger.info({ event: 'lang_beside_lost', call_id: call?.callId, reason_code: reason });
+      },
       back(error) {
-        if (error === undefined) {
-          route.left = true;
-          switched!.english = true;
-        }
+        if (error === undefined) switched!.english = true;
         logger.info({
           event: error === undefined ? 'lang_hearing_back' : 'lang_hearing_back_failed',
           call_id: call?.callId,
           ...(error !== undefined && { reason_code: sttReasonCode(error, 'open') }),
         });
       },
-    });
+    };
+    const { scheduler } = options;
+    return new SwitchedHearing(many, english, signal, scheduler, hearingCall, first, keyterms);
   }
 
   /** A session after the switch, its turns numbered on from the last ones. */
@@ -205,14 +216,13 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     const base = route.nextTurn;
     let hearing: SwitchedHearing | undefined;
     const emit = (event: SttEvent) => {
-      if (hearing?.isBack) return;
       if (event.type === 'error') return onEvent(event);
       const turnIndex = base + event.turnIndex;
       route.nextTurn = Math.max(route.nextTurn, turnIndex + 1);
       const numbered = { ...event, turnIndex };
+      if (hearing !== undefined) return hearing.many(numbered);
       checkSwitch(numbered);
       onEvent(numbered);
-      hearing?.sent(numbered);
     };
     state.session = undefined;
     if (state.undone) {
@@ -241,7 +251,8 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     },
     attachCall(attached) {
       call = attached;
-      return { detectAudioMs: () => detection?.audioMs };
+      const besideMs = () => (besideSamples / STT_SAMPLE_RATE) * 1000;
+      return { detectAudioMs: () => detection && detection.audioMs + besideMs() };
     },
     async open(onEvent, signal) {
       if (switched !== undefined) return reopen(onEvent, signal);
@@ -256,17 +267,16 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       const route: LiveRoute | undefined =
         options.hearingIn !== undefined && !tried
           ? new LiveRoute(
-              (event) => {
-                onEvent(event);
-                after?.sent(event);
-              },
+              onEvent,
               options.scheduler,
               (fields) => logger.info({ event: 'lang_hold', call_id: call?.callId, ...fields }),
-              checkSwitch,
+              (event) => after?.many(event),
             )
           : undefined;
+      const ear = new EnglishEar(() => options.scheduler.now());
       const session = await english.open((event) => {
-        if (route?.taken) return; // the English session is closed: nothing of it counts any more
+        if (after !== undefined) return after.fromEnglish(event, ear);
+        ear.hears(event);
         if (event.type === 'error') lost = true;
         if (route === undefined) onEvent(event);
         else route.english(event, along?.liveSoFar() === true);
@@ -291,7 +301,8 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         signal,
         route,
         (hearing, language, many) => {
-          after = switchedHearing(many, route!, onEvent, signal, terms);
+          const beside = { session, ear, leave: place.leave };
+          after = switchedHearing(many, route!, onEvent, signal, beside, terms);
           switched = {
             hearing,
             route: route!,
@@ -302,7 +313,6 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
             session: after,
             english: false,
           };
-          closeQuietly(session);
         },
       );
       detection = along = listening;
@@ -595,10 +605,13 @@ class Detection {
     };
   }
 
-  /** Closes everything, once: the socket, the timers and the call's place under the cap. */
+  /**
+   * Closes everything, once: the socket, the timers and the call's place under the cap. After a
+   * switch two sessions stay open, so the socket and the place go on with the call's hearing.
+   */
   private release(): void {
     this.done = true;
-    this.leave();
+    if (this.adopted === undefined) this.leave();
     for (const cancel of this.timers) cancel();
     this.timers.clear();
     this.pending.clear();
@@ -644,159 +657,6 @@ class Detection {
   private log(event: string, fields: Record<string, unknown>): void {
     this.options.logger.info({ event, call_id: this.call.callId, ...fields });
   }
-}
-
-/** Audio since the last turn ended, for the start of a word the English session would miss. */
-const BACK_RING_SAMPLES = STT_SAMPLE_RATE;
-
-/**
- * The call's hearing after a switch: the many-language session, until an undo brings the English
- * chain back. That one opens beside it and takes over between two turns, so no turn is cut or heard
- * twice. When it cannot open, the many-language session goes on, told to expect English.
- */
-class SwitchedHearing implements SttSession {
-  private way: 'none' | 'opening' | 'failed' | 'back' = 'none';
-  private readonly controller = new AbortController();
-  private readonly recent = new SttBacklog(BACK_RING_SAMPLES);
-  private next: SttSession | undefined;
-  private closed = false;
-  private speaking = false;
-  private retried = false;
-  /** Added to the English session's turn indexes. */
-  private base = 0;
-
-  constructor(
-    private current: SttSession,
-    private readonly english: SttProvider,
-    private readonly signal: AbortSignal,
-    private keyterms: readonly string[] | undefined,
-    private readonly call: {
-      emit(event: SttEvent): void;
-      nextTurn(): number;
-      sent(turnIndex: number): void;
-      /** English hears the call again, or `error` says why not. */
-      back(error?: VoiceError): void;
-    },
-  ) {}
-
-  /** The many-language session is closed: nothing of it counts any more. */
-  get isBack(): boolean {
-    return this.way === 'back';
-  }
-
-  sendAudio(samples: Int16Array): void {
-    if (this.way === 'opening') this.recent.push(samples);
-    this.current.sendAudio(samples);
-  }
-
-  updateKeyterms(keyterms: readonly string[]): void {
-    this.keyterms = keyterms;
-    this.current.updateKeyterms?.(keyterms);
-  }
-
-  close(): Promise<void> {
-    this.closed = true;
-    this.controller.abort();
-    this.dropNext();
-    return this.current.close();
-  }
-
-  /** An event of the many-language session went out. */
-  sent(event: SttEvent): void {
-    if (this.isBack || event.type === 'error') return;
-    this.speaking = event.type === 'speech_started' || event.type === 'partial';
-    if (this.speaking) return;
-    this.recent.clear();
-    this.takeOver();
-  }
-
-  /** The switch was undone. */
-  goBack(): void {
-    if (this.way !== 'none' || this.closed) return;
-    this.way = 'opening';
-    this.current.updateLanguageHints?.(['en']);
-    this.openEnglish();
-  }
-
-  private openEnglish(): void {
-    const signal = AbortSignal.any([this.signal, this.controller.signal]);
-    // The promise also turns a provider that throws at once into a plain failure.
-    void new Promise<SttSession>((resolve) =>
-      resolve(this.english.open((event) => this.onEnglish(event), signal)),
-    ).then(
-      (session) => {
-        if (this.closed || this.way !== 'opening') {
-          closeQuietly(session);
-          return;
-        }
-        this.next = session;
-        this.takeOver();
-      },
-      (error: unknown) => {
-        const reason = errorOf(error);
-        // One hiccup is worth a second try: until then accented English is in Tamil letters.
-        if (reason.recoverable && !this.retried && this.way === 'opening' && !this.closed) {
-          this.retried = true;
-          this.openEnglish();
-        } else this.failed(reason);
-      },
-    );
-  }
-
-  private onEnglish(event: SttEvent): void {
-    if (this.closed) return;
-    if (event.type === 'error') {
-      if (this.isBack) this.call.emit(event);
-      else this.failed(event.error);
-      return;
-    }
-    if (!this.isBack) return;
-    const turnIndex = this.base + event.turnIndex;
-    this.call.sent(turnIndex);
-    this.call.emit({ ...event, turnIndex });
-  }
-
-  private failed(error: VoiceError): void {
-    if (this.closed || this.way !== 'opening') return;
-    this.way = 'failed';
-    this.dropNext();
-    this.call.back(error);
-  }
-
-  private dropNext(): void {
-    this.recent.clear();
-    const { next } = this;
-    this.next = undefined;
-    if (next !== undefined) closeQuietly(next);
-  }
-
-  /** Between two turns only. */
-  private takeOver(): void {
-    const { next, current } = this;
-    if (next === undefined || this.speaking) return;
-    this.next = undefined;
-    this.way = 'back';
-    this.base = this.call.nextTurn();
-    this.current = next;
-    if (this.keyterms !== undefined) next.updateKeyterms?.(this.keyterms);
-    this.recent.drain((samples) => next.sendAudio(samples));
-    this.call.back();
-    closeQuietly(current);
-  }
-}
-
-function closeQuietly(session: SttSession): void {
-  try {
-    session.close().catch(() => undefined);
-  } catch {
-    // It is gone either way.
-  }
-}
-
-function errorOf(error: unknown): VoiceError {
-  return error instanceof VoiceProviderError
-    ? error.error
-    : { code: 'connection_lost', recoverable: true };
 }
 
 function round2(value: number): number {

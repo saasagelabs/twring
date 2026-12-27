@@ -4,6 +4,7 @@ import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/test
 
 import { LanguageDetectGate, MAX_DETECTING_CALLS, createDetectingStt } from './detecting-stt';
 import { HOLD_MS } from './live-route';
+import { BACK_WAIT_MS } from './switched-hearing';
 import { FakeSttProvider } from './testing';
 import type { SttEvent, VoiceError } from './types';
 
@@ -46,6 +47,7 @@ async function setup(
     live?: boolean;
     onLanguage?: (() => void) | null;
     undo?: () => boolean;
+    ownVoice?: (text: string) => boolean;
     gate?: LanguageDetectGate;
   } = {},
 ) {
@@ -74,7 +76,7 @@ async function setup(
   const usage = stt.attachCall!({
     callId: 'call_a',
     agentAudible: () => audible.now,
-    ownVoice: () => audible.now,
+    ownVoice: (text) => options.ownVoice?.(text) ?? audible.now,
     undoLanguage: () => {
       const undone = options.undo?.() ?? true;
       order.push(`undo ${undone}`);
@@ -170,8 +172,7 @@ describe('the sentence that switches a live call (ADR-069)', () => {
     // Everything moves before the agent is asked.
     expect(t.order).toEqual(['hearing ta', 'onLanguage ta', 'turn']);
     expect(t.listener.hints).toEqual([['en', 'ta']]);
-    expect(t.english.closed).toBe(1);
-    expect(t.listener.closed).toBe(0);
+    expect([t.english.closed, t.listener.closed]).toEqual([0, 0]); // both go on
     expect(t.stt.name).toBe('tamil');
     expect(t.named('lang_decision')).toEqual([
       expect.objectContaining({
@@ -191,7 +192,7 @@ describe('the sentence that switches a live call (ADR-069)', () => {
     const t = await setup();
     detectorFirst(t);
     t.english.send(ended(0, 'late nonsense'));
-    t.english.send({ type: 'error', error: DROP });
+    t.english.send({ type: 'error', error: REFUSED });
     t.hears.end(0, TAMIL); // the same turn again
     t.hears.start(1);
     t.hears.partial(1, 'சரி');
@@ -486,7 +487,7 @@ describe('when a switch cannot be', () => {
 });
 
 describe('the call’s hearing after the switch', () => {
-  it('gets all audio and words, once, and gives back its place under the cap', async () => {
+  it('gets all audio and words, with English beside it under the cap until the end', async () => {
     const scheduler = new ManualScheduler();
     const gate = new LanguageDetectGate(() => scheduler.now());
     const t = await setup({ gate });
@@ -495,16 +496,18 @@ describe('the call’s hearing after the switch', () => {
     expect(gate.enter()).toEqual({ refused: 'cap' });
     t.session.sendAudio(new Int16Array(16_000));
     detectorFirst(t);
-    expect('leave' in gate.enter()).toBe(true);
+    expect(gate.enter()).toEqual({ refused: 'cap' }); // two sessions are open still
 
     t.session.sendAudio(new Int16Array(8_000));
     t.session.updateKeyterms?.(['Asha']);
-    expect(t.english.samplesReceived).toBe(16_000);
+    expect(t.english.samplesReceived).toBe(24_000);
     expect(t.listener.samplesReceived).toBe(24_000);
     expect(t.listener.keytermUpdates).toEqual([['Asha']]);
-    // What it hears as the call's hearing is billed as that, not as detection.
-    expect(t.usage?.detectAudioMs()).toBe(1_000);
+    expect(t.english.keytermUpdates).toEqual([['Asha']]);
+    // The second listener's audio before the switch, and the English session's after it.
+    expect(t.usage?.detectAudioMs()).toBe(1_500);
     await t.session.close();
+    expect('leave' in gate.enter()).toBe(true);
     expect(t.listener.closed).toBe(1);
     expect(t.english.closed).toBe(1);
   });
@@ -517,7 +520,7 @@ describe('the call’s hearing after the switch', () => {
     await t.session.close();
     await t.open();
     expect(t.hearing.opens).toBe(1);
-    expect(t.english.opens).toBe(1);
+    expect([t.english.opens, t.english.closed]).toEqual([2, 1]); // beside it again
     expect(t.listener.opens).toBe(1);
     t.hearing.send(started(0));
     t.hearing.send(ended(0, 'சரி'));
@@ -578,32 +581,35 @@ describe('undoing a wrong switch (ADR-069)', () => {
       }),
     ]);
     expect(JSON.stringify(t.logger.events)).not.toMatch(/weather|எனக்கு/);
-    // The English chain hears the call again, from the next turn on.
-    await flushMicrotasks();
-    expect([t.english.opens, t.listener.closed]).toEqual([2, 1]);
+    // The English session hears the call again; its turn from before the switch never ended.
+    expect(t.listener.closed).toBe(0);
+    t.scheduler.advance(BACK_WAIT_MS);
+    expect([t.english.opens, t.english.closed, t.listener.closed]).toEqual([1, 0, 1]);
   });
 
-  it('after it the English chain hears the call, numbered on, in Latin letters only', async () => {
+  it('after it the English session hears the call, numbered on, in Latin letters only', async () => {
     const t = await setup();
     detectorFirst(t);
     t.hears.start(1);
     t.hears.end(1, 'ஸ்பீக் இங்கிலீஷ்', 'ta');
     expect(t.named('lang_reverted')).toMatchObject([{ reason_code: 'asked' }]);
     expect(t.listener.hints.at(-1)).toEqual(['en']);
-    // Said while the English session opens: that turn stays with the many-language one, whole.
+    // Said before the English session ended its turn: that one stays with the other, whole.
     t.hears.start(2);
-    await flushMicrotasks();
+    t.english.send(ended(0, 'speak english'));
+    t.english.send(started(1));
     expect(t.listener.closed).toBe(0);
-    t.english.send(started(0));
     t.hears.end(2, 'thank you');
+    expect(t.listener.closed).toBe(0);
+    t.english.send(ended(1, 'thank you'));
     expect(t.listener.closed).toBe(1);
     const before = t.english.samplesReceived;
     t.session.sendAudio(new Int16Array(320));
     expect(t.english.samplesReceived - before).toBe(320);
     t.hears.start(3);
     t.hears.end(3, TAMIL, 'ta');
-    t.english.send(started(0));
-    t.english.send(ended(0, 'what is the weather'));
+    t.english.send(started(2));
+    t.english.send(ended(2, 'what is the weather'));
     expect(t.short().slice(-4)).toEqual([
       'speech_started 2',
       'turn_ended 2 thank you',
@@ -616,7 +622,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
     // A drop after it is an English call's drop.
     t.english.send({ type: 'error', error: DROP });
     await t.session.close();
-    expect(t.english.closed).toBe(2);
+    expect(t.english.closed).toBe(1);
     await t.open();
     t.english.send(started(0));
     expect(t.short().at(-1)).toBe('speech_started 4');
@@ -625,6 +631,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
   it('the start of a word said while English opens is not lost', async () => {
     const t = await setup();
     detectorFirst(t);
+    t.english.send({ type: 'error', error: REFUSED });
     say(t, 1, 'Speak English.');
     const before = t.english.samplesReceived;
     t.session.sendAudio(new Int16Array(640));
@@ -635,6 +642,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
   it('English cannot open: the many-language session goes on, told to expect English', async () => {
     const t = await setup();
     detectorFirst(t);
+    t.english.send({ type: 'error', error: REFUSED });
     t.english.failNextOpen = REFUSED;
     say(t, 1, 'Speak English.');
     await flushMicrotasks();
@@ -648,6 +656,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
     const t = await setup();
     t.session.updateKeyterms!(['Twring']);
     detectorFirst(t);
+    t.english.send({ type: 'error', error: REFUSED });
     t.english.failNextOpen = DROP;
     say(t, 1, 'Speak English.');
     await flushMicrotasks();
@@ -661,7 +670,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
     const t = await setup({ undo: () => false });
     detectorFirst(t);
     say(t, 1, 'Speak English.');
-    await flushMicrotasks();
+    t.scheduler.advance(BACK_WAIT_MS);
     expect(t.listener.closed).toBe(1);
     expect(t.named('lang_reverted')).toEqual([]);
     expect(t.named('lang_hearing_back')).toHaveLength(1);
@@ -670,6 +679,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
   it('the call ends while English opens: both are closed', async () => {
     const t = await setup();
     detectorFirst(t);
+    t.english.send({ type: 'error', error: REFUSED });
     say(t, 1, 'Speak English.');
     const closed = t.english.closed;
     await t.session.close();
@@ -750,7 +760,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
     t.listener.send({ type: 'error', error: DROP });
     await t.session.close();
     await t.open();
-    expect([t.english.opens, t.listener.opens, t.hearing.opens]).toEqual([3, 1, 0]);
+    expect([t.english.opens, t.listener.opens, t.hearing.opens]).toEqual([2, 1, 0]);
     t.english.send(started(0));
     t.english.send(ended(0, 'hello'));
     expect(t.short().slice(-2)).toEqual(['speech_started 2', 'turn_ended 2 hello']);
@@ -775,5 +785,371 @@ describe('undoing a wrong switch (ADR-069)', () => {
       languages: tagged(ENGLISH, 'en'),
     });
     expect(t.named('lang_reverted')).toHaveLength(1);
+  });
+});
+
+/** The same English, as the many-language model wrote it and as the English one did. */
+const LETTERS = 'ப்ளீஸ் செக் தி வெதர் ஃபார் மீ';
+const CLEAR = 'please check the weather for me';
+const LETTERS_2 = 'வாட் இஸ் தி டைம் நவ்';
+const CLEAR_2 = 'what is the time now';
+const SURE = 0.99;
+const LOST = 0.5;
+
+describe('English after the switch, in Tamil letters (ADR-069)', () => {
+  /** The English model's words, each part with its confidence. */
+  const says = (
+    type: 'partial' | 'turn_ended',
+    turnIndex: number,
+    ...parts: [text: string, confidence: number][]
+  ): SttEvent => ({
+    type,
+    turnIndex,
+    text: parts.map(([text]) => text).join(' '),
+    wordConfidences: parts.flatMap(([text, one]) => text.split(' ').map(() => one)),
+  });
+  const GARBAGE: [string, number] = [PARTIAL_WORDS, LOST];
+
+  /** Switched, and one more Tamil turn: the English session's turn is open since the first. */
+  async function switched(options?: Parameters<typeof setup>[0]) {
+    const t = await setup(options);
+    detectorFirst(t);
+    t.scheduler.advance(3_000);
+    t.hears.start(1);
+    t.scheduler.advance(1_000);
+    t.english.send(says('partial', 0, GARBAGE, ['male', LOST]));
+    t.hears.end(1, TAMIL);
+    t.scheduler.advance(3_000);
+    return t;
+  }
+  const EARLIER: [string, number][] = [GARBAGE, ['male', LOST]];
+
+  it('the owner’s call: both English turns in English letters, and back at the second', async () => {
+    const t = await switched();
+    t.hears.start(2);
+    t.scheduler.advance(1_000);
+    t.hears.partial(2, 'ப்ளீஸ் செக்');
+    t.english.send(says('partial', 0, ...EARLIER, ['please check the', SURE]));
+    t.hears.partial(2, 'ப்ளீஸ் செக் தி');
+    t.english.send(says('partial', 0, ...EARLIER, [CLEAR, SURE]));
+    t.hears.end(2, LETTERS);
+    t.scheduler.advance(300);
+    t.english.send(says('turn_ended', 0, ...EARLIER, [CLEAR, SURE]));
+    expect(t.order).not.toContain('undo true');
+    t.scheduler.advance(3_000);
+    t.hears.start(3);
+    t.english.send(started(1));
+    t.scheduler.advance(1_000);
+    t.english.send(says('partial', 1, [CLEAR_2, SURE]));
+    t.order.length = 0;
+    t.hears.end(3, LETTERS_2);
+    expect(t.order).toEqual(['undo true', 'turn']);
+    expect(t.listener.closed).toBe(0);
+    t.scheduler.advance(300);
+    t.english.send(says('turn_ended', 1, [CLEAR_2, SURE])); // its end of the same sentence
+    expect([t.listener.closed, t.english.closed, t.english.opens]).toEqual([1, 0, 1]);
+    t.english.send(started(2));
+    t.english.send(says('turn_ended', 2, ['thank you', SURE]));
+    expect(t.short().slice(5)).toEqual([
+      'speech_started 2',
+      'partial 2 ப்ளீஸ் செக்',
+      'partial 2 please check the',
+      `turn_ended 2 ${CLEAR}`,
+      'speech_started 3',
+      `turn_ended 3 ${CLEAR_2}`,
+      'speech_started 4',
+      'turn_ended 4 thank you',
+    ]);
+    expectRising(t.events);
+    expect(t.events.find((e) => e.type === 'turn_ended' && e.turnIndex === 2)).toEqual({
+      type: 'turn_ended',
+      turnIndex: 2,
+      text: CLEAR,
+      confidence: { mean: expect.closeTo(SURE, 5) as number, min: SURE, lowWords: 0 },
+    });
+    expect(t.named('lang_turn_after')).toMatchObject([
+      { heard_as_english: false, english_words: 1, english_conf_mean: 0.5 },
+      { heard_as_english: true, english_words: 6, english_conf_mean: 0.99 },
+      { heard_as_english: true, english_words: 5 },
+    ]);
+    expect(t.named('lang_reverted')).toMatchObject([
+      { reason_code: 'english', heard_by: 'english', english_turns: 2 },
+    ]);
+    expect(t.named('lang_hearing_back')).toHaveLength(1);
+    expect(JSON.stringify(t.logger.events)).not.toMatch(/\p{Script=Tamil}|weather|confidences/iu);
+    expect(t.scheduler.pending).toBe(0);
+  });
+
+  it('a caption goes back when more words show that it is Tamil', async () => {
+    const t = await switched();
+    t.hears.start(2);
+    t.english.send(says('partial', 0, ...EARLIER, ['on a call', SURE]));
+    t.hears.partial(2, 'ஆன் அ கால்');
+    t.hears.partial(2, TAMIL);
+    expect(t.short().slice(-2)).toEqual(['partial 2 on a call', `partial 2 ${TAMIL}`]);
+  });
+
+  it.each<[string, string, [string, number][]]>([
+    ['a Tamil sentence', TAMIL, [['when a call at chennai mail', 0.84]]],
+    ['a Tamil sentence it did not hear', TAMIL, []],
+    [
+      'a sentence of both',
+      'நாளைக்கு மீட்டிங் டைம் சேஞ்ச் பண்ணி டீம் எல்லாருக்கும் மெசேஜ் அனுப்பு',
+      [
+        ['meeting time change', SURE],
+        ['money', 0.89],
+        ['team message now', 0.95],
+      ],
+    ],
+    ['two words', 'தேங்க் யூ', [['thank you', SURE]]],
+  ])('never replaces %s', async (_name, text, english) => {
+    const t = await switched();
+    for (const index of [2, 3, 4]) {
+      t.hears.start(index);
+      t.english.send(started(index));
+      t.scheduler.advance(1_000);
+      if (english.length > 0) t.english.send(says('partial', index, ...english));
+      t.hears.partial(index, text);
+      t.hears.end(index, text);
+      t.scheduler.advance(2_000);
+      expect(t.short().slice(-2)).toEqual([
+        `partial ${index} ${text}`,
+        `turn_ended ${index} ${text}`,
+      ]);
+    }
+    expect(t.named('lang_reverted')).toEqual([]);
+  });
+
+  it('asking for English is heard in its words too, whatever the other wrote', async () => {
+    const t = await switched();
+    t.hears.start(2);
+    t.english.send(says('partial', 0, ...EARLIER, ['speak english', 0.85]));
+    t.hears.end(2, 'ஸ்பீ கிங்லி ஷூ வேற');
+    expect(t.short().at(-1)).toBe('turn_ended 2 speak english');
+    expect(t.named('lang_reverted')).toMatchObject([{ reason_code: 'asked', heard_by: 'english' }]);
+  });
+
+  it('never the agent’s own voice', async () => {
+    const t = await switched({ ownVoice: (text) => text === CLEAR || text === 'speak english' });
+    for (const [index, text] of [
+      [2, CLEAR],
+      [3, CLEAR],
+      [4, 'speak english'],
+    ] as const) {
+      t.hears.start(index);
+      t.english.send(started(index));
+      t.english.send(says('partial', index, [text, SURE]));
+      t.hears.end(index, LETTERS);
+      expect(t.short().at(-1)).toBe(`turn_ended ${index} ${LETTERS}`);
+      t.scheduler.advance(2_000);
+    }
+    expect(t.named('lang_reverted')).toEqual([]);
+  });
+
+  /** Undone at turn 2, with the English session's turn 0 still open over it. */
+  async function undone(options?: Parameters<typeof setup>[0]) {
+    const t = await switched(options);
+    t.hears.start(2);
+    t.english.send(says('partial', 0, ...EARLIER, ['speak english', SURE]));
+    t.hears.end(2, 'ஸ்பீக் இங்கிலீஷ்');
+    expect(t.listener.closed).toBe(0);
+    return t;
+  }
+  const SAID: [string, number][] = [...EARLIER, ['speak english', SURE]];
+
+  it('an English turn that never ends: taken over after a moment, only new words go out', async () => {
+    const t = await undone();
+    t.scheduler.advance(BACK_WAIT_MS - 1);
+    expect(t.listener.closed).toBe(0);
+    t.scheduler.advance(1);
+    expect(t.listener.closed).toBe(1);
+    const sent = t.events.length;
+    t.english.send(says('partial', 0, ...SAID));
+    expect(t.events).toHaveLength(sent);
+    t.english.send(says('partial', 0, ...SAID, ['what is', SURE]));
+    t.english.send(says('turn_ended', 0, ...SAID, [CLEAR_2, SURE]));
+    t.english.send(says('turn_ended', 0, ...SAID, [CLEAR_2, SURE]));
+    t.english.send(started(1));
+    expect(t.short().slice(sent)).toEqual([
+      'speech_started 3',
+      'partial 3 what is',
+      `turn_ended 3 ${CLEAR_2}`,
+      'speech_started 4',
+    ]);
+    expectRising(t.events);
+  });
+
+  it('or ends with nothing new: nothing of it goes out', async () => {
+    for (const end of [says('turn_ended', 0, ...SAID), discarded(0)]) {
+      const t = await undone();
+      t.scheduler.advance(BACK_WAIT_MS);
+      const sent = t.events.length;
+      t.english.send(end);
+      t.english.send(started(1));
+      t.english.send(says('turn_ended', 1, ['hello', SURE]));
+      const [start, turn] = t.short().slice(sent);
+      expect([start!.split(' ')[0], turn!.split(' ')[0]]).toEqual(['speech_started', 'turn_ended']);
+      expect(t.events).toHaveLength(sent + 2);
+      expectRising(t.events);
+    }
+  });
+
+  it('a new sentence while it waits stays with the many-language session, whole', async () => {
+    const t = await undone();
+    t.scheduler.advance(1_000);
+    t.hears.start(3);
+    t.scheduler.advance(5_000);
+    expect(t.listener.closed).toBe(0);
+    t.english.send(says('partial', 0, ...SAID, [CLEAR, SURE]));
+    t.hears.end(3, LETTERS);
+    expect(t.short().at(-1)).toBe(`turn_ended 3 ${CLEAR}`);
+    t.scheduler.advance(200);
+    t.english.send(says('turn_ended', 0, ...SAID, [CLEAR, SURE]));
+    expect(t.listener.closed).toBe(1);
+    expect(t.short().at(-1)).toBe(`turn_ended 3 ${CLEAR}`);
+    expect(t.scheduler.pending).toBe(0);
+  });
+
+  it('nothing to undo, or an undo that throws: hearing goes back, the turn is in English', async () => {
+    for (const undo of [
+      () => false,
+      () => {
+        throw new Error('no');
+      },
+    ]) {
+      const t = await undone({ undo });
+      expect(t.short().at(-1)).toBe('turn_ended 2 speak english');
+      t.english.send(says('turn_ended', 0, ...SAID));
+      expect(t.listener.closed).toBe(1);
+      expect(t.scheduler.pending).toBe(0);
+    }
+  });
+
+  it('the English session breaks beside: opened once more, then the call goes on without', async () => {
+    const t = await switched();
+    t.english.send({ type: 'error', error: DROP });
+    await flushMicrotasks();
+    expect([t.english.opens, t.english.closed]).toEqual([2, 1]);
+    t.hears.start(2);
+    t.english.send(started(0));
+    t.english.send(says('partial', 0, [CLEAR, SURE]));
+    t.hears.end(2, LETTERS);
+    expect(t.short().at(-1)).toBe(`turn_ended 2 ${CLEAR}`);
+    t.english.send({ type: 'error', error: DROP });
+    await flushMicrotasks();
+    expect([t.english.opens, t.english.closed]).toEqual([2, 2]);
+    t.hears.start(3);
+    t.hears.end(3, LETTERS);
+    expect(t.short().at(-1)).toBe(`turn_ended 3 ${LETTERS}`);
+    expect(t.events.some((e) => e.type === 'error')).toBe(false);
+    expect(t.named('lang_beside_lost')).toEqual([
+      expect.objectContaining({ reason_code: 'session_drops' }),
+    ]);
+    const free = Array.from({ length: MAX_DETECTING_CALLS }, () => t.gate.enter());
+    expect(free.every((place) => 'leave' in place)).toBe(true);
+  });
+
+  it('breaks on the way back: opened once more, and it takes over', async () => {
+    const t = await undone();
+    t.english.send({ type: 'error', error: DROP });
+    await flushMicrotasks();
+    expect([t.english.opens, t.english.closed, t.listener.closed]).toEqual([2, 1, 1]);
+    t.english.send(started(0));
+    expect(t.short().at(-1)).toBe('speech_started 3');
+    expect(t.scheduler.pending).toBe(0);
+    // After it, an error is the call's.
+    t.english.send({ type: 'error', error: DROP });
+    expect(t.short().at(-1)).toBe('error');
+  });
+
+  it('gone for good on the way back: the many-language session goes on', async () => {
+    const t = await undone();
+    t.english.send({ type: 'error', error: REFUSED });
+    await flushMicrotasks();
+    expect(t.named('lang_hearing_back_failed')).toHaveLength(1);
+    expect([t.english.opens, t.listener.closed, t.scheduler.pending]).toEqual([1, 0, 0]);
+    expect(t.listener.hints.at(-1)).toEqual(['en']);
+    t.hears.start(3);
+    t.hears.end(3, CLEAR, 'en');
+    expect(t.short().at(-1)).toBe(`turn_ended 3 ${CLEAR}`);
+  });
+
+  it.each<[string, () => Promise<Live>]>([
+    ['beside', () => switched()],
+    [
+      'in the middle of a turn',
+      async () => {
+        const t = await switched();
+        t.hears.start(2);
+        return t;
+      },
+    ],
+    ['on the way back', () => undone()],
+    [
+      'after it',
+      async () => {
+        const t = await undone();
+        t.scheduler.advance(BACK_WAIT_MS);
+        return t;
+      },
+    ],
+    [
+      'while English opens again',
+      async () => {
+        const t = await undone();
+        t.english.send({ type: 'error', error: DROP });
+        return t;
+      },
+    ],
+  ])('the call ends %s: every session closed, no timer and no place left', async (_name, reach) => {
+    for (const end of [(t: Live) => t.controller.abort(), (t: Live) => void t.session.close()]) {
+      const t = await reach();
+      end(t);
+      await flushMicrotasks();
+      expect(t.english.closed).toBe(t.english.opens);
+      expect(t.listener.closed).toBe(1);
+      expect(t.scheduler.pending).toBe(0);
+      const free = Array.from({ length: MAX_DETECTING_CALLS }, () => t.gate.enter());
+      expect(free.every((place) => 'leave' in place)).toBe(true);
+    }
+  });
+
+  it('after a drop of the many-language session English listens beside the new one', async () => {
+    const t = await switched();
+    t.listener.send({ type: 'error', error: DROP });
+    await t.session.close();
+    const session = await t.open();
+    t.hearing.send(started(0));
+    t.english.send(started(0));
+    t.english.send(says('partial', 0, [CLEAR, SURE]));
+    t.hearing.send(ended(0, LETTERS));
+    expect(t.short().at(-1)).toBe(`turn_ended 2 ${CLEAR}`);
+    t.english.send(says('turn_ended', 0, [CLEAR, SURE]));
+    t.scheduler.advance(2_000);
+    t.hearing.send(started(1));
+    t.english.send(says('turn_ended', 1, [CLEAR_2, SURE]));
+    t.hearing.send(ended(1, LETTERS_2));
+    expect(t.short().at(-1)).toBe(`turn_ended 3 ${CLEAR_2}`);
+    expect(t.hearing.closed).toBe(1);
+    expectRising(t.events);
+    await session.close();
+    expect(t.english.closed).toBe(2);
+  });
+
+  it('or alone, when English cannot open beside it or there is no place', async () => {
+    for (const full of [true, false]) {
+      const t = await switched();
+      t.listener.send({ type: 'error', error: DROP });
+      await t.session.close();
+      if (full) for (let i = 0; i < MAX_DETECTING_CALLS; i += 1) t.gate.enter();
+      else t.english.failNextOpen = REFUSED;
+      await t.open();
+      t.hearing.send(started(0));
+      t.hearing.send(ended(0, LETTERS));
+      expect(t.short().at(-1)).toBe(`turn_ended 2 ${LETTERS}`);
+      expect(t.named('lang_beside_lost')).toMatchObject([
+        { reason_code: full ? 'cap' : 'open_401' },
+      ]);
+    }
   });
 });

@@ -703,6 +703,72 @@ describe('the turns after a switch (ADR-069)', () => {
     expect(turn(3, {})).toBe('english');
   });
 
+  /** What the English model heard: `[words, heard as English, words of the other model]`. */
+  type Beside = [words: number, heard: boolean, many: number];
+  it.each<[string, Beside[], 'english' | undefined]>([
+    [
+      'two turns',
+      [
+        [4, true, 4],
+        [4, true, 4],
+      ],
+      'english',
+    ],
+    ['one', [[6, true, 6]], undefined],
+    [
+      'three words do not count',
+      [
+        [4, true, 4],
+        [3, true, 3],
+      ],
+      undefined,
+    ],
+    [
+      'nor break the count',
+      [
+        [4, true, 4],
+        [3, true, 3],
+        [4, true, 4],
+      ],
+      'english',
+    ],
+    [
+      'a longer turn not heard does',
+      [
+        [4, true, 4],
+        [1, false, 3],
+        [4, true, 4],
+      ],
+      undefined,
+    ],
+    [
+      'a shorter one does not',
+      [
+        [4, true, 4],
+        [1, false, 2],
+        [4, true, 4],
+      ],
+      'english',
+    ],
+  ])('heard by the English model, tagged Tamil: %s', (_name, turns, expected) => {
+    const watch = new SwitchWatch('ta');
+    const results = turns.map(([words, heard, many], turnIndex) =>
+      watch.turn(
+        {
+          type: 'turn_ended',
+          turnIndex,
+          text: text(many),
+          confidence: summary(0.95),
+          languages: { codes: ['ta'], words: many, byCode: { ta: many } },
+        },
+        () => false,
+        { words, mean: 1, heard, asked: false, ownVoice: false },
+      ),
+    );
+    expect(results.at(-1)).toBe(expected);
+    expect(watch.heardBy).toBe(expected ?? 'many');
+  });
+
   it('asked for by voice, also once settled, but never in the agent’s own voice', () => {
     const { watch } = run([[{ ta: 5 }]]);
     const ask = (turnIndex: number, own: boolean) =>

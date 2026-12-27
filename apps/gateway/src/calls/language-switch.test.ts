@@ -193,7 +193,7 @@ function refuse(voice: FakeTtsProvider) {
 type Call = Awaited<ReturnType<typeof call>>;
 const reverted = (c: Call) => c.logger.events.filter((e) => e.fields.event === 'lang_reverted');
 
-/** After the switch the second listener alone hears the call. */
+/** After the switch the second listener is the call's hearing. */
 async function say(c: Call, index: number, text: string, language = 'en') {
   c.listener.send({ type: 'speech_started', turnIndex: index });
   c.hear.listener(index, text, language, 'partial');
@@ -252,9 +252,9 @@ describe('a call that switches to Tamil (ADR-069)', () => {
       // Its answer is spoken by the new voice.
       expect(c.newVoice.calls.join(' ')).toContain('First sentence of it.');
       expect(c.oldVoice.closed).toBe(1);
-      expect(c.english.closed).toBe(1);
+      expect(c.english.closed).toBe(0); // it listens on beside
 
-      // And the call goes on: the next turn, from the second listener alone.
+      // And the call goes on: the next turn, from the second listener.
       await c.finishAnswer(c.newVoice);
       c.listener.send({ type: 'speech_started', turnIndex: 2 });
       c.hear.listener(2, 'அப்புறம் ஞாயிற்றுக்கிழமை எப்படி இருக்கும்', 'ta', 'turn_ended');
@@ -390,13 +390,13 @@ describe('a call that switches to Tamil (ADR-069)', () => {
     const before = c.listener.samplesReceived;
     const englishBefore = c.english.samplesReceived;
     second();
-    expect(c.english.samplesReceived).toBe(englishBefore);
+    expect(c.english.samplesReceived - englishBefore).toBe(16_000);
     expect(c.listener.samplesReceived - before).toBe(16_000);
     await c.runtime.end('hangup');
     const usage = c.logger.events.find((e) => e.fields.event === 'call_usage')!.fields;
     const billed = (englishBefore + c.listener.samplesReceived - before) / 16_000;
     expect(usage.stt_audio_s).toBeCloseTo(billed, 1);
-    expect(usage.detect_audio_s).toBeCloseTo(before / 16_000, 1);
+    expect(usage.detect_audio_s).toBeCloseTo((before + 16_000) / 16_000, 1);
   });
 });
 
@@ -643,7 +643,7 @@ describe('undoing a wrong switch (ADR-069)', () => {
     await c.finishAnswer(c.oldVoice);
     const drop = { code: 'connection_lost', recoverable: true } as const;
     c.oldVoice.send({ type: 'error', error: drop });
-    c.listener.send({ type: 'error', error: drop });
+    c.english.send({ type: 'error', error: drop });
     c.scheduler.advance(250);
     await settle();
     expect([c.newVoice.opens, c.oldVoice.opens, c.english.opens]).toEqual([1, 3, 2]);

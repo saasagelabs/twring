@@ -161,10 +161,31 @@ export function asksForEnglish(text: string): boolean {
 }
 
 /** When a switch is undone by itself, and what shows that it was right (ADR-069). */
-export const UNDO = { englishTurns: 2, confirmWords: 2, confirmConfidence: 0.8 } as const;
+export const UNDO = {
+  englishTurns: 2,
+  confirmWords: 2,
+  confirmConfidence: 0.8,
+  /** A turn the English model heard as English counts from this many of its words. */
+  heardWords: 4,
+  /** One it did not, of this many words or more, starts that count again. */
+  notHeardWords: 3,
+} as const;
+
+/** What the English session beside the many-language one made of a finished turn. */
+export interface EnglishWitness {
+  words: number;
+  mean: number;
+  /** The turn was English. */
+  heard: boolean;
+  /** It asked for English. */
+  asked: boolean;
+  /** It would have been one of these, but it was the agent's own voice. */
+  ownVoice: boolean;
+}
 
 /**
- * The turns after a switch: two English sentences in a row undo it, and so does asking for English.
+ * The turns after a switch: two English sentences in a row undo it, and so does asking for English,
+ * by the many-language model's tags or by what the English model heard, each with its own count.
  * The caller may have really changed to the new language and back (the owner's call, 2026-12-28), so
  * a clear turn in it (`confirmed`) is only for the log.
  */
@@ -172,7 +193,10 @@ export class SwitchWatch {
   confirmed = false;
   turns = 0;
   englishTurns = 0;
+  /** Which model's words undid it. */
+  heardBy: 'english' | 'many' = 'many';
   private run = 0;
+  private heardRun = 0;
   private last = -1;
 
   constructor(readonly language: SpeakerLanguage) {}
@@ -181,17 +205,30 @@ export class SwitchWatch {
   turn(
     event: Extract<SttEvent, { type: 'turn_ended' }>,
     ownVoice: () => boolean,
+    witness?: EnglishWitness,
   ): 'english' | 'asked' | undefined {
     if (event.turnIndex <= this.last) return undefined; // the same end again
     this.last = event.turnIndex;
-    if (ownVoice()) return undefined;
+    if (witness?.ownVoice === true || ownVoice()) return undefined;
     this.turns += 1;
+    const heard = witness?.heard === true;
     const { words = 0, byCode = {} } = event.languages ?? {};
     const own = byCode[this.language] ?? 0;
     const english = words >= DECIDER.minWords && (byCode.en ?? 0) / words >= DECIDER.englishShare;
-    if (english) this.englishTurns += 1;
+    if (english || heard) this.englishTurns += 1;
+    if (witness?.asked === true) {
+      this.heardBy = 'english';
+      return 'asked';
+    }
     if (asksForEnglish(event.text)) return 'asked';
+    if (heard) this.heardRun += witness.words >= UNDO.heardWords ? 1 : 0;
+    else if (countWords(event.text) >= UNDO.notHeardWords) this.heardRun = 0;
+    if (this.heardRun >= UNDO.englishTurns) {
+      this.heardBy = 'english';
+      return 'english';
+    }
     if (
+      !heard &&
       words >= UNDO.confirmWords &&
       own === words &&
       (event.confidence?.mean ?? 0) >= UNDO.confirmConfidence
