@@ -9,6 +9,7 @@ import {
   AppState,
   BackHandler,
   FlatList,
+  Keyboard,
   Share,
   Pressable,
   StyleSheet,
@@ -810,7 +811,10 @@ export default function ChatScreen() {
           message={message}
           name={name}
           onDecide={(decision) => chat.decideApproval(message.id, decision)}
-          onShowAll={() => setFullRequestId(message.id)}
+          onShowAll={() => {
+            Keyboard.dismiss(); // it could stay up over Allow and Deny
+            setFullRequestId(message.id);
+          }}
         />
       );
     if (message.kind === 'notice' && message.code === 'new_session')

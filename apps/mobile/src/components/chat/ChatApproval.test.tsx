@@ -72,13 +72,18 @@ function elements(node: ReactNode): ReactElement[] {
   return [node, ...elements((node.props as { children?: ReactNode }).children)];
 }
 
+/** What a screen reader reads as one element, outside the buttons. */
+const spokenLabels = (all: ReactElement[]) =>
+  all
+    .map((item) => item.props as { accessible?: boolean; accessibilityLabel?: string })
+    .filter((props) => props.accessible)
+    .map((props) => props.accessibilityLabel);
+
 it('shows both decisions and forwards the selected action', async () => {
   const onDecide = vi.fn(() => Promise.resolve());
   const tree = ChatApproval({ message, name: 'Hermes', onDecide });
   const all = elements(tree);
-  expect(all[0]?.props).toMatchObject({
-    accessibilityLabel: 'Hermes needs your OK: Run the report',
-  });
+  expect(spokenLabels(all)).toEqual(['Hermes needs your OK: Run the report. Private details']);
   const buttons = all.filter(
     (item) => (item.props as { accessibilityRole?: string }).accessibilityRole === 'button',
   );
@@ -101,9 +106,9 @@ it('shows an opened private approval with labelled Allow and Deny of at least 48
     onDecide,
   });
   const all = elements(tree);
-  expect(all[0]?.props).toMatchObject({
-    accessibilityLabel: 'Laptop Claude needs your OK: Use the key to deploy',
-  });
+  expect(spokenLabels(all)).toEqual([
+    'Laptop Claude needs your OK: Use the key to deploy. Production',
+  ]);
   const buttons = all.filter(
     (item) => (item.props as { accessibilityRole?: string }).accessibilityRole === 'button',
   );
@@ -153,6 +158,19 @@ it('collapses an expired or allowed card to one line', () => {
   expect((allowed.props as { children: string }).children).toContain('Allowed ·');
 });
 
+it('writes out hidden characters on a short card too, where Allow is one tap away', () => {
+  const flip = String.fromCodePoint(0x202e);
+  const all = elements(
+    ChatApproval({
+      message: { ...message, title: `Run${flip}`, description: `rm a${flip}b` },
+      name: 'Hermes',
+      onDecide: vi.fn(),
+    }),
+  );
+  expect(JSON.stringify(all)).not.toContain(flip);
+  expect(spokenLabels(all)).toEqual(['Hermes needs your OK: Run⟨U+202E⟩. rm a⟨U+202E⟩b']);
+});
+
 describe('a request too long for its card', () => {
   const long = {
     ...message,
@@ -182,9 +200,13 @@ describe('a request too long for its card', () => {
     expect(onDecide).toHaveBeenCalledExactlyOnceWith('deny');
   });
 
-  it('keeps its buttons out of the spoken block, so a screen reader reaches them', () => {
+  it('keeps the buttons of every card out of the spoken block, so a screen reader reaches them', () => {
+    const short = elements(ChatApproval({ message, name: 'Hermes', onDecide: vi.fn() }));
+    for (const item of short.filter((one) => (one.props as { accessible?: boolean }).accessible))
+      expect(pressables(elements(item))).toHaveLength(0);
+    expect(pressables(short)).toHaveLength(2);
     const all = elements(ChatApproval({ message: long, name: 'Hermes', onDecide: vi.fn() }));
-    expect(all[0]?.props).toMatchObject({ accessible: false });
+    expect((all[0]?.props as { accessible?: boolean }).accessible).toBeUndefined();
     const spoken = all.filter((item) => (item.props as { accessible?: boolean }).accessible);
     expect(spoken).toHaveLength(1);
     expect(spoken[0].props).toMatchObject({

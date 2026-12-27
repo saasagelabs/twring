@@ -131,46 +131,40 @@ function ApprovalCard({
     );
   }
   const long = message.detail_chars !== undefined;
+  // On every card: nothing the person decides on may hide or reorder a part of itself.
+  const title = visibleText(message.title);
+  const description = long
+    ? longCardText(message.description)
+    : message.description && visibleText(message.description);
   const heading = (
     <>
       <View style={styles.heading}>
         <View style={[styles.dot, { backgroundColor: palette.accent }]} />
         <Text style={[styles.micro, { color: palette.accent }]}>NEEDS YOUR OK</Text>
       </View>
-      <Text style={[styles.title, { color: palette.textPrimary }]}>
-        {long ? visibleText(message.title) : message.title}
-      </Text>
-      {(long || message.description !== undefined) && (
-        <Text style={[styles.description, { color: palette.textSecondary }]}>
-          {long ? longCardText(message.description) : message.description}
-        </Text>
+      <Text style={[styles.title, { color: palette.textPrimary }]}>{title}</Text>
+      {!!description && (
+        <Text style={[styles.description, { color: palette.textSecondary }]}>{description}</Text>
       )}
     </>
   );
-  const label = `${name} needs your OK: ${message.title}`;
+  const label = `${name} needs your OK: ${title}`;
   return (
     <View
-      // One spoken element for a short card. A long one keeps its buttons apart, so that a screen
-      // reader can reach Show all, the only way to Allow.
-      accessible={!long}
-      accessibilityLabel={long ? undefined : label}
       style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.borderAccent }]}
     >
-      {long ? (
-        <View
-          accessible
-          accessibilityLabel={`${label}. ${longCardText(message.description)}`}
-          style={styles.words}
-        >
-          {heading}
-        </View>
-      ) : (
-        heading
-      )}
+      {/* The words are one spoken element, apart from the buttons: iPhone hides what is inside one. */}
+      <View
+        accessible
+        accessibilityLabel={description ? `${label}. ${description}` : label}
+        style={styles.words}
+      >
+        {heading}
+      </View>
       <View style={styles.actions}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={long ? `Show all of ${message.title}` : `Allow ${message.title}`}
+          accessibilityLabel={long ? `Show all of ${title}` : `Allow ${title}`}
           accessibilityState={{ disabled: busy }}
           disabled={busy}
           onPress={long ? onShowAll : () => void decide('approve')}
@@ -182,7 +176,7 @@ function ApprovalCard({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Deny ${message.title}`}
+          accessibilityLabel={`Deny ${title}`}
           accessibilityState={{ disabled: busy }}
           disabled={busy}
           onPress={() => void decide('deny')}

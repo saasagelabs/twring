@@ -77,6 +77,7 @@ vi.mock('react-native', () => ({
   BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   Alert: { alert: vi.fn() },
   FlatList: 'FlatList',
+  Keyboard: { dismiss: vi.fn() },
   Share: { share: vi.fn() },
   Pressable: 'Pressable',
   Text: 'Text',

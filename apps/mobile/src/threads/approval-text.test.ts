@@ -40,6 +40,13 @@ describe('hidden characters are written out', () => {
     expect(visibleText(`a${cp(point)}b`)).toBe(`a${shown}b`);
   });
 
+  it('leaves the emoji style after a sign, and writes it out anywhere else', () => {
+    const style = cp(0xfe0f);
+    expect(visibleText(`\u26a0${style} Careful`)).toBe(`\u26a0${style} Careful`);
+    expect(visibleText(`\u26a0${style}${style}`)).toBe(`\u26a0${style}⟨U+FE0F⟩`);
+    expect(visibleText(`rm${style}`)).toBe('rm⟨U+FE0F⟩');
+  });
+
   it('counts a run instead of repeating it, and shows a tab as an arrow', () => {
     expect(visibleText(`a${cp(0x200b).repeat(12)}b`)).toBe('a⟨U+200B ×12⟩b');
     expect(visibleText('\tx')).toBe('⇥   x');

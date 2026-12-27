@@ -37,6 +37,11 @@ function isHidden(point: number): boolean {
   return ODD_SPACES.has(point) || HIDDEN.some(([from, to]) => point >= from && point <= to);
 }
 
+/** Follows a sign to draw it as an emoji: there it changes nothing a person reads. */
+const EMOJI_STYLE = 0xfe0f;
+const isPicture = (point: number): boolean =>
+  (point >= 0x2190 && point <= 0x2bff) || (point >= 0x1f000 && point <= 0x1faff);
+
 const NEWLINE = 0x0a;
 const TAB = 0x09;
 
@@ -45,6 +50,7 @@ export function visibleText(text: string): string {
   const out: string[] = [];
   let run = 0;
   let count = 0;
+  let last = 0;
   const flush = () => {
     if (count === 0) return;
     const name = `U+${run.toString(16).toUpperCase().padStart(4, '0')}`;
@@ -53,6 +59,12 @@ export function visibleText(text: string): string {
   };
   for (const char of text) {
     const point = char.codePointAt(0)!;
+    const before = last;
+    last = point;
+    if (point === EMOJI_STYLE && isPicture(before)) {
+      out.push(char);
+      continue;
+    }
     if (point === NEWLINE || point === TAB || !isHidden(point)) {
       flush();
       out.push(point === TAB ? '⇥   ' : char);
