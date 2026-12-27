@@ -100,15 +100,16 @@ export function writtenIn(text: string, language: SpeakerLanguage): boolean {
 
 const LEAD = '(?:(?:ok|okay|now|so|hey|hi|hello|please|just|sorry|and|but|yes|no) )*';
 const TAIL =
-  '(?: (?:please|now|again|only|instead|ok|okay|thanks|thank you|to me|with me|from now on))*(?: and .*)?';
+  '(?: (?:please|now|again|only|instead|ok|okay|thanks|thank you|to me|with me|from now on))*';
 const WANTED = [
   '(?:can|could|shall|will|would|may|should) (?:you|we|i) ',
   "let(?:'?s| us) ",
   "i(?: want| need|'d like| would like)(?: you)? to ",
 ].join('|');
 const VERB = [
-  '(?:speak|talk|switch)(?: (?:to|with) me)?(?: back)?(?: (?:in|to|into))?',
-  '(?:continue|reply|respond|answer|change|go|come|get)(?: (?:to|with) me)?(?: back)? (?:in|to|into)',
+  '(?:speak|talk|switch)(?: (?:to|with) me)?(?: back)?(?: only)?(?: (?:in|to|into))?',
+  '(?:continue|reply|respond|answer|change|go|come|get)(?: (?:to|with) me)?(?: back)?(?: the language)? (?:in|to|into)',
+  'back to',
 ].join('|');
 /**
  * What asks for English, as a whole clause: "can we switch to English now". Anything else in it
