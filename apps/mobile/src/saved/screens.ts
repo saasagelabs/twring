@@ -1,6 +1,8 @@
 import {
+  identityResponseSchema,
   languageSettingsSchema,
   meUsageResponseSchema,
+  type IdentityResponse,
   type LanguageSettings,
   type MeUsageResponse,
 } from '@twring/contracts';
@@ -20,6 +22,8 @@ export interface SavedScreens {
   language: LanguageSettings;
   /** The server has the voice accounts setting. */
   voice: 'on' | 'off';
+  /** The Twring ID and username; null when the server has none. */
+  identity: IdentityResponse | null;
 }
 
 /** Enough to fill the first screens of Recents; the server's own list follows at once. */
@@ -31,6 +35,7 @@ const parts: { [K in keyof SavedScreens]: z.ZodType<SavedScreens[K]> } = {
   ring: ringSettingsSchema,
   language: languageSettingsSchema,
   voice: z.enum(['on', 'off']),
+  identity: identityResponseSchema.nullable(),
 };
 
 /** Each part is read on its own: one this version cannot read never loses the others. */

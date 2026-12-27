@@ -354,6 +354,7 @@ function RootLayout() {
                 <Stack.Screen name="settings/feedback" />
                 <Stack.Screen name="settings/licences" />
                 <Stack.Screen name="settings/ready" />
+                <Stack.Screen name="settings/username" />
                 <Stack.Screen name="settings/voice-accounts" />
                 <Stack.Screen name="language" />
                 <Stack.Screen name="plan" />

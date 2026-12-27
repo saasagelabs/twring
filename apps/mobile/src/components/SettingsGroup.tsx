@@ -32,6 +32,8 @@ interface SettingsRowProps {
   label: string;
   value?: string;
   onPress?: () => void;
+  /** The icon on the right of a pressable row: the arrow opens something, others act here. */
+  action?: IconName;
   accessibilityHint?: string;
   /** Overrides the spoken label (default: label, then value). */
   accessibilityLabel?: string;
@@ -48,6 +50,7 @@ export function SettingsRow({
   label,
   value,
   onPress,
+  action = 'chev',
   accessibilityHint,
   accessibilityLabel,
   divider = true,
@@ -98,7 +101,7 @@ export function SettingsRow({
       </View>
       {onPress !== undefined && (
         <View importantForAccessibility="no" accessibilityElementsHidden>
-          <Icon name="chev" size={16} color={palette.textSecondary} />
+          <Icon name={action} size={16} color={palette.textSecondary} />
         </View>
       )}
     </>

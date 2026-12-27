@@ -965,6 +965,33 @@ describe('cord api client sign-in', () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it('reads the Twring ID, and sends a username only in the request body', async () => {
+    const identity = {
+      twring_id: 'TW-7K4M-9XQ2',
+      username: null,
+      username_change_at: null,
+      username_correction_until: null,
+    };
+    const { api, calls } = client((url, init) =>
+      Promise.resolve(
+        json(200, init.method === 'POST' ? { status: 'taken', suggestions: ['rish7'] } : identity),
+      ),
+    );
+    expect(await api.identity?.()).toEqual(identity);
+    expect(await api.checkUsername?.('rish')).toEqual({ status: 'taken', suggestions: ['rish7'] });
+    expect(await api.setUsername?.('rish')).toEqual(identity);
+    expect(calls.map((call) => [call.init.method, new URL(call.url).pathname])).toEqual([
+      ['GET', '/v1/me/identity'],
+      ['POST', '/v1/me/username/check'],
+      ['PUT', '/v1/me/username'],
+    ]);
+    expect(calls.map((call) => call.init.body)).toEqual([
+      undefined,
+      '{"username":"rish"}',
+      '{"username":"rish"}',
+    ]);
+  });
+
   it('lists, saves and removes speech keys', async () => {
     const added = {
       last4: '4f2a',

@@ -32,7 +32,9 @@ import {
   listeningProviderSchema,
   speechProviderSchema,
   voiceIdSchema,
+  identityResponseSchema,
   meUsageResponseSchema,
+  usernameCheckResponseSchema,
   meNoticeSchema,
   type ServiceNotice,
   memberCodeResponseSchema,
@@ -63,7 +65,10 @@ import {
   type CreateAgentResponse,
   type DeleteMyDataResponse,
   type ErrorCode,
+  type IdentityResponse,
   type MeUsageResponse,
+  type UsernameCheckResponse,
+  type UsernameRequest,
   type TestRingResponse,
   testRingResponseSchema,
   type ServerInfo,
@@ -271,6 +276,10 @@ export interface TwringApi {
   revokeAppleSignIn?(authorizationCode: string, signal?: AbortSignal): Promise<void>;
   /** Today's calling (UTC day) against the daily allowance. */
   usage(signal?: AbortSignal): Promise<MeUsageResponse>;
+  /** The Twring ID and username (ADR-066); servers without them answer 404. */
+  identity?(signal?: AbortSignal): Promise<IdentityResponse>;
+  checkUsername?(username: string, signal?: AbortSignal): Promise<UsernameCheckResponse>;
+  setUsername?(username: string, signal?: AbortSignal): Promise<IdentityResponse>;
   /** The one service banner for the Agents screen, or null; old servers answer 404. */
   notice?(signal?: AbortSignal): Promise<ServiceNotice | null>;
   /** Sends this phone's install id so one phone holds one free account (204; 404 while billing is off). */
@@ -1065,6 +1074,23 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
     },
     async usage(signal) {
       return parse(meUsageResponseSchema, await request('GET', '/v1/me/usage', { signal }));
+    },
+    async identity(signal) {
+      return parse(identityResponseSchema, await request('GET', '/v1/me/identity', { signal }));
+    },
+    async checkUsername(username, signal) {
+      const body: UsernameRequest = { username };
+      return parse(
+        usernameCheckResponseSchema,
+        await request('POST', '/v1/me/username/check', { body, signal }),
+      );
+    },
+    async setUsername(username, signal) {
+      const body: UsernameRequest = { username };
+      return parse(
+        identityResponseSchema,
+        await request('PUT', '/v1/me/username', { body, signal }),
+      );
     },
     async claimDevice(deviceId, signal) {
       const body: StartTrialRequest = { device_id: deviceId };

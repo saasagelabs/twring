@@ -18,6 +18,8 @@ export type GroupId =
 export type RowId =
   | 'your-server'
   | 'signed-in-as'
+  | 'username'
+  | 'twring-id'
   | 'plan'
   | 'sign-out'
   | 'calls'
@@ -52,6 +54,8 @@ export interface SettingsState {
   devBuild: boolean;
   /** Twring's paid plans are live for this account (the server says billing is 'on'). */
   billingOn: boolean;
+  /** The server gives this account a Twring ID and username (a 404 means it does not). */
+  identity: boolean;
 }
 
 export interface SettingsGroupSpec {
@@ -72,9 +76,12 @@ export function settingsGroups(state: SettingsState): SettingsGroupSpec[] {
       id: 'you',
       title: 'You',
       rows: hosted
-        ? state.billingOn
-          ? ['signed-in-as', 'plan', 'sign-out']
-          : ['signed-in-as', 'sign-out']
+        ? [
+            'signed-in-as',
+            ...(state.identity ? (['username', 'twring-id'] as const) : []),
+            ...(state.billingOn ? (['plan'] as const) : []),
+            'sign-out',
+          ]
         : [],
     },
     { id: 'calls', title: 'Calls', rows: ['calls'] },

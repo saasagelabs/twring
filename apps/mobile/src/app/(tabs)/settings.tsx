@@ -32,6 +32,7 @@ export default function SettingsScreen() {
     voiceAccounts,
     voiceAccountsUnavailable,
     hasAgents,
+    identity,
     retryUsage,
     retryVoiceAccounts,
   } = useSettingsData();
@@ -52,6 +53,7 @@ export default function SettingsScreen() {
     privateChats,
     devBuild,
     billingOn: plan !== undefined,
+    identity: identity !== undefined,
   };
 
   return (
@@ -69,6 +71,7 @@ export default function SettingsScreen() {
                 key={group.id}
                 group={group}
                 plan={plan}
+                identity={identity}
                 account={
                   auth.status === 'signed_in' ? (auth.email ?? accountToDeleteLabel(auth)) : ''
                 }

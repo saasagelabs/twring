@@ -1,4 +1,4 @@
-import type { MeUsageResponse } from '@twring/contracts';
+import type { IdentityResponse, MeUsageResponse } from '@twring/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, twringApi } from '@/api';
@@ -32,6 +32,8 @@ export function useSettingsData(): {
   voiceAccountsUnavailable: boolean;
   /** The agents list came back with at least one agent; false while unknown or empty. */
   hasAgents: boolean;
+  /** Undefined while unknown, and on a server without it: the rows are left out. */
+  identity: IdentityResponse | undefined;
   retryUsage: () => Promise<void> | undefined;
   retryVoiceAccounts: () => Promise<void> | undefined;
 } {
@@ -41,6 +43,7 @@ export function useSettingsData(): {
   });
   const [voice, setVoice] = useState<VoiceAccounts>(() => savedScreens.peek('voice') ?? 'loading');
   const [hasAgents, setHasAgents] = useState(() => (savedAgents.peek?.()?.length ?? 0) > 0);
+  const [identity, setIdentity] = useState(() => savedScreens.peek('identity') ?? undefined);
   const retrying = useRef<Record<string, AbortController | undefined>>({});
 
   const loadUsage = useCallback((signal: AbortSignal): Promise<void> | undefined => {
@@ -96,8 +99,31 @@ export function useSettingsData(): {
     );
   }, []);
 
+  const loadIdentity = useCallback((signal: AbortSignal): void => {
+    // Back from the username screen: what it saved shows at once.
+    const saved = savedScreens.peek('identity');
+    if (saved !== undefined) setIdentity(saved ?? undefined);
+    const save = savedScreens.saver('identity');
+    twringApi()
+      ?.identity?.(signal)
+      .then(
+        (result) => {
+          if (signal.aborted) return;
+          setIdentity(result);
+          save(result);
+        },
+        (reason: unknown) => {
+          // Any other failure keeps the rows already shown.
+          if (signal.aborted || !(reason instanceof ApiError) || reason.status !== 404) return;
+          setIdentity(undefined);
+          save(null);
+        },
+      );
+  }, []);
+
   useFocusRefresh(() => {
     const controller = new AbortController();
+    loadIdentity(controller.signal);
     loadAgents(controller.signal);
     void loadUsage(controller.signal);
     void languageStore.load(true);
@@ -125,6 +151,7 @@ export function useSettingsData(): {
     voiceAccounts: voice === 'on' || voice === 'unavailable',
     voiceAccountsUnavailable: voice === 'unavailable',
     hasAgents,
+    identity,
     retryUsage: () => retry('usage', loadUsage),
     retryVoiceAccounts: () => retry('voice', loadVoice),
   };

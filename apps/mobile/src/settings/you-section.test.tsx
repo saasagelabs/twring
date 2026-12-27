@@ -37,6 +37,8 @@ vi.mock('@/components/SettingsGroup', () => ({
   SettingsRow: 'SettingsRow',
 }));
 
+vi.mock('./sections/TwringIdRow', () => ({ TwringIdRow: 'TwringIdRow' }));
+
 import { YouSection } from './sections/YouSection';
 
 type Props = {
@@ -71,6 +73,34 @@ beforeEach(() => {
 });
 
 describe('You', () => {
+  it('shows the username, or asks for one, and the Twring ID', () => {
+    const rows = (username: string | null) => {
+      mocks.cursor = 0;
+      return elements(
+        YouSection({
+          group: { ...group, rows: ['signed-in-as', 'username', 'twring-id', 'sign-out'] },
+          account: 'a@example.com',
+          identity: {
+            twring_id: 'TW-7K4M-9XQ2',
+            username,
+            username_change_at: null,
+            username_correction_until: null,
+          },
+        }),
+      );
+    };
+    const row = (username: string | null) =>
+      rows(username).find((e) => e.props.label === 'Username');
+    expect(row(null)?.props.value).toBe('Choose one');
+    expect(row('rish')?.props.value).toBe('@rish');
+    row(null)?.props.onPress?.();
+    expect(mocks.push).toHaveBeenCalledWith('/settings/username');
+    expect(rows(null).find((e) => (e.type as unknown) === 'TwringIdRow')?.props).toMatchObject({
+      id: 'TW-7K4M-9XQ2',
+    });
+    expect(find('Username')).toBeUndefined();
+  });
+
   it('with paid plans on, a Plan row shows the minutes left and opens the plan screen', () => {
     mocks.cursor = 0;
     const tree = YouSection({
