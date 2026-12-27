@@ -2506,11 +2506,12 @@ name for later features to use, nor any store that could promise a name is uniqu
   derived from the account id, made the first time the app asks, and never changes. No app route
   accepts one: only the operator's `account:find` resolves it.
 - **Username:** optional, 3 to 30 of `a-z 0-9 . _`, lowercase, ASCII after NFKC. Names are compared
-  without `.` and `_`, so `john.doe`, `john_doe` and `johndoe` are one name. A short reserved list and
-  anything starting with `twring` cannot be chosen. Only the person and Twring support see it: there
+  without `.` and `_`, so `john.doe`, `john_doe` and `johndoe` are one name. A short reserved list,
+  also with numbers after a name on it, and anything with `twring` in it cannot be chosen. Only the person and Twring support see it: there
   is no public profile, search or mention until a feature needs one.
-- **Changes:** the first choice is free, then one change per 30 days, counted from the last choice. A
-  name someone left can be taken back by them for 90 days, and is closed to everyone else for 365.
+- **Changes:** the first choice is free and can be corrected once within 24 hours (owner,
+  2026-12-27); the name it replaces is not kept and is free at once. Then one change per 30 days,
+  counted from the last choice. A name someone left can be taken back by them for 90 days, and is closed to everyone else for 365.
 - **Delete account** removes the Twring ID, the username and its old names. An HMAC-SHA256 of each
   name still closed (`BILLING_HASH_KEY`, kind `username`) stays for the time it has left, 365 days for
   the current one, so nobody can take the name and pose as the person. Delete my data keeps all of
@@ -2526,7 +2527,7 @@ name for later features to use, nor any store that could promise a name is uniqu
 
 - `BILLING_HASH_KEY` must never change: the hashes kept would stop matching.
 - If `identity.db` cannot be opened, the gateway still runs and the routes answer 503. Delete account
-  then fails instead of leaving the name behind, until the file is repaired or the flag is off.
+  then fails before it removes anything, with the flag on or off, until the file is repaired.
 - UUIDv7 account ids were considered and dropped: Supabase mints the ids and they are already random.
 
 ### Rollback

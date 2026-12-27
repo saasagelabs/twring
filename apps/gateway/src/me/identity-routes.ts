@@ -96,6 +96,7 @@ const toResponse = (identity: Identity): IdentityResponse => ({
   twring_id: identity.twringId,
   username: identity.username,
   username_change_at: identity.changeAt?.toISOString() ?? null,
+  username_correction_until: identity.correctionUntil?.toISOString() ?? null,
 });
 
 /**

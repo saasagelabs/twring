@@ -6,6 +6,7 @@ import {
   TWRING_ID_LENGTH,
   USERNAME_CHANGE_DAYS,
   USERNAME_CLOSED_DAYS,
+  USERNAME_CORRECTION_HOURS,
   USERNAME_MAX_LENGTH,
   USERNAME_TAKE_BACK_DAYS,
   formatTwringId,
@@ -27,6 +28,8 @@ export interface Identity {
   username: string | null;
   /** When the username can change next; null when it can change now. */
   changeAt: Date | null;
+  /** Until when the first choice can be corrected once; null when it cannot. */
+  correctionUntil: Date | null;
 }
 
 export type ClaimResult =
@@ -47,6 +50,7 @@ type AccountRow = {
   username: string | null;
   username_key: string | null;
   username_changed_at: string | null;
+  correction_until: string | null;
 };
 type HistoryRow = { user_id: string; old_key: string; changed_at: string };
 
@@ -55,6 +59,7 @@ const DAY_MS = 24 * 60 * 60_000;
 /** 40 random bits: one collision is already rare, so this many in a row means a broken source. */
 const MAX_ID_ATTEMPTS = 10;
 const MAX_SUGGESTIONS = 3;
+const BUSY_TIMEOUT_MS = 1000;
 
 const addDays = (date: Date | string, days: number) =>
   new Date(new Date(date).getTime() + days * DAY_MS);
@@ -71,7 +76,7 @@ export class IdentityStore {
     this.random = options.random ?? randomBytes;
     this.db = new DatabaseSync(path);
     try {
-      this.db.exec('PRAGMA busy_timeout=1000');
+      this.db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
       if (path !== ':memory:') this.db.exec('PRAGMA journal_mode=WAL');
       this.db.exec('PRAGMA secure_delete=ON');
       this.transaction(() => this.migrate());
@@ -90,7 +95,7 @@ export class IdentityStore {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS accounts(user_id TEXT PRIMARY KEY, public_id TEXT NOT NULL UNIQUE,
         username TEXT UNIQUE, username_key TEXT UNIQUE, username_changed_at TEXT,
-        created_at TEXT NOT NULL);
+        correction_until TEXT, created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS username_history(user_id TEXT NOT NULL, old_username TEXT NOT NULL,
         old_key TEXT NOT NULL, changed_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS username_history_key ON username_history(old_key, changed_at);
@@ -122,10 +127,14 @@ export class IdentityStore {
       row.username_changed_at === null
         ? null
         : addDays(row.username_changed_at, USERNAME_CHANGE_DAYS);
+    const now = this.now();
+    const correction = row.correction_until === null ? null : new Date(row.correction_until);
+    const correctionUntil = correction !== null && correction > now ? correction : null;
     return {
       twringId: row.public_id,
       username: row.username,
-      changeAt: next !== null && next > this.now() ? next : null,
+      changeAt: correctionUntil === null && next !== null && next > now ? next : null,
+      correctionUntil,
     };
   }
 
@@ -207,6 +216,7 @@ export class IdentityStore {
   /** Up to three free names made from the typed one with numbers added, and from nothing else. */
   suggest(userId: string, username: string): string[] {
     const found = new Set<string>();
+    if (isReservedUsername(username)) return [];
     for (const digits of [2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4]) {
       if (found.size >= MAX_SUGGESTIONS) break;
       const [high = 0, low = 0] = this.random(2);
@@ -233,13 +243,19 @@ export class IdentityStore {
       if (isReservedUsername(username) || (key !== row.username_key && this.isClosed(userId, key)))
         return { ok: false, reason: 'taken' };
       const now = this.now().toISOString();
+      // One correction, and only of the first choice: whatever is saved next ends it.
+      const correctionUntil =
+        row.username === null
+          ? new Date(this.now().getTime() + USERNAME_CORRECTION_HOURS * 60 * 60_000).toISOString()
+          : null;
       const { changes } = this.db
         .prepare(
-          'UPDATE OR IGNORE accounts SET username=?, username_key=?, username_changed_at=? WHERE user_id=?',
+          'UPDATE OR IGNORE accounts SET username=?, username_key=?, username_changed_at=?, correction_until=? WHERE user_id=?',
         )
-        .run(username, key, now, userId);
+        .run(username, key, now, correctionUntil, userId);
       if (Number(changes) === 0) return { ok: false, reason: 'taken' };
-      if (row.username !== null)
+      // A corrected first choice was never really used: it is not kept, so anyone can have it.
+      if (row.username !== null && identity.correctionUntil === null)
         this.db
           .prepare(
             'INSERT INTO username_history(user_id,old_username,old_key,changed_at) VALUES(?,?,?,?)',
@@ -271,8 +287,14 @@ export class IdentityStore {
       this.db.prepare('DELETE FROM username_history WHERE user_id=?').run(userId);
       return Number(this.db.prepare('DELETE FROM accounts WHERE user_id=?').run(userId).changes);
     });
-    // The write-ahead log would otherwise keep the names until its next checkpoint.
-    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    // The write-ahead log would otherwise keep the names until its next checkpoint. Without waiting:
+    // this call blocks the gateway, and another reader of the file (a backup) may hold it a while.
+    this.db.exec('PRAGMA busy_timeout=0');
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } finally {
+      this.db.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
+    }
     return removed;
   }
 

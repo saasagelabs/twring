@@ -89,17 +89,31 @@ describe('username', () => {
     );
   });
 
-  it('reserved names stay reserved with separators, and so does anything starting with twring', () => {
+  it('reserved names stay reserved with separators or numbers, and so does anything with twring in it', () => {
     for (const key of RESERVED_USERNAME_KEYS) expect(isReservedUsername(key)).toBe(true);
-    for (const name of ['ad.min', 's_upport', 'twring_help', 't.w.ring', 'twringer'])
+    for (const name of [
+      'ad.min',
+      's_upport',
+      'twring_help',
+      't.w.ring',
+      'mytwring',
+      'support1',
+      'admin_007',
+    ])
       expect(isReservedUsername(name), name).toBe(true);
-    for (const name of ['admins', 'mytwring', 'ann']) expect(isReservedUsername(name)).toBe(false);
+    for (const name of ['admins', 'supporter1', 'ann'])
+      expect(isReservedUsername(name)).toBe(false);
   });
 });
 
 describe('identity wire shapes', () => {
   it('a new person has a code and no username', () => {
-    const body = { twring_id: 'TW-7K4M-9X01', username: null, username_change_at: null };
+    const body = {
+      twring_id: 'TW-7K4M-9X01',
+      username: null,
+      username_change_at: null,
+      username_correction_until: null,
+    };
     expect(identityResponseSchema.parse(body)).toEqual(body);
   });
 

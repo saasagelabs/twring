@@ -146,9 +146,15 @@ export interface BuildAppOptions {
   /**
    * Twring ID and username (ADR-066). `enabled` mounts the routes and the operator lookup; `store`
    * is undefined when identity.db could not be opened. With the flag off, a store left from when
-   * it was on is still passed, so Delete account removes the person from it.
+   * it was on is still passed, so Delete account removes the person from it; `leftUnread` says
+   * there is such a file but it is not open, so Delete account fails rather than leave them in it.
    */
-  identity?: { enabled: boolean; store: IdentityStore | undefined; readRatePerMinute: number };
+  identity?: {
+    enabled: boolean;
+    store: IdentityStore | undefined;
+    leftUnread?: boolean;
+    readRatePerMinute: number;
+  };
   /** Mounts GET /v1/me/usage when provided. */
   usage?: Omit<UsageRoutesOptions, 'userFor'>;
   /** Mounts GET /v1/me/notice (the Agents screen banner) when provided. */
@@ -525,7 +531,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
           identity: {
             forget: (userId: string) => {
               if (identity.store !== undefined) return identity.store.forget(userId);
-              if (!identity.enabled) return 0;
+              if (!identity.enabled && identity.leftUnread !== true) return 0;
               throw new SafeMessageError('identity_unavailable', 'identity.db is not open.');
             },
           },

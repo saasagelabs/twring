@@ -238,7 +238,10 @@ export function createUserDataDeleter(
     log: FastifyBaseLogger,
     scope: AccountScope | undefined,
   ): Promise<DeleteMyDataResponse> {
-    // Calls first: a running call must not read an agent or credential while they are deleted.
+    // The Twring ID and username before anything else: if identity.db cannot be read, Delete account
+    // fails here with nothing removed, and can be repeated.
+    const identities = scope === undefined ? 0 : (options.identity?.forget(userId) ?? 0);
+    // Then calls: a running call must not read an agent or credential while they are deleted.
     const liveCallsEnded = (await options.liveCalls?.endCallsForUser(userId)) ?? 0;
     // Connectors next: no computer may keep a socket, or pair, for a user being deleted.
     const connectors = await options.connectors?.revokeAllForUser(userId);
@@ -268,7 +271,6 @@ export function createUserDataDeleter(
     await options.notes?.deleteAllForUser(userId);
     await options.speechUsage?.deleteAllForUser(userId);
     await options.billing?.deleteAllForUser(userId);
-    const identities = scope === undefined ? 0 : (options.identity?.forget(userId) ?? 0);
     // Last of the hosted stores: a Delete account whose sign-in step then fails leaves a working
     // account, which simply asks for a place again (subject to the daily limit).
     const places =

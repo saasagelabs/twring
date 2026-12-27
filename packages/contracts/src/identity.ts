@@ -37,14 +37,16 @@ export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 30;
 /** After the first choice, one change in this many days. */
 export const USERNAME_CHANGE_DAYS = 30;
+/** After the first choice, how long one correction is free. The name it replaces is free at once. */
+export const USERNAME_CORRECTION_HOURS = 24;
 /** How long the person who left a name may take it back. */
 export const USERNAME_TAKE_BACK_DAYS = 90;
 /** How long a name someone left, or lost with their account, stays closed to others. */
 export const USERNAME_CLOSED_DAYS = 365;
 
 /**
- * Names nobody can choose, compared by `usernameKey`. Anything starting with `twring` is reserved
- * too (`isReservedUsername`).
+ * Names nobody can choose, compared by `usernameKey`, also with numbers after them. Anything with
+ * `twring` in it is reserved too (`isReservedUsername`).
  */
 export const RESERVED_USERNAME_KEYS: ReadonlySet<string> = new Set([
   'admin',
@@ -63,6 +65,14 @@ export const RESERVED_USERNAME_KEYS: ReadonlySet<string> = new Set([
   'privacy',
   'terms',
   'agents',
+  'administrator',
+  'adminteam',
+  'supportteam',
+  'official',
+  'security',
+  'staff',
+  'moderator',
+  'billing',
 ]);
 
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._]{1,28}[a-z0-9]$/;
@@ -84,7 +94,11 @@ export function normalizeUsername(typed: string): string | undefined {
 /** Takes a normalized username. */
 export function isReservedUsername(username: string): boolean {
   const key = usernameKey(username);
-  return RESERVED_USERNAME_KEYS.has(key) || key.startsWith('twring');
+  return (
+    RESERVED_USERNAME_KEYS.has(key) ||
+    RESERVED_USERNAME_KEYS.has(key.replace(/\d+$/, '')) ||
+    key.includes('twring')
+  );
 }
 
 /** `GET /v1/me/identity`, and the answer to `PUT /v1/me/username`. */
@@ -94,6 +108,8 @@ export const identityResponseSchema = z.object({
   username: z.string().nullable(),
   /** When the username can change next; null when it can change now. */
   username_change_at: z.iso.datetime().nullable(),
+  /** Until when the first choice can be corrected once; null when it cannot (any more). */
+  username_correction_until: z.iso.datetime().nullable(),
 });
 export type IdentityResponse = z.infer<typeof identityResponseSchema>;
 

@@ -48,7 +48,12 @@ describe('Twring ID', () => {
     const { store } = setup();
     const first = store.ensure('alice');
     expect(twringIdSchema.safeParse(first.twringId).success).toBe(true);
-    expect(first).toEqual({ twringId: first.twringId, username: null, changeAt: null });
+    expect(first).toEqual({
+      twringId: first.twringId,
+      username: null,
+      changeAt: null,
+      correctionUntil: null,
+    });
     expect(store.ensure('alice')).toEqual(first);
     expect(store.findByTwringId(first.twringId)).toBe('alice');
     expect(setup().store.ensure('alice').twringId).not.toBe(first.twringId);
@@ -91,8 +96,9 @@ describe('Twring ID', () => {
 
 describe('claiming a username', () => {
   it('works for someone who has never opened Settings', () => {
-    const { store, claim } = setup();
+    const { store, day, claim } = setup();
     expect(claim('alice', 'ann')).toBe('ok');
+    day(1);
     expect(store.get('alice')).toMatchObject({
       username: 'ann',
       changeAt: new Date(START + 30 * DAY),
@@ -145,6 +151,7 @@ describe('claiming a username', () => {
         twringId: store.get('alice')!.twringId,
         username: 'ann',
         changeAt: new Date(START + 30 * DAY),
+        correctionUntil: null,
       },
     });
     day(30);
@@ -155,6 +162,7 @@ describe('claiming a username', () => {
     const { store, day, claim } = setup();
     claim('alice', 'john.doe');
     expect(store.isAvailable('alice', 'john_doe')).toBe(true);
+    day(1);
     expect(claim('alice', 'john_doe')).toBe('too_soon');
     day(30);
     expect(claim('alice', 'john_doe')).toBe('ok');
@@ -172,6 +180,66 @@ describe('claiming a username', () => {
     expect(claim('alice', 'bob')).toBe('taken');
     expect(store.get('alice')).toMatchObject({ username: 'ann', changeAt: null });
     expect(store.isAvailable('carol', 'ann')).toBe(false);
+  });
+});
+
+describe('correcting the first choice', () => {
+  it('is free once within 24 hours, then the 30 days run from the correction', () => {
+    const { store, day, claim } = setup();
+    claim('alice', 'jonh');
+    expect(store.get('alice')).toMatchObject({
+      changeAt: null,
+      correctionUntil: new Date(START + DAY),
+    });
+    day(1, -1);
+    expect(claim('alice', 'john')).toBe('ok');
+    expect(store.get('alice')).toMatchObject({
+      username: 'john',
+      changeAt: new Date(START + 31 * DAY - 1),
+      correctionUntil: null,
+    });
+    expect(claim('alice', 'johnny')).toBe('too_soon');
+  });
+
+  it('is over at 24 hours exactly', () => {
+    const { store, day, claim } = setup();
+    claim('alice', 'jonh');
+    day(1);
+    expect(store.claim('alice', 'john')).toEqual({
+      ok: false,
+      reason: 'too_soon',
+      changeAt: new Date(START + 30 * DAY),
+    });
+  });
+
+  it('frees the mistyped name at once, for anyone, and never resolves to them again', () => {
+    const { store, claim } = setup();
+    claim('alice', 'jonh');
+    claim('alice', 'john');
+    expect(store.resolveUsername('jonh')).toBeUndefined();
+    store.forget('alice');
+    expect(claim('bob', 'jonh')).toBe('ok');
+    expect(claim('carol', 'john')).toBe('taken');
+  });
+
+  it('is not used up by a refused name or by saving the same one', () => {
+    const { store, claim } = setup();
+    claim('bob', 'bob');
+    claim('alice', 'jonh');
+    expect(claim('alice', 'bob')).toBe('taken');
+    expect(claim('alice', 'jonh')).toBe('ok');
+    expect(store.get('alice')?.correctionUntil).toEqual(new Date(START + DAY));
+    expect(claim('alice', 'john')).toBe('ok');
+  });
+
+  it('belongs to the first choice only: a later change has none', () => {
+    const { store, day, claim } = setup();
+    claim('alice', 'ann');
+    day(30);
+    expect(claim('alice', 'anna')).toBe('ok');
+    expect(store.get('alice')?.correctionUntil).toBeNull();
+    expect(claim('alice', 'annie')).toBe('too_soon');
+    expect(claim('bob', 'ann')).toBe('taken');
   });
 });
 
@@ -286,7 +354,7 @@ describe('two connections to one file', () => {
        const { parentPort, workerData } = require('node:worker_threads');
        const db = new DatabaseSync(workerData);
        db.exec('BEGIN IMMEDIATE');
-       db.exec("INSERT INTO accounts VALUES('bob','TW-0000-0000','ann','ann','2027-01-01T00:00:00.000Z','2027-01-01T00:00:00.000Z')");
+       db.exec("INSERT INTO accounts VALUES('bob','TW-0000-0000','ann','ann','2027-01-01T00:00:00.000Z',NULL,'2027-01-01T00:00:00.000Z')");
        parentPort.postMessage('holding');
        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
        db.exec('COMMIT');
@@ -337,6 +405,21 @@ describe('forget (Delete account)', () => {
     expect(again.twringId).not.toBe(before);
     expect(again.username).toBeNull();
     expect(claim('alice', 'ann')).toBe('taken');
+  });
+
+  it('does not wait for another reader of the file', () => {
+    const path = file();
+    const { store, claim } = setup({ path });
+    claim('alice', 'ann');
+    const reader = new DatabaseSync(path);
+    reader.exec('BEGIN');
+    reader.prepare('SELECT count(*) FROM accounts').get();
+    const started = performance.now();
+    expect(store.forget('alice')).toBe(1);
+    expect(performance.now() - started).toBeLessThan(500);
+    reader.exec('COMMIT');
+    reader.close();
+    expect(store.get('alice')).toBeUndefined();
   });
 
   it('is safe to repeat, and does nothing for someone with no row', () => {
@@ -409,6 +492,7 @@ describe('suggestions', () => {
     expect(claim('alice', 'ann.10')).toBe('ok');
     expect(store.suggest('bob', 'ann')).toEqual(['ann100', 'ann1000']);
     expect(store.suggest('bob', 'twring.x')).toEqual([]);
+    expect(store.suggest('bob', 'admin')).toEqual([]);
   });
 });
 

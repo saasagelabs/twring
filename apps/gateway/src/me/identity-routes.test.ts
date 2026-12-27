@@ -50,6 +50,7 @@ function pause() {
 interface Options {
   enabled?: boolean;
   store?: IdentityStore | undefined;
+  leftUnread?: boolean;
   /** Hosted, with a place per person: the bearer token is the person's name. */
   places?: MemoryCollection<PlaceRecord>;
   hold?: () => Promise<void>;
@@ -93,6 +94,7 @@ function setup(options: Options = {}) {
     identity: {
       enabled: options.enabled ?? true,
       store,
+      leftUnread: options.leftUnread ?? false,
       readRatePerMinute: options.readRatePerMinute ?? 100,
     },
     ...(options.places && { places: { places: options.places } }),
@@ -141,6 +143,7 @@ describe('Twring ID and username routes', () => {
       'twring_id',
       'username',
       'username_change_at',
+      'username_correction_until',
     ]);
     expect((await as('ann').identity()).json()).toEqual(body);
     expect((await as('bob').identity()).json<{ twring_id: string }>().twring_id).not.toBe(
@@ -154,24 +157,42 @@ describe('Twring ID and username routes', () => {
     expect(saved.statusCode).toBe(200);
     expect(identityResponseSchema.parse(saved.json())).toMatchObject({
       username: 'john.doe',
-      username_change_at: '2027-01-31T00:00:00.000Z',
+      username_change_at: null,
+      username_correction_until: '2027-01-02T00:00:00.000Z',
     });
     clock.at += DAY;
     const again = await as('ann').put('john.doe');
     expect(again.statusCode).toBe(200);
-    expect(again.json()).toEqual(saved.json());
+    expect(again.json()).toMatchObject({
+      username: 'john.doe',
+      username_change_at: '2027-01-31T00:00:00.000Z',
+      username_correction_until: null,
+    });
+  });
+
+  it('a mistyped first name can be put right once within a day', async () => {
+    const { as } = setup();
+    await as('ann').put('jonh');
+    expect((await as('ann').put('john')).json()).toMatchObject({
+      username: 'john',
+      username_change_at: '2027-01-31T00:00:00.000Z',
+      username_correction_until: null,
+    });
+    expect((await as('ann').put('johnny')).statusCode).toBe(429);
+    expect((await as('bob').check('jonh')).json()).toEqual({ status: 'available' });
   });
 
   it('a second change within 30 days says when, and works then', async () => {
     const { as, clock } = setup();
     await as('ann').put('ann');
+    clock.at += DAY;
     const soon = await as('ann').put('anna');
     expect(soon.statusCode).toBe(429);
     expect(error(soon)).toMatchObject({
       code: 'username_change_too_soon',
       resets_at: '2027-01-31T00:00:00.000Z',
     });
-    clock.at += 30 * DAY;
+    clock.at += 29 * DAY;
     expect((await as('ann').put('anna')).statusCode).toBe(200);
   });
 
@@ -185,7 +206,8 @@ describe('Twring ID and username routes', () => {
     for (const name of ['used', 'u.sed', 'admin', 'left', 'gone']) {
       const checked = usernameCheckResponseSchema.parse((await as('bob').check(name)).json());
       expect(checked.status, name).toBe('taken');
-      expect(checked.suggestions, name).toHaveLength(3);
+      // A reserved name gets none: a number after it is reserved too.
+      expect(checked.suggestions, name).toHaveLength(name === 'admin' ? 0 : 3);
     }
     for (const name of ['used', 'admin', 'left', 'gone']) {
       const refused = await as('bob').put(name);
@@ -380,10 +402,26 @@ describe('deletion', () => {
     expect((await as('ann').deleteData('?scope=account')).statusCode).toBe(500);
     expect(errors).toHaveLength(1);
     expect(await places.read()).toHaveLength(1);
-    // Delete my data does not touch them, and with the flag off nothing is left to remove.
+    // Delete my data does not touch them.
     expect((await as('ann').deleteData()).statusCode).toBe(200);
-    const off = setup({ store: undefined, enabled: false });
-    expect((await off.as('ann').deleteData('?scope=account')).statusCode).toBe(200);
+    // With the flag off it still fails while a file with names in it cannot be read.
+    const unread = setup({ store: undefined, enabled: false, leftUnread: true });
+    expect((await unread.as('ann').deleteData('?scope=account')).statusCode).toBe(500);
+    const never = setup({ store: undefined, enabled: false });
+    expect((await never.as('ann').deleteData('?scope=account')).statusCode).toBe(200);
+  });
+
+  it('a Delete account that cannot remove the names removes nothing else first', async () => {
+    let swept = false;
+    const { as } = setup({
+      store: undefined,
+      hold: () => {
+        swept = true;
+        return Promise.resolve();
+      },
+    });
+    expect((await as('ann').deleteData('?scope=account')).statusCode).toBe(500);
+    expect(swept).toBe(false);
   });
 
   it.each(['', '?scope=account'])(

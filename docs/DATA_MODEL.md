@@ -33,7 +33,7 @@ The work list (ADR-064) is the `tasks` table in the same file: `id`, `thread_id`
 
 Twring IDs and usernames (ADR-066, hosted only) live in their own SQLite file, `identity.db`, behind `IdentityStore`. Three tables:
 
-- `accounts`: `user_id` (primary key), `public_id` (the Twring ID, unique), `username` (unique, null until chosen), `username_key` (the name without `.` and `_`, unique), `username_changed_at`, `created_at`. The row is made the first time the app asks for it.
+- `accounts`: `user_id` (primary key), `public_id` (the Twring ID, unique), `username` (unique, null until chosen), `username_key` (the name without `.` and `_`, unique), `username_changed_at`, `correction_until` (24 hours after the first choice; null once used), `created_at`. The row is made the first time the app asks for it.
 - `username_history`: `user_id`, `old_username`, `old_key`, `changed_at`. One row per name left, deleted after 365 days.
 - `username_tombstones`: `key_hash` (HMAC of a deleted account's `username_key`), `until`. No user id. Deleted once `until` has passed.
 

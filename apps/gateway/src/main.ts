@@ -761,23 +761,28 @@ const e2eDevices =
     : undefined;
 // Twring ID and username (ADR-066). Config requires BILLING_HASH_KEY with the flag. With the flag
 // off, a file left from when it was on is still opened, so Delete account clears it too. A file
-// that cannot be opened never stops startup: the routes answer 503.
+// that cannot be opened never stops startup: the routes answer 503, and Delete account fails, with
+// the flag on or off, rather than leave the person in the file.
 const identityDbPath = join(env.CORD_DATA_DIR, 'identity.db');
+const identityUnavailable = (error: unknown) => {
+  storeLogger.error(
+    { event: 'identity_store_unavailable', err: toSafeError(error) },
+    'identity.db could not be opened',
+  );
+  void ownerAlert?.(
+    'Twring: Twring IDs and usernames are off',
+    `identity.db in ${env.CORD_DATA_DIR} could not be opened. Calls and chats work, but Settings ` +
+      'cannot show the Twring ID or username, and Delete account fails until the file opens. ' +
+      'Check BILLING_HASH_KEY is set, repair or restore the file, and restart.',
+  );
+};
 const identityStore =
   env.BILLING_HASH_KEY !== undefined && (env.IDENTITY_ENABLED || existsSync(identityDbPath))
-    ? openIdentityStore(identityDbPath, { hashKey: env.BILLING_HASH_KEY }, (error) => {
-        storeLogger.error(
-          { event: 'identity_store_unavailable', err: toSafeError(error) },
-          'identity.db could not be opened',
-        );
-        void ownerAlert?.(
-          'Twring: Twring IDs and usernames are off',
-          `identity.db in ${env.CORD_DATA_DIR} could not be opened. Calls and chats work, but ` +
-            'Settings cannot show the Twring ID or username, and Delete account fails while ' +
-            'IDENTITY_ENABLED is on. Repair the file, or turn IDENTITY_ENABLED off, and restart.',
-        );
-      })
+    ? openIdentityStore(identityDbPath, { hashKey: env.BILLING_HASH_KEY }, identityUnavailable)
     : undefined;
+const identityLeftUnread = identityStore === undefined && existsSync(identityDbPath);
+if (identityLeftUnread && env.BILLING_HASH_KEY === undefined)
+  identityUnavailable(new Error('BILLING_HASH_KEY is not set'));
 const fileService =
   env.FILES_ENABLED && threadStore && keys
     ? new FileService(
@@ -1184,6 +1189,7 @@ const app = buildApp({
   identity: {
     enabled: env.IDENTITY_ENABLED,
     store: identityStore,
+    leftUnread: identityLeftUnread,
     readRatePerMinute: env.API_READ_RATE_PER_MINUTE,
   },
   usage: {
