@@ -62,7 +62,14 @@ export const ONE = {
  * Short turns switch it too, a sentence's worth of them in a row: real callers say 3 or 4 joined Tamil
  * words at a time, which the English model often does not hear at all. Every word must be the language's.
  */
-export const RUN = { turns: 2, minWords: 2, words: 5, confidence: 0.85 } as const;
+export const RUN = {
+  turns: 2,
+  minWords: 2,
+  words: 5,
+  confidence: 0.85,
+  /** Longest from the end of one to the start of the next. */
+  gapMs: 30_000,
+} as const;
 
 /** The share of words with a letter of the language's own script. */
 export function scriptShare(text: string, language: LiveLanguage): number {
@@ -210,7 +217,8 @@ export class LanguageDecider {
   private live = false;
   /** Short turns in a live language, one after another. */
   private short:
-    { language: LiveLanguage; since: number; turns: number; words: number } | undefined;
+    | { language: LiveLanguage; since: number; endedAt: number; turns: number; words: number }
+    | undefined;
   /** The many-language model heard an English sentence. */
   private englishSentence = false;
   private lastEnded = -1;
@@ -310,11 +318,7 @@ export class LanguageDecider {
 
   private sentence(turn: DetectorTurn, text: string): LiveLanguage | undefined {
     const share = this.englishSentence ? ONE.shareAfterEnglish : ONE.share;
-    if (
-      turn.words >= DECIDER.minWords &&
-      (turn.byCode.en ?? 0) / turn.words >= DECIDER.englishShare
-    )
-      this.englishSentence = true;
+    if (englishSentence(turn)) this.englishSentence = true;
     if (turn.agentAudible || turn.confidence === undefined || turn.confidence < ONE.confidence)
       return undefined;
     return liveLanguage(text, turn, ONE.minWords, share);
@@ -324,8 +328,12 @@ export class LanguageDecider {
     turn: DetectorTurn,
     text: string,
   ): { language: LiveLanguage; since: number } | undefined {
-    // One word, or speech over the agent, says nothing either way.
-    if (turn.agentAudible || turn.words < RUN.minWords) return undefined;
+    // One word says nothing either way, nor does speech over the agent unless it is an English sentence.
+    if (turn.words < RUN.minWords) return undefined;
+    if (turn.agentAudible) {
+      if (englishSentence(turn)) this.short = undefined;
+      return undefined;
+    }
     const language =
       (turn.confidence ?? 0) >= RUN.confidence
         ? liveLanguage(text, turn, RUN.minWords, 1)
@@ -334,9 +342,11 @@ export class LanguageDecider {
       this.short = undefined;
       return undefined;
     }
-    if (this.short?.language !== language)
-      this.short = { language, since: turn.startedAt, turns: 0, words: 0 };
+    const { startedAt, endedAt } = turn;
+    if (this.short?.language !== language || startedAt - this.short.endedAt > RUN.gapMs)
+      this.short = { language, since: startedAt, endedAt, turns: 0, words: 0 };
     const { short } = this;
+    short.endedAt = endedAt;
     short.turns += 1;
     short.words += turn.words;
     return short.turns >= RUN.turns && short.words >= RUN.words
@@ -467,6 +477,10 @@ export class LanguageDecider {
     }
     return { words, pending, ...(known && words > 0 && { confidence: weighted / words }) };
   }
+}
+
+function englishSentence({ words, byCode }: Pick<DetectorTurn, 'words' | 'byCode'>): boolean {
+  return words >= DECIDER.minWords && (byCode.en ?? 0) / words >= DECIDER.englishShare;
 }
 
 /** Words of a text, without bare punctuation. */

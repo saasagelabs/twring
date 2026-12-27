@@ -442,7 +442,8 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
   const line = ({ ta, en = 0, latin = 0 }: Said) =>
     [...TAMIL.slice(0, ta - latin), ...LATIN.slice(0, en + latin)].join(' ');
   function live() {
-    const decider = new LanguageDecider(() => 0);
+    const now = { ms: 0 };
+    const decider = new LanguageDecider(() => now.ms);
     let index = 0;
     const start = (said: Said) => {
       const turnIndex = index++;
@@ -455,6 +456,7 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
       return { turnIndex, text: line(said), languages };
     };
     return {
+      now,
       decider,
       partial: (said: Said) => {
         decider.detector({ type: 'partial', ...start(said) }, () => false);
@@ -504,6 +506,20 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
   ])('short turns in a row: %s', (_name, turns, language) => {
     const t = live();
     expect(turns.map((said) => t.end(said)).at(-1)).toBe(language);
+  });
+
+  it('an English sentence over the agent, or half a minute, starts the count again', () => {
+    const t = live();
+    t.end({ ta: 3 });
+    t.end({ ta: 0, en: 6, agentAudible: true });
+    expect(t.end({ ta: 3 })).toBeUndefined();
+    t.now.ms += 30_000;
+    expect(t.end({ ta: 3 })).toBe('ta');
+    const slow = live();
+    slow.end({ ta: 3 });
+    slow.now.ms += 30_001;
+    expect(slow.end({ ta: 3 })).toBeUndefined();
+    expect(slow.end({ ta: 3 })).toBe('ta');
   });
 
   it('after one short Tamil turn, the next holds the English one from its second word', () => {
