@@ -773,6 +773,9 @@ export class CallRuntime {
           route: event.route,
         });
         return;
+      case 'other_over':
+        this.log('isolation_other_over', { mode, lasted_ms: event.lastedMs });
+        return;
       case 'reopen':
         this.log('isolation_reopened', { mode, behinds: event.behinds });
         this.options.transport.restartIsolation?.();

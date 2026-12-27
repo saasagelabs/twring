@@ -2599,10 +2599,17 @@ alone, "a television was removed" and "the caller was removed" look the same.
 
 ### Consequences
 
-- A television reaches STT until the caller has spoken over it once: before their first words, and up to
-  8 s at a time when it starts while they are silent.
+- A television reaches STT until the caller has spoken over it once: before their first words, and, when
+  it starts while they are silent or goes on after a pause of 5 s, all of it from 8 s on until they
+  speak near the phone again.
 - A caller who moves away from the phone while a television is on is not heard until they are near it
-  again. In a quiet room they are, 1.2 s later than usual.
+  again. In a quiet room they are: 1.2 s later than usual, or up to 8.3 s for what takes longer than 8 s.
+- A caller alone, of whose speech isolation removes pieces just before and just after what it passes
+  (soft beginnings and ends, walking past the phone), is taken for somebody else, and the pieces are
+  lost for as long as they talk that way. Asking for more evidence let in about three times as much of a
+  television in simulations and did not help somebody walking about. How often it happens on real phones
+  is not known: `isolation_other_over` and `isolation_other_s` show it on calls without a television. To be
+  settled before production.
 - People talking in the room now and then, not around the caller's words, still reach STT.
 - A voice as loud as the caller, or a television within 3 dB of them, still reaches STT at times.
 - A television can still duck or pause the agent. STT no longer confirms it, so the false budgets of

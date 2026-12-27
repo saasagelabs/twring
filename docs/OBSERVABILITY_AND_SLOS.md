@@ -116,6 +116,7 @@ Voice isolation (ADR-067, staging only), counts and levels only, never words:
 - `isolation_tripped`: back to plain audio. `reason` is `mismatch` (the caller's voice was missing), `unsure` (a quieter voice did not stop for 8 s), `route`, `stall`, `behind`, `clean_ended` or `restart`; `swallowed_ms` (how late the oldest held-back audio reached STT), `replay_ms`, `lost_ms`, `plain_dbfs`, `clean_dbfs`, `near_dbfs`, `since_near_ms`, `fed_ms`, `backlog_ms`, `route`, `stt_in_turn` (a word may repeat).
 - `isolation_released`: a quieter voice that was held back stopped for 1.2 s and was given to STT (`replay_ms`, `voice_dbfs`, `near_dbfs`, `route`). Often with a television on: the rule is too weak.
 - `isolation_kept_out`: somebody else was found talking before and after the caller's words; STT does not get them until they were silent for 5 s.
+- `isolation_other_over`: that ended, after `lasted_ms`. Long ones on calls without a television mean the caller is taken for somebody else.
 - `isolation_reopened`: the isolated stream fell behind and was replaced (`behinds`: how many times so far).
 - `isolation_locked`: off for the rest of the call (`reason`: `failures`, `trip_cap`, `health`, `behind`).
 - Once for the process: `isolation_off` (`not_cloud`), `isolation_package_unavailable`, `isolation_disabled` (three faulty streams in ten minutes).
@@ -304,7 +305,7 @@ Voice isolation adds to `call_usage`, only on calls where it ran:
 | `isolation_mode`, `isolation_final` | Did it run for real or in shadow; which audio STT ended on (`plain`, `clean`, `locked`). |
 | `isolation_s` | Isolation minutes used: how long the isolated stream ran. |
 | `isolation_fed_s`, `isolation_bg_speech_s` | Did it help: time STT heard isolated audio, and background speech kept from it. |
-| `isolation_promotions`, `isolation_trips`, `isolation_trips_mismatch`, `isolation_trips_unsure`, `isolation_trips_health`, `isolation_releases`, `isolation_kept_out` | How often the safety net acted, and why. |
+| `isolation_promotions`, `isolation_trips`, `isolation_trips_mismatch`, `isolation_trips_unsure`, `isolation_trips_health`, `isolation_releases`, `isolation_kept_out`, `isolation_other_s` | How often the safety net acted, and why. |
 | `isolation_swallowed_ms`, `isolation_lost_ms` | Audio that reached STT late, and audio that never did (must be 0). |
 | `isolation_near_frames_max` | On a call that never proved: how close it came (10 proves). |
 | `isolation_lag_ms_max` | Did the isolated stream fall behind or skip sound (a busy server). |

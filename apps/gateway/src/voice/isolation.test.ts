@@ -289,8 +289,10 @@ describe.each(['earpiece', 'speaker', undefined] as const)(
         h.run(i % 5 === 0 ? 2_500 : 200, { plain: NEAR - under - 25 });
         if (i % 7 === 0) h.run(1_000, { plain: NEAR, clean: NEAR });
       }
-      h.run(8_000);
       expect(h.types()).toEqual(['promoted', 'kept_out']);
+      h.run(8_000);
+      expect(h.types()).toEqual(['promoted', 'kept_out', 'other_over']);
+      expect(h.isolation.summary(h.clock.now).isolation_other_s).toBeGreaterThan(60);
       expect(heardSince(h, from)).toBe(false);
       expect(h.isolation.feed()).toBe('clean');
     });

@@ -62,7 +62,7 @@ export const AFTER_FRAMES = 400 / FRAME_MS;
 export const AFTER_WINDOW_MS = 1_200;
 /** The caller's words this far apart are looked at one by one. */
 export const WORDS_GAP_MS = 600;
-/** It is off once nothing of it was heard for this long: a mistake costs a caller one sentence. */
+/** It is off once nothing of it was heard for this long. */
 export const OTHER_OFF_MS = 5_000;
 /**
  * A whisper is no speech to the model. Missing sound counts like speech when it stands
@@ -168,6 +168,8 @@ export type IsolationEvent =
     }
   /** Somebody else is talking (a television): from here on STT does not get them, until they stop. */
   | { type: 'kept_out'; voiceDbfs: number; nearDbfs: number; route: RouteClass }
+  /** They were silent for OTHER_OFF_MS, or the call's audio started over. */
+  | { type: 'other_over'; lastedMs: number }
   /** The cleaned stream is no longer to be trusted: open a new one on the same audio. */
   | { type: 'reopen'; behinds: number }
   | { type: 'locked'; reason: LockReason };
@@ -188,6 +190,8 @@ export interface IsolationSummary {
   isolation_releases: number;
   /** Times somebody else was found talking and kept from STT. */
   isolation_kept_out: number;
+  /** For how long in all. */
+  isolation_other_s: number;
   isolation_swallowed_ms: number;
   isolation_lost_ms: number;
   /** Background speech kept from STT. */
@@ -269,6 +273,8 @@ export class VoiceIsolation {
   private words: { to: number; frames: number; before: number } | undefined;
   /** Somebody else is known to be talking; when they were last heard. */
   private otherAt: number | undefined;
+  private otherSince = 0;
+  private otherMs = 0;
   /** Own-level misses while nobody else was known to talk. */
   private failures = 0;
   /** Up to here STT has the plain audio. */
@@ -413,7 +419,7 @@ export class VoiceIsolation {
     this.recentPlain = [];
     this.others = [];
     this.words = undefined;
-    this.otherAt = undefined;
+    this.otherOver(now);
     this.blocks = [];
     this.block = { frames: 0, power: 0 };
     return this.output(replay);
@@ -440,6 +446,11 @@ export class VoiceIsolation {
       isolation_trips_health: this.tripCounts.health,
       isolation_releases: this.releases,
       isolation_kept_out: this.keptOut,
+      isolation_other_s: tenths(
+        (this.otherMs +
+          (this.otherAt === undefined ? 0 : (this.endedAt ?? now) - this.otherSince)) /
+          1000,
+      ),
       isolation_swallowed_ms: Math.round(this.swallowedMs),
       isolation_lost_ms: Math.round(this.lostMs),
       isolation_bg_speech_s: tenths((this.bgFrames * FRAME_MS) / 1000),
@@ -559,9 +570,17 @@ export class VoiceIsolation {
     // Under the agent's echo nobody can be said to have stopped.
     if (this.agentAudible) this.otherAt = now;
     else if (now - this.otherAt > OTHER_OFF_MS) {
-      this.otherAt = undefined;
+      this.otherOver(now);
       this.heldBack = [];
     }
+  }
+
+  private otherOver(now: number): void {
+    if (this.otherAt === undefined) return;
+    const lastedMs = Math.round(now - this.otherSince);
+    this.otherAt = undefined;
+    this.otherMs += lastedMs;
+    this.onEvent({ type: 'other_over', lastedMs });
   }
 
   /** The caller's words are over: did somebody else talk before them and go on after them? */
@@ -577,6 +596,7 @@ export class VoiceIsolation {
     if (after.length < AFTER_FRAMES || !this.isBackground(level)) return;
     if (this.otherAt === undefined) {
       this.keptOut += 1;
+      this.otherSince = now;
       this.onEvent({ type: 'kept_out', ...this.levels(level) });
     }
     this.otherAt = now;
