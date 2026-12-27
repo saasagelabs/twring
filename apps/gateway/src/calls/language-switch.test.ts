@@ -19,9 +19,13 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 6; i += 1) await flushMicrotasks();
 }
 
-/** An agent that answers every turn at once with two sentences. */
-function agent(answer: string) {
+type Step = { text: string } | { wait: Promise<void> } | { approval: string };
+
+/** An agent that answers every turn at once: with `answer`, or as `steps` says for that turn. */
+function agent(answer: string, steps: Step[][] = []) {
   const heard: string[] = [];
+  const decisions: string[] = [];
+  const answered = new Map<string, () => void>();
   const adapter: TwringAgentAdapter = {
     name: 'answering',
     capabilities: {
@@ -30,7 +34,7 @@ function agent(answer: string) {
       resumableStream: false,
       activityEvents: false,
       toolEvents: false,
-      approvals: false,
+      approvals: true,
       conversationResume: false,
       serverInitiatedCalls: false,
     },
@@ -38,25 +42,43 @@ function agent(answer: string) {
     async *sendTurn(turn: UserTurn) {
       heard.push(turn.text);
       await Promise.resolve();
-      const base = { turn_id: turn.turnId };
-      yield {
-        ...base,
-        event_id: 'a',
-        seq: 1,
-        type: 'text.delta',
-        message_id: 'm',
-        delta: answer,
-      };
-      yield { ...base, event_id: 'b', seq: 2, type: 'done', status: 'completed' };
+      let seq = 0;
+      const next = () => ({ turn_id: turn.turnId, event_id: `e${(seq += 1)}`, seq });
+      for (const step of steps[heard.length - 1] ?? [{ text: answer }]) {
+        if ('wait' in step) await step.wait;
+        else if ('text' in step)
+          yield { ...next(), type: 'text.delta', message_id: 'm', delta: step.text };
+        else {
+          const decided = new Promise<void>((resolve) => answered.set(step.approval, resolve));
+          yield {
+            ...next(),
+            type: 'approval.required',
+            approval_id: step.approval,
+            action: 'delete_files',
+            title: 'Delete files',
+          };
+          await decided;
+        }
+      }
+      yield { ...next(), type: 'done', status: 'completed' };
+    },
+    decideApproval: (_turnId, id, decision) => {
+      decisions.push(`${id} ${decision}`);
+      answered.get(id)?.();
+      return Promise.resolve();
     },
     cancelTurn: () => Promise.resolve(),
     close: () => Promise.resolve(),
   };
-  return { adapter, heard };
+  return { adapter, heard, decisions };
 }
 
 /** A real runtime, pipeline and controller; only the providers and the room are fake. */
-async function call({ voiceFails = false } = {}) {
+async function call({
+  voiceFails = false,
+  answer = 'First sentence of it. Second sentence of it.',
+  steps = [] as Step[][],
+} = {}) {
   const transport = new FakeTransport();
   const scheduler = new ManualScheduler();
   const logger = recordingLogger();
@@ -64,7 +86,7 @@ async function call({ voiceFails = false } = {}) {
   const listener = new FakeSttProvider('listener');
   const oldVoice = new FakeTtsProvider();
   const newVoice = new FakeTtsProvider();
-  const { adapter, heard } = agent('First sentence of it. Second sentence of it.');
+  const { adapter, heard, decisions } = agent(answer, steps);
   const ended: string[] = [];
   const runtime = new CallRuntime({
     callId: 'call_aaaaaaaaaaaaaaaaaaaa',
@@ -140,8 +162,44 @@ async function call({ voiceFails = false } = {}) {
   };
   return {
     ...{ runtime, transport, scheduler, logger, english, listener, oldVoice, newVoice, heard },
-    ...{ ended, hear, greet, finishAnswer },
+    ...{ ended, hear, greet, finishAnswer, decisions },
   };
+}
+
+/** What the voice was given to say, line by line. */
+const spoken = (voice: FakeTtsProvider) =>
+  voice.calls.flatMap((line) => /^speak \S+ (.*)$/s.exec(line)?.[1] ?? []);
+
+/** The new voice is refused each time it opens. */
+function refuse(voice: FakeTtsProvider) {
+  const open = voice.open.bind(voice);
+  voice.open = (onEvent) => {
+    voice.failNextOpen = { code: 'auth_failed', recoverable: false };
+    return open(onEvent);
+  };
+}
+
+type Call = Awaited<ReturnType<typeof call>>;
+const reverted = (c: Call) => c.logger.events.filter((e) => e.fields.event === 'lang_reverted');
+
+/** After the switch the second listener alone hears the call. */
+async function say(c: Call, index: number, text: string, language = 'en') {
+  c.listener.send({ type: 'speech_started', turnIndex: index });
+  c.hear.listener(index, text, language, 'partial');
+  c.hear.listener(index, text, language, 'turn_ended');
+  await settle();
+  c.scheduler.advance(1_500);
+  await settle();
+}
+
+/** The voice makes a first sound of the answer it was last given. */
+async function sound(voice: FakeTtsProvider) {
+  const generationId = voice.calls
+    .filter((line) => line.startsWith('speak '))
+    .at(-1)!
+    .split(' ')[1]!;
+  voice.send({ type: 'audio', generationId, bytes: bytes(200) });
+  await settle();
 }
 
 /** The Tamil sentence, as both models hear it; one of them ends its turn first. */
@@ -255,7 +313,11 @@ describe('a call that switches to Tamil (ADR-069)', () => {
     expect(c.newVoice.opens).toBe(2);
     expect(c.heard).toEqual([GREETING, TAMIL]);
     expect(c.oldVoice.opens).toBe(2);
-    expect(c.oldVoice.calls.at(-1)).toMatch(/^flush /);
+    // The answer it could have read is dropped as well: one line says so.
+    expect(spoken(c.oldVoice).join('')).toMatch(
+      new RegExp(`First sentence of it. ?Second sentence of it.${LINES.en.agentFailed}$`),
+    );
+    expect(spoken(c.oldVoice).filter((line) => line.includes('Second'))).toHaveLength(1);
     expect(c.logger.events.map((e) => e.fields)).toContainEqual(
       expect.objectContaining({ event: 'lang_switch_rolled_back', reason_code: 'voice' }),
     );
@@ -282,5 +344,306 @@ describe('a call that switches to Tamil (ADR-069)', () => {
     const billed = (englishBefore + c.listener.samplesReceived - before) / 16_000;
     expect(usage.stt_audio_s).toBeCloseTo(billed, 1);
     expect(usage.detect_audio_s).toBeCloseTo(before / 16_000, 1);
+  });
+});
+
+const TAMIL_ANSWER = 'நாளைக்கு மழை பெய்யும். குடை எடுத்துக்கொள்ளுங்கள்.';
+const HAS_TAMIL = /\p{Script=Tamil}/u;
+const ENGLISH = 'please check the weather for me';
+
+describe('the Tamil voice fails (ADR-069)', () => {
+  it('cannot open: one English line for each Tamil answer, and the call never ends', async () => {
+    const c = await call({ steps: [[{ text: 'Hi.' }]], answer: TAMIL_ANSWER });
+    await c.greet();
+    refuse(c.newVoice);
+    await tamil(c, 'listener');
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.agentFailed]);
+    for (const index of [2, 3, 4]) {
+      await c.finishAnswer(c.oldVoice);
+      await say(c, index, 'அப்புறம் ஞாயிற்றுக்கிழமை எப்படி இருக்கும்', 'ta');
+    }
+    expect(c.heard).toHaveLength(5);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', ...Array<string>(4).fill(LINES.en.agentFailed)]);
+    expect(c.oldVoice.calls.join(' ')).not.toMatch(HAS_TAMIL);
+    // The answers are on the screen.
+    expect(JSON.stringify(c.transport.reliableStatuses)).toContain(TAMIL_ANSWER);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('refused before its first sound: the answer waiting for it is dropped, in English', async () => {
+    const c = await call({ steps: [[{ text: 'Hi.' }]], answer: TAMIL_ANSWER });
+    await c.greet();
+    await tamil(c, 'listener');
+    expect(spoken(c.newVoice).join('')).toMatch(HAS_TAMIL);
+    c.newVoice.send({ type: 'error', error: { code: 'auth_failed', recoverable: false } });
+    await settle();
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.agentFailed]);
+    expect(await lastMinute(c, c.oldVoice)).toContain(LINES.en.minuteLeft);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('refused in the middle of an answer: the rest is lost, and Twring says so', async () => {
+    const c = await call({ steps: [[{ text: 'Hi.' }]], answer: TAMIL_ANSWER });
+    await c.greet();
+    await tamil(c, 'listener');
+    await sound(c.newVoice);
+    c.newVoice.send({ type: 'error', error: { code: 'auth_failed', recoverable: false } });
+    await settle();
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.replyBroken]);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('fails while the agent is still answering: the line comes once it is done', async () => {
+    let finish = (): void => undefined;
+    const wait = new Promise<void>((resolve) => (finish = resolve));
+    const c = await call({
+      steps: [
+        [{ text: 'Hi.' }],
+        [{ text: 'நாளைக்கு மழை பெய்யும். ' }, { wait }, { text: 'Take an umbrella.' }],
+      ],
+    });
+    await c.greet();
+    refuse(c.newVoice);
+    await tamil(c, 'listener');
+    expect(spoken(c.oldVoice)).toEqual(['Hi.']);
+    finish();
+    await settle();
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.agentFailed]);
+    await c.runtime.end('hangup');
+  });
+
+  it('an approval asked in Tamil is asked again in English, on the phone only', async () => {
+    const c = await call({ steps: [[{ text: 'Hi.' }], [{ approval: 'apr_1' }]] });
+    await c.greet();
+    refuse(c.newVoice);
+    await tamil(c, 'listener');
+    expect(spoken(c.oldVoice).slice(1)).toEqual([
+      'Your agent wants to delete files. Please answer on your phone.',
+    ]);
+    await c.finishAnswer(c.oldVoice);
+    await say(c, 2, 'yes');
+    expect(c.decisions).toEqual([]);
+    await c.runtime.end('hangup');
+    expect(c.decisions).toEqual(['apr_1 deny']);
+  });
+
+  it('an old voice that is gone too ends nothing before its own tries are used up', async () => {
+    const c = await call({ steps: [[{ text: 'Hi.' }]], answer: TAMIL_ANSWER });
+    await c.greet();
+    refuse(c.newVoice);
+    c.oldVoice.failNextOpen = { code: 'connection_lost', recoverable: true };
+    await tamil(c, 'listener');
+    c.scheduler.advance(250);
+    await settle();
+    expect(c.oldVoice.opens).toBe(3);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.agentFailed]);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+});
+
+describe('undoing a wrong switch (ADR-069)', () => {
+  it('two English turns: each reaches the agent once, and voice and lines are English', async () => {
+    const c = await call();
+    await c.greet();
+    await tamil(c, 'listener');
+    await c.finishAnswer(c.newVoice);
+    await say(c, 2, ENGLISH);
+    await c.finishAnswer(c.newVoice);
+    const before = spoken(c.oldVoice).length;
+    await say(c, 3, `${ENGLISH} now`);
+    expect(c.heard).toEqual([GREETING, TAMIL, ENGLISH, `${ENGLISH} now`]);
+    expect(spoken(c.oldVoice).slice(before).join('')).toContain('First sentence of it.');
+    expect(c.newVoice.closed).toBe(1);
+    expect(reverted(c)[0]!.fields).toMatchObject({ reason_code: 'english' });
+    expect(await lastMinute(c, c.oldVoice)).toContain(LINES.en.minuteLeft);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('asked over a Tamil answer: it stops, nothing of it is said again, the agent is told', async () => {
+    const c = await call({
+      steps: [[{ text: 'Hi.' }], [{ text: TAMIL_ANSWER }], [{ text: 'Sure.' }]],
+    });
+    await c.greet();
+    await tamil(c, 'listener');
+    await sound(c.newVoice);
+    await say(c, 2, 'Speak English.');
+    expect(c.heard).toEqual([GREETING, TAMIL, 'Speak English.']);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', 'Sure.']);
+    expect(reverted(c)).toHaveLength(1);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('asked before a Tamil answer was heard: it is only on the screen', async () => {
+    const c = await call({
+      steps: [[{ text: 'Hi.' }], [{ text: TAMIL_ANSWER }], [{ text: 'Sure.' }]],
+    });
+    await c.greet();
+    await tamil(c, 'listener');
+    await say(c, 2, 'Speak English.');
+    expect(c.heard).toEqual([GREETING, TAMIL, 'Speak English.']);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', 'Sure.']);
+    expect(JSON.stringify(c.transport.reliableStatuses)).toContain(TAMIL_ANSWER);
+    await c.runtime.end('hangup');
+  });
+
+  it('asked before an English answer was heard: the old voice says it, once', async () => {
+    const c = await call({
+      steps: [[{ text: 'Hi.' }], [{ text: 'It rains.' }], [{ text: 'Ok.' }]],
+    });
+    await c.greet();
+    await tamil(c, 'listener');
+    await say(c, 2, 'Speak English.');
+    expect(c.heard).toHaveLength(3);
+    expect(spoken(c.oldVoice).join(' ').replace(/\s+/g, ' ')).toBe('Hi. It rains. Ok.');
+    await c.runtime.end('hangup');
+  });
+
+  it('asked while an approval waits: nothing is approved, and the agent is told after it', async () => {
+    const c = await call({
+      steps: [[{ text: 'Hi.' }], [{ approval: 'apr_1' }], [{ text: 'Sure.' }]],
+    });
+    await c.greet();
+    await tamil(c, 'listener');
+    await c.finishAnswer(c.newVoice);
+    await say(c, 2, 'Speak English.');
+    expect(spoken(c.oldVoice).at(-1)).toBe(
+      'Your agent wants to delete files. Please answer on your phone.',
+    );
+    await say(c, 3, 'yes');
+    expect(c.decisions).toEqual([]);
+    expect(c.runtime.decideApproval('apr_1', 'deny')).toBe('applied');
+    await c.finishAnswer(c.oldVoice);
+    expect(c.decisions).toEqual(['apr_1 deny']);
+    expect(c.heard).toEqual([GREETING, TAMIL, 'Speak English.']);
+    await c.runtime.end('hangup');
+  });
+
+  it('asked while the new voice is failing to open: undone once, never rolled back as well', async () => {
+    const c = await call({
+      steps: [[{ text: 'Hi.' }], [{ text: TAMIL_ANSWER }], [{ text: 'Ok.' }]],
+    });
+    await c.greet();
+    refuse(c.newVoice);
+    c.hear.start(1);
+    c.hear.listener(1, TAMIL, 'ta', 'turn_ended');
+    await settle();
+    expect(c.newVoice.opens).toBe(1);
+    await say(c, 2, 'Speak English.');
+    expect(c.newVoice.opens).toBe(1);
+    expect(reverted(c)).toHaveLength(1);
+    expect(c.logger.names()).not.toContain('lang_switch_rolled_back');
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', 'Ok.']);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('asked after the voice had already gone back: only a turn', async () => {
+    const c = await call();
+    await c.greet();
+    refuse(c.newVoice);
+    await tamil(c, 'listener');
+    await c.finishAnswer(c.oldVoice);
+    const opens = c.oldVoice.opens;
+    await say(c, 2, 'Speak English.');
+    expect(c.heard.at(-1)).toBe('Speak English.');
+    expect(reverted(c)).toEqual([]);
+    expect(c.oldVoice.opens).toBe(opens);
+    await c.runtime.end('hangup');
+  });
+
+  it('a drop of voice and hearing after it: both come back in English', async () => {
+    const c = await call();
+    await c.greet();
+    await tamil(c, 'listener');
+    await say(c, 2, 'Speak English.');
+    await c.finishAnswer(c.oldVoice);
+    const drop = { code: 'connection_lost', recoverable: true } as const;
+    c.oldVoice.send({ type: 'error', error: drop });
+    c.listener.send({ type: 'error', error: drop });
+    c.scheduler.advance(250);
+    await settle();
+    expect([c.newVoice.opens, c.oldVoice.opens, c.english.opens]).toEqual([1, 3, 2]);
+    c.english.send({ type: 'speech_started', turnIndex: 0 });
+    c.hear.english(0, 'and tomorrow in Madurai');
+    c.scheduler.advance(1_500);
+    await settle();
+    expect(c.heard.at(-1)).toBe('and tomorrow in Madurai');
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('hung up in the same tick: nothing is undone, opened or sent', async () => {
+    for (const hangUpFirst of [true, false]) {
+      const c = await call();
+      await c.greet();
+      await tamil(c, 'listener');
+      await c.finishAnswer(c.newVoice);
+      c.listener.send({ type: 'speech_started', turnIndex: 2 });
+      const ending = hangUpFirst ? c.runtime.end('hangup') : undefined;
+      c.hear.listener(2, 'Speak English.', 'en', 'turn_ended');
+      await (ending ?? c.runtime.end('hangup'));
+      await settle();
+      c.scheduler.advance(10_000);
+      await settle();
+      expect(reverted(c)).toHaveLength(hangUpFirst ? 0 : 1);
+      expect(c.oldVoice.opens - c.oldVoice.closed).toBe(0);
+      expect(c.newVoice.opens - c.newVoice.closed).toBe(0);
+      expect(c.ended).toEqual(['hangup']);
+    }
+  });
+
+  it('the agent’s own voice asking for English undoes nothing', async () => {
+    const c = await call({
+      steps: [[{ text: 'Hi.' }], [{ text: 'Speak English if you like. I follow both.' }]],
+    });
+    await c.greet();
+    await tamil(c, 'listener');
+    await sound(c.newVoice);
+    await say(c, 2, 'speak English');
+    expect(c.logger.names()).toContain('echo_rejected');
+    expect(reverted(c)).toEqual([]);
+    expect(c.heard).toHaveLength(2);
+    await c.runtime.end('hangup');
+  });
+
+  it('an agent that goes on in Tamil after it: what the old voice can read, then one line', async () => {
+    const c = await call({
+      steps: [
+        [{ text: 'Hi.' }],
+        [{ text: 'Ok.' }],
+        [{ text: 'Sure. ' }, { text: TAMIL_ANSWER }, { text: ' Bye.' }],
+      ],
+    });
+    await c.greet();
+    await tamil(c, 'listener');
+    await c.finishAnswer(c.newVoice);
+    await say(c, 2, 'Speak English.');
+    await sound(c.oldVoice);
+    const generationId = c.oldVoice.calls.at(-1)!.split(' ')[1]!;
+    c.oldVoice.send({ type: 'done', generationId });
+    c.scheduler.advance(1_000);
+    await settle();
+    expect(spoken(c.oldVoice).map((line) => line.trim())).toEqual([
+      'Hi.',
+      'Sure.',
+      LINES.en.replyBroken,
+    ]);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('no word of the caller or the agent is in the log', async () => {
+    const c = await call({ answer: TAMIL_ANSWER });
+    await c.greet();
+    await tamil(c, 'listener');
+    await say(c, 2, 'Speak English.');
+    await c.runtime.end('hangup');
+    expect(JSON.stringify(c.logger.events)).not.toMatch(/\p{Script=Tamil}|Speak English|greeting/u);
   });
 });

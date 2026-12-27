@@ -41,6 +41,8 @@ export class LiveRoute {
     private readonly emit: (event: SttEvent) => void,
     private readonly scheduler: Scheduler,
     private readonly log: (fields: { held_ms: number; ended: string }) => void,
+    /** Sees each event after the switch, numbered on, just before it goes out. */
+    private readonly beforeAdopted: (event: SttEvent) => void = () => undefined,
   ) {}
 
   /** An event of the English session; the end of a turn waits when `hold`. */
@@ -120,7 +122,9 @@ export class LiveRoute {
     if (event.turnIndex <= this.from.index) return; // a repeat of what was already sent
     const turnIndex = event.turnIndex + this.from.shift;
     this.nextTurn = Math.max(this.nextTurn, turnIndex + 1);
-    this.emit({ ...event, turnIndex });
+    const numbered = { ...event, turnIndex };
+    this.beforeAdopted(numbered);
+    this.emit(numbered);
   }
 
   private endHold(ended: string): EndedEvent | undefined {

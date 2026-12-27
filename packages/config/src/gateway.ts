@@ -147,7 +147,7 @@ const SELFHOST_FORBIDDEN = [
   'REVENUECAT_ACCEPT_SANDBOX',
   // Voice isolation (ADR-067) works only with Twring's LiveKit Cloud, and its package is not ours.
   'VOICE_ISOLATION',
-  // Language detection (ADR-068) is tried on hosted Twring's own Deepgram key first.
+  // Language detection (ADR-068, ADR-069) runs on hosted Twring's own Deepgram key only.
   'LANGUAGE_DETECT',
 ] as const;
 
@@ -1179,11 +1179,11 @@ export const gatewayEnvSchema = z
           message: 'must be off when CORD_ENV=production: approved for staging only (ADR-067)',
         });
       }
-      if (env.LANGUAGE_DETECT === 'shadow' || env.LANGUAGE_DETECT === 'live') {
+      if (env.LANGUAGE_DETECT === 'shadow') {
         ctx.addIssue({
           code: 'custom',
           path: ['LANGUAGE_DETECT'],
-          message: 'must be off when CORD_ENV=production: approved for staging only (ADR-068)',
+          message: 'must be off or live when CORD_ENV=production: shadow is for staging (ADR-068)',
         });
       }
       if (env.TRUST_PROXY === true) {

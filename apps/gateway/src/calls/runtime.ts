@@ -282,6 +282,8 @@ export class CallRuntime {
   private duckOnsetPeak: number | undefined;
   private voice: VoicePipeline | undefined;
   private conversation: ConversationController | undefined;
+  /** The language this call switched to by itself (ADR-069), while it is in it. */
+  private switchedTo: SpeakerLanguage | undefined;
   /** The second listener's audio (language detection, ADR-068), when this call may have one. */
   private languageDetect: { detectAudioMs(): number | undefined } | undefined;
   private capture: SttAudioCapture | undefined;
@@ -869,6 +871,8 @@ export class CallRuntime {
       ...(this.options.ttsForLanguage !== undefined && {
         onLanguage: (language: SpeakerLanguage) =>
           this.switchLanguage(language, conversation, pipeline),
+        undoLanguage: () => this.undoLanguage(conversation, pipeline),
+        ownVoice: (text: string) => conversation.isOwnVoice(text),
       }),
     });
     this.duckDetector = new DuckDetector();
@@ -919,7 +923,7 @@ export class CallRuntime {
 
   /**
    * Twring's lines and voice move to the caller's language (ADR-069). Throws with nothing changed
-   * when they cannot. A new voice that never works gives both back; hearing stays as it is then,
+   * when they cannot. A new voice that cannot work gives both back; hearing stays as it is then,
    * since it still understands English.
    */
   private switchLanguage(
@@ -929,12 +933,23 @@ export class CallRuntime {
   ): void {
     const tts = this.options.ttsForLanguage?.(language);
     if (tts === undefined) throw new Error('no voice for the language');
-    const before = this.options.language ?? 'en';
     pipeline.replaceTts(tts, () => {
-      conversation.setLanguage(before);
+      this.switchedTo = undefined;
       this.log('lang_switch_rolled_back', { language, reason_code: 'voice' });
+      conversation.leaveLanguage(language, this.options.language ?? 'en', 'voice_failed');
     });
     conversation.setLanguage(language);
+    this.switchedTo = language;
+  }
+
+  /** The switch was wrong (ADR-069): the first lines and voice again. False when neither is away. */
+  private undoLanguage(conversation: ConversationController, pipeline: VoicePipeline): boolean {
+    const from = this.switchedTo;
+    if (from === undefined || this.ending !== undefined) return false;
+    this.switchedTo = undefined;
+    pipeline.undoReplaceTts();
+    conversation.leaveLanguage(from, this.options.language ?? 'en', 'undone');
+    return true;
   }
 
   /** The ending for a refused key on a side that runs on the person's own key, if it is one. */

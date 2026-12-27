@@ -2604,7 +2604,8 @@ Unset `VOICE_ISOLATION` and restart with no live calls. Nothing is stored for it
 
 ## ADR-068: Language detection, step 1: listen and count only (2026-12-27)
 
-**Status:** accepted for Twring Staging only (owner approved, 2026-12-27). Production needs its own approval.
+**Status:** shadow accepted for Twring Staging only (owner approved, 2026-12-27). Production runs `off` or
+`live` (ADR-069).
 
 ### Context
 
@@ -2614,7 +2615,8 @@ itself, we need to know how many people this happens to and whether it can be to
 
 ### Decision
 
-- `LANGUAGE_DETECT` is `off` (unset) or `shadow`. Refused in production and on self-hosted servers.
+- `LANGUAGE_DETECT` is `off` (unset) or `shadow`. `shadow` is refused in production, and both `shadow` and
+  `live` (ADR-069) on self-hosted servers.
 - In shadow, a second Deepgram session (`flux-general-multi-v1.5`, no language hint) hears the same
   audio beside the call's normal hearing. The call only ever gets the normal hearing's events. Nothing
   is switched, saved or shown: what a live switch would have done is one log line.
@@ -2659,7 +2661,7 @@ as described here.*
 
 ## ADR-069: One clear Tamil sentence switches the call (2026-12-28)
 
-**Status:** Accepted, staging only
+**Status:** Accepted for staging and, with the undo below, for production from version 1.1.1 (2026-12-28)
 
 ### Context
 
@@ -2670,7 +2672,7 @@ Waiting for a second sentence would mean a first answer to nonsense.
 ### Decision
 
 - `LANGUAGE_DETECT=live`: the same people and limits as ADR-068, but one sentence in Tamil switches the
-  call at once: hearing, Twring's own lines, and the voice (Cartesia). Refused in production and on
+  call at once: hearing, Twring's own lines, and the voice (Cartesia). Allowed in production, refused on
   self-hosted servers.
 - **The sentence:** 5 words or more, 80% of them tagged `ta` (90% once an English sentence was heard) and
   80% in Tamil letters, confidence 0.90 or more, begun while the agent was silent. The two-witness rule of
@@ -2682,24 +2684,41 @@ Waiting for a second sentence would mean a first answer to nonsense.
   waits, at most 1.5 s, and goes out unchanged when the sentence is not Tamil after all. When the agent was
   already asked with the English words, the call switches and nothing is sent again.
 - **No switch** without a Cartesia key, or with a Grok voice: such a call only listens.
-- **Approvals** asked in Tamil are answered on the phone only. One asked in English still takes a spoken
-  yes or no.
+- **Approvals** asked in Tamil are answered on the phone only. One already asked in English becomes phone
+  only at the switch, and both stay so after the call goes back to English (the question is then asked in
+  English, to answer on the phone). One asked after that takes a spoken yes or no again.
+- **Undo, at most once in a call.** Until the switch is confirmed, two English turns in a row (5 words or
+  more, 90% `en`) undo it. One later Tamil turn (2 words or more, all `ta`, confidence 0.80 or more)
+  confirms it. At any time a whole turn of at most 4 words asking for English ("speak English", "speak in
+  English", "switch to English", "English please", "in English please", "wrong language") undoes it. The
+  agent's own voice, by the echo check of ADR-015, counts for none of this. The turn still reaches the
+  agent; during an approval it waits behind it. Nothing listens for a language afterwards.
+- **What an undo does:** lines and voice go back just before that turn goes out. An answer in progress is
+  treated as for any turn of the caller: what was heard stays, an English one not heard yet is said by the
+  old voice, a Tamil one is only on the screen. Hearing stays on the many-language session, which hears
+  English; if it drops, the English chain opens. If the old voice cannot open, the Tamil one goes on.
 - **Failure:** if any part of the switch throws, the call goes on in English. If the new voice cannot open
-  (tried twice), or is refused before it is first heard, the old voice and the English lines come back;
-  hearing stays, since it understands English. If Tamil hearing cannot reopen after a drop, English
-  hearing takes over.
+  (tried twice), or breaks for good at any time, the old voice and the English lines come back first, and
+  the answer waiting or playing is dropped for one English line ("Something went wrong and I couldn't
+  answer. You can ask me again.", or "I lost the rest of that answer."). Hearing stays, since it
+  understands English. If Tamil hearing cannot reopen after a drop, English hearing takes over.
+- **After going back** the old voice never gets words in Tamil letters: the answer stops there, stays on the
+  screen, and the same English line follows it.
 - `ta` is a trial code (ADR-059) that no server offers: `TRIAL_LANGUAGES` refuses it, it is never saved,
   and no response names it, as today's apps reject unknown codes.
 
 ### Consequences
 
 - An English caller's turns are as with English alone. Only a turn that sounds Tamil can wait.
-- The switch lasts for the call: no undo, no notice in the app, and the next call starts in English again.
+- No notice in the app, and the next call starts in English again.
+- After going back, an agent that goes on in Tamil is only read, not heard.
 
-### Open before production
+### Still open
 
 - Real voices, mixed Tamil and English, and other languages of India taken for Tamil.
+- "Speak English" is known only in Latin letters: the many-language model may write it in Tamil ones.
+- The old voice is closed at the switch: if both voices are out at once, the call ends as for any lost voice.
 
 ### Rollback
 
-Set `LANGUAGE_DETECT=shadow`, or unset it, and restart with no live calls. Nothing is stored.
+Unset `LANGUAGE_DETECT` (or, on staging, set `shadow`) and restart with no live calls. Nothing is stored.

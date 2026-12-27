@@ -154,13 +154,13 @@ describe('voice isolation in production (ADR-067)', () => {
   });
 });
 
-describe('language detection in production (ADR-068)', () => {
-  it('is refused unless off, on staging it is not', () => {
+describe('language detection in production (ADR-068, ADR-069)', () => {
+  it('may be off or live; shadow is for staging', () => {
     expect(issuesFor({ LANGUAGE_DETECT: 'off' })).toEqual([]);
-    for (const value of ['shadow', 'live'])
-      expect(issuesFor({ LANGUAGE_DETECT: value })).toEqual([
-        'LANGUAGE_DETECT: must be off when CORD_ENV=production: approved for staging only (ADR-068)',
-      ]);
+    expect(issuesFor({ LANGUAGE_DETECT: 'live' })).toEqual([]);
+    expect(issuesFor({ LANGUAGE_DETECT: 'shadow' })).toEqual([
+      'LANGUAGE_DETECT: must be off or live when CORD_ENV=production: shadow is for staging (ADR-068)',
+    ]);
     expect(issuesFor({ LANGUAGE_DETECT: 'shadow', CORD_ENV: 'staging' })).toEqual([]);
     expect(issuesFor({ LANGUAGE_DETECT: 'live', CORD_ENV: 'staging' })).toEqual([]);
   });

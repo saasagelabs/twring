@@ -744,7 +744,8 @@ export class CallRegistry {
         ? (language: SpeakerLanguage) =>
             ttsForVoice(agent.voiceId, { ...speech, language }, { primaryFirst: true })
         : undefined;
-    // The providers hold what they need; the record keeps no plaintext key from here on.
+    // The record keeps no plaintext key from here on. The providers hold what they need, and so does
+    // `ttsForLanguage`, in memory for as long as the call lasts.
     delete record.speech;
     const createAgent = agent?.createAgent ?? this.options.createAgent;
     const callCapMs = Math.min(env.CALL_MAX_DURATION_S, agent?.maxDurationS ?? Infinity) * 1000;

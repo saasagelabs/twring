@@ -115,6 +115,13 @@ export interface SttCall {
    * when they cannot, and then nothing changed. Absent when this call has no voice for it.
    */
   onLanguage?(language: SpeakerLanguage): void;
+  /**
+   * The switch was wrong: lines and voice go back to what they were. False when there is nothing to
+   * undo any more (the new voice had failed, or the call is over).
+   */
+  undoLanguage?(): boolean;
+  /** Whether these finished words are the agent's own voice, picked up by the caller's phone. */
+  ownVoice?(text: string): boolean;
 }
 
 export interface SttProvider {

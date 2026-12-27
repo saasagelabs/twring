@@ -183,8 +183,8 @@ export class VoicePipeline {
   private keyterms: readonly string[] | undefined;
   private tts: TtsSession | undefined;
   private ttsProvider: TtsProvider;
-  /** The voice before `replaceTts`, until the new one is first heard. */
-  private previousVoice: { provider: TtsProvider; onFailed: () => void } | undefined;
+  /** The voice before `replaceTts`: the call goes back to it, once, if the new one breaks for good. */
+  private previousVoice: { provider: TtsProvider; onFailed?: () => void } | undefined;
   private reconnecting = { stt: false, tts: false };
   private attempts = { stt: 0, tts: 0 };
   /** Answers in a row that failed before any of their audio arrived (see SILENT_ANSWERS_FATAL). */
@@ -390,14 +390,27 @@ export class VoicePipeline {
 
   /**
    * Another voice for the rest of the call (ADR-069). An answer being spoken goes on in it, from the
-   * sentence the caller was hearing. A voice that cannot open (tried twice), or breaks for good
-   * before it is ever heard, gives way to the old one: `onFailed` runs, and the call goes on.
+   * sentence the caller was hearing. A voice that cannot open (tried twice), or breaks for good later,
+   * gives way to the old one and the call goes on: `onFailed` runs, and the answer still to be heard
+   * is dropped, as the old voice may not be able to read it.
    */
   replaceTts(provider: TtsProvider, onFailed: () => void): void {
+    this.changeVoice(provider, onFailed);
+  }
+
+  /**
+   * Back to the voice the call began with. An answer in progress goes on in it, and it goes on in the
+   * present voice when the first one cannot open any more.
+   */
+  undoReplaceTts(): void {
+    this.changeVoice(this.options.tts);
+  }
+
+  private changeVoice(provider: TtsProvider, onFailed?: () => void): void {
     if (this.closed) return;
     const previous = this.ttsProvider;
     this.switchTts(provider);
-    this.previousVoice = { provider: previous, onFailed };
+    this.previousVoice = { provider: previous, ...(onFailed && { onFailed }) };
     void this.openNewVoice(this.sessionSeq.tts, 0);
   }
 
@@ -429,14 +442,20 @@ export class VoicePipeline {
     this.resumeSpeech();
   }
 
-  /** Back to the voice before `replaceTts`, as after a drop. False when there is none to go back to. */
+  /** Back to the voice before the last change, as after a drop. False when there is none. */
   private restoreVoice(): boolean {
     const previous = this.previousVoice;
     if (previous === undefined) return false;
     this.previousVoice = undefined;
+    const { active } = this;
     this.switchTts(previous.provider);
     this.log('tts_restored');
-    previous.onFailed();
+    if (previous.onFailed !== undefined) {
+      previous.onFailed();
+      // Whoever speaks may have dropped it already, and begun a line of its own.
+      if (active !== undefined && this.active === active && !active.providerDone)
+        this.failSpeech(active, active.firstAudioLogged);
+    }
     void this.reconnect('tts');
     return true;
   }
@@ -753,7 +772,6 @@ export class VoicePipeline {
         // Late audio from a cancelled generation, or stray bytes after this one completed.
         if (active === undefined || event.generationId !== active.ttsId || active.providerDone)
           return;
-        this.previousVoice = undefined;
         if (!active.firstAudioLogged) {
           active.firstAudioLogged = true;
           this.clearWatchdog();
@@ -785,6 +803,17 @@ export class VoicePipeline {
       }
       case 'error': {
         const active = this.active;
+        // A voice the call changed to, gone for good: back to the old one first, so what follows
+        // is said in the old voice's language (ADR-069).
+        if (
+          this.previousVoice !== undefined &&
+          (!event.error.recoverable ||
+            (active !== undefined && !active.providerDone && active.resumes >= MAX_SPEECH_RESUMES))
+        ) {
+          this.warnProviderError('tts', event.error, event.generationId);
+          this.restoreVoice();
+          return;
+        }
         // The answer still being delivered cannot finish on this session. After a drop it waits
         // for the reconnect and goes on from the sentence the caller was hearing (production
         // 2026-11-17: an answer cut 4 s in left the caller in silence). One already delivered in
@@ -833,13 +862,13 @@ export class VoicePipeline {
       this.retrySpeech(active);
       return;
     }
+    if (this.silentFailures + 1 >= SILENT_ANSWERS_FATAL && this.restoreVoice()) return;
     this.failSpeech(active);
     this.silentFailures += 1;
     // Answer after answer failing without a sound (a voice the provider deleted, an account
     // out of credit) would leave the caller in silence: end the call so the phone says why.
     if (this.silentFailures >= SILENT_ANSWERS_FATAL) {
       this.silentFailures = 0;
-      if (this.restoreVoice()) return;
       this.options.onFatal({ code: error.code, recoverable: false }, 'tts');
     }
   }
@@ -1031,11 +1060,7 @@ export class VoicePipeline {
     });
   }
 
-  private handleProviderError(
-    which: 'stt' | 'tts',
-    error: VoiceError,
-    generationId?: string,
-  ): void {
+  private warnProviderError(which: 'stt' | 'tts', error: VoiceError, generationId?: string): void {
     this.options.logger.warn(
       {
         event: `${which}_error`,
@@ -1046,6 +1071,14 @@ export class VoicePipeline {
       },
       'voice provider error',
     );
+  }
+
+  private handleProviderError(
+    which: 'stt' | 'tts',
+    error: VoiceError,
+    generationId?: string,
+  ): void {
+    this.warnProviderError(which, error, generationId);
     if (which === 'stt' && this.callerSpeaking) {
       // The utterance in progress died with the STT session: neither a commit nor a discard will
       // come for it, so treat it as discarded and let the floor (and any held answer) move on.
