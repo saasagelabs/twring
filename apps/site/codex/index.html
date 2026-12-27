@@ -29,7 +29,7 @@
   {
    "@type": "WebPage",
    "@id": "https://twring.com/codex/",
-   "dateModified": "2026-12-18",
+   "dateModified": "2026-12-28",
    "url": "https://twring.com/codex/",
    "name": "Codex on your phone: call it and control it from mobile | Twring",
    "description": "Use the Codex CLI from your phone: call it from iPhone or Android, tell it what to do by voice, and let it ring you when a job is done.",
@@ -114,7 +114,7 @@
      "name": "Is there a Codex mobile app?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes: OpenAI's ChatGPT app for iOS lets you start Codex tasks, approve commands and review changes, in Codex Cloud or on a connected Mac or Windows PC. Twring is a separate phone app that calls the Codex CLI running on your own computer, on iPhone or Android, and lets Codex ring you. Twring vs Codex in the ChatGPT app compares them."
+      "text": "Yes: OpenAI's ChatGPT app on iOS and Android lets you start Codex tasks, approve commands and review changes, in Codex Cloud or on a connected Mac or Windows PC. Twring is a separate phone app that calls the Codex CLI running on your own computer, on iPhone or Android, and lets Codex ring you. Twring vs Codex in the ChatGPT app compares them."
      }
     },
     {
@@ -174,7 +174,7 @@
   <li><strong>OpenAI's ChatGPT Voice.</strong> OpenAI's <a href="https://learn.chatgpt.com/docs/features/voice">voice docs</a> describe a live spoken conversation that can start Codex tasks, check progress and change direction. It's in the ChatGPT desktop app on Plus, Pro, Business, Edu and Enterprise plans, and in Codex on iOS after you pair your phone with a desktop host. With <a href="https://learn.chatgpt.com/docs/mobile">Codex in the ChatGPT app</a> you can also approve requested commands and review changes from your phone. (As of 24 November 2026.) The Codex CLI is getting this too: since <a href="https://github.com/openai/codex/releases/tag/rust-v0.171.0">Codex CLI 0.171.0</a> (20 November 2026), <code>/rc</code> or <code>/remote</code> in the terminal turns on remote control and shows a pairing code for adding a device, according to OpenAI's release notes. OpenAI's mobile guide still describes setting up from the ChatGPT desktop app.</li>
   <li><strong>Twring.</strong> A phone app that calls the Codex CLI already running in your terminal, from an iPhone or Android phone, and lets Codex ring you.</li>
 </ul>
-<p>If you use the ChatGPT desktop app, have an iPhone and a paid plan, try OpenAI's first. Pick Twring if you want to talk to the Codex CLI rather than type, use Android, or want Codex to ring you like a phone call.</p>
+<p>If you use the ChatGPT desktop app, have an iPhone and a paid plan, try OpenAI's first. Pick Twring if you want to talk to the Codex CLI rather than type, want voice on Android, or want Codex to ring you like a phone call.</p>
 
 <h2>Set it up</h2>
 <ol>
@@ -197,7 +197,7 @@
 <p>In a Twring call or chat, Codex is told how to ring your phone. Ask "ring me when the build finishes" and it rings full screen, even on a locked phone, with a short reason. If you hang up while it's still working, it keeps going, and its answer lands in your Twring chat.</p>
 <p>To have Codex ring you after every turn it finishes, run this in the connector's folder:</p>
 <pre><code>node twring-connect.mjs hooks install codex --on-turn-complete</code></pre>
-<p>It uses Codex's own <code>notify</code> setting in <code>~/.codex/config.toml</code>, and the start of Codex's reply becomes the ring's reason. Because it fires after every turn, it's off until you turn it on. Add <code>--message</code> to get a message in your Twring chat instead of a ring. <a href="/agent-calls-you/">How rings work</a> covers quiet hours, limits and declining with a reply.</p>
+<p>It uses Codex's own <code>notify</code> setting in <code>~/.codex/config.toml</code>, and the start of Codex's reply becomes the ring's reason. Because it fires after every turn, it's off until you turn it on. Add <code>--message</code> to get a message in your Twring chat instead of a ring. <a href="/agent-calls-you/">How rings work</a> covers quiet hours, limits and declining with a reply. Other options are in <a href="/blog/codex-notifications-on-your-phone/">Codex notifications on your phone, compared</a>.</p>
 
 <h2>What you need</h2>
 <ul>
@@ -216,7 +216,7 @@
       <details><summary>Can I approve Codex's actions by voice with Twring?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Twring runs Codex in a read-only sandbox by default, or a workspace-write sandbox if you choose, so it doesn't stop to ask. To approve individual actions from your phone, use Codex in OpenAI's ChatGPT app.</p></div></details>
       <details><summary>Can Codex ring me when it finishes?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Ask it to in a Twring call or chat, and it rings you with a short reason when the job is done. Or turn on a ring after every turn it finishes, with one command on your computer.</p></div></details>
       <details><summary>Does Twring work with Codex on Android?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Twring runs on iPhone and Android and calls the Codex CLI on your computer, so the phone you use doesn't matter.</p></div></details>
-      <details><summary>Is there a Codex mobile app?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes: OpenAI's ChatGPT app for iOS lets you start Codex tasks, approve commands and review changes, in Codex Cloud or on a connected Mac or Windows PC. Twring is a separate phone app that calls the Codex CLI running on your own computer, on iPhone or Android, and lets Codex ring you. <a href="/vs/codex-chatgpt-mobile/">Twring vs Codex in the ChatGPT app</a> compares them.</p></div></details>
+      <details><summary>Is there a Codex mobile app?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes: OpenAI's ChatGPT app on iOS and Android lets you start Codex tasks, approve commands and review changes, in Codex Cloud or on a connected Mac or Windows PC. Twring is a separate phone app that calls the Codex CLI running on your own computer, on iPhone or Android, and lets Codex ring you. <a href="/vs/codex-chatgpt-mobile/">Twring vs Codex in the ChatGPT app</a> compares them.</p></div></details>
       <details><summary>Are my calls recorded?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring listens only while a call is on, and never records or keeps your audio. The <a href="/privacy">privacy notice</a> lists everything it does keep.</p></div></details>
       <details><summary>Is Twring free?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a month with 120 minutes, and Pro is $19.99 (Rs 2,000) with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. <a href="/pricing/">Pricing</a> has the details.</p></div></details>
     </div>
