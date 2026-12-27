@@ -7,6 +7,28 @@ import { statusMessageSchema } from './realtime';
 describe('approval contracts', () => {
   const base = { event_id: 'evt_1', turn_id: 'turn_1', approval_id: 'apr_1' };
 
+  it('refuses a full text that is empty or too long, and never drops or cuts it', () => {
+    const parse = (detail: unknown) =>
+      agentEventSchema.safeParse({
+        ...base,
+        type: 'approval.required',
+        action: 'run_command',
+        title: 'Run a command',
+        detail,
+      });
+    for (const detail of [
+      '',
+      ' \n',
+      'x'.repeat(20_001),
+      '😀'.repeat(10_001),
+      'ह'.repeat(16_001),
+      5,
+    ])
+      expect(parse(detail).success).toBe(false);
+    for (const detail of ['x'.repeat(20_000), '😀'.repeat(10_000), 'ह'.repeat(16_000)])
+      expect(parse(detail).data).toMatchObject({ detail });
+  });
+
   it('parses agent approval events and rejects invalid actions, title, and resolution', () => {
     expect(
       agentEventSchema.safeParse({

@@ -61,6 +61,16 @@ export const errorCodeSchema = z.enum([
   'approval_already_decided',
   /** A computer asked for an approval in a private chat: the server must not read it (409, ADR-047). */
   'approval_private_chat',
+  /**
+   * Allow on a request whose full text this phone has not loaded (409): the card still waits, and
+   * nothing was sent to the computer.
+   */
+  'approval_unread',
+  /**
+   * A computer sent the full text of a request, and the owner's app cannot show it (409): ask some
+   * other way.
+   */
+  'approval_needs_app_update',
   /** The agent already has CONNECTOR_APPROVALS_MAX_PENDING approvals waiting (409, ADR-047). */
   'approvals_full',
   /** A shared (team) computer cannot ask for approvals or keep a work list (403, ADR-047, ADR-064). */

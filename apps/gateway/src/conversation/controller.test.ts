@@ -299,6 +299,24 @@ describe('live approvals', () => {
     conversation.close();
   });
 
+  it('denies a request too long for its card at once: a caller could not read it', async () => {
+    const { adapter, conversation, speech, sent } = setup();
+    conversation.userTurn('go');
+    await flushMicrotasks();
+    adapter.channels[0]!.push({
+      type: 'approval.required',
+      approval_id: 'apr_long',
+      action: 'run_command',
+      title: 'Run a command',
+      detail: 'a very long command',
+    });
+    await flushMicrotasks();
+    expect(adapter.approvalDecisions).toEqual([{ id: 'apr_long', decision: 'deny' }]);
+    expect(sent).not.toContainEqual(expect.objectContaining({ type: 'approval' }));
+    expect(speech.calls.join(' ')).not.toContain('Say yes or no');
+    conversation.close();
+  });
+
   it('re-asks once, never forwards unclear speech, and speaks after a voice denial', async () => {
     const { adapter, conversation, speech } = setup();
     conversation.userTurn('go');

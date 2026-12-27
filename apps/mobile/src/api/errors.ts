@@ -222,8 +222,14 @@ export function apiErrorCopy(
       return withDetail({ message: "You're already on a call. End it first.", retryable: true });
     case 'approval_already_decided':
       return withDetail({ message: 'This approval was already decided.', retryable: false });
+    case 'approval_unread':
+      return withDetail({
+        message: 'Read the full request before you allow it.',
+        retryable: true,
+      });
     // Answers to a computer's approval request (ADR-047); the app never receives them.
     case 'approval_private_chat':
+    case 'approval_needs_app_update':
     case 'approvals_full':
     case 'session_scoped':
       return withDetail({

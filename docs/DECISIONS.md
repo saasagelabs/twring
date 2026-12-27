@@ -1629,6 +1629,9 @@ question can reach the owner's phone without Twring ever running the command.
   (answering opens the chat, never a call). A refused ring leaves the push.
 - **Amendment (2026-12-27, owner rule):** the ring no longer comes at once. A permission request
   notifies at once and rings once only if still unanswered after 2 minutes with the chat off screen.
+- **Amendment (2026-12-27, by ADR-065):** a request may carry its full text (`detail`, at most 20,000
+  characters) beside the title and a one-line description. See ADR-065. The 500 character limit is
+  unchanged for requests without it.
 - The phone answers with a tap only, on the existing decision route. There is no voice outside a
   call. On a live call the agent's own call path still asks by voice (ADR-029).
 - The computer follows the answer by long-poll (`GET /v1/connectors/approvals/:id?wait=0..25`) and
@@ -2451,13 +2454,38 @@ timed out. Owners of Hermes type these commands in its other chats, where they a
   Working line and Stop stay. A phone that opens the chat after a command gets it once too.
 - Silence, timeout, disconnect and restart never approve. "Once" stays the only grant.
 
+### Decision: requests too long for the card
+
+Owner approved, 2026-12-27: a short card with "Show all"; Allow only under the full text; Deny from
+the card at any time. The rule is that nobody can allow a command they could not read in full.
+
+- `approval.required` and `POST /v1/connectors/approvals` may carry `detail`, at most 20,000 UTF-16
+  units and 48,000 bytes. Longer is refused, never cut.
+- The server, the app and the computer each declare `approval_detail`, or everything is as before. The
+  server remembers what the app a person used last declared (one row per account, removed with it),
+  because a computer may ask while no app is connected.
+- The server enforces the rule, not the button. Allow for such a card needs `read: true` from a phone
+  that loaded the text, and the server must have served it; otherwise 409 `approval_unread`. A card
+  whose text is lost can only be denied.
+- The text is held in memory only, while the card waits, and served on its own route to the owner. It
+  is never stored, listed, pushed, logged or put in a socket frame: the card says only how long it is.
+  It is gone when the card settles. A restart loses it, and a restart expires every waiting card
+  anyway, so storing it would gain nothing.
+- What is stored beside the card is the length, and a SHA-256 digest inside its encrypted body, so that
+  a request id sent again with another command never inherits the first one's answer.
+- A phone whose app does not know this (the owner has two, one of them old) gets the card with a note
+  that says to update Twring, and its Allow is refused. It can deny.
+- On a call, on a control turn, or in a turn whose agent was not told the app can show it, such a
+  request is denied at once. Private chats are out of scope: their requests are sealed, or refused.
+
 ### Consequences
 
-- No app change: the installed apps already send `/stop` as text and show the reply.
+- For short requests and commands, no app change: the installed apps already send `/stop` as text and show the reply.
 - Claude Code and Codex declare nothing, so nothing changes for them. An older Hermes plugin declares
   nothing either; an older gateway drops the declaration, and commands wait as before.
 - An answer to a command that finishes while the chat is off screen notifies like any other reply.
 
 ### Rollback
 
-Stop reading `control_commands`: every command waits its turn again. Nothing is stored for it.
+Stop reading `control_commands`: every command waits its turn again. Nothing is stored for it. For long
+requests, stop saying `approval_detail` in `connector.ready`: computers go back to their own prompt.

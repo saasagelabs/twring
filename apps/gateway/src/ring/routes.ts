@@ -808,6 +808,8 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
   // Connector: approvals outside a call (ADR-047). The owner's own computers only.
 
   const APPROVAL_NOT_FOUND = 'No such approval.';
+  /** Room for the longest `detail`, whose JSON may write every character as a `\\u` escape. */
+  const APPROVAL_BODY_LIMIT = 128 * 1024;
   const approvalComputer = ownComputer(new FixedWindowLimiter(30, 60_000), {
     unavailable: 'Approvals are unavailable.',
     shared: "A shared computer can't ask for approvals.",
@@ -815,6 +817,7 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
 
   app.post(
     '/v1/connectors/approvals',
+    { bodyLimit: APPROVAL_BODY_LIMIT },
     async (request, reply): Promise<ConnectorApproval | FastifyReply> => {
       const connector = await approvalComputer(request, reply);
       if (connector === undefined) return reply;
@@ -837,6 +840,7 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
           requestId: parsed.data.request_id,
           title: parsed.data.title,
           description: parsed.data.description,
+          ...(parsed.data.detail !== undefined && { detail: parsed.data.detail }),
           ...(parsed.data.origin_label !== undefined && { originLabel: parsed.data.origin_label }),
           expiresInS: parsed.data.expires_in_s,
         });
@@ -849,6 +853,13 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
             409,
             'approval_private_chat',
             'This chat is private, so approvals stay on the computer.',
+          );
+        if (cause instanceof ThreadServiceError && cause.code === 'app_update_needed')
+          return sendError(
+            reply,
+            409,
+            'approval_needs_app_update',
+            "The owner's app can't show a request this long. Ask on the computer.",
           );
         if (cause instanceof ThreadServiceError && cause.code === 'approvals_full')
           return sendError(reply, 409, 'approvals_full', 'Three approvals are already waiting.');
