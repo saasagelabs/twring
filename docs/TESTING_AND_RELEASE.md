@@ -179,6 +179,13 @@ beta
 production
 ```
 
+### Version numbers
+
+- Twring's version (`VERSION_NAME` in `apps/mobile/app.config.ts`) names a release of the app and the server together. New features raise the middle number (1.1.1 to 1.2.0), planned every two weeks. Fixes that cannot wait raise the last one (1.1.1 to 1.1.2).
+- Store build numbers only go up and are never reused. Twring Staging counts its own.
+- A release is sealed with the tag `twring-vX.Y.Z` on the commit that was tested on Twring Staging. The tag never moves: a later fix gets a new version.
+- The Hermes plugin and the self-host image keep their own numbers.
+
 ## 16. Android launch checklist
 
 - final package identity;
