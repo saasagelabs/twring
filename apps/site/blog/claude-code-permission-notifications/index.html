@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Claude Code permission notifications on your phone: four ways compared | Twring</title>
+<meta name="description" content="Get told on your phone when Claude Code needs permission: Remote Control push, ntfy, Pushover or a Twring ring. What each does, what it costs and how to set it up.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://twring.com/blog/claude-code-permission-notifications/">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://twring.com/blog/claude-code-permission-notifications/">
+<meta property="og:site_name" content="Twring">
+<meta property="og:title" content="Claude Code permission notifications on your phone: four ways compared">
+<meta property="og:description" content="Get told on your phone when Claude Code needs permission: Remote Control push, ntfy, Pushover or a Twring ring. What each does, what it costs and how to set it up.">
+<meta property="og:image" content="https://twring.com/media/twring-in-30-seconds.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="article:published_time" content="2026-12-28">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.ico?v=2" sizes="48x48">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="stylesheet" href="/assets/site.css?v=12">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "BlogPosting",
+   "@id": "https://twring.com/blog/claude-code-permission-notifications/#post",
+   "mainEntityOfPage": "https://twring.com/blog/claude-code-permission-notifications/",
+   "headline": "Claude Code permission notifications on your phone: four ways compared",
+   "description": "Get told on your phone when Claude Code needs permission: Remote Control push, ntfy, Pushover or a Twring ring. What each does, what it costs and how to set it up.",
+   "datePublished": "2026-12-28",
+   "dateModified": "2026-12-28",
+   "image": "https://twring.com/media/twring-in-30-seconds.jpg",
+   "author": {
+    "@id": "https://twring.com/#org"
+   },
+   "publisher": {
+    "@id": "https://twring.com/#org"
+   },
+   "isPartOf": {
+    "@id": "https://twring.com/blog/#blog"
+   },
+   "about": {
+    "@id": "https://twring.com/#app"
+   },
+   "breadcrumb": {
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+     {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Twring",
+      "item": "https://twring.com/"
+     },
+     {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Blog",
+      "item": "https://twring.com/blog/"
+     },
+     {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Claude Code permission notifications",
+      "item": "https://twring.com/blog/claude-code-permission-notifications/"
+     }
+    ]
+   }
+  },
+  {
+   "@type": "FAQPage",
+   "@id": "https://twring.com/blog/claude-code-permission-notifications/#faq",
+   "mainEntity": [
+    {
+     "@type": "Question",
+     "name": "Can I approve a Claude Code permission prompt from my phone?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes, with Anthropic's Remote Control: turn on Push when actions required in /config, and answer the prompt in the Claude app. It needs a Pro, Max, Ultra, Team or Enterprise plan. ntfy, Pushover and Twring only tell you Claude Code is waiting; the prompt stays in your terminal."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "How soon does Claude Code notify me?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Anthropic's hooks docs say a permission prompt sends its notification after it has waited about six seconds, and an idle prompt about 60 seconds after Claude finished and you haven't typed. Hooks for ntfy, Pushover and Twring run at those moments."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Is ntfy safe for Claude Code notifications?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "On the public ntfy.sh server there is no sign-up, so the topic name works like a password: anyone who guesses it can read your messages. Pick a long random topic, keep secrets out of the message, or run your own ntfy server."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can I use Remote Control push and a Twring ring together?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. They are separate: Remote Control pushes to the Claude app, and Twring's hook rings the Twring app. Some people keep the push for approving and the ring for when they are away from the phone screen."
+     }
+    }
+   ]
+  }
+ ]
+}
+</script>
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="logo" href="/" aria-label="Twring home">
+      <img src="/assets/twring-logo.webp" width="38" height="20" alt="">
+      <span class="wordmark">twring</span>
+    </a>
+    <nav class="nav-links" id="navLinks" aria-label="Site">
+      <a href="/#how">How it works</a>
+      <a href="/#ring">Rings</a>
+      <a href="/#faq">FAQ</a>
+      <a href="/self-hosting/">Self-hosting</a>
+      <a href="/support/">Support</a>
+    </nav>
+    <div class="nav-right">
+      <!-- GitHub mark and star: Octicons mark-github-16 and star-16 (github.com/primer/octicons, MIT) -->
+      <a class="gh-star" href="https://github.com/saasagelabs/twring" target="_blank" rel="noopener" aria-label="Star Twring on GitHub"><svg class="gh-mark" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg><svg class="gh-star-icon" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Zm0 2.445L6.615 5.5a.75.75 0 0 1-.564.41l-3.097.45 2.24 2.184a.75.75 0 0 1 .216.664l-.528 3.084 2.769-1.456a.75.75 0 0 1 .698 0l2.77 1.456-.53-3.084a.75.75 0 0 1 .216-.664l2.24-2.183-3.096-.45a.75.75 0 0 1-.564-.41L8 2.694Z"/></svg><span class="gh-star-text">Star</span></a>
+      <button class="menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks"><span></span><span></span></button>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="page">
+  <article class="wrap">
+    <p class="post-meta"><a href="/blog/">Blog</a> · <time datetime="2026-12-28">28 December 2026</time></p>
+    <h1>Claude Code permission notifications on your phone: four ways compared</h1>
+    <p class="lead">To approve Claude Code's permission prompts from your phone, use Anthropic's Remote Control push. To just be told, a Claude Code hook can send a push through ntfy or Pushover, or ring your phone like a call with Twring. Here is what each one does, what it costs and how to set it up.</p>
+
+    <div class="prose">
+<h2>When Claude Code tells you it's waiting</h2>
+<p>Claude Code sends a notification when it stops for you. Its <a href="https://code.claude.com/docs/en/hooks">hooks docs</a> list the moments, and two matter here:</p>
+<ul>
+  <li><strong>Permission prompt:</strong> Claude needs you to approve a tool, and the prompt has waited about six seconds.</li>
+  <li><strong>Idle prompt:</strong> Claude finished about 60 seconds ago and you haven't typed since.</li>
+</ul>
+<p>A Notification hook is a small command Claude Code runs at those moments. ntfy, Pushover and Twring all work through one. Remote Control has its own push built in.</p>
+
+<h2>The four side by side</h2>
+<table>
+  <thead><tr><th></th><th>Remote Control push</th><th>ntfy and a hook</th><th>Pushover and a hook</th><th>Twring ring</th></tr></thead>
+  <tbody>
+    <tr><td>What you get</td><td>A push in the Claude app</td><td>A push in the ntfy app</td><td>A push in the Pushover app; emergency priority repeats until you acknowledge it</td><td>A full-screen ring, even on a locked phone, that you can answer and talk to Claude Code</td></tr>
+    <tr><td>Approve from the phone</td><td>Yes, in the Claude app</td><td>No</td><td>No</td><td>No: the prompt stays in your terminal</td></tr>
+    <tr><td>What you need</td><td>A Pro, Max, Ultra, Team or Enterprise plan (not an API key) and Remote Control on</td><td>The ntfy app and a hook</td><td>The Pushover app, an app token and a hook</td><td>The Twring app and the Twring connector on your computer</td></tr>
+    <tr><td>Cost</td><td>Included in your Claude plan</td><td>Free to start on ntfy.sh, or run your own server (open source)</td><td>$4.99 one-time per platform, after a 30-day free trial</td><td>Free plan with 15 voice minutes a month; Plus and Pro from 1 February 2027, free with a daily limit until then</td></tr>
+    <tr><td>Setup</td><td>One setting in <code>/config</code></td><td>Edit your Claude Code settings</td><td>Edit your Claude Code settings</td><td>One command</td></tr>
+  </tbody>
+</table>
+<p>Facts about other products come from their own docs and pages as of 28 December 2026: <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>, <a href="https://docs.ntfy.sh/">ntfy</a>, <a href="https://pushover.net/pricing">Pushover pricing</a> and <a href="https://pushover.net/api">Pushover's API</a>.</p>
+
+<h2>Remote Control push: approve from the Claude app</h2>
+<p>Remote Control connects the Claude app on your phone to a Claude Code session running on your computer. With it on, Claude can push to your phone when a long task finishes or when it needs a decision. To set it up, Anthropic's docs say:</p>
+<ol>
+  <li>Install the Claude app on iPhone or Android and sign in with the account you use for Claude Code.</li>
+  <li>Allow notifications.</li>
+  <li>Start Remote Control with <code>claude remote-control</code> or <code>/remote-control</code>.</li>
+  <li>In the terminal, run <code>/config</code> and turn on <strong>Push when actions required</strong> for permission prompts and questions.</li>
+</ol>
+<p>Your computer has to stay on. Claude Code skips the push while you are typing in the connected terminal. This is the only one of the four that lets you tap Allow on the phone.</p>
+
+<h2>ntfy: a free push from a hook</h2>
+<p><a href="https://docs.ntfy.sh/">ntfy</a> sends push notifications from a simple web request. Install the ntfy app, subscribe to a topic, and add a Notification hook to your Claude Code settings (<code>~/.claude/settings.json</code>):</p>
+<pre><code>{
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -d 'Claude Code needs your permission' ntfy.sh/YOUR-LONG-RANDOM-TOPIC"
+          }
+        ]
+      }
+    ]
+  }
+}</code></pre>
+<p>On the public ntfy.sh server there is no sign-up, so ntfy's docs say the topic name is essentially a password. Use a long random one, and keep secrets out of the message. To also hear when Claude Code is idle, add a second entry with the matcher <code>idle_prompt</code>.</p>
+
+<h2>Pushover: a push that keeps going</h2>
+<p><a href="https://pushover.net/">Pushover</a> is a paid notification app with an API. Its emergency priority repeats the alert until you acknowledge it, which suits a prompt you must not miss. Create an application in Pushover to get an app token, then use this as the hook's command:</p>
+<pre><code>curl -s --form-string token=YOUR_APP_TOKEN --form-string user=YOUR_USER_KEY --form-string message='Claude Code needs your permission' --form-string priority=2 --form-string retry=60 --form-string expire=1800 https://api.pushover.net/1/messages.json</code></pre>
+<p>Here the alert repeats every 60 seconds for up to 30 minutes. Drop the last three settings for a normal push.</p>
+
+<h2>Twring: a ring you can answer</h2>
+<p>Twring rings your phone like a call: full screen, even when it's locked, with Claude Code's own message as the reason. Answer and you are in a voice call with Claude Code, so you can hear what it's stuck on and talk it through. No phone number is needed: the ring goes over the internet through the Twring app.</p>
+<p>After you <a href="/claude-code/">connect Claude Code to Twring</a>, run this in the folder where you downloaded the connector:</p>
+<pre><code>node twring-connect.mjs hooks install claude</code></pre>
+<p>It adds a Notification hook for permission and idle prompts only. Add <code>--message</code> to get a message in your Twring chat instead of a ring. The prompt itself stays in your terminal: Twring never approves or runs Claude Code's tools. The <a href="/blog/claude-code-call-me-when-done/">ring hook guide</a> has the details.</p>
+
+<h2>Which to pick</h2>
+<ul>
+  <li><strong>You want to tap Allow from the phone:</strong> Remote Control push.</li>
+  <li><strong>You want a free, simple alert you control:</strong> ntfy.</li>
+  <li><strong>You must not miss it, even in a busy notification tray:</strong> Pushover's emergency priority, or a Twring ring.</li>
+  <li><strong>You want to talk it through without going back to your desk:</strong> Twring. Answer the ring and ask Claude Code what it needs.</li>
+</ul>
+<p>They don't exclude each other. You can keep Remote Control push for approving and add a Twring ring for when you're away from the screen.</p>
+
+<p class="post-cta"><a class="btn btn-primary" href="/join/">Get Twring</a></p>
+
+      <h2>Questions</h2>
+    </div>
+    <div class="faq faq-tight">
+      <details><summary>Can I approve a Claude Code permission prompt from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, with Anthropic's Remote Control: turn on Push when actions required in /config, and answer the prompt in the Claude app. It needs a Pro, Max, Ultra, Team or Enterprise plan. ntfy, Pushover and Twring only tell you Claude Code is waiting; the prompt stays in your terminal.</p></div></details>
+      <details><summary>How soon does Claude Code notify me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Anthropic's hooks docs say a permission prompt sends its notification after it has waited about six seconds, and an idle prompt about 60 seconds after Claude finished and you haven't typed. Hooks for ntfy, Pushover and Twring run at those moments.</p></div></details>
+      <details><summary>Is ntfy safe for Claude Code notifications?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>On the public ntfy.sh server there is no sign-up, so the topic name works like a password: anyone who guesses it can read your messages. Pick a long random topic, keep secrets out of the message, or run your own ntfy server.</p></div></details>
+      <details><summary>Can I use Remote Control push and a Twring ring together?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. They are separate: Remote Control pushes to the Claude app, and Twring's hook rings the Twring app. Some people keep the push for approving and the ring for when they are away from the phone screen.</p></div></details>
+    </div>
+
+    <div class="prose">
+<h2>Read next</h2>
+<ul>
+  <li><a href="/blog/claude-code-call-me-when-done/">Make Claude Code ring your phone when it needs you</a></li>
+  <li><a href="/vs/claude-code-remote-control/">Twring vs Claude Code Remote Control</a></li>
+  <li><a href="/vs/ntfy/">Twring vs ntfy</a></li>
+</ul>
+    </div>
+  </article>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-in">
+      <div class="foot-brand">
+        <a class="logo" href="/" aria-label="Twring home"><img src="/assets/twring-logo.webp" width="38" height="20" alt=""><span class="wordmark">twring</span></a>
+        <p>Call the AI agents you already run. Let them ring you when it matters.</p>
+        <a class="foot-cta" href="/join/">Get Twring</a>
+      </div>
+      <nav class="foot-links" aria-label="Footer">
+        <div><b>Product</b><a href="/#how">How it works</a><a href="/#ring">Rings</a><a href="/pricing/">Pricing</a><a href="/compare/">Compare</a><a href="/blog/">Blog</a><a href="/#faq">FAQ</a></div>
+        <div><b>Agents</b><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
+        <div><b>Help</b><a href="/about/">About</a><a href="/support/">Support</a><a href="/security/">Security</a><a href="/changelog/">Changelog</a><a href="/downloads/">Downloads</a><a href="/self-hosting/">Run your own server</a></div>
+        <div><b>Contact</b><a href="mailto:support@twring.com">support@twring.com</a><a href="mailto:hello@twring.com">hello@twring.com</a><a href="https://x.com/rishflips" rel="me">X: @rishflips</a></div>
+        <div><b>Legal</b><a href="/privacy">Privacy</a><a href="/terms/">Terms</a><a href="/account-deletion">Delete your account</a></div>
+      </nav>
+    </div>
+    <div class="legal"><span>Built by <a href="https://x.com/rishflips" rel="me">Rish</a> at <a href="https://saasage.in">SaaSage Labs</a>. Free plan, Plus and Pro. Self-host free.</span><span>© 2026 SaaSage Labs</span></div>
+  </div>
+</footer>
+
+<script src="/assets/site.js?v=2"></script>
+</body>
+</html>
