@@ -967,7 +967,9 @@ like the other Twring lines, never sent to the agent, skipped while the owner is
 Changed 2026-12-27: the same now holds when the agent fails before any answer ("Something went wrong
 and I couldn't answer. You can ask me again."), which replaces "A failure before any answer is
 unchanged" above. In production 43 such failures in 11 days were followed by silence.
-`no_answer_line` carries `reason`: `timeout` or `failed`.
+`no_answer_line` carries `reason`: `timeout` or `failed`. Either line waits for a noise, or another
+Twring line, to end; the caller's next words drop it. A failure is not announced after the caller
+(or the approval timeout) refused the agent's request, or when the agent asked to hang up.
 
 ## ADR-033: Open source for adoption, subscriptions for revenue (2026-10-27)
 

@@ -561,6 +561,8 @@ interface Turn {
   replyBroken: boolean;
   /** The agent ran out of time, or failed, before any words: once the turn is over, Twring says so. */
   noAnswer: 'timeout' | 'failed' | undefined;
+  /** Twring already told the caller this turn's request was not approved. */
+  saidNo: boolean;
   totalBudgetRemaining: number;
   totalBudgetStartedAt: number;
   approval?: PendingApproval;
@@ -685,6 +687,8 @@ export class ConversationController {
   private hangupDeferred = false;
   /** A progress line, "Okay, stopped." (ADR-028) or an acknowledgement (ADR-032) playing. */
   private cue: Cue | undefined;
+  /** A "no answer" line still owed: it waits for the caller's noise, or another line, to end. */
+  private owedLine: { turnId: string; reason: 'timeout' | 'failed' } | undefined;
   /** Acknowledgements spoken this call, to take turns between the lines (ADR-032). */
   private acks = 0;
   private readonly language: LineLanguage;
@@ -1122,6 +1126,7 @@ export class ConversationController {
       // Talk queued behind a turn that ended while the owner spoke goes now (ADR-026).
       this.sendQueued();
       if (resumeHangup && !this.closed && this.turn === undefined) this.scheduleHangup();
+      this.sayOwedLine();
     }
   }
 
@@ -1584,6 +1589,7 @@ export class ConversationController {
     openingLine?: string,
   ): void {
     this.clearHangup();
+    this.owedLine = undefined;
     if (source === 'owner' && isStopRequest(text, this.options.agentName)) {
       this.stopRequested();
       return;
@@ -1806,6 +1812,7 @@ export class ConversationController {
         (superseded !== undefined && !superseded.heard && superseded.acked) || carry !== undefined,
       replyBroken: false,
       noAnswer: undefined,
+      saidNo: false,
       totalBudgetRemaining: this.timeouts.totalMs,
       totalBudgetStartedAt: this.options.scheduler.now(),
       genStart: 0,
@@ -1915,6 +1922,7 @@ export class ConversationController {
           waiting.timers.delete('cue');
           this.releaseAfterCue(waiting);
         }
+        this.sayOwedLine();
       }
       return;
     }
@@ -2262,6 +2270,8 @@ export class ConversationController {
       by,
     });
     this.log('approval_decided', { turn_id: turn.id, decision, by });
+    if (decision === 'deny' && (by === 'voice' || by === 'tap' || by === 'timeout'))
+      turn.saidNo = true;
     if (!turn.agentDone) {
       this.timer(turn, 'idle', this.timeouts.idleMs);
       turn.totalBudgetStartedAt = this.options.scheduler.now();
@@ -2500,17 +2510,6 @@ export class ConversationController {
     turn.activity = undefined;
     if (outcome === 'completed') this.counts.completed += 1;
     else this.counts.failed += 1;
-    // Part of the answer was spoken (or is queued to be) and the rest will never come: once that
-    // part has played, Twring says the rest was lost. A Twring timeout leaves the same silence, so
-    // it counts too.
-    if (outcome !== 'completed' && !turn.muted && !turn.yielded && turn.spoken.trim() !== '') {
-      turn.replyBroken = true;
-      this.log('agent_reply_broken', { turn_id: turn.id });
-    }
-    // Nothing was said and nothing will be: without a line the caller waits in silence for an answer
-    // Twring has given up on.
-    if (outcome !== 'completed' && !turn.muted && !turn.yielded && turn.visible.trim() === '')
-      turn.noAnswer = outcome;
     this.clearTimers(turn);
     // Text held back as a possible marker start was not one after all.
     const rest = stripHangupMarkers(turn.markerCarry, true).text;
@@ -2520,6 +2519,19 @@ export class ConversationController {
       this.speak(turn, turn.filter.push(rest));
     }
     this.speak(turn, turn.filter.end());
+    if (outcome !== 'completed' && !turn.muted && !turn.yielded) {
+      // Judged on what is spoken, last held words included: text only the screen shows is silence.
+      if (turn.spoken.trim() !== '') {
+        // Part of the answer was spoken (or is queued to be) and the rest will never come: once that
+        // part has played, Twring says the rest was lost. A Twring timeout leaves the same silence.
+        turn.replyBroken = true;
+        this.log('agent_reply_broken', { turn_id: turn.id });
+      } else if (!turn.hangupRequested && !(outcome === 'failed' && turn.saidNo)) {
+        // Nothing was said and nothing will be: without a line the caller waits in silence. Not
+        // after "Okay, I said no.": an agent that gives up then did what the caller chose.
+        turn.noAnswer = outcome;
+      }
+    }
     this.checkpoint(turn);
     this.sendText(turn, true);
     this.log('agent_turn_done', { turn_id: turn.id, outcome, duration_ms: this.since(turn) });
@@ -2665,20 +2677,36 @@ export class ConversationController {
       return;
     }
     this.updateFloor();
-    const lost = turn.replyBroken
-      ? 'replyBroken'
-      : turn.noAnswer === 'failed'
-        ? 'agentFailed'
-        : turn.noAnswer === 'timeout'
-          ? 'noAnswer'
-          : undefined;
-    if (lost !== undefined && !turn.muted && !turn.yielded && !this.closed && !this.userSpeaking) {
-      this.speakCue(LINES[this.language][lost], 'reply_broken');
-      if (lost !== 'replyBroken')
-        this.log('no_answer_line', { turn_id: turn.id, reason: turn.noAnswer });
+    if (!turn.muted && !turn.yielded && !this.closed) {
+      if (turn.noAnswer !== undefined) {
+        this.owedLine = { turnId: turn.id, reason: turn.noAnswer };
+        this.sayOwedLine();
+      } else if (turn.replyBroken && !this.userSpeaking)
+        this.speakCue(LINES[this.language].replyBroken, 'reply_broken');
     }
     // Hang up only after a reply the owner heard to the end; a barge-in means they want to talk.
     if (turn.hangupRequested && !turn.muted && !turn.yielded) this.scheduleHangup();
+  }
+
+  /**
+   * Says that no answer is coming, once nobody is talking and no other Twring line plays. A noise at
+   * the moment the agent failed must not leave the caller in silence; their next words drop it.
+   */
+  private sayOwedLine(): void {
+    const owed = this.owedLine;
+    if (
+      owed === undefined ||
+      this.closed ||
+      this.turn !== undefined ||
+      this.userSpeaking ||
+      this.heldShort !== undefined ||
+      this.cue !== undefined
+    )
+      return;
+    this.owedLine = undefined;
+    const line = owed.reason === 'failed' ? 'agentFailed' : 'noAnswer';
+    this.speakCue(LINES[this.language][line], 'reply_broken');
+    this.log('no_answer_line', { turn_id: owed.turnId, reason: owed.reason });
   }
 
   /**

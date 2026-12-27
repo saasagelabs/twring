@@ -5687,12 +5687,105 @@ describe('ConversationController an agent that fails before any words', () => {
     expect(failedLine(p.speech)).toHaveLength(2);
   });
 
-  it('not over the caller, who is already talking', async () => {
+  it('not over the caller, who is already talking, nor after their next words', async () => {
     const p = await asked();
     p.conversation.userSpeechStarted();
     p.agent.push({ type: 'error', code: 'agent_failed' });
     await flushMicrotasks();
     expect(p.of('notice').map((n) => n.code)).toEqual(['agent_failed']);
+    expect(failedLine(p.speech)).toEqual([]);
+    p.conversation.userTurn('what about the tests');
+    await flushMicrotasks();
+    p.adapter.channels[1]!.text('They pass. ');
+    p.adapter.channels[1]!.done();
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'finished');
+    expect(failedLine(p.speech)).toEqual([]);
+  });
+
+  it('waits out a noise at the moment of the failure', async () => {
+    const p = await asked();
+    p.conversation.userSpeechStarted();
+    p.agent.push({ type: 'error', code: 'agent_failed' });
+    await flushMicrotasks();
+    expect(failedLine(p.speech)).toEqual([]);
+    p.conversation.userSpeechDiscarded();
+    expect(failedLine(p.speech)).toHaveLength(1);
+    p.conversation.userSpeechStarted();
+    p.conversation.userSpeechDiscarded();
+    expect(failedLine(p.speech)).toHaveLength(1);
+  });
+
+  it('waits for a Twring notice that is playing instead of cutting it', async () => {
+    const p = await asked();
+    expect(p.conversation.sayNotice('minuteLeft')).toBe(true);
+    p.agent.push({ type: 'error', code: 'agent_failed' });
+    await flushMicrotasks();
+    expect(failedLine(p.speech)).toEqual([]);
+    p.conversation.speechState('gen_1', 'finished');
+    expect(failedLine(p.speech)).toHaveLength(1);
+  });
+
+  it.each(['voice', 'tap', 'timeout'] as const)(
+    'not after a request refused by %s: the caller has already heard "no"',
+    async (by) => {
+      const p = await asked();
+      p.agent.push({
+        type: 'approval.required',
+        approval_id: 'apr_1',
+        action: 'delete_files',
+        title: 'Delete files',
+      });
+      await flushMicrotasks();
+      expect(p.conversation.resolveApproval('apr_1', 'deny', by)).toBe(true);
+      p.agent.push({ type: 'error', code: 'agent_failed' });
+      await flushMicrotasks();
+      p.scheduler.advance(10_000);
+      expect(failedLine(p.speech)).toEqual([]);
+    },
+  );
+
+  it('says so when the agent fails while its own request is still open', async () => {
+    const p = await asked();
+    p.agent.push({
+      type: 'approval.required',
+      approval_id: 'apr_1',
+      action: 'delete_files',
+      title: 'Delete files',
+    });
+    await flushMicrotasks();
+    p.agent.push({ type: 'error', code: 'agent_failed' });
+    await flushMicrotasks();
+    expect(failedLine(p.speech)).toHaveLength(1);
+  });
+
+  it('text that only the screen shows still counts as silence', async () => {
+    const p = await asked();
+    p.agent.text('**');
+    await flushMicrotasks();
+    p.agent.push({ type: 'error', code: 'agent_failed' });
+    await flushMicrotasks();
+    expect(failedLine(p.speech)).toHaveLength(1);
+  });
+
+  it('a first word still held back when the agent fails counts as part of an answer', async () => {
+    const p = await asked();
+    p.agent.text('Sure');
+    await flushMicrotasks();
+    p.agent.push({ type: 'error', code: 'agent_failed' });
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'playing');
+    p.conversation.speechState('gen_1', 'finished');
+    expect(failedLine(p.speech)).toEqual([]);
+    expect(said(p.speech, LINES.en.replyBroken)).toHaveLength(1);
+  });
+
+  it('not when the agent asked to hang up', async () => {
+    const p = await asked();
+    p.agent.text('[[hangup]]');
+    await flushMicrotasks();
+    p.agent.end();
+    await flushMicrotasks();
     expect(failedLine(p.speech)).toEqual([]);
   });
 

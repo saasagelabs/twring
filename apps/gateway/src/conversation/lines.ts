@@ -273,7 +273,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'Scusa, ho perso il resto di quella risposta.',
     noAnswer: 'Scusa, la risposta non è arrivata in tempo. Puoi chiedermelo di nuovo.',
     agentFailed:
-      'Scusa, qualcosa è andato storto e non ho potuto rispondere. Puoi chiedermelo di nuovo.',
+      'Scusa, qualcosa è andato storto e non sono riuscito a rispondere. Puoi chiedermelo di nuovo.',
     minuteLeft: 'Manca circa un minuto.',
     codeOnScreen: 'Ho lasciato il codice sullo schermo.',
     approvalPrompt: (agent, action) =>
