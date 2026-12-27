@@ -370,6 +370,10 @@ data, about.
 
 - Short values (an email, a language, a version) sit on the right of the row; sentences sit under
   the label.
+- Account shows the username ("Choose one" until there is one) and the Twring ID, a code to give
+  Twring support; a tap copies it. Both are left out on a server without them. The Username screen
+  has one field, checked while typing, and one Save button; it says who can see the name and when it
+  can change (ADR-066).
 - Work in progress ("Deleting your data…") replaces the row's value text; it never adds a row.
 - Sign out, Delete my data and Delete account always ask first.
 

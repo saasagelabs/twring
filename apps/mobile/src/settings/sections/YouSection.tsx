@@ -1,4 +1,4 @@
-import type { MeUsagePlan } from '@twring/contracts';
+import type { IdentityResponse, MeUsagePlan } from '@twring/contracts';
 import { router } from 'expo-router';
 import { useState } from 'react';
 
@@ -11,20 +11,24 @@ import { SettingsGroup, SettingsRow } from '@/components/SettingsGroup';
 
 import { rowDivider, type SettingsGroupSpec } from '../groups';
 
+import { TwringIdRow } from './TwringIdRow';
+
 export const SIGN_OUT_FAILED: ErrorCopy = {
   message: "Couldn't sign you out just now. Try again.",
   retryable: true,
 };
 
-/** Who is signed in, the plan when paid plans are on, and Sign out behind a confirm sheet. */
+/** Who is signed in, their username and Twring ID, the plan when paid plans are on, and Sign out behind a confirm sheet. */
 export function YouSection({
   group,
   account,
   plan,
+  identity,
 }: {
   group: SettingsGroupSpec;
   account: string;
   plan?: MeUsagePlan;
+  identity?: IdentityResponse;
 }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -46,6 +50,17 @@ export function YouSection({
   return (
     <SettingsGroup title={group.title}>
       <SettingsRow label="Signed in as" value={account} />
+      {group.rows.includes('username') && identity !== undefined && (
+        <SettingsRow
+          label="Username"
+          value={identity.username === null ? 'Choose one' : `@${identity.username}`}
+          accessibilityHint="Opens your username"
+          onPress={() => router.push('/settings/username')}
+        />
+      )}
+      {group.rows.includes('twring-id') && identity !== undefined && (
+        <TwringIdRow id={identity.twring_id} />
+      )}
       {group.rows.includes('plan') && plan !== undefined && (
         <SettingsRow
           label={`Plan: ${planName(plan.id)}`}

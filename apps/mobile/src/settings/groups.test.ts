@@ -11,6 +11,7 @@ const hosted: SettingsState = {
   privateChats: true,
   devBuild: false,
   billingOn: false,
+  identity: false,
 };
 const titles = (state: SettingsState) => settingsGroups(state).map((group) => group.title);
 
@@ -21,6 +22,14 @@ describe('settingsGroups', () => {
     expect(you({ billingOn: true })).toEqual(['signed-in-as', 'plan', 'sign-out']);
     expect(you({ selfhosted: true, billingOn: true })).not.toContain('plan');
     expect(you({ billingOn: false })).not.toContain('plan');
+  });
+
+  it('shows the username and Twring ID only where the server gives them', () => {
+    const you = (state: Partial<SettingsState>) =>
+      rowsOf(settingsGroups({ ...hosted, ...state }), 'you');
+    expect(you({ identity: true })).toEqual(['signed-in-as', 'username', 'twring-id', 'sign-out']);
+    expect(you({ identity: false })).toEqual(['signed-in-as', 'sign-out']);
+    expect(you({ identity: true, selfhosted: true })).toEqual([]);
   });
 
   it('hosted, signed in: the spec order and exact titles', () => {

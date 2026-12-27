@@ -1,4 +1,4 @@
-import type { MeUsageResponse } from '@twring/contracts';
+import type { IdentityResponse, MeUsageResponse } from '@twring/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, twringApi } from '@/api';
@@ -21,6 +21,30 @@ export function voiceAccountsAfterFailure(previous: VoiceAccounts, reason: unkno
 }
 
 /**
+ * Reads the Twring ID and username. A 404 (a server without them) hides the rows; any other
+ * failure keeps what is shown.
+ */
+export async function loadIdentity(
+  signal: AbortSignal,
+  show: (identity: IdentityResponse | undefined) => void,
+): Promise<void> {
+  // Back from the username screen: what it saved shows at once.
+  const saved = savedScreens.peek('identity');
+  if (saved !== undefined) show(saved ?? undefined);
+  const save = savedScreens.saver('identity');
+  try {
+    const result = await twringApi()?.identity?.(signal);
+    if (signal.aborted || result === undefined) return;
+    show(result);
+    save(result);
+  } catch (reason) {
+    if (signal.aborted || !(reason instanceof ApiError) || reason.status !== 404) return;
+    show(undefined);
+    save(null);
+  }
+}
+
+/**
  * What Settings reads from the server on every visit and every return to the app: today's usage,
  * whether the voice accounts setting exists, and the language. Rows that depend on it read it here,
  * and each can be asked again on its own.
@@ -32,6 +56,8 @@ export function useSettingsData(): {
   voiceAccountsUnavailable: boolean;
   /** The agents list came back with at least one agent; false while unknown or empty. */
   hasAgents: boolean;
+  /** Undefined while unknown, and on a server without it: the rows are left out. */
+  identity: IdentityResponse | undefined;
   retryUsage: () => Promise<void> | undefined;
   retryVoiceAccounts: () => Promise<void> | undefined;
 } {
@@ -41,6 +67,7 @@ export function useSettingsData(): {
   });
   const [voice, setVoice] = useState<VoiceAccounts>(() => savedScreens.peek('voice') ?? 'loading');
   const [hasAgents, setHasAgents] = useState(() => (savedAgents.peek?.()?.length ?? 0) > 0);
+  const [identity, setIdentity] = useState(() => savedScreens.peek('identity') ?? undefined);
   const retrying = useRef<Record<string, AbortController | undefined>>({});
 
   const loadUsage = useCallback((signal: AbortSignal): Promise<void> | undefined => {
@@ -98,6 +125,7 @@ export function useSettingsData(): {
 
   useFocusRefresh(() => {
     const controller = new AbortController();
+    void loadIdentity(controller.signal, setIdentity);
     loadAgents(controller.signal);
     void loadUsage(controller.signal);
     void languageStore.load(true);
@@ -125,6 +153,7 @@ export function useSettingsData(): {
     voiceAccounts: voice === 'on' || voice === 'unavailable',
     voiceAccountsUnavailable: voice === 'unavailable',
     hasAgents,
+    identity,
     retryUsage: () => retry('usage', loadUsage),
     retryVoiceAccounts: () => retry('voice', loadVoice),
   };
