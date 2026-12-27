@@ -373,9 +373,10 @@ def approval_detail(command: str, description: str) -> str | None:
         return None
     reason = str(description or "").strip()
     # For a scheduled job Hermes gives the job again, then its reason on the next line.
-    repeated = command.strip() + "\n"
-    if reason.startswith(repeated):
-        reason = reason[len(repeated) :].strip()
+    for repeated in (f"{command.lstrip()}\n", f"{command.strip()}\n"):
+        if reason.startswith(repeated):
+            reason = reason[len(repeated) :].strip()
+            break
     text = command if reason in ("", command.strip()) else f"{command}\n\nWhy: {reason}"
     if _js_len(text) > MAX_APPROVAL_DETAIL:
         return None

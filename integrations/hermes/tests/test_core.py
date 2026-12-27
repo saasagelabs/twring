@@ -421,5 +421,7 @@ def test_a_scheduled_job_is_shown_once_with_its_reason():
     job = "Every day at 9: check the logs\nand mail them"
     assert approval_detail(job, f"{job}\nAsked by a rule") == f"{job}\n\nWhy: Asked by a rule"
     assert approval_detail(job, f"{job}\n") == job
+    for end in (" ", "\n", " \n\n"):
+        assert approval_detail(job + end, f"{job}{end}\nAsked by a rule") == f"{job}{end}\n\nWhy: Asked by a rule"
     # Only the job itself, on lines of its own, is left out: a reason that starts alike stays whole.
     assert approval_detail("rm", "rm deletes files") == "rm\n\nWhy: rm deletes files"
