@@ -23,8 +23,8 @@ export interface ResolvedSpeech {
   /** The language the person speaks (ADR-036); absent means English. */
   language?: SpeakerLanguage;
   /**
-   * The person never chose a language and is heard on Twring's Deepgram key: language detection
-   * (ADR-068) may listen along. Absent otherwise.
+   * The person speaks English or never chose a language, and is heard on Twring's Deepgram key:
+   * language detection (ADR-068) may listen along. Absent otherwise.
    */
   detectLanguage?: true;
 }
@@ -92,10 +92,11 @@ export function createSpeechResolver(options: {
   /** The language the person speaks (ADR-036). A failure reads as English: never a failed call. */
   languageFor?: (userId: string) => Promise<SpeakerLanguage>;
   /**
-   * Whether the person never chose a language; set only while language detection is on (ADR-068).
-   * A failure reads as chosen: no detection.
+   * Whether the person speaks English or never chose a language; set only while language detection
+   * is on (ADR-068).
+   * A failure reads as no: no detection.
    */
-  neverChoseLanguage?: (userId: string) => Promise<boolean>;
+  mayDetectLanguage?: (userId: string) => Promise<boolean>;
 }): SpeechResolver {
   const twring = (provider: SpeechProvider): ProviderSpeech | undefined => {
     const apiKey = options[provider]?.apiKey;
@@ -140,10 +141,10 @@ export function createSpeechResolver(options: {
       if (language === 'ta' && resolved.deepgram !== undefined) resolved.listening = 'deepgram';
       if (language !== 'en') resolved.language = language;
       else if (
-        options.neverChoseLanguage !== undefined &&
+        options.mayDetectLanguage !== undefined &&
         resolved.listening === 'deepgram' &&
         resolved.deepgram?.source === 'twring' &&
-        (await options.neverChoseLanguage(userId).catch(() => false))
+        (await options.mayDetectLanguage(userId).catch(() => false))
       )
         resolved.detectLanguage = true;
       return resolved;

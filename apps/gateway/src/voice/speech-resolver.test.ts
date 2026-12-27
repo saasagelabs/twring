@@ -212,7 +212,7 @@ describe('who may be listened to for their language (ADR-068)', () => {
       enabled: true,
       vault: vault({}),
       ...TWRING,
-      neverChoseLanguage: () => Promise.resolve(true),
+      mayDetectLanguage: () => Promise.resolve(true),
       ...options,
     })
       .resolve('alice')
@@ -228,9 +228,9 @@ describe('who may be listened to for their language (ADR-068)', () => {
   });
 
   it('nobody who chose, whose choice cannot be read, or who brings a key', async () => {
-    expect(await resolve({ neverChoseLanguage: () => Promise.resolve(false) })).toBeUndefined();
+    expect(await resolve({ mayDetectLanguage: () => Promise.resolve(false) })).toBeUndefined();
     expect(
-      await resolve({ neverChoseLanguage: () => Promise.reject(new Error('disk')) }),
+      await resolve({ mayDetectLanguage: () => Promise.reject(new Error('disk')) }),
     ).toBeUndefined();
     expect(await resolve({ languageFor: () => Promise.resolve('hi') })).toBeUndefined();
     expect(await resolve({ vault: vault({ deepgram: 'own-dg-key' }) })).toBeUndefined();

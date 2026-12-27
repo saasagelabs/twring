@@ -2609,7 +2609,7 @@ Unset `VOICE_ISOLATION` and restart with no live calls. Nothing is stored for it
 
 ### Context
 
-A person who never chose a language is heard by the English model (ADR-036). When they speak another
+A person who never chose a language (or chose English, since ADR-069) is heard by the English model (ADR-036). When they speak another
 language, their agent gets nonsense, and they must find a setting to fix it. Before a call may switch by
 itself, we need to know how many people this happens to and whether it can be told reliably.
 
@@ -2716,8 +2716,9 @@ Waiting for a second sentence would mean a first answer to nonsense.
   uses (a Deepgram or Grok voice gives way to the default Cartesia voice), voice notes are written down in
   Tamil, and approvals are answered on the phone. `ta` needs the server's
   Deepgram and Cartesia keys, and Deepgram hears it even for a person who chose Grok hearing, as xAI
-  does not list Tamil. Nothing listens for a language on such a call, nor
-  for anyone who chose English again.
+  does not list Tamil. Nothing listens for a language on such a call.
+  Someone who picks English again is listened to like a person who never chose: tapping through the list
+  must not switch the automatic change off for good.
 
 ### Consequences
 

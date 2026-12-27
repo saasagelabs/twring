@@ -40,9 +40,13 @@ export class LanguageRepository {
     return parsed.success && this.offers(parsed.data) ? parsed.data : DEFAULT_LANGUAGE;
   }
 
-  /** No row at all: an explicit English choice is a row, and so is a trial no longer offered. */
-  async neverChose(userId: string): Promise<boolean> {
-    return !(await this.rows.read()).some((r) => r.user_id === userId);
+  /**
+   * Whether calls may listen for another language (ADR-068): nobody chose one, or English is chosen.
+   * Any other choice is kept to, a trial no longer offered included.
+   */
+  async mayDetect(userId: string): Promise<boolean> {
+    const row = (await this.rows.read()).find((r) => r.user_id === userId);
+    return row === undefined || row.language === DEFAULT_LANGUAGE;
   }
 
   put(userId: string, language: SpeakerLanguage): Promise<SpeakerLanguage> {
