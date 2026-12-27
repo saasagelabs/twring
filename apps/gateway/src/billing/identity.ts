@@ -14,6 +14,10 @@ export function normalizeEmail(email: string): string {
 }
 
 /** Keyed hash, so a leaked file cannot be matched against a list of addresses. */
-export function identityHash(key: string, kind: 'email' | 'device', value: string): string {
+export function identityHash(
+  key: string,
+  kind: 'email' | 'device' | 'username',
+  value: string,
+): string {
   return createHmac('sha256', key).update(`${kind}:${value}`).digest('hex');
 }

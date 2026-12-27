@@ -10,6 +10,7 @@ export * from './connectors';
 export * from './errors';
 export * from './files';
 export * from './health';
+export * from './identity';
 export * from './language';
 export * from './native-protocol';
 export * from './mcp';

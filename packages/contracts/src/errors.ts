@@ -174,6 +174,12 @@ export const errorCodeSchema = z.enum([
   'seal_required',
   /** A sealed post whose sender is not this connector's own computer device (ADR-045, 403). */
   'wrong_device',
+  /** The username is not 3 to 30 letters, numbers, dots or underscores (400, ADR-066). */
+  'username_invalid',
+  /** The username is in use, reserved, or closed after someone left it; never says which (409). */
+  'username_taken',
+  /** The username changed less than 30 days ago; `resets_at` says when it can change (429). */
+  'username_change_too_soon',
 ]);
 export type ErrorCode = z.infer<typeof errorCodeSchema>;
 
