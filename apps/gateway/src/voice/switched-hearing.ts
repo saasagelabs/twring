@@ -133,6 +133,7 @@ export class SwitchedHearing implements SttSession {
     if (this.closed || this.way === 'back') return;
     if (event.type !== 'error' && event.turnIndex <= this.ended) return; // a repeat
     this.release();
+    if (this.closed) return; // that turn ended the call
     if (event.type === 'error') {
       this.call.emit(event);
       return;
@@ -290,6 +291,7 @@ export class SwitchedHearing implements SttSession {
       this.retried = false;
     this.ear = undefined;
     this.release();
+    if (this.closed) return; // that turn ended the call
     this.dropBeside();
     if (this.way === 'none' && !this.reported) {
       this.reported = true;
@@ -365,19 +367,18 @@ export class SwitchedHearing implements SttSession {
       this.call.emit(event);
       return;
     }
-    if (event.turnIndex < this.floor) return;
+    if (event.turnIndex < this.floor) return; // over already, or a repeat
     const turnIndex = this.base + event.turnIndex;
     const { tail } = this;
+    if (event.type === 'turn_ended' || event.type === 'speech_discarded')
+      this.floor = event.turnIndex + 1;
     if (tail?.index !== event.turnIndex) {
       this.send({ ...event, turnIndex });
       return;
     }
     const { type } = event;
     if (type === 'speech_started') return;
-    if (type !== 'partial') {
-      this.tail = undefined;
-      this.floor = event.turnIndex + 1;
-    }
+    if (type !== 'partial') this.tail = undefined;
     const words = type === 'speech_discarded' ? [] : splitWords(event.text);
     const text = words.slice(wordsOf(tail.before, words)).join(' ');
     if (type === 'speech_discarded' || text === '') {

@@ -1052,6 +1052,46 @@ describe('English after the switch, in Tamil letters (ADR-069)', () => {
     }
   });
 
+  it('a repeat of an ended turn, or a late word of it, goes out no more', async () => {
+    const t = await undone();
+    t.english.send(says('turn_ended', 0, ...SAID));
+    t.english.send(started(1));
+    t.english.send(says('turn_ended', 1, ['hello', SURE]));
+    const sent = t.events.length;
+    t.english.send(says('turn_ended', 1, ['hello', SURE]));
+    t.english.send(says('partial', 1, ['hello there', SURE]));
+    expect(t.events).toHaveLength(sent);
+    t.english.send(started(2));
+    expect(t.events).toHaveLength(sent + 1);
+  });
+
+  it('a held turn that ends the call: nothing after it, and no place or timer is kept', async () => {
+    const nexts: ((t: Live) => void)[] = [
+      (t) => t.hears.end(3, TAMIL),
+      (t) => t.english.send({ type: 'error', error: DROP }),
+    ];
+    for (const next of nexts) {
+      let hangUp = (): void => undefined;
+      const t = await switched({
+        ownVoice: () => {
+          hangUp();
+          return false;
+        },
+      });
+      t.hears.start(2);
+      t.english.send(says('partial', 0, ...EARLIER, ['please check the weather', SURE]));
+      t.hears.end(2, LETTERS); // it waits for the last words
+      hangUp = () => void t.session.close();
+      const sent = t.events.length;
+      next(t);
+      expect(t.events).toHaveLength(sent + 1);
+      expect(t.scheduler.pending).toBe(0);
+      const places = Array.from({ length: MAX_DETECTING_CALLS }, () => t.gate.enter());
+      expect(places.every((place) => 'leave' in place)).toBe(true);
+      expect([t.english.opens, t.listener.closed]).toEqual([1, 1]);
+    }
+  });
+
   it('a new sentence while it waits stays with the many-language session, whole', async () => {
     const t = await undone();
     t.scheduler.advance(1_000);
