@@ -635,13 +635,36 @@ describe('undoing a wrong switch (ADR-069)', () => {
   it('English cannot open: the many-language session goes on, told to expect English', async () => {
     const t = await setup();
     detectorFirst(t);
-    t.english.failNextOpen = DROP;
+    t.english.failNextOpen = REFUSED;
     say(t, 1, 'Speak English.');
     await flushMicrotasks();
     expect(t.named('lang_hearing_back_failed')).toHaveLength(1);
     expect(t.listener.closed).toBe(0);
     say(t, 2, 'hello there');
     expect(t.short().at(-1)).toBe('turn_ended 2 hello there');
+  });
+
+  it('a hiccup while English opens is tried once more, and it gets the call’s own words', async () => {
+    const t = await setup();
+    t.session.updateKeyterms!(['Twring']);
+    detectorFirst(t);
+    t.english.failNextOpen = DROP;
+    say(t, 1, 'Speak English.');
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(t.named('lang_hearing_back')).toHaveLength(1);
+    expect(t.english.keytermUpdates.at(-1)).toEqual(['Twring']);
+    expect(t.english.keytermUpdates).toHaveLength(2);
+  });
+
+  it('the voice had gone back before: hearing still goes back when asked', async () => {
+    const t = await setup({ undo: () => false });
+    detectorFirst(t);
+    say(t, 1, 'Speak English.');
+    await flushMicrotasks();
+    expect(t.listener.closed).toBe(1);
+    expect(t.named('lang_reverted')).toEqual([]);
+    expect(t.named('lang_hearing_back')).toHaveLength(1);
   });
 
   it('the call ends while English opens: both are closed', async () => {

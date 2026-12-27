@@ -141,9 +141,10 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       const reason = watch.turn(event, () => call?.ownVoice?.(event.text) === true);
       if (reason === undefined) return;
       state.watch = undefined;
-      state.undone = call?.undoLanguage?.() === true;
-      if (!state.undone) return;
+      // Hearing goes back whatever the voice does: the Tamil one may have failed and gone before.
+      state.undone = true;
       state.session?.goBack();
+      if (call?.undoLanguage?.() !== true) return;
       logger.info({
         event: 'lang_reverted',
         call_id: call?.callId,
@@ -167,8 +168,9 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     route: LiveRoute,
     onEvent: (event: SttEvent) => void,
     signal: AbortSignal,
+    keyterms?: readonly string[],
   ): SwitchedHearing {
-    return new SwitchedHearing(many, english, signal, {
+    return new SwitchedHearing(many, english, signal, keyterms, {
       emit: onEvent,
       nextTurn: () => route.nextTurn,
       sent: (turnIndex) => {
@@ -245,6 +247,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       let along: Detection | undefined;
       /** This session's hearing once the call switched. */
       let after: SwitchedHearing | undefined;
+      let terms: readonly string[] | undefined;
       const route: LiveRoute | undefined =
         options.hearingIn !== undefined && !tried
           ? new LiveRoute(
@@ -283,7 +286,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         signal,
         route,
         (hearing, language, many) => {
-          after = switchedHearing(many, route!, onEvent, signal);
+          after = switchedHearing(many, route!, onEvent, signal, terms);
           switched = {
             hearing,
             route: route!,
@@ -307,6 +310,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         ...(session.updateKeyterms !== undefined && {
           updateKeyterms(keyterms: readonly string[]) {
             if (after !== undefined) return after.updateKeyterms(keyterms);
+            terms = keyterms;
             session.updateKeyterms?.(keyterms);
             listening.keyterms(keyterms);
           },
@@ -652,7 +656,7 @@ class SwitchedHearing implements SttSession {
   private next: SttSession | undefined;
   private closed = false;
   private speaking = false;
-  private keyterms: readonly string[] | undefined;
+  private retried = false;
   /** Added to the English session's turn indexes. */
   private base = 0;
 
@@ -660,6 +664,7 @@ class SwitchedHearing implements SttSession {
     private current: SttSession,
     private readonly english: SttProvider,
     private readonly signal: AbortSignal,
+    private keyterms: readonly string[] | undefined,
     private readonly call: {
       emit(event: SttEvent): void;
       nextTurn(): number;
@@ -705,6 +710,10 @@ class SwitchedHearing implements SttSession {
     if (this.way !== 'none' || this.closed) return;
     this.way = 'opening';
     this.current.updateLanguageHints?.(['en']);
+    this.openEnglish();
+  }
+
+  private openEnglish(): void {
     const signal = AbortSignal.any([this.signal, this.controller.signal]);
     // The promise also turns a provider that throws at once into a plain failure.
     void new Promise<SttSession>((resolve) =>
@@ -718,7 +727,14 @@ class SwitchedHearing implements SttSession {
         this.next = session;
         this.takeOver();
       },
-      (error: unknown) => this.failed(errorOf(error)),
+      (error: unknown) => {
+        const reason = errorOf(error);
+        // One hiccup is worth a second try: until then accented English is in Tamil letters.
+        if (reason.recoverable && !this.retried && this.way === 'opening' && !this.closed) {
+          this.retried = true;
+          this.openEnglish();
+        } else this.failed(reason);
+      },
     );
   }
 
