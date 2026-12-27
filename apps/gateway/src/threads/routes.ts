@@ -1,5 +1,7 @@
 import {
   type SpeakerLanguage,
+  APPROVAL_DETAIL_FEATURE,
+  approvalDetailResponseSchema,
   approvalDecisionRequestSchema,
   sealedApprovalDecisionRequestSchema,
   agentIdSchema,
@@ -12,7 +14,6 @@ import {
   sendMessageRequestSchema,
   sendSealedMessageRequestSchema,
   setPrivateRequestSchema,
-  CLIENT_FEATURES_HEADER,
   SEALED_CHAT_FEATURE,
   taskIdSchema,
   taskListResponseSchema,
@@ -22,7 +23,7 @@ import {
   voiceNoteQuerySchema,
   type ThreadMessage,
 } from '@twring/contracts';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import type { GatewayErrorCode } from '../e2e/guard';
@@ -34,6 +35,7 @@ import { FixedWindowLimiter } from '../rate-limit';
 import { toSafeError } from '../redact';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { voiceNoteBilledSeconds } from './voice-note-length';
+import { clientFeatures, messageForApp } from './approval-details';
 import { ThreadServiceError, type ThreadService } from './service';
 import type { SqliteThreadStore } from './store';
 import { quoteOf } from './quote';
@@ -93,6 +95,8 @@ export interface ThreadRoutesOptions {
   /** The words a voice note to this agent should hear right, as its calls do. */
   wordsFor?: (userId: string, agentId: string) => Promise<readonly string[]>;
   filesEnabled?: boolean;
+  /** An account an operator just deleted: nothing about its app is written down again. */
+  recentlyDeleted?: (userId: string) => boolean;
   /**
    * Voice minutes (ADR-057): a voice note heard on Twring's key spends them. Absent while
    * BILLING_MODE is off (and on self-hosted servers): voice notes are exactly as before.
@@ -148,6 +152,19 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     error(reply, 429, 'rate_limited', 'Too many messages. Try again later.');
   const agentFor = async (userId: string, agentId: string) =>
     agentIdSchema.safeParse(agentId).success && (await options.agents.get(userId, agentId));
+  /**
+   * Notes what the app in use can show, for the next long approval. Only on the requests where
+   * every app sends its features, so silence means an app that has none.
+   */
+  const appFor = (request: FastifyRequest, userId: string): ReadonlySet<string> => {
+    const features = clientFeatures(request.headers);
+    if (options.recentlyDeleted?.(userId) !== true)
+      options.store.setAppFeatures(
+        userId,
+        features.has(APPROVAL_DETAIL_FEATURE) ? [APPROVAL_DETAIL_FEATURE] : [],
+      );
+    return features;
+  };
   /** The agent to write to, or the error already sent (404, or 409 for an outdated link). */
   const writable = async (
     userId: string,
@@ -170,6 +187,20 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     }
     return record;
   };
+  /** The card no longer waits: the answer carries it as it is now. */
+  const approvalOver = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    cause: ThreadServiceError,
+  ): FastifyReply =>
+    reply.code(409).send({
+      error: {
+        code: 'approval_already_decided',
+        message: 'Approval is no longer pending.',
+        request_id: request.id,
+      },
+      message: messageForApp(cause.current ?? null, clientFeatures(request.headers)) ?? undefined,
+    });
   const sendFailure = (reply: FastifyReply, cause: unknown): FastifyReply => {
     if (cause instanceof ThreadServiceError) {
       if (cause.code === 'queue_full')
@@ -281,14 +312,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
           'private_is_one_way',
           'A private chat stays private. Start a new chat instead.',
         );
-      const header = request.headers[CLIENT_FEATURES_HEADER];
-      const appSupports =
-        typeof header === 'string' &&
-        header.length <= 256 &&
-        header
-          .split(',')
-          .map((feature) => feature.trim())
-          .includes(SEALED_CHAT_FEATURE);
+      const appSupports = clientFeatures(request.headers).has(SEALED_CHAT_FEATURE);
       try {
         await options.service.setPrivate(userId, request.params.agentId, appSupports);
       } catch (cause) {
@@ -301,6 +325,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
   app.get('/v1/threads', async (request, reply) => {
     const userId = userFor(request);
     if (!reads.tryAcquire(userId)) return limited(reply);
+    const features = appFor(request, userId);
     const threads = await options.store.listThreads(userId);
     const existing = await Promise.all(
       threads.map(async (thread) =>
@@ -308,7 +333,9 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       ),
     );
     return threadListResponseSchema.parse({
-      threads: existing.filter((v) => v !== undefined),
+      threads: existing
+        .filter((v) => v !== undefined)
+        .map((v) => ({ ...v, last_message: messageForApp(v.last_message, features) })),
       files: options.filesEnabled === true,
     });
   });
@@ -322,12 +349,16 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       const query = pageQuery.safeParse(request.query);
       if (!query.success) return error(reply, 400, 'bad_request', 'Invalid message query.');
       if (!reads.tryAcquire(userId)) return limited(reply);
+      const features = appFor(request, userId);
       const page = await options.store.listMessages(userId, request.params.agentId, {
         limit: query.data.limit,
         ...(query.data.before_seq !== undefined && { beforeSeq: query.data.before_seq }),
         ...(query.data.after_rev !== undefined && { afterRev: query.data.after_rev }),
       });
-      return messagePageResponseSchema.parse({ messages: page.messages, has_more: page.hasMore });
+      return messagePageResponseSchema.parse({
+        messages: page.messages.map((message) => messageForApp(message, features)),
+        has_more: page.hasMore,
+      });
     },
   );
 
@@ -368,6 +399,8 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       const count = usage?.day === day ? usage.count : 0;
       if (count >= options.messagesPerDay || !writes.tryAcquire(userId)) return limited(reply);
       daily.set(userId, { day, count: count + 1 });
+      // Before the turn starts, which tells the agent what this app can show.
+      appFor(request, userId);
       const release = () => {
         const current = daily.get(userId);
         if (current?.day === day) current.count--;
@@ -663,6 +696,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
               request.params.agentId,
               request.params.messageId,
               body.data!.decision,
+              body.data!.read === true,
             );
         return { message: threadMessageSchema.parse(message) };
       } catch (cause) {
@@ -676,16 +710,45 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
               'agent_offline',
               "Your computer isn't connected. Open it and try again.",
             );
-          if (cause.code === 'approval_conflict')
-            return reply.code(409).send({
-              error: {
-                code: 'approval_already_decided',
-                message: 'Approval is no longer pending.',
-                request_id: request.id,
-              },
-              message: cause.current,
-            });
+          // No card in the answer: an app that does not know the code then shows that it failed.
+          if (cause.code === 'approval_unread')
+            return error(
+              reply,
+              409,
+              'approval_unread',
+              'Read the full request before you allow it.',
+            );
+          if (cause.code === 'approval_conflict') return approvalOver(request, reply, cause);
         }
+        throw cause;
+      }
+    },
+  );
+
+  // The full text of a long request: to its owner, while the card waits. Never in a list or frame.
+  app.get<{ Params: { agentId: string; messageId: string } }>(
+    '/v1/agents/:agentId/approvals/:messageId/detail',
+    async (request, reply) => {
+      const userId = userFor(request);
+      if (
+        !(await agentFor(userId, request.params.agentId)) ||
+        !threadMessageIdSchema.safeParse(request.params.messageId).success
+      )
+        return error(reply, 404, 'not_found', 'No such approval.');
+      if (!reads.tryAcquire(userId)) return limited(reply);
+      try {
+        const detail = await options.service.openApprovalDetail(
+          userId,
+          request.params.agentId,
+          request.params.messageId,
+        );
+        void reply.header('cache-control', 'private, no-store');
+        return approvalDetailResponseSchema.parse({ detail });
+      } catch (cause) {
+        if (cause instanceof ThreadServiceError && cause.code === 'approval_not_found')
+          return error(reply, 404, 'not_found', 'No such approval.');
+        if (cause instanceof ThreadServiceError && cause.code === 'approval_conflict')
+          return approvalOver(request, reply, cause);
         throw cause;
       }
     },

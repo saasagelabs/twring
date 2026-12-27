@@ -586,6 +586,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         ...(billing !== undefined && { billing: billing.service, ...planErrors }),
         filesEnabled: env.FILES_ENABLED,
         agents: visibleAgents(stores.agents, sharedAgents),
+        recentlyDeleted: (userId) => deletions.recentlyDeleted(userId),
         ...(sharedAgents !== undefined && {
           linkOutdated: (userId: string, record: AgentRecord) =>
             sharedAgents.linkOutdated(userId, record),

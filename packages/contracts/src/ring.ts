@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { approvalDetailSchema } from './agent';
 import { agentIdSchema, agentKeytermSchema, MAX_AGENT_KEYTERMS } from './agents';
 import { createCallResponseSchema } from './calls';
 import { localAgentIdSchema, SESSION_REF_PATTERN, sessionScopeSchema } from './connectors';
@@ -322,6 +323,11 @@ export const connectorApprovalCreateSchema = z
     request_id: z.string().regex(/^[ -~]{1,128}$/),
     title: z.string().min(1).max(80),
     description: z.string().max(500),
+    /**
+     * The whole text, when it does not fit `description`; `description` then says in plain words
+     * why it is asked. Only to a server whose `connector.ready` said `approval_detail`.
+     */
+    detail: approvalDetailSchema.optional(),
     origin_label: z.string().min(1).max(40).optional(),
     expires_in_s: z.number().int().min(10).max(600),
   })

@@ -2178,6 +2178,14 @@ export class ConversationController {
         .catch(() => undefined);
       return;
     }
+    if (event.detail !== undefined) {
+      // A caller cannot read a long request, so nobody could know what they allow.
+      this.log('approval_long_denied', { turn_id: turn.id, action: event.action });
+      void this.options.adapter
+        .decideApproval?.(turn.id, event.approval_id, 'deny')
+        .catch(() => undefined);
+      return;
+    }
     turn.mayHaveActed = true;
     turn.toolStarted = true;
     this.closeGeneration(turn);

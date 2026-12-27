@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { agentIdSchema } from './agents';
-import { MAX_ACTIVITY_LABEL_CHARS } from './agent';
+import { MAX_ACTIVITY_LABEL_CHARS, MAX_APPROVAL_DETAIL_CHARS } from './agent';
 import { attachmentSchema, fileIdSchema, MAX_ATTACHMENTS_PER_MESSAGE } from './files';
 import {
   MAX_SEALED_BODY_CHARS,
@@ -147,6 +147,12 @@ export const threadMessageSchema = z.discriminatedUnion('kind', [
     description: z.string().max(500).optional(),
     status: z.enum(['pending', 'allowed', 'denied', 'expired']),
     expires_at: z.iso.datetime(),
+    /**
+     * Only while pending: the card does not show the whole request, and its full text has this many
+     * UTF-16 units. The text is on `GET /v1/agents/:agentId/approvals/:messageId/detail`, and
+     * Allow is refused until this phone has loaded it.
+     */
+    detail_chars: z.number().int().min(1).max(MAX_APPROVAL_DETAIL_CHARS).optional(),
   }),
   z.object({ ...common, kind: z.literal('notice'), code: z.literal('new_session') }),
   /**
@@ -280,7 +286,10 @@ export const sendSealedMessageRequestSchema = z
 export type SendSealedMessageRequest = z.infer<typeof sendSealedMessageRequestSchema>;
 /** `PUT /v1/agents/:agentId/private`: makes a chat private. Turning it off is refused. */
 export const setPrivateRequestSchema = z.object({ on: z.boolean() }).strict();
-/** Header the app sends to say it can seal and open messages. */
+/**
+ * Header the app sends to say what it can show, comma separated: `sealed_chat` (it can seal and
+ * open messages), `approval_detail` (it shows the full text of a long approval).
+ */
 export const CLIENT_FEATURES_HEADER = 'x-twring-features';
 export const voiceNoteQuerySchema = z
   .object({
@@ -292,8 +301,17 @@ export const voiceNoteQuerySchema = z
   })
   .strict();
 export const approvalDecisionRequestSchema = z
-  .object({ decision: z.enum(['approve', 'deny']) })
+  .object({
+    decision: z.enum(['approve', 'deny']),
+    /** This phone loaded the full text. Sent only for a card with `detail_chars`. */
+    read: z.literal(true).optional(),
+  })
   .strict();
+/** `GET /v1/agents/:agentId/approvals/:messageId/detail`: the full text, while the card waits. */
+export const approvalDetailResponseSchema = z.object({
+  detail: z.string().min(1).max(MAX_APPROVAL_DETAIL_CHARS),
+});
+export type ApprovalDetailResponse = z.infer<typeof approvalDetailResponseSchema>;
 /**
  * `POST /v1/agents/:agentId/approvals/:messageId` for a sealed approval (C3 #11): the phone's
  * decision, sealed to the computer. The server relays it and cannot read or forge it.

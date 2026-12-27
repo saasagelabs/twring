@@ -12,6 +12,7 @@ import {
 import {
   DEMO_CALLS_PER_DAY,
   TEST_RINGS_PER_DAY,
+  APPROVAL_DETAIL_FEATURE,
   SEALED_CHAT_FEATURE,
   SEALED_FILES_FEATURE,
   SEALED_WORKING_FEATURE,
@@ -438,9 +439,14 @@ const connectorHub = new ConnectorHub({
     keys &&
     stores && {
       // Computers learn the server relays private chats (ADR-044); each account is still checked.
-      features: env.PRIVATE_CHATS_ENABLED
-        ? ['messages', SEALED_CHAT_FEATURE, SEALED_WORKING_FEATURE, SEALED_FILES_FEATURE]
-        : ['messages'],
+      // They also learn that a long permission request may carry its full text.
+      features: [
+        'messages',
+        APPROVAL_DETAIL_FEATURE,
+        ...(env.PRIVATE_CHATS_ENABLED
+          ? [SEALED_CHAT_FEATURE, SEALED_WORKING_FEATURE, SEALED_FILES_FEATURE]
+          : []),
+      ],
     }),
   logger: connectorLogger,
   onConnectorChange: (change) => dropWatch?.record(change),

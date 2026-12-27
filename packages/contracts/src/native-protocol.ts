@@ -51,6 +51,11 @@ export const nativeUserTurnSchema = z.object({
    * computer declared the command; it does not replace or end the running turn.
    */
   delivery: z.literal('control').optional(),
+  /**
+   * What the owner's app can show in this turn, e.g. `approval_detail` (ADR-065). Only to an agent
+   * whose computer said it knows the same feature. Absent means none.
+   */
+  app_features: z.array(z.string().max(32)).max(16).optional(),
   /** Files the owner attached, as signed links; agents that predate it ignore it (AGENT_ADAPTER_SPEC §20–22). */
   attachments: turnAttachmentsSchema.optional(),
   started_at: z.string().max(64),
