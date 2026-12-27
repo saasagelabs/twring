@@ -304,7 +304,7 @@ Voice isolation adds to `call_usage`, only on calls where it ran:
 | `isolation_promotions`, `isolation_trips`, `isolation_trips_mismatch`, `isolation_trips_stale`, `isolation_trips_health` | How often the safety net acted, and why. |
 | `isolation_swallowed_ms`, `isolation_lost_ms` | Audio that reached STT late, and audio that never did (must be 0). |
 | `isolation_near_frames_max` | On a call that never proved: how close it came (10 proves). |
-| `isolation_lag_ms_max` | Did the isolated stream fall behind (an overloaded server). |
+| `isolation_lag_ms_max` | Did the isolated stream fall behind or skip sound (a busy server). |
 
 ## 17. Privacy
 

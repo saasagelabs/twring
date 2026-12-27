@@ -71,6 +71,8 @@ export const SHORT_BURST_FRAMES = 10;
 export const STALL_MS = 300;
 export const BEHIND_MS = 300;
 export const BEHIND_FOR_MS = 1_000;
+/** Times the cleaned stream may fall behind before the call goes on without it. Guess. */
+export const BEHIND_LOCK = 5;
 /** Isolation removing the caller at the ear this often is off for the call. */
 export const HELD_FAIL_LOCK = 2;
 /** So is one that keeps changing its mind (`stale` aside: proof running out is normal). */
@@ -224,6 +226,7 @@ export class VoiceIsolation {
   /** Smallest lead of the plain stream over the cleaned one: its lead at a standing start. */
   private baseLead: number | undefined;
   private behindSince: number | undefined;
+  private behinds = 0;
 
   private fedMs = 0;
   private promotions = 0;
@@ -263,7 +266,10 @@ export class VoiceIsolation {
     this.lagMax = Math.max(this.lagMax, backlogMs);
     if (backlogMs <= BEHIND_MS) this.behindSince = undefined;
     else this.behindSince ??= now;
-    if (this.current === 'plain') return [samples];
+    if (this.current === 'plain') {
+      if (this.isBehind(now)) this.fellBehind(now);
+      return [samples];
+    }
 
     this.ring.push({ at: now, samples });
     dropBefore(this.ring, now - RING_MS);
@@ -462,9 +468,9 @@ export class VoiceIsolation {
     if (this.plainSinceClean * FRAME_MS >= STALL_MS) {
       return this.trip(now, 'stall', this.afterLastClean());
     }
-    if (this.behindSince !== undefined && now - this.behindSince >= BEHIND_FOR_MS) {
+    if (this.isBehind(now)) {
       const replay = this.trip(now, 'behind', now - this.backlogMs());
-      this.lock(now, 'health');
+      this.fellBehind(now);
       return replay;
     }
     if (this.route === 'open') {
@@ -644,6 +650,24 @@ export class VoiceIsolation {
   private backlogMs(): number {
     if (this.baseLead === undefined) return 0;
     return Math.max(0, (this.plainFrames - this.cleanFrames - this.baseLead) * FRAME_MS);
+  }
+
+  private isBehind(now: number): boolean {
+    return this.behindSince !== undefined && now - this.behindSince >= BEHIND_FOR_MS;
+  }
+
+  /**
+   * A hiccup makes the cleaned stream skip sound for good, so the count stays off although the two
+   * run level again (seen in a real room, 2026-12-27). Measure from here on and ask for new proof;
+   * a stream that is truly late fails that proof or trips as `mismatch`. One that keeps falling
+   * behind is given up.
+   */
+  private fellBehind(now: number): void {
+    this.clearProof();
+    this.baseLead = this.plainFrames - this.cleanFrames;
+    this.behindSince = undefined;
+    this.behinds += 1;
+    if (this.behinds >= BEHIND_LOCK) this.lock(now, 'health');
   }
 
   /** In shadow mode STT already got every plain frame. */

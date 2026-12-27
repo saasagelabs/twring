@@ -501,10 +501,43 @@ describe('VoiceIsolation health', () => {
     expect(h.isolation.locked()).toBe(false);
   });
 
+  it('a hiccup that skips cleaned sound: plain, then isolated again on new proof', () => {
+    const h = harness('earpiece');
+    h.prove();
+    // 600 ms of cleaned sound never comes; from then on the two run level.
+    for (let i = 0; i < 90; i += 1) {
+      h.plain({});
+      if (i % 3 !== 0) h.clean({});
+      h.clock.now += 20;
+    }
+    h.run(1_000);
+    expect(h.trips()).toMatchObject([{ reason: 'behind', lostMs: 0 }]);
+    expect(h.isolation.feed()).toBe('plain');
+    h.run(2_000);
+    h.prove();
+    expect(h.types()).toEqual(['promoted', 'tripped', 'promoted']);
+    h.run(5_000);
+    expect(h.isolation.feed()).toBe('clean');
+    expect(h.isolation.locked()).toBe(false);
+  });
+
+  it('a hiccup before the first proof does not keep the call from being isolated', () => {
+    const h = harness('earpiece');
+    h.run(100);
+    for (let i = 0; i < 90; i += 1) {
+      h.plain({});
+      if (i % 3 !== 0) h.clean({});
+      h.clock.now += 20;
+    }
+    h.run(1_000);
+    h.prove();
+    expect(h.types()).toEqual(['promoted']);
+  });
+
   it('one that keeps lagging is off for the call', () => {
     const h = harness('earpiece');
     h.prove();
-    for (let i = 0; i < 400; i += 1) {
+    for (let i = 0; i < 800; i += 1) {
       h.plain({});
       if (i % 4 !== 0) h.clean({});
       h.clock.now += 20;
