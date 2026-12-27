@@ -60,6 +60,19 @@ export interface TurnConfidence {
   lowWords: number;
 }
 
+/**
+ * The languages a many-language model tagged in a turn (codes and counts, never words). Diagnostics
+ * for language detection (ADR-068); absent from models that tag none.
+ */
+export interface TurnLanguages {
+  /** The provider's own list for the turn. */
+  codes: readonly string[];
+  /** Words in the turn, without bare punctuation. */
+  words: number;
+  /** Words per language code; words the provider did not tag are in none. */
+  byCode: Readonly<Record<string, number>>;
+}
+
 export type SttEvent =
   /** The provider is confident a new user turn has begun (Flux StartOfTurn). */
   | { type: 'speech_started'; turnIndex: number }
@@ -68,7 +81,13 @@ export type SttEvent =
   /** Interim text for the current turn. Display only; never drives agent work. */
   | { type: 'partial'; turnIndex: number; text: string }
   /** The user has yielded the floor; `text` is final for this turn. */
-  | { type: 'turn_ended'; turnIndex: number; text: string; confidence?: TurnConfidence }
+  | {
+      type: 'turn_ended';
+      turnIndex: number;
+      text: string;
+      confidence?: TurnConfidence;
+      languages?: TurnLanguages;
+    }
   | { type: 'error'; error: VoiceError };
 
 export interface SttSession {
@@ -83,8 +102,19 @@ export interface SttSession {
   close(): Promise<void>;
 }
 
+/** What a provider that watches the call itself may ask of it (language detection, ADR-068). */
+export interface SttCall {
+  callId: string;
+  agentAudible(): boolean;
+}
+
 export interface SttProvider {
   readonly name: string;
+  /**
+   * Names the call before its first `open`. Only a provider that listens for the language has it;
+   * the answer reads the audio it sent to its second listener so far, undefined when none started.
+   */
+  attachCall?(call: SttCall): { detectAudioMs(): number | undefined };
   open(onEvent: (event: SttEvent) => void, signal: AbortSignal): Promise<SttSession>;
 }
 

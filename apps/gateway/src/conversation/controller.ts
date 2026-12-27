@@ -362,6 +362,14 @@ interface SpokenGeneration {
   cue?: true;
 }
 
+/** Playing, or ended so recently that its echo may still arrive (`audibleGenerations`). */
+function stillAudible(g: SpokenGeneration, now: number): boolean {
+  return (
+    g.endedAt === undefined ||
+    now - g.endedAt < (g.finished && g.cue !== true ? ECHO_FINISHED_TAIL_MS : ECHO_TAIL_MS)
+  );
+}
+
 /** A generation's text and the stretch of it an utterance may have heard. */
 interface EchoSpan {
   text: string;
@@ -1221,16 +1229,20 @@ export class ConversationController {
    */
   private audibleGenerations(): SpokenGeneration[] {
     const now = this.options.scheduler.now();
-    this.generations = this.generations.filter(
-      (g) =>
-        g.endedAt === undefined ||
-        now - g.endedAt < (g.finished && g.cue !== true ? ECHO_FINISHED_TAIL_MS : ECHO_TAIL_MS),
-    );
+    this.generations = this.generations.filter((g) => stillAudible(g, now));
     return this.generations.filter((g) => g.played || g.finished);
   }
 
   private agentAudible(): boolean {
     return this.audibleGenerations().some((g) => g.text.trim() !== '');
+  }
+
+  /** The same answer for an onlooker (language detection, ADR-068): changes nothing here. */
+  agentIsAudible(): boolean {
+    const now = this.options.scheduler.now();
+    return this.generations.some(
+      (g) => stillAudible(g, now) && (g.played || g.finished) && g.text.trim() !== '',
+    );
   }
 
   /**

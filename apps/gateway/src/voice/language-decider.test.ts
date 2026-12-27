@@ -1,0 +1,341 @@
+import { describe, expect, it } from 'vitest';
+
+import clips from '../../test/fixtures/language-clips.json';
+
+import { LanguageDecider, countWords, type Judgement } from './language-decider';
+import type { SttEvent } from './types';
+
+interface Heard {
+  /** Words per language, as the many-language model tagged them. */
+  byCode: Record<string, number>;
+  /** All its words, when some carry no tag. */
+  words?: number;
+  confidence?: number;
+  englishWords: number;
+  englishConfidence?: number;
+  agentAudible?: boolean;
+}
+
+const summary = (mean: number) => ({ mean, min: mean, lowWords: 0 });
+const text = (words: number) => Array.from({ length: words }, () => 'word').join(' ');
+
+/** Both models hear one-second turns, two seconds apart, on a hand-driven clock. */
+function harness() {
+  let now = 0;
+  let index = 0;
+  const decider = new LanguageDecider(() => now);
+  const say = (heard: Heard): Judgement => {
+    const turnIndex = index++;
+    now += 2_000;
+    const words = heard.words ?? Object.values(heard.byCode).reduce((a, b) => a + b, 0);
+    if (heard.englishWords > 0) decider.english({ type: 'speech_started', turnIndex });
+    decider.detector({ type: 'speech_started', turnIndex }, () => heard.agentAudible === true);
+    now += 1_000;
+    if (heard.englishWords > 0)
+      decider.english({
+        type: 'turn_ended',
+        turnIndex,
+        text: text(heard.englishWords),
+        ...(heard.englishConfidence !== undefined && {
+          confidence: summary(heard.englishConfidence),
+        }),
+      });
+    const turn = decider.detector(
+      {
+        type: 'turn_ended',
+        turnIndex,
+        text: text(words),
+        confidence: summary(heard.confidence ?? 0.95),
+        languages: { codes: Object.keys(heard.byCode), words, byCode: heard.byCode },
+      },
+      () => false,
+    );
+    now += 500;
+    return decider.judge(turn!);
+  };
+  return { decider, say, clock: { advance: (ms: number) => (now += ms) } };
+}
+
+const foreign = (language: string, words: number): Heard => ({
+  byCode: { [language]: words },
+  englishWords: 1,
+  englishConfidence: 0.5,
+});
+const english = (words: number): Heard => ({
+  byCode: { en: words },
+  englishWords: words,
+  englishConfidence: 0.98,
+});
+
+describe('one turn', () => {
+  it.each<[string, Heard, Partial<Judgement>]>([
+    ['five words of Hindi, English lost', foreign('hi', 5), { countable: true, foreign: 'hi' }],
+    ['four words never count', foreign('hi', 4), { countable: false }],
+    ['four English words never count', english(4), { countable: false, english: false }],
+    ['five English words do', english(5), { countable: true, english: true }],
+    [
+      'a turn over the agent never counts',
+      { ...foreign('hi', 9), agentAudible: true },
+      { countable: false },
+    ],
+    ['confidence at 0.80 counts', { ...foreign('hi', 9), confidence: 0.8 }, { foreign: 'hi' }],
+    [
+      'confidence under 0.80 does not',
+      { ...foreign('hi', 9), confidence: 0.79 },
+      { countable: false },
+    ],
+    ['a language Twring cannot decide', foreign('sl', 9), { countable: false }],
+    ['Indonesian is never decided', foreign('id', 9), { countable: false }],
+    [
+      'half the words in the language is enough',
+      { ...foreign('hi', 5), byCode: { hi: 5, en: 5 } },
+      { foreign: 'hi' },
+    ],
+    [
+      'less than half is not',
+      { ...foreign('hi', 5), byCode: { hi: 4, en: 5 } },
+      { countable: true, english: false },
+    ],
+    [
+      'untagged words count against the share',
+      { ...foreign('hi', 5), words: 11 },
+      { countable: true },
+    ],
+    [
+      'English model at 60% of the words is lost',
+      { byCode: { es: 10 }, englishWords: 6, englishConfidence: 0.99 },
+      { foreign: 'es' },
+    ],
+    [
+      'English model over 60% and sure is not lost',
+      { byCode: { es: 10 }, englishWords: 7, englishConfidence: 0.85 },
+      { countable: true },
+    ],
+    [
+      'English model over 60% but unsure is lost',
+      { byCode: { es: 10 }, englishWords: 10, englishConfidence: 0.84 },
+      { foreign: 'es' },
+    ],
+    [
+      'English model over 60% with no confidence says nothing',
+      { byCode: { es: 10 }, englishWords: 10 },
+      { countable: true },
+    ],
+    [
+      'English at exactly 90%, 80% and 0.85 is English',
+      { byCode: { en: 9, hi: 1 }, englishWords: 8, englishConfidence: 0.85 },
+      { english: true, countable: true },
+    ],
+    [
+      'under 90% English tags is not',
+      { byCode: { en: 8, hi: 2 }, englishWords: 10, englishConfidence: 0.99 },
+      { english: false },
+    ],
+    [
+      'under 80% of the words in English is not',
+      { byCode: { en: 10 }, englishWords: 7, englishConfidence: 0.99 },
+      { english: false },
+    ],
+    [
+      'an unsure English model is not',
+      { byCode: { en: 10 }, englishWords: 10, englishConfidence: 0.84 },
+      { english: false },
+    ],
+  ])('%s', (_name, heard, expected) => {
+    const judged = harness().say(heard);
+    expect(judged).toMatchObject(expected);
+    if (!('foreign' in expected)) expect(judged.foreign).toBeUndefined();
+    expect(judged.decision).toBeUndefined();
+  });
+});
+
+describe('a call', () => {
+  const decisions = (turns: Heard[]) => {
+    const t = harness();
+    return turns.map((turn) => t.say(turn).decision);
+  };
+  const HI = { type: 'takeover', language: 'hi' };
+
+  it('switches at the second clear turn in a row', () => {
+    expect(decisions([foreign('hi', 6), foreign('hi', 6)])).toEqual([undefined, HI]);
+  });
+
+  it('waits for 12 words in the run', () => {
+    expect(decisions([foreign('hi', 5), foreign('hi', 6), foreign('hi', 5)])).toEqual([
+      undefined,
+      undefined,
+      HI,
+    ]);
+  });
+
+  it('never decides on greetings, however many', () => {
+    const greetings = Array.from({ length: 8 }, () => foreign('hi', 2));
+    expect(decisions(greetings).every((d) => d === undefined)).toBe(true);
+  });
+
+  it('a short turn or one over the agent does not break a run', () => {
+    expect(
+      decisions([
+        foreign('hi', 7),
+        foreign('sl', 2),
+        { ...foreign('es', 7), agentAudible: true },
+        foreign('hi', 7),
+      ]).at(-1),
+    ).toEqual(HI);
+  });
+
+  it('another language starts the run again', () => {
+    expect(
+      decisions([foreign('pt', 8), foreign('es', 8), foreign('pt', 8), foreign('pt', 8)]),
+    ).toEqual([undefined, undefined, undefined, { type: 'takeover', language: 'pt' }]);
+  });
+
+  it('a countable turn that is not clear breaks the run', () => {
+    const unclear: Heard = { byCode: { hi: 8 }, englishWords: 8, englishConfidence: 0.95 };
+    expect(decisions([foreign('hi', 8), unclear, foreign('hi', 8)]).at(-1)).toBeUndefined();
+  });
+
+  it('needs three in a row once an English turn was heard, before or between', () => {
+    const [a, b, c] = [foreign('hi', 8), foreign('hi', 8), foreign('hi', 8)];
+    expect(decisions([english(8), a, b, c])).toEqual([undefined, undefined, undefined, HI]);
+    expect(decisions([a, english(8), b, c, a]).slice(-3)).toEqual([undefined, undefined, HI]);
+  });
+
+  it('is English after 25 words over 3 turns', () => {
+    expect(decisions([english(9), english(8), english(8)])).toEqual([
+      undefined,
+      undefined,
+      { type: 'english' },
+    ]);
+    expect(decisions([english(20), english(20)]).at(-1)).toBeUndefined();
+    expect(decisions([english(8), english(8), english(8)]).at(-1)).toBeUndefined();
+  });
+
+  it('is not English when one turn was clearly another language', () => {
+    const t = harness();
+    t.say(foreign('hi', 8));
+    for (let i = 0; i < 4; i += 1) expect(t.say(english(12)).decision).toBeUndefined();
+    expect(t.decider.windowEnd()).toEqual({ type: 'mixed', language: 'hi' });
+  });
+
+  it('ends without a decision when neither language was clear', () => {
+    const t = harness();
+    expect(t.decider.windowEnd()).toEqual({ type: 'window_end' });
+    t.say(foreign('hi', 8));
+    expect(t.decider.windowEnd()).toEqual({ type: 'window_end' });
+  });
+});
+
+describe('matching the two models in time', () => {
+  const ended = (turnIndex: number, words: number, mean?: number): SttEvent => ({
+    type: 'turn_ended',
+    turnIndex,
+    text: text(words),
+    ...(mean !== undefined && { confidence: summary(mean) }),
+  });
+  function clocked() {
+    let now = 0;
+    const decider = new LanguageDecider(() => now);
+    return { decider, at: (ms: number) => (now = ms) };
+  }
+  const hindi: SttEvent = {
+    type: 'turn_ended',
+    turnIndex: 0,
+    text: text(8),
+    confidence: summary(0.95),
+    languages: { codes: ['hi'], words: 8, byCode: { hi: 8 } },
+  };
+
+  it('counts only what the English model heard within half a second of the turn', () => {
+    const { decider, at } = clocked();
+    at(0);
+    decider.english(ended(0, 20, 0.99)); // an earlier turn
+    at(2_000);
+    decider.detector({ type: 'speech_started', turnIndex: 0 }, () => false);
+    at(3_000);
+    const turn = decider.detector(hindi, () => false)!;
+    at(3_400);
+    decider.english(ended(1, 3, 0.9)); // ended a little later than the detector's
+    at(3_500);
+    expect(decider.judge(turn)).toMatchObject({ englishWords: 3, foreign: 'hi' });
+  });
+
+  it('counts the new words of an English turn that began long before', () => {
+    const { decider, at } = clocked();
+    decider.english({ type: 'partial', turnIndex: 0, text: text(10) });
+    at(2_000);
+    decider.detector({ type: 'speech_started', turnIndex: 0 }, () => false);
+    at(3_000);
+    decider.english({ type: 'partial', turnIndex: 0, text: text(17) });
+    const turn = decider.detector(hindi, () => false)!;
+    at(3_500);
+    const judged = decider.judge(turn);
+    // Its confidence is not known while it goes on, so it proves nothing yet.
+    expect(judged).toMatchObject({ englishWords: 7, english: false });
+    expect(judged.englishConfidence).toBeUndefined();
+    expect(judged.foreign).toBeUndefined();
+  });
+
+  it('forgets a discarded English turn, and ignores repeated ends', () => {
+    const { decider, at } = clocked();
+    decider.english({ type: 'partial', turnIndex: 0, text: text(9) });
+    decider.english({ type: 'speech_discarded', turnIndex: 0 });
+    const turn = decider.detector(hindi, () => false)!;
+    expect(decider.detector(hindi, () => false)).toBeUndefined();
+    at(500);
+    expect(decider.judge(turn)).toMatchObject({ englishWords: 0, foreign: 'hi' });
+  });
+
+  it('starts nothing from a discarded detector turn or an error', () => {
+    const { decider } = clocked();
+    decider.detector({ type: 'speech_started', turnIndex: 0 }, () => true);
+    expect(
+      decider.detector({ type: 'speech_discarded', turnIndex: 0 }, () => true),
+    ).toBeUndefined();
+    const error = { code: 'connection_lost', recoverable: true } as const;
+    expect(decider.detector({ type: 'error', error }, () => true)).toBeUndefined();
+    const next = decider.detector({ ...hindi, turnIndex: 1 }, () => false);
+    expect(next?.agentAudible).toBe(false);
+  });
+});
+
+it('countWords leaves bare punctuation out', () => {
+  expect(countWords("  which one's -- failed? ... ")).toBe(3);
+  expect(countWords('.')).toBe(0);
+});
+
+/**
+ * Recorded answers of both models to made-up sentences in synthetic voices, clean and with noise
+ * (`talk`: over an English television). A clip the model split into several turns is one here, and
+ * the word counts of the three clips with two or more languages were read from their text.
+ */
+describe('recorded clips', () => {
+  const hear = (clip: (typeof clips)[number]): Heard => ({
+    byCode: Object.fromEntries(Object.entries(clip.byCode)),
+    confidence: clip.confidence,
+    englishWords: clip.englishWords,
+    ...(clip.englishConfidence !== undefined && { englishConfidence: clip.englishConfidence }),
+  });
+
+  it.each(clips.filter((clip) => clip.lang !== 'en').map((clip) => [clip.clip, clip] as const))(
+    '%s is clearly not English, and a second one switches',
+    (_name, clip) => {
+      const t = harness();
+      expect(t.say(hear(clip))).toMatchObject({ foreign: clip.lang, english: false });
+      expect(t.say(hear(clip)).decision).toEqual({ type: 'takeover', language: clip.lang });
+    },
+  );
+
+  it.each(clips.filter((clip) => clip.lang === 'en').map((clip) => [clip.clip, clip] as const))(
+    '%s is never another language',
+    (_name, clip) => {
+      expect(harness().say(hear(clip)).foreign).toBeUndefined();
+    },
+  );
+
+  it('the English clips in a row are an English call', () => {
+    const t = harness();
+    const last = clips.filter((clip) => clip.lang === 'en').map((clip) => t.say(hear(clip)));
+    expect(last.findIndex((judged) => judged.decision?.type === 'english')).toBe(2);
+  });
+});

@@ -229,6 +229,50 @@ describe('Deepgram Flux STT', () => {
     ]);
   });
 
+  it('counts the language tags of a many-language turn, without bare punctuation', async () => {
+    const { socket, events } = await openStt();
+    socket.receive({
+      ...turn('EndOfTurn', 0, 'kal meri meeting -- hai'),
+      languages: ['hi', 'en-US'],
+      words: [
+        { word: 'kal', language: 'hi' },
+        { word: 'meri', language: 'hi' },
+        { word: 'meeting', language: 'en-US' },
+        { word: '--', language: 'hi' },
+        { word: 'hai', language: 7 },
+      ],
+    });
+    expect(events).toEqual([
+      {
+        type: 'turn_ended',
+        turnIndex: 0,
+        text: 'kal meri meeting -- hai',
+        languages: { codes: ['hi', 'en'], words: 4, byCode: { hi: 2, en: 1 } },
+      },
+    ]);
+  });
+
+  it.each([
+    ['nothing', {}],
+    ['a list that is not one', { languages: 'hi' }],
+    ['odd entries', { languages: [null, 5, { code: 'hi' }, '__proto__', 'a sentence of words'] }],
+    [
+      'odd word tags',
+      {
+        words: [
+          { word: 'x', language: null },
+          { word: 'y', language: '' },
+        ],
+      },
+    ],
+    ['words that are not a list', { words: 'nonsense', languages: {} }],
+    ['too many', { languages: Array.from({ length: 101 }, () => 'hi') }],
+  ])('commits the turn as before when the language tags are %s', async (_name, fields) => {
+    const { socket, events } = await openStt();
+    socket.receive({ ...turn('EndOfTurn', 0, 'hello'), ...fields });
+    expect(events).toEqual([{ type: 'turn_ended', turnIndex: 0, text: 'hello' }]);
+  });
+
   it('never commits an empty turn; it reports the speech as discarded', async () => {
     const { socket, events } = await openStt();
     socket.receive(turn('EndOfTurn', 3, '  '));

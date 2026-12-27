@@ -6,8 +6,14 @@ import {
   createCartesiaStt,
   type CartesiaSttOptions,
 } from './cartesia-stt';
+import {
+  createDetectingStt,
+  type LanguageDetectGate,
+  type LanguageDetectLogger,
+} from './detecting-stt';
 import { createDeepgramStt, type DeepgramSttOptions } from './deepgram-stt';
 import { createFailoverStt, type SttLink } from './failover-stt';
+import type { Scheduler } from '../calls/scheduler';
 import type { ResolvedSpeech } from './speech-resolver';
 import type { SttHealth, SttLinkId } from './stt-health';
 import type { SttProvider, VoiceError } from './types';
@@ -33,6 +39,8 @@ export interface CallSttOptions {
    * Indonesian first, and the server's Cartesia key (ink-preview), whatever STT_FALLBACK says.
    */
   indonesian?: { first: 'cartesia' | 'deepgram'; cartesia?: { apiKey: string } };
+  /** LANGUAGE_DETECT=shadow (ADR-068); absent means no second listener is ever built. */
+  detect?: { gate: LanguageDetectGate; scheduler: Scheduler; logger: LanguageDetectLogger };
   createDeepgram?: (options: DeepgramSttOptions) => SttProvider;
   createXai?: (options: XaiSttOptions) => SttProvider;
   createCartesia?: (options: CartesiaSttOptions) => SttProvider;
@@ -60,6 +68,8 @@ export const MULTILINGUAL_STT_MODEL = 'flux-general-multi';
  * `id` hint.
  */
 export const INDONESIAN_STT_MODEL = 'flux-general-multi-v1.5';
+/** Deepgram Flux model that names the language of each word (ADR-068). */
+export const LANGUAGE_DETECT_STT_MODEL = 'flux-general-multi-v1.5';
 
 /** A call's STT: the resolved listening provider, xAI only on the person's own xAI key. */
 export function createCallStt(
@@ -112,7 +122,34 @@ export function createCallStt(
           });
         const primary = deepgramOn(speech?.deepgram?.apiKey ?? config.apiKey);
         const fallback = options.fallback;
-        if (fallback === undefined) return primary;
+        const detect = options.detect;
+        /** Adds the second listener for a person who never chose a language (ADR-068). */
+        const listeningAlong = (hearing: SttProvider): SttProvider =>
+          detect === undefined ||
+          speech?.detectLanguage !== true ||
+          speech.deepgram?.source !== 'twring' ||
+          language !== undefined ||
+          // Its answers are compared with an English model's.
+          !config.sttModel.endsWith('-en')
+            ? hearing
+            : createDetectingStt({
+                ...detect,
+                english: hearing,
+                detector: deepgram({
+                  apiKey: speech.deepgram.apiKey,
+                  model: LANGUAGE_DETECT_STT_MODEL,
+                  name: `deepgram-${LANGUAGE_DETECT_STT_MODEL}`,
+                  keyterms,
+                  ...(config.sttEotThreshold !== undefined && {
+                    eotThreshold: config.sttEotThreshold,
+                  }),
+                  ...(config.sttEotTimeoutMs !== undefined && {
+                    eotTimeoutMs: config.sttEotTimeoutMs,
+                  }),
+                }),
+                onMainKey: () => fallback?.health.isDown('deepgram') !== true,
+              });
+        if (fallback === undefined) return listeningAlong(primary);
         // Indonesian has its own health links: a v1.5 or id-hint refusal must not take every
         // other caller's Deepgram link down (ADR-059).
         const links: SttLink[] = [
@@ -155,8 +192,8 @@ export function createCallStt(
             vendor: 'cartesia',
             provider: cartesia({ apiKey: cartesiaKey, keyterms }),
           });
-        if (links.length === 1) return links[0]!.provider;
-        return createFailoverStt(links, {
+        if (links.length === 1) return listeningAlong(links[0]!.provider);
+        const chain = createFailoverStt(links, {
           ...(ownKey
             ? { failsOver: (error: VoiceError) => error.code !== 'auth_failed' }
             : { health: fallback.health }),
@@ -178,6 +215,7 @@ export function createCallStt(
               'no hearing provider could be opened',
             ),
         });
+        return listeningAlong(chain);
       }
       default: {
         const never: never = listening;

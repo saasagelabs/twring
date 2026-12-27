@@ -154,6 +154,16 @@ describe('voice isolation in production (ADR-067)', () => {
   });
 });
 
+describe('language detection in production (ADR-068)', () => {
+  it('is refused unless off, on staging it is not', () => {
+    expect(issuesFor({ LANGUAGE_DETECT: 'off' })).toEqual([]);
+    expect(issuesFor({ LANGUAGE_DETECT: 'shadow' })).toEqual([
+      'LANGUAGE_DETECT: must be off when CORD_ENV=production: approved for staging only (ADR-068)',
+    ]);
+    expect(issuesFor({ LANGUAGE_DETECT: 'shadow', CORD_ENV: 'staging' })).toEqual([]);
+  });
+});
+
 describe('production environment edges (verifier)', () => {
   it.each(['AGENT_NATIVE_TOKEN', 'AGENT_REST_TOKEN'])('refuses the development %s', (key) => {
     expect(issuesFor({ [key]: 'fake-dev-token' }).some((i) => i.startsWith(`${key}:`))).toBe(true);

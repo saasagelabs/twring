@@ -58,6 +58,7 @@ import {
 } from './livekit';
 import { createLoggerOptions, setLogTap } from './logger';
 import { createCallStt, type CallSttOptions, type SttFallback } from './voice/call-stt';
+import { LanguageDetectGate } from './voice/detecting-stt';
 import { SttHealth } from './voice/stt-health';
 import { checkSpeechKey } from './voice/key-check';
 import { createCartesiaTranscriber } from './voice/cartesia-prerecorded';
@@ -182,6 +183,15 @@ const sttIndonesian: CallSttOptions['indonesian'] = env.TRIAL_LANGUAGES.includes
       ...(cartesia !== undefined && { cartesia: { apiKey: cartesia.apiKey } }),
     }
   : undefined;
+// Language detection (ADR-068): a second listener that only logs, shared limits for all calls.
+const languageDetect: CallSttOptions['detect'] =
+  env.LANGUAGE_DETECT === 'shadow'
+    ? {
+        gate: new LanguageDetectGate(() => systemScheduler.now()),
+        scheduler: systemScheduler,
+        logger: callsLogger,
+      }
+    : undefined;
 const tts =
   deepgram &&
   createTtsRouter({
@@ -521,6 +531,9 @@ if (sttFallback.deepgramBackupApiKey !== undefined || sttFallback.cartesia !== u
 const speechResolver = createSpeechResolver({
   enabled: env.SPEECH_KEYS_ENABLED,
   languageFor: (userId) => languages.get(userId),
+  ...(languageDetect && {
+    neverChoseLanguage: (userId: string) => languages.neverChose(userId),
+  }),
   ...(stores && { vault: stores.speechKeys }),
   ...(deepgram && { deepgram }),
   ...(cartesia && { cartesia }),
@@ -571,6 +584,7 @@ const calls: LiveKitCalls | undefined =
           deepgram,
           fallback: sttFallback,
           ...(sttIndonesian && { indonesian: sttIndonesian }),
+          ...(languageDetect && { detect: languageDetect }),
           xai: {
             endpointingMs: env.XAI_STT_ENDPOINTING_MS,
             ...(env.XAI_STT_SMART_TURN !== undefined && { smartTurn: env.XAI_STT_SMART_TURN }),

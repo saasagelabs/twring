@@ -40,6 +40,11 @@ export class LanguageRepository {
     return parsed.success && this.offers(parsed.data) ? parsed.data : DEFAULT_LANGUAGE;
   }
 
+  /** No row at all: an explicit English choice is a row, and so is a trial no longer offered. */
+  async neverChose(userId: string): Promise<boolean> {
+    return !(await this.rows.read()).some((r) => r.user_id === userId);
+  }
+
   put(userId: string, language: SpeakerLanguage): Promise<SpeakerLanguage> {
     return this.rows.update((items) => ({
       items: [...items.filter((r) => r.user_id !== userId), { user_id: userId, language }],

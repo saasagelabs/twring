@@ -191,3 +191,36 @@ describe('a self-hosted server on its own xAI key (no Deepgram key)', () => {
     expect(speech.xai).toEqual({ apiKey: 'own-xai-key', source: 'own' });
   });
 });
+
+describe('who may be listened to for their language (ADR-068)', () => {
+  const resolve = (options: Partial<Parameters<typeof createSpeechResolver>[0]> = {}) =>
+    createSpeechResolver({
+      enabled: true,
+      vault: vault({}),
+      ...TWRING,
+      neverChoseLanguage: () => Promise.resolve(true),
+      ...options,
+    })
+      .resolve('alice')
+      .then((speech) => speech.detectLanguage);
+
+  it("a person who never chose, on Twring's Deepgram key", async () => {
+    expect(await resolve()).toBe(true);
+  });
+
+  it('nobody while detection is off', async () => {
+    const speech = await createSpeechResolver({ enabled: true, ...TWRING }).resolve('alice');
+    expect('detectLanguage' in speech).toBe(false);
+  });
+
+  it('nobody who chose, whose choice cannot be read, or who brings a key', async () => {
+    expect(await resolve({ neverChoseLanguage: () => Promise.resolve(false) })).toBeUndefined();
+    expect(
+      await resolve({ neverChoseLanguage: () => Promise.reject(new Error('disk')) }),
+    ).toBeUndefined();
+    expect(await resolve({ languageFor: () => Promise.resolve('hi') })).toBeUndefined();
+    expect(await resolve({ vault: vault({ deepgram: 'own-dg-key' }) })).toBeUndefined();
+    const xai = { ...vault({ xai: 'own-xai' }), getListening: () => Promise.resolve('xai') };
+    expect(await resolve({ vault: xai as SpeechKeyVault })).toBeUndefined();
+  });
+});

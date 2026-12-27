@@ -6,6 +6,7 @@ import type { AgentEvent, CallHistoryItem, CallUsage } from '@twring/contracts';
 import { SAMPLES_PER_FRAME } from '../audio/pcm';
 import { STT_IDLE_KEEPALIVE_MS } from '../voice/pipeline';
 import { FakeSttProvider, FakeTtsProvider } from '../voice/testing';
+import type { SttCall } from '../voice/types';
 
 import { builtInAgentFactory } from './agents';
 import { CallRuntime, type EndReason } from './runtime';
@@ -100,6 +101,7 @@ describe('call usage telemetry', () => {
     // An older phone sent no device info and the caller was silent: no diagnostics fields.
     expect(lines[0]!.fields).not.toHaveProperty('route');
     expect(lines[0]!.fields).not.toHaveProperty('hf_ratio');
+    expect(lines[0]!.fields).not.toHaveProperty('detect_audio_s');
   });
 
   it('logs call_route on each route change and adds the first route and caller audio to call_usage', async () => {
@@ -156,6 +158,37 @@ describe('call usage telemetry', () => {
     ]);
     const usage = logger.events.find((e) => e.fields.event === 'call_usage')!.fields;
     expect(usage).toMatchObject({ isolation_s: 4, closed: 1 });
+  });
+
+  it('reports language detection audio apart from the billed usage, and when the agent is audible', async () => {
+    const ctx = setup();
+    let call: SttCall | undefined;
+    Object.assign(ctx.stt, {
+      attachCall: (attached: SttCall) => {
+        call = attached;
+        return { detectAudioMs: () => 12_340 };
+      },
+    });
+    await ctx.runtime.start();
+    ctx.transport.emit({ type: 'caller_joined' });
+    expect(call!.callId).toBe(CALL_ID);
+    expect(call!.agentAudible()).toBe(false);
+    ctx.stt.send({ type: 'speech_started', turnIndex: 0 });
+    ctx.stt.send({ type: 'turn_ended', turnIndex: 0, text: 'hello there' });
+    await settle();
+    const generationId = lastGen(ctx.tts)!;
+    ctx.tts.send({ type: 'audio', generationId, bytes: bytes(500) });
+    await settle();
+    expect(call!.agentAudible()).toBe(true);
+    ctx.tts.send({ type: 'done', generationId });
+    await settle();
+    ctx.scheduler.advance(10_000);
+    expect(call!.agentAudible()).toBe(false);
+    await ctx.runtime.end('hangup');
+    const line = ctx.logger.events.find((e) => e.fields.event === 'call_usage')!.fields;
+    expect(line.detect_audio_s).toBe(12.3);
+    expect(ctx.ended[0]!.usage).not.toHaveProperty('detect_audio_s');
+    expect(line.stt_audio_s).toBe(ctx.ended[0]!.usage.stt_audio_s);
   });
 
   it('handles at most 50 device reports per call, so a flapping route cannot flood the logs', async () => {

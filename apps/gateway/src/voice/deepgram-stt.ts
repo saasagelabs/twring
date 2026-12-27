@@ -5,6 +5,7 @@ import {
   closeError,
   type SttEvent,
   type TurnConfidence,
+  type TurnLanguages,
   type SttProvider,
   type SttSession,
   type VoiceError,
@@ -32,10 +33,20 @@ const turnInfoSchema = z.object({
   // Optional and lenient: a missing or odd `words` list never drops the turn, and an odd
   // confidence drops only that word. Each Flux turn is summarised on its own turn_committed line.
   words: z
-    .array(z.object({ confidence: z.number().min(0).max(1).optional().catch(undefined) }).loose())
+    .array(
+      z
+        .object({
+          confidence: z.number().min(0).max(1).optional().catch(undefined),
+          word: z.string().optional().catch(undefined),
+          language: z.string().optional().catch(undefined),
+        })
+        .loose(),
+    )
     .max(5_000)
     .optional()
     .catch(undefined),
+  // Sent by the many-language models only (ADR-068); as lenient as `words`.
+  languages: z.array(z.unknown()).max(100).optional().catch(undefined),
 });
 /** A word below this confidence counts as a low-confidence word. */
 const LOW_CONFIDENCE = 0.5;
@@ -198,7 +209,7 @@ class DeepgramSttSession implements SttSession {
     }
     const turn = turnInfoSchema.safeParse(json);
     if (!turn.success) return; // Connected, metadata, and future message types are ignored.
-    const { event, turn_index: turnIndex, transcript, words } = turn.data;
+    const { event, turn_index: turnIndex, transcript, words, languages } = turn.data;
     switch (event) {
       case 'StartOfTurn':
         this.lastPartial = '';
@@ -220,6 +231,7 @@ class DeepgramSttSession implements SttSession {
                 turnIndex,
                 text: transcript,
                 ...wordConfidence(words),
+                ...turnLanguages(languages, words),
               },
         );
         return;
@@ -251,4 +263,30 @@ export function wordConfidence(words: readonly { confidence?: number | undefined
   }
   if (count === 0) return {};
   return { confidence: { mean: sum / count, min, lowWords: low } };
+}
+
+const LANGUAGE_CODE = /^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})*$/i;
+
+/** A provider's language tag as its plain code (`en-US` is `en`); undefined for anything else. */
+function languageCode(value: unknown): string | undefined {
+  return typeof value === 'string' ? LANGUAGE_CODE.exec(value)?.[1]?.toLowerCase() : undefined;
+}
+
+/** The turn's language tags as counts; absent when the model sent none that can be read. */
+export function turnLanguages(
+  languages: readonly unknown[] | undefined,
+  words: readonly { word?: string | undefined; language?: string | undefined }[] | undefined,
+): { languages?: TurnLanguages } {
+  const codes = (languages ?? []).flatMap((tag) => languageCode(tag) ?? []);
+  const byCode: Record<string, number> = {};
+  let count = 0;
+  for (const { word, language } of words ?? []) {
+    // Flux lists a bare "--" as a word.
+    if (word !== undefined && !/[\p{L}\p{N}]/u.test(word)) continue;
+    count += 1;
+    const code = languageCode(language);
+    if (code !== undefined) byCode[code] = (byCode[code] ?? 0) + 1;
+  }
+  if (codes.length === 0 && Object.keys(byCode).length === 0) return {};
+  return { languages: { codes, words: count, byCode } };
 }
