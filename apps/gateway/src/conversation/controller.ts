@@ -577,7 +577,7 @@ interface Turn {
   /** The agent's stream failed after some of the answer was spoken: say so once it has played. */
   replyBroken: boolean;
   /** The agent ran out of time, or failed, before any words: once the turn is over, Twring says so. */
-  noAnswer: 'timeout' | 'failed' | undefined;
+  noAnswer: 'timeout' | 'failed' | 'unread' | undefined;
   /** The rest of this answer is only on the screen: the voice was lost or cannot read it (ADR-069). */
   unread: boolean;
   /** Twring already told the caller this turn's request was not approved. */
@@ -716,7 +716,7 @@ export class ConversationController {
   /** A progress line, "Okay, stopped." (ADR-028) or an acknowledgement (ADR-032) playing. */
   private cue: Cue | undefined;
   /** A "no answer" line still owed: it waits for the caller's noise, or another line, to end. */
-  private owedLine: { turnId: string; reason: 'timeout' | 'failed' } | undefined;
+  private owedLine: { turnId: string; reason: 'timeout' | 'failed' | 'unread' } | undefined;
   /** Acknowledgements spoken this call, to take turns between the lines (ADR-032). */
   private acks = 0;
   private language: LineLanguage;
@@ -1336,13 +1336,13 @@ export class ConversationController {
 
   /**
    * The rest of the turn's answer is only shown. Once the turn is over, Twring says that the rest was
-   * lost, or, when nothing of it was `said`, that there is no answer.
+   * lost, or, when nothing of it was `said`, that the answer is on the screen.
    */
   private leaveUnread(turn: Turn, said: boolean): void {
     turn.unread = true;
     turn.captionsWhole = true;
     if (said) turn.replyBroken = true;
-    else turn.noAnswer = 'failed';
+    else turn.noAnswer = 'unread';
   }
 
   /** Words of a language the call left: the voice it went back to cannot read them (ADR-069). */
@@ -2886,8 +2886,12 @@ export class ConversationController {
     )
       return;
     this.owedLine = undefined;
-    const line = owed.reason === 'failed' ? 'agentFailed' : 'noAnswer';
-    this.speakCue(() => LINES[this.language][line], 'reply_broken');
+    const { reason } = owed;
+    this.speakCue(() => {
+      const lines = LINES[this.language];
+      if (reason === 'timeout') return lines.noAnswer;
+      return (reason === 'unread' ? lines.answerOnScreen : undefined) ?? lines.agentFailed;
+    }, 'reply_broken');
     this.log('no_answer_line', { turn_id: owed.turnId, reason: owed.reason });
   }
 

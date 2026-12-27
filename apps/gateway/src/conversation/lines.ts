@@ -22,6 +22,8 @@ export interface Lines {
   noAnswer: string;
   /** After the agent failed before any words (an error, or its answer never came): same reason. */
   agentFailed: string;
+  /** After an answer the voice cannot read (ADR-069). Only for a language a switch goes back to. */
+  answerOnScreen?: string;
   /** Said once, about a minute before the plan's voice minutes end the call (ADR-057). */
   minuteLeft: string;
   /** Said once in place of the code a reply shows but does not read out (the call screen has it). */
@@ -160,6 +162,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'I lost the rest of that answer.',
     noAnswer: "I didn't get an answer in time. You can ask me again.",
     agentFailed: "Something went wrong and I couldn't answer. You can ask me again.",
+    answerOnScreen: "I can't read that answer out loud. It's on your screen.",
     minuteLeft: 'About one minute left.',
     codeOnScreen: "I've left the code on screen.",
     approvalPrompt: (agent, action) =>

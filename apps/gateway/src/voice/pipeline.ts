@@ -862,7 +862,9 @@ export class VoicePipeline {
       this.retrySpeech(active);
       return;
     }
-    if (this.silentFailures + 1 >= SILENT_ANSWERS_FATAL && this.restoreVoice()) return;
+    // A voice the call changed to is given up at its first silent answer: the old one can say so.
+    const fatal = this.silentFailures + 1 >= SILENT_ANSWERS_FATAL;
+    if ((fatal || this.previousVoice?.onFailed !== undefined) && this.restoreVoice()) return;
     this.failSpeech(active);
     this.silentFailures += 1;
     // Answer after answer failing without a sound (a voice the provider deleted, an account

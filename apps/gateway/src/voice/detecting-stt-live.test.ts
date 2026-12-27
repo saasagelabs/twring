@@ -410,15 +410,12 @@ describe('the English turn that waits', () => {
 });
 
 describe('when a switch cannot be', () => {
-  it('no voice for it (no Cartesia key, a Grok voice): the call only listens, as in shadow', async () => {
+  it('no voice for it (no Cartesia key, a Grok voice): nothing listens along', async () => {
     const t = await setup({ onLanguage: null });
+    expect(t.named('lang_detect_started')).toEqual([]);
     englishFirst(t);
     expect(t.events).toHaveLength(3);
-    t.hears.end(0, TAMIL);
-    t.scheduler.advance(500);
-    expect(t.events).toHaveLength(3);
     expect(t.english.closed).toBe(0);
-    for (const line of t.named('lang_decision')) expect(line.shadow).toBe(true);
   });
 
   it('it throws: the call goes on in English as if nothing happened', async () => {

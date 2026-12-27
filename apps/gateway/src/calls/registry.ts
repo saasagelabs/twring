@@ -74,12 +74,12 @@ export interface CallRegistryOptions {
   voice?: { stt: SttProvider; tts: TtsProvider };
   /**
    * TTS in a saved agent's voice (an id from the allowed list), on the call's keys. Falls back to
-   * `voice.tts`. With `primaryFirst` its first open never settles for the backup voice (ADR-069).
+   * `voice.tts`. With `noBackup` its failures never move to the backup voice (ADR-069).
    */
   ttsForVoice?: (
     voiceId: string,
     speech?: ResolvedSpeech,
-    options?: { primaryFirst?: boolean },
+    options?: { noBackup?: boolean },
   ) => TtsProvider;
   /** STT that listens for a saved agent's keyterms, on the call's keys. Falls back to `voice.stt`. */
   sttForKeyterms?: (
@@ -742,7 +742,7 @@ export class CallRegistry {
       speech.cartesia !== undefined &&
       xaiVoice(agent.voiceId) === undefined
         ? (language: SpeakerLanguage) =>
-            ttsForVoice(agent.voiceId, { ...speech, language }, { primaryFirst: true })
+            ttsForVoice(agent.voiceId, { ...speech, language }, { noBackup: true })
         : undefined;
     // The record keeps no plaintext key from here on. The providers hold what they need, and so does
     // `ttsForLanguage`, in memory for as long as the call lasts.

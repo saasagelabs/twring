@@ -35,13 +35,10 @@ export interface TtsRouter {
   /**
    * A call's TTS: never fails; an unusable voice falls back to the default Deepgram voice. Keys
    * come from `speech` when given; a provider on the person's own key never fails over.
-   * `primaryFirst`: see FailoverOptions.
+   * `noBackup`: that voice alone. The backup speaks English only, so a language switch hears of every
+   * failure and goes back itself (ADR-069).
    */
-  forCall(
-    voiceId: string,
-    speech?: ResolvedSpeech,
-    options?: { primaryFirst?: boolean },
-  ): TtsProvider;
+  forCall(voiceId: string, speech?: ResolvedSpeech, options?: { noBackup?: boolean }): TtsProvider;
   /**
    * A voice sample's TTS: exactly that voice, or undefined when it cannot be spoken. Keys come
    * from `speech` when given (a person's own key for a voice the server cannot make).
@@ -101,7 +98,7 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
     ...(speech?.xai && { xai: speech.xai.apiKey }),
   });
   return {
-    forCall(requestedVoiceId, speech, { primaryFirst = false } = {}) {
+    forCall(requestedVoiceId, speech, { noBackup = false } = {}) {
       const keys = keysFor(speech);
       const language = speech?.language;
       const canCartesia = keys.cartesia !== undefined && cartesiaSettings !== undefined;
@@ -129,7 +126,7 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
       const provider = exact(voiceId, keys, language);
       if (provider !== undefined) {
         // The person's own xAI key is the only xAI key: a Grok voice never fails over.
-        if (xaiVoice(voiceId) !== undefined) return provider;
+        if (noBackup || xaiVoice(voiceId) !== undefined) return provider;
         const isCartesia = cartesiaVoice(voiceId) !== undefined;
         // The person's own key (ADR-037): a refusal ends the call so the phone says the key was
         // refused; any other failure (a voice their account cannot find, an outage) moves the
@@ -142,7 +139,6 @@ export function createTtsRouter(options: TtsRouterOptions): TtsRouter {
             : undefined;
         if (backup === undefined) return provider;
         return createFailoverTts(provider, backup, {
-          ...(primaryFirst && { primaryFirst }),
           ...(ownKey && { failsOver: (error: VoiceError) => error.code !== 'auth_failed' }),
           // A dropped primary is reconnected first for every caller (the Deepgram backup speaks
           // English only); one answer the primary cannot speak goes to the backup alone.

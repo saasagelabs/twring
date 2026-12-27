@@ -2683,7 +2683,7 @@ Waiting for a second sentence would mean a first answer to nonsense.
   unfinished turn. When the English turn ends first while the listener already has 4 Tamil words, that end
   waits, at most 1.5 s, and goes out unchanged when the sentence is not Tamil after all. When the agent was
   already asked with the English words, the call switches and nothing is sent again.
-- **No switch** without a Cartesia key, or with a Grok voice: such a call only listens.
+- **No switch** without a Cartesia key, or with a Grok voice: such a call is as with `off`.
 - **Approvals** asked in Tamil are answered on the phone only. One already asked in English becomes phone
   only at the switch, and both stay so after the call goes back to English (the question is then asked in
   English, to answer on the phone). One asked after that takes a spoken yes or no again.
@@ -2699,9 +2699,10 @@ Waiting for a second sentence would mean a first answer to nonsense.
   English; if it drops, the English chain opens. If the old voice cannot open, the Tamil one goes on.
 - **Failure:** if any part of the switch throws, the call goes on in English. If the new voice cannot open
   (tried twice), or breaks for good at any time, the old voice and the English lines come back first, and
-  the answer waiting or playing is dropped for one English line ("Something went wrong and I couldn't
-  answer. You can ask me again.", or "I lost the rest of that answer."). Hearing stays, since it
-  understands English. If Tamil hearing cannot reopen after a drop, English hearing takes over.
+  the answer waiting or playing is dropped for one English line ("I can't read that answer out loud. It's
+  on your screen.", or "I lost the rest of that answer."). An answer refused before its first sound
+  counts as broken. The new voice has no backup of its own, unlike the voice a call starts with: that
+  backup speaks English only. Hearing stays, since it understands English. If Tamil hearing cannot reopen after a drop, English hearing takes over.
 - **After going back** the old voice never gets words in Tamil letters: the answer stops there, stays on the
   screen, and the same English line follows it.
 - `ta` is a trial code (ADR-059) that no server offers: `TRIAL_LANGUAGES` refuses it, it is never saved,

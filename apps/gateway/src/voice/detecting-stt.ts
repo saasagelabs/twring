@@ -189,10 +189,13 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     },
     async open(onEvent, signal) {
       if (switched !== undefined) return reopen(onEvent, signal);
+      // Live, on a call with no voice to switch to: listening along would only count (ADR-068).
+      if (options.hearingIn !== undefined && call?.onLanguage === undefined)
+        return english.open(onEvent, signal);
       let lost = false;
       let along: Detection | undefined;
       const route =
-        options.hearingIn !== undefined && call?.onLanguage !== undefined && !tried
+        options.hearingIn !== undefined && !tried
           ? new LiveRoute(
               onEvent,
               options.scheduler,

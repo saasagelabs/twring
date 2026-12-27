@@ -597,11 +597,8 @@ const calls: LiveKitCalls | undefined =
           keyterms: (agentTerms, agentName, account) =>
             agentSttKeyterms(deepgram, agentTerms, agentName, account),
         }),
-        ttsForVoice: (
-          voiceId: string,
-          speech?: ResolvedSpeech,
-          options?: { primaryFirst?: boolean },
-        ) => tts.forCall(voiceId, speech, options),
+        ttsForVoice: (voiceId: string, speech?: ResolvedSpeech, options?: { noBackup?: boolean }) =>
+          tts.forCall(voiceId, speech, options),
       }),
     ...xaiCallVoice,
     ...(stores && {

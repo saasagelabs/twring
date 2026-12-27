@@ -3,6 +3,7 @@ import type { UserTurn } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { SAMPLES_PER_FRAME } from '../audio/pcm';
+import { createTtsRouter } from '../agents/tts-router';
 import { LINES } from '../conversation/lines';
 import { LanguageDetectGate, createDetectingStt } from '../voice/detecting-stt';
 import { FakeSttProvider, FakeTtsProvider } from '../voice/testing';
@@ -78,6 +79,7 @@ async function call({
   voiceFails = false,
   answer = 'First sentence of it. Second sentence of it.',
   steps = [] as Step[][],
+  routed = false,
 } = {}) {
   const transport = new FakeTransport();
   const scheduler = new ManualScheduler();
@@ -86,6 +88,14 @@ async function call({
   const listener = new FakeSttProvider('listener');
   const oldVoice = new FakeTtsProvider();
   const newVoice = new FakeTtsProvider();
+  /** The English voice a routed Cartesia one fails over to in every other call. */
+  const backup = new FakeTtsProvider();
+  const router = createTtsRouter({
+    deepgram: { apiKey: 'dg', ttsModel: 'flux-haley-en' },
+    cartesia: { apiKey: 'ct', ttsModel: 'sonic-3.6' },
+    createDeepgram: () => backup,
+    createCartesia: () => newVoice,
+  });
   const { adapter, heard, decisions } = agent(answer, steps);
   const ended: string[] = [];
   const runtime = new CallRuntime({
@@ -109,8 +119,9 @@ async function call({
       }),
       tts: oldVoice,
     },
-    ttsForLanguage: () => {
+    ttsForLanguage: (language) => {
       if (voiceFails) throw new Error('no voice');
+      if (routed) return router.forCall('flux-haley-en', { language }, { noBackup: true });
       return newVoice;
     },
     onEnded: ({ reason }) => ended.push(reason),
@@ -162,7 +173,7 @@ async function call({
   };
   return {
     ...{ runtime, transport, scheduler, logger, english, listener, oldVoice, newVoice, heard },
-    ...{ ended, hear, greet, finishAnswer, decisions },
+    ...{ ended, hear, greet, finishAnswer, decisions, backup },
   };
 }
 
@@ -315,7 +326,7 @@ describe('a call that switches to Tamil (ADR-069)', () => {
     expect(c.oldVoice.opens).toBe(2);
     // The answer it could have read is dropped as well: one line says so.
     expect(spoken(c.oldVoice).join('')).toMatch(
-      new RegExp(`First sentence of it. ?Second sentence of it.${LINES.en.agentFailed}$`),
+      new RegExp(`First sentence of it. ?Second sentence of it.${LINES.en.answerOnScreen!}$`),
     );
     expect(spoken(c.oldVoice).filter((line) => line.includes('Second'))).toHaveLength(1);
     expect(c.logger.events.map((e) => e.fields)).toContainEqual(
@@ -357,13 +368,13 @@ describe('the Tamil voice fails (ADR-069)', () => {
     await c.greet();
     refuse(c.newVoice);
     await tamil(c, 'listener');
-    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.agentFailed]);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.answerOnScreen!]);
     for (const index of [2, 3, 4]) {
       await c.finishAnswer(c.oldVoice);
       await say(c, index, 'அப்புறம் ஞாயிற்றுக்கிழமை எப்படி இருக்கும்', 'ta');
     }
     expect(c.heard).toHaveLength(5);
-    expect(spoken(c.oldVoice)).toEqual(['Hi.', ...Array<string>(4).fill(LINES.en.agentFailed)]);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', ...Array<string>(4).fill(LINES.en.answerOnScreen!)]);
     expect(c.oldVoice.calls.join(' ')).not.toMatch(HAS_TAMIL);
     // The answers are on the screen.
     expect(JSON.stringify(c.transport.reliableStatuses)).toContain(TAMIL_ANSWER);
@@ -378,10 +389,35 @@ describe('the Tamil voice fails (ADR-069)', () => {
     expect(spoken(c.newVoice).join('')).toMatch(HAS_TAMIL);
     c.newVoice.send({ type: 'error', error: { code: 'auth_failed', recoverable: false } });
     await settle();
-    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.agentFailed]);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.answerOnScreen!]);
     expect(await lastMinute(c, c.oldVoice)).toContain(LINES.en.minuteLeft);
     expect(c.ended).toEqual([]);
     await c.runtime.end('hangup');
+  });
+
+  it('built as calls build it, it has no English backup: every failure goes back', async () => {
+    const failures: ((c: Call) => void)[] = [
+      (c) => c.newVoice.send({ type: 'error', error: { code: 'auth_failed', recoverable: false } }),
+      (c) =>
+        c.newVoice.send({
+          type: 'generation_error',
+          generationId: c.newVoice.calls.at(-1)!.split(' ')[1]!,
+          error: { code: 'provider_error', recoverable: false, providerStatus: 404 },
+        }),
+    ];
+    for (const fail of failures) {
+      const c = await call({ steps: [[{ text: 'Hi.' }]], answer: TAMIL_ANSWER, routed: true });
+      await c.greet();
+      await tamil(c, 'listener');
+      expect(spoken(c.newVoice).join('')).toMatch(HAS_TAMIL);
+      fail(c);
+      await settle();
+      expect(c.backup.opens).toBe(0);
+      expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.answerOnScreen!]);
+      expect(c.logger.names()).toContain('lang_switch_rolled_back');
+      expect(c.ended).toEqual([]);
+      await c.runtime.end('hangup');
+    }
   });
 
   it('refused in the middle of an answer: the rest is lost, and Twring says so', async () => {
@@ -411,7 +447,7 @@ describe('the Tamil voice fails (ADR-069)', () => {
     expect(spoken(c.oldVoice)).toEqual(['Hi.']);
     finish();
     await settle();
-    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.agentFailed]);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.answerOnScreen!]);
     await c.runtime.end('hangup');
   });
 
@@ -439,7 +475,7 @@ describe('the Tamil voice fails (ADR-069)', () => {
     c.scheduler.advance(250);
     await settle();
     expect(c.oldVoice.opens).toBe(3);
-    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.agentFailed]);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.answerOnScreen!]);
     expect(c.ended).toEqual([]);
     await c.runtime.end('hangup');
   });

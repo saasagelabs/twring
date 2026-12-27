@@ -177,17 +177,15 @@ describe('another voice in the middle of a call (ADR-069)', () => {
     expect(p.speech).toEqual(['failed']);
   });
 
-  it('two silent answers in a row: the old voice is back, the call goes on', async () => {
+  it('one silent answer: the old voice is back, the call goes on', async () => {
     const p = await setup();
     await p.replace();
-    for (let i = 0; i < 2; i += 1) {
-      const id = p.say('வணக்கம்.');
-      p.next.send({ type: 'generation_error', generationId: id, error: REFUSED });
-    }
+    const id = p.say('வணக்கம்.');
+    p.next.send({ type: 'generation_error', generationId: id, error: REFUSED });
     await flushMicrotasks();
     expect(p.fatal).toEqual([]);
     expect(p.failed()).toBe(1);
-    expect(p.speech).toEqual(['failed', 'failed']);
+    expect(p.speech).toEqual(['failed']);
     expect(p.old.opens).toBe(2);
     expect(p.old.calls).toEqual([]);
   });
