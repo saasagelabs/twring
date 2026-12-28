@@ -98,38 +98,106 @@ export function writtenIn(text: string, language: SpeakerLanguage): boolean {
   return LIVE_LANGUAGES.some((live) => live === language && LIVE_SCRIPTS[live].test(text));
 }
 
-const ENGLISH_ASKED = new Set([
-  'speak english',
-  'speak in english',
-  'switch to english',
-  'wrong language',
-]);
-/** These ask for it only with a "please". */
-const ENGLISH_ASKED_PLEASE = new Set(['english', 'in english']);
-
-/** A whole turn of at most 4 words asking for English ("speak English", "English please"). */
-export function asksForEnglish(text: string): boolean {
-  const words = text.toLowerCase().match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? [];
-  if (words.length > 4) return false;
-  const rest = words.filter((word) => word !== 'please');
-  const phrase = rest.join(' ');
-  return (
-    ENGLISH_ASKED.has(phrase) || (rest.length < words.length && ENGLISH_ASKED_PLEASE.has(phrase))
-  );
-}
-
-/** When a switch is undone by itself, and what settles it for good (ADR-069). */
-export const UNDO = { englishTurns: 2, confirmWords: 2, confirmConfidence: 0.8 } as const;
+const LEAD = '(?:(?:ok|okay|now|so|hey|hi|hello|please|just|sorry|and|but|yes|no) )*';
+const TAIL =
+  '(?: (?:please|now|again|only|instead|ok|okay|thanks|thank you|to me|with me|from now on))*';
+const WANTED = [
+  '(?:can|could|shall|will|would|may|should) (?:you|we|i) ',
+  "let(?:'?s| us) ",
+  "i(?: want| need|'d like| would like)(?: you)? to ",
+].join('|');
+const VERB = [
+  '(?:speak|talk|switch)(?: (?:to|with) me)?(?: back)?(?: only)?(?: (?:in|to|into))?',
+  '(?:continue|reply|respond|answer|change|go|come|get)(?: (?:to|with) me)?(?: back)?(?: the language)? (?:in|to|into)',
+  'back to',
+].join('|');
+/**
+ * What asks for English, as a whole clause: "can we switch to English now". Anything else in it
+ * makes it work for the agent ("write the reply in English") or a fact ("they speak English").
+ */
+const ENGLISH_ASKED = new RegExp(
+  `^${LEAD}(?:(?:${WANTED})?${LEAD}(?:${VERB}) english${TAIL}|(?:in )?english please|please (?:in )?english|wrong language)$`,
+);
+/** The same asked in Tamil, where the verb comes last. */
+const ENGLISH_ASKED_IN_TAMIL =
+  /^(?:please |you |now |to me )*(?:in )?english (?:to me )?(?:speak|switch)(?: please)?$/;
 
 /**
- * The turns after a switch: was it wrong? Until one clear turn in the new language confirms it, two
- * English turns in a row undo it. Asking for English undoes it at any time.
+ * The many-language model writes English said with a Tamil accent in Tamil letters ("ஸ்பீக் இங்கிலீஷ்",
+ * the owner's call, 2026-12-28), with the vowels long or short. The Tamil words for it are here too.
+ */
+const TAMIL_LETTERS: readonly (readonly [RegExp, string])[] = [
+  [/^(?:(?:இங்|இன்)(?:கி|க்|கு)?ல[ீி](?:ஷ்|ஸ்|ச்|ஷு|ஸு|சு)|ஆங்கிலம்)$/u, 'english'],
+  [
+    /^(?:(?:இங்|இன்)(?:கி|க்|கு)?ல[ீி](?:ஷ்|ஸ்|ச்)?(?:ல|லே|லில்|ஷில்|ஸில்)|ஆங்கிலத்(?:தில்|துல|தில))$/u,
+    'in english',
+  ],
+  [/^(?:ஸ்ப[ீி]க்(?:கு)?|பேசு(?:ங்க|ங்கள்|ங்களேன்)?)$/u, 'speak'],
+  [/^(?:(?:ஸ்|சு)வ[ிீ](?:ட்)?ச்|மா(?:த்து|ற்று)(?:ங்க|ங்கள்)?)$/u, 'switch'],
+  [/^இன்$/u, 'in'],
+  [/^(?:என்கிட்ட|என்னிடம்|என்னோட|என்னுடன்)$/u, 'to me'],
+  [/^(?:நீ|நீங்க|நீங்கள்)$/u, 'you'],
+  [/^(?:இனி|இனிமே|இப்போ|இப்ப|இப்போது)$/u, 'now'],
+  [/^ட[ுூ]$/u, 'to'],
+  [/^ப[்ி]ள[ீி]ஸ்$/u, 'please'],
+];
+
+function inLatinLetters(word: string): string {
+  return TAMIL_LETTERS.find(([letters]) => letters.test(word))?.[1] ?? word;
+}
+
+/** A turn that asks for English: "speak English", "Okay, can we switch to English?". */
+export function asksForEnglish(text: string): boolean {
+  return text
+    .normalize('NFC')
+    .toLowerCase()
+    .replaceAll('’', "'")
+    .replace(/,(?= ?please)|(?<=please),/g, ' ')
+    .split(/[.,!?;:]+/)
+    .some((clause) => {
+      const phrase = (clause.match(/[\p{L}\p{M}\p{N}']+/gu) ?? []).map(inLatinLetters).join(' ');
+      return ENGLISH_ASKED.test(phrase) || ENGLISH_ASKED_IN_TAMIL.test(phrase);
+    });
+}
+
+/** When a switch is undone by itself, and what shows that it was right (ADR-069). */
+export const UNDO = {
+  englishTurns: 2,
+  confirmWords: 2,
+  confirmConfidence: 0.8,
+  /** A turn the English model heard as English counts from this many of its words. */
+  heardWords: 4,
+  /** One it did not, of this many words or more, starts that count again. */
+  notHeardWords: 3,
+} as const;
+
+/** What the English session beside the many-language one made of a finished turn. */
+export interface EnglishWitness {
+  words: number;
+  mean: number;
+  min: number;
+  /** The turn was English. */
+  heard: boolean;
+  /** It asked for English. */
+  asked: boolean;
+  /** It would have been one of these, but it was the agent's own voice. */
+  ownVoice: boolean;
+}
+
+/**
+ * The turns after a switch: two English sentences in a row undo it, and so does asking for English,
+ * by the many-language model's tags or by what the English model heard, each with its own count.
+ * The caller may have really changed to the new language and back (the owner's call, 2026-12-28), so
+ * a clear turn in it (`confirmed`) is only for the log.
  */
 export class SwitchWatch {
   confirmed = false;
   turns = 0;
   englishTurns = 0;
+  /** Which model's words undid it. */
+  heardBy: 'english' | 'many' = 'many';
   private run = 0;
+  private heardRun = 0;
   private last = -1;
 
   constructor(readonly language: SpeakerLanguage) {}
@@ -138,28 +206,41 @@ export class SwitchWatch {
   turn(
     event: Extract<SttEvent, { type: 'turn_ended' }>,
     ownVoice: () => boolean,
+    witness?: EnglishWitness,
   ): 'english' | 'asked' | undefined {
     if (event.turnIndex <= this.last) return undefined; // the same end again
     this.last = event.turnIndex;
-    if (ownVoice()) return undefined;
+    if (witness?.ownVoice === true || ownVoice()) return undefined;
     this.turns += 1;
+    const heard = witness?.heard === true;
     const { words = 0, byCode = {} } = event.languages ?? {};
     const own = byCode[this.language] ?? 0;
     const english = words >= DECIDER.minWords && (byCode.en ?? 0) / words >= DECIDER.englishShare;
-    if (english) this.englishTurns += 1;
+    if (english || heard) this.englishTurns += 1;
+    if (witness?.asked === true) {
+      this.heardBy = 'english';
+      return 'asked';
+    }
     if (asksForEnglish(event.text)) return 'asked';
-    if (this.confirmed) return undefined;
+    if (heard) this.heardRun += witness.words >= UNDO.heardWords ? 1 : 0;
+    else if (countWords(event.text) >= UNDO.notHeardWords) this.heardRun = 0;
+    if (this.heardRun >= UNDO.englishTurns) {
+      this.heardBy = 'english';
+      return 'english';
+    }
     if (
+      !heard &&
       words >= UNDO.confirmWords &&
       own === words &&
       (event.confidence?.mean ?? 0) >= UNDO.confirmConfidence
     ) {
       this.confirmed = true;
+      this.run = 0;
       return undefined;
     }
-    // A short turn in no clear language leaves the run as it was.
+    // One word ("yes" in Tamil letters) or a short turn in no clear language leaves the run as it was.
     if (english) this.run += 1;
-    else if (own > 0 || words >= DECIDER.minWords) this.run = 0;
+    else if (words >= DECIDER.minWords || (words > 1 && own * 2 > words)) this.run = 0;
     return this.run >= UNDO.englishTurns ? 'english' : undefined;
   }
 }

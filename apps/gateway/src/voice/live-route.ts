@@ -24,8 +24,6 @@ interface EnglishTurn {
  * second listener's, numbered on from there, so turn indexes always rise and no turn ends twice.
  */
 export class LiveRoute {
-  /** The second listener has taken over. */
-  taken = false;
   /** Above every turn index sent so far. */
   nextTurn = 0;
   private open: EnglishTurn | undefined;
@@ -41,8 +39,8 @@ export class LiveRoute {
     private readonly emit: (event: SttEvent) => void,
     private readonly scheduler: Scheduler,
     private readonly log: (fields: { held_ms: number; ended: string }) => void,
-    /** Sees each event after the switch, numbered on, just before it goes out. */
-    private readonly beforeAdopted: (event: SttEvent) => void = () => undefined,
+    /** Gets each event of the second listener after the switch, numbered on. */
+    private readonly onAdopted: (event: SttEvent) => void,
   ) {}
 
   /** An event of the English session; the end of a turn waits when `hold`. */
@@ -93,7 +91,6 @@ export class LiveRoute {
     const kept = this.fate(turn) === 'kept';
     this.endHold(kept ? 'kept' : 'replaced');
     const { open, asked } = this;
-    this.taken = true;
     this.open = undefined;
     const turnIndex = open?.index ?? this.nextTurn;
     if (kept) {
@@ -120,15 +117,13 @@ export class LiveRoute {
   /** An event of the second listener after the switch. */
   adopted(event: SttEvent): void {
     if (event.type === 'error') {
-      this.emit(event);
+      this.onAdopted(event);
       return;
     }
     if (event.turnIndex <= this.from.index) return; // a repeat of what was already sent
     const turnIndex = event.turnIndex + this.from.shift;
     this.nextTurn = Math.max(this.nextTurn, turnIndex + 1);
-    const numbered = { ...event, turnIndex };
-    this.beforeAdopted(numbered);
-    this.emit(numbered);
+    this.onAdopted({ ...event, turnIndex });
   }
 
   private endHold(ended: string): EndedEvent | undefined {

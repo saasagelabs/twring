@@ -2686,7 +2686,17 @@ Waiting for a second sentence would mean a first answer to nonsense.
   with English words for a later one. The two-witness rule of
   ADR-068 stays for the log only.
 - **Hearing:** the second listener's open session becomes the call's, told to expect `en` and `ta`. The
-  English session is closed. Its end-of-turn confidence is 0.7 in live mode, before and after the switch.
+  English session stays open beside it, to the end of the call or until it takes the hearing back. The
+  many-language session's end-of-turn confidence is 0.7 in live mode, before and after the switch.
+- **English after the switch is written in English letters** (2026-12-28). On the owner's call the
+  many-language model wrote all of his accented English in Tamil letters, tagged `ta` at 0.77 to 0.97, so
+  nothing in its text or tags can show English. The English model can: over the same turn its words had a
+  mean confidence of 0.95 to 1.00 for English, and 0.30 to 0.84, or one word at most, for Tamil. A turn
+  counts as heard in English with 3 English words or more, a mean of 0.95 or more, and 0.8 to 1.35 times
+  as many words as the many-language model has (a sentence of both came closest: 0.96, with 7 words
+  against 9). Such a turn, and its captions so far, go out in the English model's words, before the call
+  goes back too. The English model often does not end its turn on Tamil speech, so its words so far are
+  used. The agent's own voice is never replaced.
 - **The first sentence reaches the agent in Tamil, once.** It takes the place of the English model's
   unfinished turn. When the English turn ends first while the listener already has 4 Tamil words, that end
   waits, at most 1.5 s, and goes out unchanged when the sentence is not Tamil after all. When the agent was
@@ -2695,22 +2705,38 @@ Waiting for a second sentence would mean a first answer to nonsense.
 - **Approvals** asked in Tamil are answered on the phone only. One already asked in English becomes phone
   only at the switch, and both stay so after the call goes back to English (the question is then asked in
   English, to answer on the phone). One asked after that takes a spoken yes or no again.
-- **Undo, at most once in a call.** Until the switch is confirmed, two English turns in a row (5 words or
-  more, 90% `en`) undo it. One later Tamil turn (2 words or more, all `ta`, confidence 0.80 or more)
-  confirms it. At any time a whole turn of at most 4 words asking for English ("speak English", "speak in
-  English", "switch to English", "English please", "in English please", "wrong language") undoes it. The
-  agent's own voice, by the echo check of ADR-015, counts for none of this. The turn still reaches the
+- **Undo, at most once in a call.** Two English sentences in a row (5 words or more, 90% `en`) undo it, at
+  any time: a clear Tamil turn starts the count again, a single word between them does not. (Until
+  2026-12-28 one clear Tamil turn ended this for good; the owner then spoke English for a minute and the
+  call stayed in Tamil.) Asking for English undoes it at once: "speak English", "can we switch to
+  English?", "English please", "wrong language", as a clause of its own (not "write the reply in English"), also in
+  Tamil letters ("ஸ்பீக் இங்கிலீஷ்", as the model may write it) or in Tamil ("இங்கிலீஷ்ல பேசுங்க"). The
+  agent's own voice, by the echo check of ADR-015, counts for none of this. The English model's words count
+  as well, since the tags miss accented English: two turns in a row heard in English, of 4 English words or
+  more each, or asking for English in them (mean confidence 0.8 or more). A turn of 3 words or more not
+  heard in English starts that count again. The turn still reaches the
   agent; during an approval it waits behind it. Nothing listens for a language afterwards.
 - **What an undo does:** lines and voice go back just before that turn goes out. An answer in progress is
   treated as for any turn of the caller: what was heard stays, an English one not heard yet is said by the
-  old voice, a Tamil one is only on the screen. Hearing stays on the many-language session, which hears
-  English; if it drops, the English chain opens. If the old voice cannot open, the Tamil one goes on.
+  old voice, a Tamil one is only on the screen. The English session beside takes over the hearing between
+  two turns of both sessions, so that its late end of the same sentence is not a second turn. When its turn
+  stays open 1.5 s, it takes over anyway, and only words it adds after that go out. If it had failed, it
+  opens again first (tried twice); if it cannot, the many-language session goes on with English as its
+  only hint. If the old voice cannot open, the Tamil one goes on.
 - **Failure:** if any part of the switch throws, the call goes on in English. If the new voice cannot open
   (tried twice), or breaks for good at any time, the old voice and the English lines come back first, and
   the answer waiting or playing is dropped for one English line ("I can't read that answer out loud. It's
   on your screen.", or "I lost the rest of that answer."). An answer refused before its first sound
   counts as broken. The new voice has no backup of its own, unlike the voice a call starts with: that
   backup speaks English only. Hearing stays, since it understands English. If Tamil hearing cannot reopen after a drop, English hearing takes over.
+  When the English session beside fails, it is opened once more, and the call never notices: without it,
+  English may be in Tamil letters, and only the tags and asking undo the switch.
+  A session that lasted a minute earns a new try. On the way back English opens even when no place is
+  free, since it replaces the other session.
+- **Whole sentences:** the two sessions cut speech differently, and the English one corrects words it
+  already wrote, so its words are compared with the earlier ones, not counted. It may be 1.5 s ahead when a
+  sentence begins. When it is a word behind at the end, the turn waits up to 300 ms for it. English that the
+  many-language session wrote in Latin letters is kept as it is.
 - **After going back** the old voice never gets words in Tamil letters: the answer stops there, stays on the
   screen, and the same English line follows it.
 - `ta` is a trial code (ADR-059). A switch by itself is never saved, and no response names it.
@@ -2726,13 +2752,17 @@ Waiting for a second sentence would mean a first answer to nonsense.
 ### Consequences
 
 - An English caller's turns are as with English alone. Only a turn that sounds Tamil can wait.
+- A switched call has two hearing sessions until it goes back, about $0.0065 a minute more for the English
+  one, and keeps its place among the calls that may listen along (ADR-068). After a drop with no place
+  free, it goes on without the English one.
+- Short English turns (one or two words) may still be in Tamil letters until the call goes back.
 - No notice in the app, and the next call starts in English again.
 - After going back, an agent that goes on in Tamil is only read, not heard.
 
 ### Still open
 
 - Real voices, mixed Tamil and English, and other languages of India taken for Tamil.
-- "Speak English" is known only in Latin letters: the many-language model may write it in Tamil ones.
+- After going back to English, nothing listens for Tamil again in that call.
 - The old voice is closed at the switch: if both voices are out at once, the call ends as for any lost voice.
 
 ### Rollback

@@ -579,6 +579,30 @@ describe('asking for English', () => {
     'in English please',
     'Please speak in English',
     'Wrong language.',
+    // English in Tamil letters, as the many-language model may write it.
+    'ஸ்பீக் இங்கிலீஷ்',
+    'ஸ்பிக் இங்கிலிஷ்.',
+    'ஸ்பீக் இன் இங்கிலீஷ்',
+    'ஸ்விட்ச் டு இங்கிலீஷ்',
+    'இங்கிலீஷ் ப்ளீஸ்',
+    'Speak இங்கிலீஷ்',
+    // Asked in Tamil.
+    'இங்கிலீஷ்ல பேசுங்க',
+    'இங்கிலீஷில் பேசு',
+    'ஆங்கிலத்தில் பேசுங்கள்',
+    // In a sentence.
+    'can you please speak English',
+    'Can we switch back to English now?',
+    'I want to speak in English, can you hear me?',
+    'Okay, now talk to me in English.',
+    'back to English',
+    'can you speak only in English',
+    'change the language to English',
+    'can we continue in English',
+    'Shall we speak in English?',
+    'can I speak in English please',
+    'No, let’s go back to English.',
+    'என்கிட்ட இங்கிலீஷ்ல பேசுங்க',
   ])('%s', (said) => expect(asksForEnglish(said)).toBe(true));
 
   it.each([
@@ -588,11 +612,30 @@ describe('asking for English', () => {
     "don't speak English",
     'do not speak English',
     'I speak English',
-    'can you please speak English',
     'speak English to my brother tomorrow',
     'wrong language model',
     'speak Englishman',
+    'they speak in English there',
+    'please do not switch to English',
+    'what is the English word for this',
+    'send the mail in English',
     'speak English சரி',
+    'write the reply in English',
+    'can you speak English and Tamil',
+    'can you reply in English and send it to Ravi',
+    'tell Ravi to reply in English',
+    'இந்த mailக்கு reply in English பண்ணு',
+    'ask him to speak in English',
+    'can you speak in English to my brother',
+    'answer English questions for my son',
+    'I went back to English medium school',
+    'my daughter can speak English very well',
+    'அவன்கிட்ட இங்கிலீஷ்ல பேசு',
+    'இங்கிலீஷ்',
+    'ஆங்கிலம்',
+    'தமிழ்ல பேசுங்க',
+    'இங்கிலீஷ் படம் பாரு',
+    'எனக்கு இங்கிலீஷ்ல பேச வராது',
   ])('not: %s', (said) => expect(asksForEnglish(said)).toBe(false));
 });
 
@@ -630,14 +673,14 @@ describe('the turns after a switch (ADR-069)', () => {
     ['8 of 10 words', [EN, [{ en: 8, ta: 2 }]], false],
     ['short English turns do not count', [EN, [{ en: 4 }], [{ en: 4 }]], false],
     ['and do not break the run', [EN, [{ en: 1 }], EN], true],
-    ['a Tamil word between breaks it', [EN, [{ ta: 1 }], EN], false],
+    ['one Tamil word between does not', [EN, [{ ta: 1 }], EN], true],
+    ['nor a short mixed turn', [EN, [{ ta: 1, en: 2 }], EN], true],
+    ['a short Tamil turn breaks it', [EN, [{ ta: 3 }, 0.5], EN], false],
     ['a long turn in another language breaks it', [EN, [{ es: 6 }], EN], false],
-    ['two clear Tamil words settle it', [[{ ta: 2 }, 0.8], EN, EN, EN], false],
-    ['also after one English turn', [EN, [{ ta: 2 }], EN, EN], false],
-    ['not when unsure', [[{ ta: 2 }, 0.79], EN, EN], true],
-    ['not when mixed', [[{ ta: 5, en: 1 }], EN, EN], true],
+    ['after clear Tamil too', [[{ ta: 6 }], [{ ta: 5 }], EN, EN], true],
+    ['clear Tamil starts the count again', [EN, [{ ta: 2 }], EN], false],
     ['the agent’s own English does not count', [EN, [{ en: 6 }, 0.95, true]], false],
-    ['nor does its own Tamil settle it', [[{ ta: 4 }, 0.95, true], EN, EN], true],
+    ['nor does its own Tamil break the run', [EN, [{ ta: 4 }, 0.95, true], EN], true],
   ])('%s', (_name, turns, undone) => {
     const { last, early } = run(turns);
     expect(early).toBe(false);
@@ -658,6 +701,72 @@ describe('the turns after a switch (ADR-069)', () => {
       );
     expect([turn(0, {}), turn(0, {}), turn(1), turn(2)]).toEqual(Array(4).fill(undefined));
     expect(turn(3, {})).toBe('english');
+  });
+
+  /** What the English model heard: `[words, heard as English, words of the other model]`. */
+  type Beside = [words: number, heard: boolean, many: number];
+  it.each<[string, Beside[], 'english' | undefined]>([
+    [
+      'two turns',
+      [
+        [4, true, 4],
+        [4, true, 4],
+      ],
+      'english',
+    ],
+    ['one', [[6, true, 6]], undefined],
+    [
+      'three words do not count',
+      [
+        [4, true, 4],
+        [3, true, 3],
+      ],
+      undefined,
+    ],
+    [
+      'nor break the count',
+      [
+        [4, true, 4],
+        [3, true, 3],
+        [4, true, 4],
+      ],
+      'english',
+    ],
+    [
+      'a longer turn not heard does',
+      [
+        [4, true, 4],
+        [1, false, 3],
+        [4, true, 4],
+      ],
+      undefined,
+    ],
+    [
+      'a shorter one does not',
+      [
+        [4, true, 4],
+        [1, false, 2],
+        [4, true, 4],
+      ],
+      'english',
+    ],
+  ])('heard by the English model, tagged Tamil: %s', (_name, turns, expected) => {
+    const watch = new SwitchWatch('ta');
+    const results = turns.map(([words, heard, many], turnIndex) =>
+      watch.turn(
+        {
+          type: 'turn_ended',
+          turnIndex,
+          text: text(many),
+          confidence: summary(0.95),
+          languages: { codes: ['ta'], words: many, byCode: { ta: many } },
+        },
+        () => false,
+        { words, mean: 1, min: 1, heard, asked: false, ownVoice: false },
+      ),
+    );
+    expect(results.at(-1)).toBe(expected);
+    expect(watch.heardBy).toBe(expected ?? 'many');
   });
 
   it('asked for by voice, also once settled, but never in the agent’s own voice', () => {

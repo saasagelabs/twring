@@ -81,7 +81,13 @@ export type SttEvent =
   /** A started turn ended with no words (noise): nothing to commit. */
   | { type: 'speech_discarded'; turnIndex: number }
   /** Interim text for the current turn. Display only; never drives agent work. */
-  | { type: 'partial'; turnIndex: number; text: string; languages?: TurnLanguages }
+  | {
+      type: 'partial';
+      turnIndex: number;
+      text: string;
+      languages?: TurnLanguages;
+      wordConfidences?: readonly number[];
+    }
   /** The user has yielded the floor; `text` is final for this turn. */
   | {
       type: 'turn_ended';
@@ -89,6 +95,8 @@ export type SttEvent =
       text: string;
       confidence?: TurnConfidence;
       languages?: TurnLanguages;
+      /** One for each word, when the provider sent all of them. Never logged. */
+      wordConfidences?: readonly number[];
     }
   | { type: 'error'; error: VoiceError };
 

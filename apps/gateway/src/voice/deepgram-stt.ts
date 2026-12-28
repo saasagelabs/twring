@@ -216,7 +216,10 @@ class DeepgramSttSession implements SttSession {
     if (!turn.success) return; // Connected, metadata, and future message types are ignored.
     const { event, turn_index: turnIndex, transcript, words, languages } = turn.data;
     const partial = () =>
-      this.emitPartial(turnIndex, transcript, () => turnLanguages(languages, words));
+      this.emitPartial(turnIndex, transcript, () => ({
+        ...turnLanguages(languages, words),
+        ...wordConfidences(words),
+      }));
     switch (event) {
       case 'StartOfTurn':
         this.lastPartial = '';
@@ -239,6 +242,7 @@ class DeepgramSttSession implements SttSession {
                 text: transcript,
                 ...wordConfidence(words),
                 ...turnLanguages(languages, words),
+                ...wordConfidences(words),
               },
         );
         return;
@@ -249,11 +253,11 @@ class DeepgramSttSession implements SttSession {
   private emitPartial(
     turnIndex: number,
     text: string,
-    languages: () => { languages?: TurnLanguages },
+    about: () => { languages?: TurnLanguages; wordConfidences?: readonly number[] },
   ): void {
     if (text === this.lastPartial) return;
     this.lastPartial = text;
-    this.onEvent({ type: 'partial', turnIndex, text, ...languages() });
+    this.onEvent({ type: 'partial', turnIndex, text, ...about() });
   }
 }
 
@@ -274,6 +278,14 @@ export function wordConfidence(words: readonly { confidence?: number | undefined
   }
   if (count === 0) return {};
   return { confidence: { mean: sum / count, min, lowWords: low } };
+}
+
+/** Each word's confidence, only when every word has one. */
+function wordConfidences(words: readonly { confidence?: number | undefined }[] | undefined): {
+  wordConfidences?: readonly number[];
+} {
+  const known = (words ?? []).flatMap(({ confidence }) => confidence ?? []);
+  return known.length > 0 && known.length === words?.length ? { wordConfidences: known } : {};
 }
 
 const LANGUAGE_CODE = /^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})*$/i;
