@@ -104,8 +104,10 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
   const { english, gate, logger } = options;
   let call: SttCall | undefined;
   let tried = false;
-  /** One for each time the call was listened to. */
-  const detections: Detection[] = [];
+  /** The latest second listener, how many there were, and the audio of those before it. */
+  let detection: Detection | undefined;
+  let listeners = 0;
+  let earlierMs = 0;
   /** Samples the English session got while it only listened beside. */
   let besideSamples = 0;
   /** The call's hearing once it switched. */
@@ -163,7 +165,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       logger.info({
         event: 'lang_reverted',
         call_id: call?.callId,
-        listener: detections.length,
+        listener: listeners,
         language: watch.language,
         reason_code: reason,
         heard_by: watch.heardBy,
@@ -204,7 +206,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     /** Makes its session the call's hearing. */
     adopt: (many: SttSession, leave: () => void) => SwitchedHearing,
   ): Detection | undefined {
-    const listener = detections.length + 1;
+    const listener = (listeners += 1);
     const place = options.onMainKey() ? gate.enter() : { refused: 'link_down' as const };
     if ('refused' in place) {
       logger.info({
@@ -215,7 +217,8 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       });
       return undefined;
     }
-    const detection = new Detection(
+    earlierMs += detection?.audioMs ?? 0;
+    detection = new Detection(
       options,
       attached,
       place.leave,
@@ -229,7 +232,6 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       },
       listener,
     );
-    detections.push(detection);
     return detection;
   }
 
@@ -349,12 +351,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     attachCall(attached) {
       call = attached;
       const besideMs = () => (besideSamples / STT_SAMPLE_RATE) * 1000;
-      return {
-        detectAudioMs: () =>
-          detections.length === 0
-            ? undefined
-            : detections.reduce((sum, one) => sum + one.audioMs, besideMs()),
-      };
+      return { detectAudioMs: () => detection && earlierMs + detection.audioMs + besideMs() };
     },
     async open(onEvent, signal) {
       if (switched !== undefined) return reopen(onEvent, signal);

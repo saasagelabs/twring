@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { ManualScheduler, recordingLogger } from '../calls/testing';
 
 import { LanguageDetectGate, MAX_DETECTING_CALLS, createDetectingStt } from './detecting-stt';
-import { DECIDER } from './language-decider';
 import { HOLD_MS } from './live-route';
 import { VoiceProviderError, type SttEvent, type SttProvider, type SttSession } from './types';
 
@@ -271,7 +270,7 @@ async function call(seed: number) {
       if (!wasBack) check(due.length === 0, 'a turn lost on the way back');
       due = [];
       spare = 0;
-      unsure = scheduler.now() + (wasBack && line?.kind === 'english' ? DECIDER.spanMs : 0);
+      unsure = scheduler.now() + (wasBack && line?.kind === 'english' ? 1_500 : 0);
     }
     expect(
       due.every((at) => at >= scheduler.now()),

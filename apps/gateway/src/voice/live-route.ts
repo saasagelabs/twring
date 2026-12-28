@@ -6,8 +6,8 @@ import type { SttEvent } from './types';
 
 /** Longest an English turn waits for a sentence that sounds like another language. */
 export const HOLD_MS = 1_500;
-/** The second listener may still write words said before a switch this much later: one update (240 ms). */
-const LATE_MS = 300;
+/** How long after a switch asked for in English the second listener's words may still be the request. */
+const LATE_MS = 1_500;
 
 type TurnEvent = Exclude<SttEvent, { type: 'error' }>;
 type EndedEvent = Extract<SttEvent, { type: 'turn_ended' | 'speech_discarded' }>;
@@ -101,8 +101,9 @@ export class LiveRoute {
 
   /**
    * The switch when the English turn that ends here asked for it: that turn goes out as it is, and
-   * the second listener's turn over the same words does not. That one may still go on, or not have
-   * begun; its words from `LATE_MS` after this on are new.
+   * the second listener's turn over the same words does not, however it writes them. That one may
+   * still go on, or not have begun (its first audio comes late): dropped whole when it ends within
+   * `LATE_MS`, and else only its words after that are new.
    */
   takeAsked(event: Extract<SttEvent, { type: 'turn_ended' }>): void {
     const { second } = this;
@@ -110,7 +111,7 @@ export class LiveRoute {
     const until = this.scheduler.now() + LATE_MS;
     this.from = { index: lastOver(second), shift: this.nextTurn - lastOver(second) - 1 };
     if (second === undefined || second.endedAt === undefined)
-      this.late = { until, ...(second && { tail: new Tail(second.index, second.words) }) };
+      this.late = { until, ...(second && { tail: new Tail(second.index, second.words, true) }) };
     else if (second.endedAt < (this.open?.startedAt ?? 0)) this.late = { until };
     this.forward(event);
   }
@@ -182,7 +183,7 @@ export class LiveRoute {
     const { late } = this;
     if (late === undefined) return [event];
     const same = this.scheduler.now() <= late.until;
-    if (late.tail === undefined && same) late.tail = new Tail(event.turnIndex, []);
+    if (late.tail === undefined && same) late.tail = new Tail(event.turnIndex, [], true);
     const { tail } = late;
     if (tail?.index !== event.turnIndex) {
       this.late = undefined;

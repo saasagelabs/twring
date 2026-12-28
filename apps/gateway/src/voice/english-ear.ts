@@ -79,6 +79,8 @@ export class Tail {
   constructor(
     readonly index: number,
     public before: string[],
+    /** Its words may all be written anew, in other letters: then they are counted. */
+    private readonly rewritten = false,
   ) {}
 
   /** What goes out of an event of this turn: its new words, and an end only when some did. */
@@ -86,7 +88,8 @@ export class Tail {
     const { type, turnIndex } = event;
     if (type === 'speech_started') return [];
     const words = type === 'speech_discarded' ? [] : splitWords(event.text);
-    const from = wordsOf(this.before, words);
+    const same = wordsOf(this.before, words);
+    const from = same === 0 && this.rewritten ? this.before.length : same;
     if (type === 'speech_discarded' || from >= words.length)
       return type !== 'partial' && this.out ? [{ type: 'speech_discarded', turnIndex }] : [];
     const { wordConfidences } = event;

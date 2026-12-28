@@ -387,6 +387,7 @@ export class SwitchedHearing implements SttSession {
     closeQuietly(current);
     this.leavePlace();
     this.along = this.call.back();
+    if (this.keyterms !== undefined) this.along?.keyterms(this.keyterms);
   }
 
   /** An event of the English session once it is the call's hearing. */
