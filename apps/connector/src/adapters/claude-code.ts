@@ -147,7 +147,7 @@ function syntheticText(message: Record<string, unknown>): string {
 const FAILURE_MESSAGES = {
   agent_signed_out: 'Claude Code is signed out',
   agent_usage_limit: 'Claude Code reached its usage limit',
-  agent_provider_error: "Claude Code's model service had a problem",
+  agent_provider_error: "Claude Code's AI service had a problem",
 } as const;
 type ClaudeFailureCode = keyof typeof FAILURE_MESSAGES;
 
@@ -155,14 +155,16 @@ type ClaudeFailureCode = keyof typeof FAILURE_MESSAGES;
  * The failure an assistant line reports, from its `error` and `api_error_status` fields (real lines:
  * `claude-errors.fixture.ts`). Undefined when it could be more than one thing: `server_error` with no
  * status is also a computer with no internet, and `model_not_found` is a setting, not the service.
+ * Being out of credit is no limit that passes, and signing in does not fix an API key or a 403.
  */
 export function claudeFailureCode(message: Record<string, unknown>): ClaudeFailureCode | undefined {
   const inner = isRecord(message.message) ? message.message : {};
   if (inner.model !== '<synthetic>') return undefined;
   const { error, api_error_status: status } = message;
-  if (error === 'authentication_failed' || isSignInFailure(syntheticText(message)))
-    return 'agent_signed_out';
-  if (error === 'rate_limit' || error === 'billing_error') return 'agent_usage_limit';
+  const text = syntheticText(message);
+  if (error === 'authentication_failed' || isSignInFailure(text))
+    return status === 403 || /external API key/i.test(text) ? undefined : 'agent_signed_out';
+  if (error === 'rate_limit') return /usage credits/i.test(text) ? undefined : 'agent_usage_limit';
   if (error === 'server_error' && typeof status === 'number' && status >= 500)
     return 'agent_provider_error';
   return undefined;

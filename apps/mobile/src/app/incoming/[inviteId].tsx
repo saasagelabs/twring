@@ -244,6 +244,8 @@ export default function IncomingCallScreen() {
   const [replyOpen, setReplyOpen] = useState(false);
   const [reply, setReply] = useState('');
   const { width: windowWidth } = useWindowDimensions();
+  // The buttons' height, kept when the ring ends and they go: the name above stays where it was.
+  const [buttonsHeight, setButtonsHeight] = useState(0);
   const autoAnswered = useRef(false);
   const answered = useRef(false);
 
@@ -474,16 +476,32 @@ export default function IncomingCallScreen() {
             {invite.reason}
           </Text>
         )}
-        {actionable && (
+        {/* One line that is always there, so the name never jumps when the ring starts or ends. */}
+        {actionable ? (
           <Text accessibilityLabel={`Rings for ${left} more seconds`} style={styles.clock}>
             {`Rings for ${left}s`}
           </Text>
+        ) : state.phase === 'answering' ? (
+          <Text style={styles.connecting}>Connecting…</Text>
+        ) : (
+          <Text
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.clock}
+          >
+            {' '}
+          </Text>
         )}
-        {state.phase === 'answering' && <Text style={styles.connecting}>Connecting…</Text>}
         {micOff !== undefined && aiApp === false && <NoticeLine text={micOff} tone="warning" />}
       </View>
 
-      <View style={styles.bottom} accessibilityLiveRegion="polite">
+      <View
+        style={[styles.bottom, state.phase === 'ended' && { minHeight: buttonsHeight }]}
+        accessibilityLiveRegion="polite"
+        onLayout={(event) => {
+          if (state.phase !== 'ended') setButtonsHeight(event.nativeEvent.layout.height);
+        }}
+      >
         {state.phase === 'ended' && (
           // Announced once by announceForAccessibility; no alert role on top of it.
           <View style={styles.notice}>
@@ -667,7 +685,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   connecting: { ...type.mono, color: palette.accent, marginTop: 16 },
-  bottom: { gap: 18, paddingBottom: 22 },
+  bottom: { gap: 18, paddingBottom: 22, justifyContent: 'flex-end' },
   notice: { gap: space.sm, alignItems: 'center' },
   endedTitle: { ...type.body, color: palette.textSecondary, textAlign: 'center' },
   endedDetail: { ...type.caption, color: palette.textSecondary, textAlign: 'center' },

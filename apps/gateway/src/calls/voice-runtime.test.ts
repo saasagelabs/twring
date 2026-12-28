@@ -1299,6 +1299,45 @@ describe('CallRuntime heard-line switch (ADR-028, 2026-12-29)', () => {
   });
 });
 
+describe('CallRuntime failure reason for a shared agent (ADR-032, 2026-12-29)', () => {
+  it.each([
+    [false, LINES.en.failed.sign_in_expired],
+    [true, LINES.en.agentFailed],
+  ])('shared %s: speaks the line that is true for this caller', async (sharedAgent, line) => {
+    const transport = new FakeTransport();
+    const stt = new FakeSttProvider();
+    const tts = new FakeTtsProvider();
+    const agent: TwringAgentAdapter = {
+      name: 'cord-connector',
+      capabilities: new FakeAgentAdapter().capabilities,
+      connect: () => Promise.resolve(),
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *sendTurn(turn) {
+        yield { type: 'error', event_id: 'e', turn_id: turn.turnId, code: 'agent_signed_out' };
+      },
+      close: () => Promise.resolve(),
+    };
+    const runtime = new CallRuntime({
+      callId: CALL_ID,
+      transport,
+      audioMode: 'agent',
+      maxDurationMs: 600_000,
+      scheduler: new ManualScheduler(),
+      logger: recordingLogger(),
+      voice: { stt, tts },
+      createAgent: withAgent(agent),
+      sharedAgent,
+    });
+    await runtime.start();
+    transport.emit({ type: 'caller_joined' });
+    stt.send({ type: 'speech_started', turnIndex: 0 });
+    stt.send({ type: 'turn_ended', turnIndex: 0, text: 'check my calendar please' });
+    await settleAll(20);
+    expect(tts.calls.filter((call) => call.endsWith(line))).toHaveLength(1);
+    await runtime.end('hangup');
+  });
+});
+
 describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
   const loud = () => new Int16Array(SAMPLES_PER_FRAME).fill(8_000); // about -12 dBFS
   const level = (frames: Int16Array[]) =>

@@ -473,6 +473,8 @@ export interface ConversationOptions {
    * Needs `presenceCues`.
    */
   heardLine?: boolean;
+  /** The agent runs on someone else's computer: no line may speak of "your computer". */
+  sharedAgent?: boolean;
   /** Whether the caller's phone is in the call now; unset means always. */
   callerPresent?: () => boolean;
   /** Grace for a short normal turn; absent or 0 sends it immediately. */
@@ -2323,7 +2325,8 @@ export class ConversationController {
   }
 
   private failureReason(code: string): AgentFailureReason | undefined {
-    return agentFailureReason(code, this.options.adapter.name === 'cord-connector');
+    const { adapter, sharedAgent } = this.options;
+    return agentFailureReason(code, adapter.name === 'cord-connector' && sharedAgent !== true);
   }
 
   private onAgentEvent(turn: Turn, event: AgentEvent): void {

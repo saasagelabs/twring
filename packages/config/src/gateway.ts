@@ -349,6 +349,19 @@ export const gatewayEnvSchema = z
     TWRING_AUDIO: z.enum(['own', 'twring']).optional(),
     /** Self-hosted: the one space every person on this server belongs to. */
     TWRING_SPACE_ID: z.string().min(1).max(64).default('default'),
+    /**
+     * Self-hosted: ask twring.com once a day whether a newer Twring is out, and tell the admins
+     * (ADR-071). On unless clearly turned off; an odd value never stops the server. Ignored on
+     * hosted Twring.
+     */
+    TWRING_UPDATE_CHECK: z
+      .string()
+      .default('on')
+      .transform((value) =>
+        ['off', 'false', 'no', '0'].includes(value.trim().toLowerCase())
+          ? ('off' as const)
+          : ('on' as const),
+      ),
     CONNECTOR_MCP_ENABLED: envBoolean.default(false),
     /** Supabase project URL, e.g. https://<ref>.supabase.co. Public; its JWKS verifies tokens. */
     SUPABASE_URL: z.url({ protocol: /^https?$/ }).optional(),

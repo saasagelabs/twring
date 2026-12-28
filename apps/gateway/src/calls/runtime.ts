@@ -195,6 +195,8 @@ export interface CallRuntimeOptions {
   acknowledge?: boolean;
   /** The line that says words waiting behind a working turn were heard (ADR-028). */
   heardLine?: boolean;
+  /** Self-hosted: the agent runs on the computer of its owner, who is not this caller. */
+  sharedAgent?: boolean;
   /** Grace for a one- or two-word normal turn. */
   shortTurnHoldMs?: number;
   /**
@@ -845,6 +847,7 @@ export class CallRuntime {
       presenceCues: this.options.presenceCues === true,
       acknowledge: this.options.acknowledge === true,
       heardLine: this.options.heardLine === true,
+      sharedAgent: this.options.sharedAgent === true,
       callerPresent: () => this.callerPresent,
       shortTurnHoldMs: this.options.shortTurnHoldMs,
       speech: {

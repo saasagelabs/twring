@@ -588,6 +588,9 @@ main() {
       say "LIVEKIT_API_KEY=$LIVEKIT_KEY"
       say "LIVEKIT_API_SECRET=$LIVEKIT_SECRET"
     fi
+    say "# Once a day, ask twring.com if a newer Twring is out and tell the admins. It never updates"
+    say "# by itself. To never ask: change on to off, then run: twring start"
+    say "TWRING_UPDATE_CHECK=on"
   } >"$ROOT/twring.env.new"
   chmod 600 "$ROOT/twring.env.new"
   mv "$ROOT/twring.env.new" "$ROOT/twring.env"

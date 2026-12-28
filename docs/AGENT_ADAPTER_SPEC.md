@@ -524,10 +524,10 @@ Codes of the `error` event are the agent's own (up to 64 characters). Twring kno
 
 | `error.code` | Send it when | Known from |
 | --- | --- | --- |
-| `agent_usage_limit` | the agent's plan or rate limit is reached | any agent |
-| `agent_provider_error` | the agent's model service failed | any agent |
-| `agent_signed_out`, `agent_key_missing` | the agent is not signed in on the computer | `cord-connector` |
-| `agent_unavailable` | the agent did not start on the computer | `cord-connector` |
+| `agent_usage_limit` | a plan or rate limit is reached that passes with time; not when credit has run out | any agent |
+| `agent_provider_error` | the agent's AI service failed | any agent |
+| `agent_signed_out` | the agent is signed out on the computer and signing in there fixes it; not for an API key | `cord-connector`, for the computer's owner |
+| `agent_unavailable` | the agent did not start on the computer | `cord-connector`, for the computer's owner |
 
 Adapter error codes (`AdapterError.code`; the `message` is always Twring's own safe text):
 

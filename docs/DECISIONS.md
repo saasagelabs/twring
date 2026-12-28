@@ -1013,7 +1013,7 @@ Twring line, to end; the caller's next words drop it. A failure is not announced
   `provider_error`. Only these reach the voice, the phone and the new log field. An agent's own text
   is never spoken or shown. An unknown code, or one that could mean two things, keeps the general line.
 - **Reasons that speak of "your computer"** are used only for an agent that runs there
-  (`cord-connector`). `usage_limit` and `provider_error` hold for any agent that sends
+  (`cord-connector`), and never to someone it is shared with: they hear the general line. `usage_limit` and `provider_error` hold for any agent that sends
   `agent_usage_limit` or `agent_provider_error`.
 - **One line per failed turn**, in the call's language, in place of the general line, and also in
   place of "I lost the rest of that answer." when part of it was heard. A timeout keeps its own line.
@@ -1021,13 +1021,16 @@ Twring line, to end; the caller's next words drop it. A failure is not announced
   noise instead of staying silent. Words queued behind the failed turn are sent, with no line between.
 - **The notice** to the phone keeps its four codes and gains an optional `reason`. Apps built before
   it drop the field; a value an app does not know counts as absent.
-- **What each agent can report.** Claude Code: sign-in, usage limit, model service problem (from the
+- **What each agent can report.** Claude Code: sign-in, usage limit, AI service problem (from the
   `error` and `api_error_status` fields of its own error lines, captured from 2.1.332), not started.
-  An OpenAI-compatible agent on the computer: HTTP 401, 429 and 5xx; 403 stays general. Codex: only
+  An OpenAI-compatible agent on the computer: HTTP 429 (usage limit) and 5xx (AI service problem). Codex: only
   "not found" (`codex exec --json` defines no codes for the rest). ACP: not started. Hermes and other
   agents: nothing yet. Any agent on a computer: the computer went away.
 - Left general on purpose: Claude Code's `server_error` without a status (the computer may have no
-  internet), `model_not_found` (a setting) and `invalid_request`.
+  internet), `model_not_found` (a setting) and `invalid_request`; being out of credit (`billing_error`,
+  "requires usage credits", HTTP 402, a 429 with `insufficient_quota`), because waiting does not help;
+  a missing or refused API key and any 401 or 403 that is not Claude Code's own sign-in, because
+  signing in does not help; an agent its computer no longer offers (`agent_not_on_computer`).
 - Logged: `why` on `no_answer_line`; `reply_broken_line` when the line follows part of an answer.
 
 ## ADR-033: Open source for adoption, subscriptions for revenue (2026-10-27)
@@ -2894,6 +2897,40 @@ its normal screen, and a second tap works.
 Set `macos-15` and Xcode 26.3 in `ios-testflight.yml` and `ios-build-check.yml`. The scene life cycle also
 works with that SDK; to take it out too, remove `expo-build-properties` and `withReactWithoutScene` from
 `app.config.ts` and `reactDelegateHandlers` from the call module's `expo-module.config.json`.
+
+## ADR-071: Self-hosted servers tell their admins when a newer Twring is out (2026-12-29)
+
+**Status:** Accepted for 1.2.0.
+
+### Context
+
+People who run their own server had no way to learn about a new version, fixes for security included,
+unless they looked at the site. `versions.json` is already public, and the app already shows one line on
+the Agents screen from `GET /v1/me/notice`.
+
+### Decision
+
+- A self-hosted server reads `https://twring.com/selfhost/versions.json` 1 to 10 minutes after it starts
+  and then about once a day. Hosted Twring never does, nor does a build that is not an `x.y.z` release.
+- When a higher `x.y.z` is listed, the server's admins get a line in the app that says to run
+  `twring update`. Members never see it. Dismissing it lasts until the next release.
+- `twring status` prints an "Update ready" line when `twring update` would install a newer version.
+- It never updates anything. `TWRING_UPDATE_CHECK=off` in `twring.env` stops both.
+- The request says only that it comes from a Twring server (its IP address shows, as in any web request): two fixed headers, no version, id, cookie or query, and no
+  redirects. We could count servers with it, and chose not to.
+- Only numbers are taken from the file, compared as numbers. A failed check says nothing and keeps the
+  last answer.
+
+### Known limits
+
+- The app's line does not know the version a server is held to. One held to an exact version, or to an
+  older major, still hears of a newer release, and `twring update` stays on what was chosen.
+- `twring update` replaces the server image, not the `twring` command, so a server installed before this
+  gets the app's line after its next update but not the line in `twring status`.
+
+### Rollback
+
+Set `TWRING_UPDATE_CHECK=off`, or publish an image without the check.
 
 ## ADR-072: Word and Excel files in chats (2026-12-29)
 

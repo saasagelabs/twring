@@ -24,6 +24,19 @@ export const CLAUDE_ERROR_LINES = {
     api_error_status: 401,
     api_error_type: 'authentication_error',
   }),
+  forbidden: line('Failed to authenticate. API Error: 403 no', {
+    error: 'authentication_failed',
+    api_error_status: 403,
+    api_error_type: 'permission_error',
+  }),
+  /** This one and `needs_credits`: text, `error` and status from real session files, not stdout. */
+  signed_out: line('Failed to authenticate: OAuth session expired and could not be refreshed', {
+    error: 'authentication_failed',
+  }),
+  needs_credits: line('Fable 5.2 requires usage credits. Switch to another model to continue.', {
+    error: 'rate_limit',
+    api_error_status: 429,
+  }),
   rate_limit: line('API Error: Request rejected (429) · slow down', {
     error: 'rate_limit',
     api_error_status: 429,

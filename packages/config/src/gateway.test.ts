@@ -299,6 +299,7 @@ describe('loadGatewayEnv', () => {
       TWRING_MODE: 'hosted',
       TWRING_RELAY_URL: 'https://relay.twring.com',
       TWRING_SPACE_ID: 'default',
+      TWRING_UPDATE_CHECK: 'on',
       WAITLIST_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       AUTH_MODE: 'dev',
       CALLS_ENABLED: true,
@@ -1173,6 +1174,13 @@ describe('loadGatewayEnv self-hosted mode', () => {
     'TWRING_AUDIO',
   ])('requires %s', (key) => {
     expect(() => selfhost({ [key]: undefined })).toThrow(new RegExp(key));
+  });
+  it('checks for updates unless turned off, and an odd value never stops the server', () => {
+    expect(selfhost().TWRING_UPDATE_CHECK).toBe('on');
+    for (const off of ['off', ' OFF ', 'false', 'no', '0'])
+      expect(selfhost({ TWRING_UPDATE_CHECK: off }).TWRING_UPDATE_CHECK, off).toBe('off');
+    for (const on of ['on', '', 'maybe'])
+      expect(selfhost({ TWRING_UPDATE_CHECK: on }).TWRING_UPDATE_CHECK, on).toBe('on');
   });
   it('requires AUTH_MODE=pairing', () => {
     expect(() => selfhost({ AUTH_MODE: 'dev' })).toThrow(/AUTH_MODE/);

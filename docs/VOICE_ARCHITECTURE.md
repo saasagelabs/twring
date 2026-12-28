@@ -238,7 +238,7 @@ and "Still working on it." at growing gaps while they wait on (ADR-028 amendment
 `PRESENCE_HEARD=off` disables it.
 
 When the agent fails, Twring says why if a stable code tells it (signed out, usage limit, not started,
-computer offline, model service problem), else that something went wrong, once per failed turn (ADR-032
+computer offline, AI service problem), else that something went wrong, once per failed turn (ADR-032
 amendment, 2026-12-29).
 
 ## 14. TTS cancellation contract

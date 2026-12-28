@@ -789,6 +789,7 @@ export class CallRegistry {
       presenceCues: env.PRESENCE_CUES !== 'off',
       acknowledge: env.PRESENCE_ACK !== 'off',
       heardLine: env.PRESENCE_HEARD !== 'off',
+      sharedAgent: agent?.sessionScope !== undefined,
       ...(env.SHORT_TURN_HOLD_MS !== undefined && { shortTurnHoldMs: env.SHORT_TURN_HOLD_MS }),
       scheduler,
       logger,
