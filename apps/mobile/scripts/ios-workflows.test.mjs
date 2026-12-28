@@ -87,3 +87,13 @@ describe('ios-build-check.yml', () => {
     expect(text).not.toMatch(/environment:/);
   });
 });
+
+describe('app builds', () => {
+  it.each(['android.yml', 'ios-build-check.yml', 'ios-testflight.yml'])(
+    '%s starts only by hand, so pull requests never build the app',
+    (name) => {
+      expect(read(name)).toMatch(/^on:\s*\n\s+workflow_dispatch:/m);
+      expect(read(name)).not.toMatch(/^\s+(pull_request|push|schedule):/m);
+    },
+  );
+});
