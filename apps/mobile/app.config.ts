@@ -2,6 +2,7 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import withIncomingCalls from './plugins/withIncomingCalls.ts';
 import withNotificationService from './plugins/withNotificationService.ts';
+import withReactWithoutScene from './plugins/withReactWithoutScene.ts';
 import withReleaseSigning from './plugins/withReleaseSigning.ts';
 import withoutScreenShare from './plugins/withoutScreenShare.ts';
 
@@ -216,6 +217,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ],
     },
     plugins: [
+      // iPhone only: the iOS 27 SDK stops an app at launch without the UIKit scene life cycle (ADR-070).
+      ['expo-build-properties', { ios: { enableSceneSupport: true } }],
       'expo-router',
       // Long-press shortcuts on the app icon (spec 5.6); dynamic ones need no static icons.
       'expo-quick-actions',
@@ -282,7 +285,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   };
   // iPhone: opens sealed message pushes so notifications show the agent's name and first line.
   const withRing = withoutScreenShare(
-    withNotificationService(withIncomingCalls(expoConfig, { scheme })),
+    withNotificationService(withIncomingCalls(withReactWithoutScene(expoConfig), { scheme })),
   );
   // Upload-key signing for production releases only; fails closed without the key.
   return variant === 'production' ? withReleaseSigning(withRing) : withRing;

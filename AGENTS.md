@@ -178,10 +178,10 @@ See `docs/ORCHESTRATION.md`.
   owner approves that reply. Outside PRs are never set to auto-merge.
 - **Windows checkouts:** some tools write CRLF line endings; run `pnpm format:check` before
   committing. Keep worktrees on short paths (native Android builds fail on deep ones).
-- **iOS TestFlight builds:** GitHub's Apple-silicon macOS runners sometimes run out. A job "not
-  acquired by Runner" is cancelled after about 15 minutes; re-run it, and if that keeps
-  happening, run the job on `macos-15-intel`. Apple requires the iOS 27 SDK (Xcode 27) for
-  uploads from April 2027.
+- **iOS builds:** both iOS workflows run on GitHub's `xcode-27` machine with Xcode 27.1 (iOS 27
+  SDK, which Apple requires for uploads from April 2027). A job "not acquired by Runner" is
+  cancelled after about 15 minutes; re-run it. To go back, set `macos-15` and Xcode 26.3 in the two
+  workflow files (ADR-070).
 - **An iOS upload reaches no tester by itself.** The run waits for the owner to approve the
   `testflight` environment (agents cannot approve it). After Apple processes the build, add it to
   the external group (Wave 1) and set its notes with the App Store Connect API: internal groups

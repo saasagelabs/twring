@@ -1,6 +1,6 @@
 ---
 name: twring-patched-deps
-description: The pnpm patches Twring carries on livekit-client, react-native-reanimated and expo-modules-core. Use when upgrading, debugging or editing any of them (an Expo SDK upgrade included), or when adding, changing or removing a pnpm patch.
+description: The pnpm patches Twring carries on livekit-client, react-native-reanimated, expo-modules-core and expo-quick-actions. Use when upgrading, debugging or editing any of them (an Expo SDK upgrade included), or when adding, changing or removing a pnpm patch.
 ---
 
 # Patched dependencies
@@ -14,3 +14,4 @@ A worktree installed before a patch changed still has the old package: its patch
   - A timer the patch re-arms must stop when livekit tears the signal down. The first version of that fix kept re-arming the ping timeout after every hang-up, because a late signal message armed it again (Twring Staging b70 to b73, seen in the moto's logcat as "ping timeout while pings were paused" every 15 s after a call). Test the teardown path for any timer you add.
 - **react-native-reanimated:** patched for software-mansion/react-native-reanimated#10435 until the app is on 4.8 or newer. An upgrade means checking upstream and remaking or dropping the patch.
 - **expo-modules-core:** patched with expo/expo#49634 (in SDK 58, never backported to 57.x) until the app is on SDK 58 or newer; then drop the patch. Without it, once Android destroys the Activity while the app keeps running (font or display size change, or a new MainActivity resumed before the old one is destroyed), every `registerForActivityResult` launcher (image picker library, camera, crop) rejects with "Attempting to launch an unregistered ActivityResultLauncher" until the app restarts (Sentry TWRING-APP-R). Reproduce on a device with `adb shell settings put system font_scale 1.15`, then tap Photos (restore with `1.0`).
+- **expo-quick-actions:** iPhone only. With the UIKit scene life cycle (ADR-070) a home screen shortcut that opens the closed app arrives in `performActionFor`, not in the launch options, so the patch keeps it as `initial` there too. `initial` is read once per JS start, so only a JS reload in development can replay an old shortcut. Drop it once upstream reads the scene's shortcut.

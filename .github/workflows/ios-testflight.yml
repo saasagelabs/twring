@@ -18,11 +18,6 @@ on:
         description: 'Upload to App Store Connect (off: sign and export only)'
         type: boolean
         default: true
-      runner:
-        description: 'Mac machine: macos-15 (Apple chip), or macos-15-intel when those are busy and runs get cancelled'
-        type: choice
-        options: [macos-15, macos-15-intel]
-        default: macos-15
 
 permissions:
   contents: read
@@ -34,9 +29,9 @@ concurrency:
 jobs:
   testflight:
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ inputs.runner }}
-    # Intel machines build more slowly.
-    timeout-minutes: ${{ inputs.runner == 'macos-15-intel' && 150 || 90 }}
+    # The iOS 27 SDK (ADR-070). To go back: macos-15 here and Xcode 26.3 below.
+    runs-on: xcode-27
+    timeout-minutes: 90
     environment: testflight
     env:
       APP_VARIANT: ${{ inputs.app }}
@@ -75,7 +70,7 @@ jobs:
         run: bash apps/mobile/scripts/ios-testflight.sh check-env
       - uses: maxim-lobanov/setup-xcode@v1.6.0
         with:
-          xcode-version: '26.3'
+          xcode-version: '27.1'
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -90,8 +85,8 @@ jobs:
           path: |
             ${{ env.PNPM_STORE }}
             ~/Library/Caches/CocoaPods
-          key: ios-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: ios-${{ runner.os }}-
+          key: ios-${{ runner.os }}-xc27-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: ios-${{ runner.os }}-xc27-
       - name: Install dependencies (frozen lockfile)
         run: pnpm install --frozen-lockfile
       - name: Signing keychain and profile
