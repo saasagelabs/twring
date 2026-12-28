@@ -73,6 +73,20 @@ describe('both iOS workflows', () => {
       expect(read(name)).not.toMatch(/latest-stable/);
     },
   );
+
+  // The iOS 27 SDK (ADR-070). A cache from another Xcode must not be restored into this one.
+  it.each(['ios-build-check.yml', 'ios-testflight.yml'])(
+    '%s builds with the iOS 27 SDK on the xcode-27 machine, with its own cache',
+    (name) => {
+      const text = read(name);
+      expect(text.match(/^ +runs-on: .*$/gm)).toEqual(['    runs-on: xcode-27']);
+      expect(text).toContain("xcode-version: '27.1'");
+      expect(text).toMatch(/^ +timeout-minutes: \d+$/m);
+      expect(text).not.toMatch(/intel|inputs\.runner/i);
+      expect(text).toMatch(/^ +key: .*-xc27-\$\{\{ hashFiles/m);
+      expect(text).toMatch(/^ +restore-keys: .*-xc27-$/m);
+    },
+  );
 });
 
 describe('ios-build-check.yml', () => {

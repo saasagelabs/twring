@@ -2790,3 +2790,51 @@ Waiting for a second sentence would mean a first answer to nonsense.
 ### Rollback
 
 Unset `LANGUAGE_DETECT` (or, on staging, set `shadow`) and restart with no live calls. Nothing is stored.
+
+## ADR-070: iPhone builds on the iOS 27 SDK, with a React start that needs no scene (2026-12-28)
+
+**Status:** Accepted for a staging build. Not proven until a real iPhone passes the tests below.
+
+### Context
+
+Apple requires the iOS 27 SDK for uploads from April 2027. An app built with it must use the UIKit scene
+life cycle, or it stops at launch. Expo SDK 57 has a switch for that (`ios.enableSceneSupport` in
+`expo-build-properties`), which moves the start of React Native from AppDelegate to the moment a scene
+connects. A VoIP push that wakes a closed app may connect no scene: the phone would ring, but JS would
+never run and an answered ring would never connect. Expo also makes a second React root for each scene
+that connects later.
+
+### Decision
+
+- Both iOS workflows build on GitHub's `xcode-27` machine with Xcode 27.1. The Intel option is gone.
+- The stock Expo scene delegate and manifest are used, with one scene. Expo itself is not patched.
+- **Start without a scene:** once a ring is reported to CallKit, and again when it is answered, the ring
+  code asks AppDelegate to start React Native with no window (`CordReactRoot.swift`,
+  `plugins/withReactWithoutScene.ts`). It does nothing when React already runs.
+- **One React root:** Twring keeps the root view controller, and gives the same view to every scene that
+  connects later, so opening the app during a ring or a call never starts JS a second time.
+- Development builds keep the stock behaviour: the dev launcher owns the root view there, so a ring to a
+  closed development build does not start JS.
+- A small patch keeps the home screen shortcut that opened the app (`expo-quick-actions`): with scenes it
+  no longer comes in the launch options.
+
+### To prove on a real iPhone, before anyone else gets the build
+
+- App closed and phone locked: ring, answer, talk, hang up. Then open the app: one app, the right screen.
+- App closed: ring, answer, and open the app during the call. The call goes on.
+- App closed: a home screen shortcut, a pairing link, and a tap on a notification each open the right screen.
+- App closed, then a ring that is missed or declined (React now runs with no window). Open the app from the
+  missed call notification, the icon, a home screen shortcut and a pairing link, one ring before each: the
+  right screen each time, no splash left on top and no black screen.
+
+### Known limit
+
+A pairing link or shortcut tapped in the first second or two after a ring woke the closed app can be lost:
+JS has already read that there was no opening link, and does not listen for new ones yet. The app opens on
+its normal screen, and a second tap works.
+
+### Rollback
+
+Set `macos-15` and Xcode 26.3 in `ios-testflight.yml` and `ios-build-check.yml`. The scene life cycle also
+works with that SDK; to take it out too, remove `expo-build-properties` and `withReactWithoutScene` from
+`app.config.ts` and `reactDelegateHandlers` from the call module's `expo-module.config.json`.

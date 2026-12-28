@@ -8,6 +8,7 @@
     "appDelegateSubscribers": [
       "CordRingAppDelegateSubscriber",
       "CordNoScrollBarsAppDelegateSubscriber"
-    ]
+    ],
+    "reactDelegateHandlers": ["CordReactRootHandler"]
   }
 }
