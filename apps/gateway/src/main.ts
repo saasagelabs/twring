@@ -13,6 +13,7 @@ import {
   DEMO_CALLS_PER_DAY,
   TEST_RINGS_PER_DAY,
   APPROVAL_DETAIL_FEATURE,
+  OFFICE_FILES_FEATURE,
   SEALED_CHAT_FEATURE,
   SEALED_FILES_FEATURE,
   SEALED_WORKING_FEATURE,
@@ -458,6 +459,7 @@ const connectorHub = new ConnectorHub({
       features: [
         'messages',
         APPROVAL_DETAIL_FEATURE,
+        ...(env.FILES_ENABLED && env.OFFICE_FILES_ENABLED ? [OFFICE_FILES_FEATURE] : []),
         ...(env.PRIVATE_CHATS_ENABLED
           ? [SEALED_CHAT_FEATURE, SEALED_WORKING_FEATURE, SEALED_FILES_FEATURE]
           : []),
@@ -811,10 +813,13 @@ const fileService =
         keys,
         env.CORD_PUBLIC_URL,
         pino(createLoggerOptions(env)).child({ component: 'files' }),
-        // A plan's storage applies only while it is enforced; otherwise today's quota (ADR-057).
-        billing === undefined
-          ? {}
-          : { quotaBytesFor: (userId: string) => billing.storageBytes(userId) },
+        {
+          officeFiles: env.OFFICE_FILES_ENABLED,
+          // A plan's storage applies only while it is enforced; otherwise today's quota (ADR-057).
+          ...(billing !== undefined && {
+            quotaBytesFor: (userId: string) => billing.storageBytes(userId),
+          }),
+        },
       )
     : undefined;
 const phoneSocketHub = threadStore

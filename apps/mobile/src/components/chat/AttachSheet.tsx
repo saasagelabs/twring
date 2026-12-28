@@ -9,7 +9,14 @@ import { apiErrorCopy } from '@/api/errors';
 import { Sheet } from '@/components/Sheet';
 import { font } from '@/theme/fonts';
 import { usePalette, type } from '@/theme/tokens';
-import { DOCUMENT_TYPES, fileCheck, type PreparedFile } from '@/threads/files';
+import {
+  DOCUMENT_TYPES,
+  fileCheck,
+  pickedType,
+  refusedFileNote,
+  PRIVATE_DOCUMENT_TYPES,
+  type PreparedFile,
+} from '@/threads/files';
 import { newClientId } from '@/threads/outbox';
 import { reportClientError } from '@/observability/sentry';
 import { pickerQueue, pickerSelection, type PickerKind } from './picker-sequence';
@@ -17,18 +24,22 @@ import { pickerQueue, pickerSelection, type PickerKind } from './picker-sequence
 export function AttachSheet({
   visible,
   count,
+  privateChat = false,
   onClose,
   onAdd,
   onNote,
 }: {
   visible: boolean;
   count: number;
+  /** A private chat takes no Word or Excel files. */
+  privateChat?: boolean;
   onClose: () => void;
   onAdd: (files: PreparedFile[]) => void;
   onNote: (note: string) => void;
 }) {
   const palette = usePalette();
   const remaining = 5 - count;
+  const documents: readonly string[] = privateChat ? PRIVATE_DOCUMENT_TYPES : DOCUMENT_TYPES;
   // The choice waiting for the sheet to finish closing (iOS). Taken once: by onDismiss, or by the
   // fallback timer if iOS never reports the dismissal.
   const [pending] = useState(pickerQueue);
@@ -97,7 +108,7 @@ export function AttachSheet({
         if (!result.canceled) await prepareImages(result.assets);
       } else {
         const result = await DocumentPicker.getDocumentAsync({
-          type: [...DOCUMENT_TYPES],
+          type: [...documents],
           copyToCacheDirectory: true,
           multiple: true,
         });
@@ -108,10 +119,10 @@ export function AttachSheet({
             clientId: newClientId(),
             uri: asset.uri,
             name: asset.name,
-            mimeType: asset.mimeType ?? '',
+            mimeType: pickedType(asset.name, asset.mimeType),
             sizeBytes: asset.size ?? new File(asset.uri).size ?? 0,
           };
-          const issue = fileCheck(file, count + files.length);
+          const issue = fileCheck(file, count + files.length, documents);
           if (issue) {
             try {
               new File(asset.uri).delete();
@@ -121,7 +132,8 @@ export function AttachSheet({
             onNote(
               issue === 'too_many_files'
                 ? 'You can attach up to 5 files.'
-                : apiErrorCopy(new ApiError('http', issue)).message,
+                : (refusedFileNote(file, privateChat) ??
+                    apiErrorCopy(new ApiError('http', issue)).message),
             );
             continue;
           }

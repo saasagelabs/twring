@@ -39,8 +39,8 @@ describe('private chats in the api client', () => {
     );
     await api.listThreads();
     await api.listMessages(AGENT_ID);
-    expect(headers(0)['x-twring-features']).toBe('sealed_chat,approval_detail');
-    expect(headers(1)['x-twring-features']).toBe('sealed_chat,approval_detail');
+    expect(headers(0)['x-twring-features']).toBe('sealed_chat,approval_detail,office_files');
+    expect(headers(1)['x-twring-features']).toBe('sealed_chat,approval_detail,office_files');
   });
 
   it('posts a sealed body with no text', async () => {
@@ -72,7 +72,7 @@ describe('private chats in the api client', () => {
     expect(calls[0]?.url).toBe(`https://api.cord.invalid/v1/agents/${AGENT_ID}/private`);
     expect(calls[0]?.init.method).toBe('PUT');
     expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ on: true });
-    expect(headers(0)['x-twring-features']).toBe('sealed_chat,approval_detail');
+    expect(headers(0)['x-twring-features']).toBe('sealed_chat,approval_detail,office_files');
   });
 
   it('keeps the machine code of a refusal', async () => {

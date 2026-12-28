@@ -39,6 +39,8 @@ EXTS_BY_MIME = {
     "text/markdown": (".md",),
     "text/csv": (".csv",),
     "application/json": (".json",),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (".docx",),
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": (".xlsx",),
 }
 FILE_TIMEOUT_S = 60.0
 #: Most file systems refuse a name over 255 bytes; Hermes adds a prefix of its own.
@@ -52,11 +54,12 @@ _EXT = re.compile(r"\.[A-Za-z0-9]{1,5}$")
 class FileRefused(Exception):
     """A file that did not make it, with a stable `code`: `expired` or `failed` for one the owner
     sent, a key of `_NOT_SENT` or Twring's own code for one Hermes sends. Never carries the link or
-    the path."""
+    the path. `said` is Twring's own sentence about a file it checked, such as one with macros."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, said: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.said = said
 
 
 @dataclass(frozen=True)
@@ -166,7 +169,7 @@ async def _read_exactly(client: httpx.AsyncClient, link: httpx.URL, file: TurnFi
 
 #: Why a file of Hermes's was not sent, in the owner's words. Twring's own codes are among the keys.
 _NOT_SENT = {
-    "unsupported_file_type": "Twring can send photos, PDFs and text files only",
+    "unsupported_file_type": "Twring can send photos, PDFs, Word, Excel and text files only",
     "file_too_large": "it is larger than 10 MB",
     "empty_file": "it is empty",
     "not_allowed": "it was not found, or Hermes does not allow it to be sent",
@@ -192,9 +195,11 @@ class SentFile:
     mime_type: str
 
 
-def not_sent_line(name: str, code: str) -> str:
+def not_sent_line(name: str, code: str, said: str | None = None) -> str:
     """Tells the owner a file is missing, by its name only: a path says too much about the computer."""
     shown = clean_name(re.split(r"[\\/]", name)[-1])
+    if said:
+        return f"I could not send {shown}. {said}"
     return f"I could not send {shown}: {_NOT_SENT.get(code, 'it did not reach Twring')}."
 
 
@@ -221,6 +226,17 @@ def read_outbound(path: str, name: str | None = None) -> tuple[str, str, bytes]:
     if len(data) > MAX_FILE_BYTES:
         raise FileRefused("file_too_large")
     return saved_name(name or re.split(r"[\\/]", allowed)[-1], mime), mime, data
+
+
+def _refusal(response: httpx.Response) -> FileRefused:
+    """Twring's answer to a file it did not take. Only a type it checked comes with its sentence:
+    which of many reasons it was."""
+    code = _error_code(response) or "failed"
+    if code != "unsupported_file_type":
+        return FileRefused(code)
+    said = response.json()["error"].get("message")
+    said = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", said).split())[:200] if isinstance(said, str) else ""
+    return FileRefused(code, said or None)
 
 
 async def upload_file(
@@ -260,7 +276,7 @@ async def upload_file(
     except (httpx.HTTPError, asyncio.TimeoutError):
         raise FileRefused("failed") from None
     if response.status_code not in (200, 201):
-        raise FileRefused(_error_code(response) or "failed")
+        raise _refusal(response)
     try:
         file_id = response.json()["file"]["id"]
     except (ValueError, KeyError, TypeError):
@@ -301,7 +317,7 @@ async def upload_files(
                 )
             )
         except Exception as error:  # one bad file never costs the owner the others
-            missing.append(not_sent_line(name or path, getattr(error, "code", "failed")))
+            missing.append(not_sent_line(name or path, getattr(error, "code", "failed"), getattr(error, "said", None)))
     return files, missing
 
 

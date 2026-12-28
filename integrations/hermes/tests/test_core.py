@@ -38,7 +38,7 @@ def test_hello_offers_one_hermes_agent_over_the_relay_protocol():
         "agent_protocol": "cord-agent/1",
         "agents": [{"id": AGENT_ID, "label": "Hermes", "kind": "acp"}],
         "version": "0.1.0",
-        "features": ["approval_detail"],
+        "features": ["approval_detail", "office_files"],
         "control_commands": ["stop", "approve", "deny", "status"],
     }
 

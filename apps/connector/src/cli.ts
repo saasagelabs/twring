@@ -175,7 +175,7 @@ Ring your phone (the agent needs you):
 Send your phone a message (no ring):
   node ${CONNECTOR_CLI_NAME}.mjs message "The nightly backup finished." [--agent <id>]
   node ${CONNECTOR_CLI_NAME}.mjs message --file <path> [--file <path> ...] ["optional caption"]
-  Up to five photos, PDFs or text files, 10 MB each.
+  Up to five photos, PDFs, Word, Excel or text files, 10 MB each.
 
 Teach Twring words it mishears in calls and voice notes (names, people, projects, places):
   node ${CONNECTOR_CLI_NAME}.mjs words "Gowri" "Lightsail" [--agent <id>]
@@ -968,7 +968,6 @@ async function messageCommand(
           token: config.token,
           sessionScope: envSessionScope(),
           signal: stop.signal,
-          strict: true,
         });
         const outcome = await post(
           JSON.stringify({

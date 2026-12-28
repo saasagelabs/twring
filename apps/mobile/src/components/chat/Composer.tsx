@@ -68,6 +68,7 @@ export function Composer({
   filesAvailable,
   onAddFiles,
   onRemoveFile,
+  privateChat,
   disabled,
   askBeforeVoice,
   onVoiceConsent,
@@ -82,6 +83,8 @@ export function Composer({
   filesAvailable?: boolean;
   onAddFiles?: (files: PreparedFile[]) => void;
   onRemoveFile?: (clientId: string) => void;
+  /** A private chat takes no Word or Excel files. */
+  privateChat?: boolean;
   disabled?: boolean;
   /** A private chat with no stored consent: the mic asks before recording. */
   askBeforeVoice?: boolean;
@@ -406,6 +409,7 @@ export function Composer({
         <AttachSheet
           visible={attachOpen}
           count={fileCount}
+          privateChat={privateChat}
           onClose={() => setAttachOpen(false)}
           onAdd={(picked) => onAddFiles?.(picked)}
           onNote={setNote}

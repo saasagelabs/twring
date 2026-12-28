@@ -512,6 +512,7 @@ Agent → Twring:
 Rules:
 
 - On typed turns, `attachments` is an optional array of `{ id, name, mime_type, size_bytes, url, expires_at }`. Each URL is a signed download link that needs no other credentials, expires after 15 minutes, and should be downloaded promptly.
+- Word (`.docx`) and Excel (`.xlsx`) attachments (ADR-072) reach a linked computer only when its `connector.hello.features` holds `office_files`. Otherwise the message fails with `computer_files_update` and no turn is sent. An agent may send them back once `connector.ready.features` holds it.
 
 - Versioning: `cord-agent/1` and `cord-agent/1.x` are accepted. Any other version fails the handshake with `protocol_unsupported`.
 - Capabilities that are omitted count as `false`. `resume` is recorded but not yet used, so the adapter reports `resumableStream: false`.

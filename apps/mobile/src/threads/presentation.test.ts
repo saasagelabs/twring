@@ -1,5 +1,7 @@
 import type { Agent, ThreadMessage, ThreadSummary } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../api/client';
+import { apiErrorCopy } from '../api/errors';
 import {
   dateLabel,
   failedSendText,
@@ -337,6 +339,29 @@ describe('failedSendText', () => {
     expect(failedSendText('Claude Code', 'toString', 'The server said no.')).toBe(
       "Didn't go through: The server said no.",
     );
+  });
+
+  it('says which file problem it was', () => {
+    expect(failedSendText('Claude Code', 'computer_files_update', undefined)).toBe(
+      "Didn't go through: update Twring on your computer to send Word and Excel files.",
+    );
+    expect(
+      failedSendText(
+        'Claude Code',
+        undefined,
+        apiErrorCopy(
+          new ApiError(
+            'http',
+            'unsupported_file_type',
+            undefined,
+            undefined,
+            415,
+            undefined,
+            "This Word file has macros, so it can't be sent.",
+          ),
+        ).message,
+      ),
+    ).toBe("Didn't go through: This Word file has macros, so it can't be sent.");
   });
 
   it('says why a private message could not be sent, never "try again later"', () => {

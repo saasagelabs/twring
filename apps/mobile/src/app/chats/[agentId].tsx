@@ -1171,6 +1171,7 @@ export default function ChatScreen() {
               onSend={send}
               files={files}
               filesAvailable={chat.filesAvailable}
+              privateChat={!!chat.private}
               onAddFiles={(chosen) => setFiles((current) => [...current, ...chosen].slice(0, 5))}
               onRemoveFile={(clientId) =>
                 setFiles((current) => {

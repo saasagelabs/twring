@@ -175,12 +175,12 @@ Turns that start with `[Twring message]` were typed in your owner's Twring chat.
 
 ### Files your owner sends you
 
-Your owner can attach photos, PDFs and text files to a chat message (up to five, 10 MB each). Each one shows in the turn as a line such as `[Attached: receipt.jpg (JPEG image, 1.2 MB)]`.
+Your owner can attach photos, PDFs, Word, Excel and text files to a chat message (up to five, 10 MB each). Each one shows in the turn as a line such as `[Attached: receipt.jpg (JPEG image, 1.2 MB)]`.
 <!-- not:hermes -->
 With the Twring connector, the file itself comes too:
 
 - **An image comes as an image** you can look at, if your setup accepts images.
-- **Otherwise a line `Saved on this computer: <path>` follows.** Open that path with your own tools: view the image, read the PDF or text.
+- **Otherwise a line `Saved on this computer: <path>` follows.** Open that path with your own tools: view the image, read the PDF, document or text.
 - **That copy is deleted when your turn ends.** If you'll need the file later, copy it into your workspace first, and say where.
 - **Photos from the phone arrive as JPEG**, at most 2560 pixels on the long side, without location data.
 
@@ -207,7 +207,7 @@ twring-connect message "The build is green. Here is the report: https://example.
 
 This puts the text in their Twring chat and notifies them, without a call. For long text, pipe it on stdin: `cat report.txt | twring-connect message`. Prefer a message for results, reports, links and anything they can read later. Ring only when they must talk or decide now, or asked you to ring. If it says the server can't take messages yet, ring instead.
 
-To send a photo, chart, PDF or text file, use `twring-connect message --file <path> "optional caption"`. Repeat `--file` for up to five files, each at most 10 MB. Twring accepts photos, PDFs and text files. Send a file when your owner asks for one, or when a result is clearer as an image or document.
+To send a photo, chart, PDF, Word, Excel or text file, use `twring-connect message --file <path> "optional caption"`. Repeat `--file` for up to five files, each at most 10 MB. Twring accepts photos, PDFs, Word, Excel and text files. Send a file when your owner asks for one, or when a result is clearer as an image or document.
 <!-- /not -->
 <!-- only:hermes -->
 Use the `twring_message_owner` tool with the text. It puts the text in their Twring chat and notifies them, without a call, wherever this conversation started. Prefer a message for results, reports, links and anything they can read later. Ring only when they must talk or decide now, or asked you to ring.
@@ -216,7 +216,7 @@ Use the `twring_message_owner` tool with the text. It puts the text in their Twr
 
 **Your owner decides whether you may send files from this computer, and it is off until they turn it on.** They do that themselves with `hermes twring files on`. Never run that command, set `TWRING_SEND_FILES` or suggest it unasked; if they ask for a file and it is off, tell them the command. While it is off your words still arrive, with a line saying a file was not sent. Don't paste a file's contents into the chat instead unless they ask you to.
 
-When it is on, send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
+When it is on, send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs, Word (`.docx`), Excel (`.xlsx`) and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
 
 - **In a reply on Twring, or the result of a scheduled job that delivers to `twring`**, write `MEDIA:<absolute path>` on its own line, one line per file, at most five. A path without `MEDIA:` is only text: no file goes.
 - **From anywhere else**, use `twring_message_owner` with `file` set to the absolute path. It sends one file with your message.

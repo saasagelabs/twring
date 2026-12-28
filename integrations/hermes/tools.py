@@ -45,7 +45,7 @@ MESSAGE_DESCRIPTION = (
     "Send your owner a message in their Twring chat with you (a notification, no ring). Use it for "
     "results, progress and anything that can wait; use twring_ring_owner only when they must act now "
     "or asked to be rung. Send one message per thing, not one per step. `file` adds one file: a photo "
-    "(JPEG, PNG, WebP), PDF or text file (txt, md, csv, json), at most 10 MB. Files go "
+    "(JPEG, PNG, WebP), PDF, Word (docx), Excel (xlsx) or text file (txt, md, csv, json), at most 10 MB. Files go "
     "only if your owner turned that on (`hermes twring files on`): never run that or change it "
     "yourself. A result with file: not_sent means it is off: your words arrived without the file, "
     "with a line saying how to turn it on. If the result has `say`, "

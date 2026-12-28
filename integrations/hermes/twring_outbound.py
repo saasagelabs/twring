@@ -174,7 +174,7 @@ def send_message(text: str, file: Optional[str] = None) -> dict[str, Any]:
         else:
             delivery, why = _send_with_file(server, token, body, file)
     except FileRefused as refused:
-        return {"delivered": "none", "why": refused.code, "say": not_sent_line(file or "", refused.code)}
+        return {"delivered": "none", "why": refused.code, "say": not_sent_line(file or "", refused.code, refused.said)}
     except Exception as error:
         logger.debug("Twring: message not delivered (%s)", _why(error))
         return {"delivered": "none", "why": _why(error)}

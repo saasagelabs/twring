@@ -6,8 +6,10 @@ import {
   APPROVAL_HOLD_MS,
   CONNECTOR_APPROVALS_MAX_PENDING,
   DEMO_AGENT_ID,
+  isOfficeMime,
   MAX_ACTIVITY_LABEL_CHARS,
   MAX_STORED_AGENT_MESSAGE_CHARS,
+  OFFICE_FILES_FEATURE,
   parseConnectorEndpoint,
   SEALED_TURN_IDLE_MS,
   SEALED_FILES_FEATURE,
@@ -40,7 +42,6 @@ import { ApprovalRings, approvalLine } from './approval-rings';
 import { FileStoreError, ThreadStoreError, type SqliteThreadStore } from './store';
 import type { FileService } from '../files/service';
 import { fetchAgentFile, FetchAgentFileError } from '../files/fetch-agent-file';
-import { sniffFile } from '../files/sniff';
 import { withQuote } from './quote';
 import { PRIVATE_PUSH_TEXT, PRIVATE_RING_REASON } from '../e2e/guard';
 import { PrivateIdle } from './private-idle';
@@ -234,6 +235,8 @@ const fileLabels: Record<string, string> = {
   'text/markdown': 'Markdown',
   'text/csv': 'CSV',
   'application/json': 'JSON',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'Word document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'Excel workbook',
 };
 const fileSize = (bytes: number) =>
   bytes < 1024
@@ -2164,6 +2167,7 @@ export class ThreadService {
     // Fetches and accepted ids both count: an agent cannot make Twring fetch more than five urls.
     let fileAttempts = 0;
     let fileFailure: string | undefined;
+    let fileRefusal: string | undefined;
     let cut = false;
     // The hang-up marker is for calls; a chat never shows it and it ends nothing here.
     let markerCarry = '';
@@ -2255,6 +2259,17 @@ export class ThreadService {
       if (updated && !run.discarded) this.upsert(userId, updated);
       // Deleted before its turn began: nothing is left to send.
       if (!updated || run.discarded || run.stopped) return;
+      // A computer from before Word and Excel files drops the whole turn without a word, so it is
+      // never sent there. Offline, the message waits below and is checked when the computer is back.
+      if (
+        message.attachments?.some((file) => isOfficeMime(file.mime_type)) === true &&
+        record.protocol === 'cord-connector' &&
+        this.options.agentStatus(userId, record) === 'online' &&
+        this.options.computerSupports?.(record, OFFICE_FILES_FEATURE) !== true
+      ) {
+        errorCode = 'computer_files_update';
+        return;
+      }
       const adapterPromise = this.options.agentFactory(userId, record, run.control)(message.id);
       void adapterPromise.then(
         (adapter) => {
@@ -2353,6 +2368,7 @@ export class ThreadService {
             );
             continue;
           }
+          fileRefusal = undefined;
           try {
             if (!this.options.files) throw new FetchAgentFileError('blocked');
             if (event.file_id) {
@@ -2377,8 +2393,15 @@ export class ThreadService {
               const fetched = await fetchAgentFile(event.url, run.controller.signal, {
                 env: this.options.fileFetchEnv ?? 'production',
               });
-              const type = sniffFile(fetched.bytes, fetched.contentType, event.name);
-              if (!type) throw new FetchAgentFileError('blocked');
+              const { type, refusal } = this.options.files.check(
+                fetched.bytes,
+                fetched.contentType,
+                event.name,
+              );
+              if (refusal !== undefined) {
+                fileRefusal = refusal;
+                throw new FetchAgentFileError('blocked');
+              }
               const saved = await this.options.files.upload({
                 userId,
                 agentId,
@@ -2406,7 +2429,7 @@ export class ThreadService {
                 ? "A file couldn't be saved: storage is full."
                 : code === 'files_daily_limit'
                   ? "A file couldn't be saved: the daily file limit is reached."
-                  : "A file couldn't be saved.";
+                  : `A file couldn't be saved.${fileRefusal === undefined ? '' : ` ${fileRefusal}`}`;
           }
           continue;
         }

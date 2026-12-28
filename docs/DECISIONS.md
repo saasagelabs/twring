@@ -2931,3 +2931,59 @@ the Agents screen from `GET /v1/me/notice`.
 ### Rollback
 
 Set `TWRING_UPDATE_CHECK=off`, or publish an image without the check.
+
+## ADR-072: Word and Excel files in chats (2026-12-29)
+
+**Status:** Accepted for 1.2.0 (owner, 2026-12-29)
+**Amends:** ADR-045 (what a chat's files may be); private chats are unchanged
+
+### Context
+
+People ask their agents for documents and spreadsheets, and send them their own. Chats carried photos,
+PDFs and text files only. A .docx or .xlsx is a zip file: it can hold programs, other files, or a small
+file that opens into a huge one. Older apps read a message page with a closed list of file types, so one
+new type in it would make the whole chat fail to load, and an older computer drops the whole turn.
+
+### Decision
+
+- `.docx` and `.xlsx` are taken from the phone, from a computer, from Hermes and from AI apps, at most
+  10 MB, as before. The type comes from the content, never from the name or the sender's word.
+- **Refused, each with one plain sentence:** macros, ActiveX controls, files put inside (OLE objects,
+  other documents), a password, templates, the old `.doc` and `.xls`, `.xlsb`, a damaged file, a name that
+  says the other program, and a file over 150 MB or 2,000 parts once opened. The sentence travels in the
+  `message` of `unsupported_file_type` (415), and the app, the connector and the Hermes plugin show it.
+- **The check** (`apps/gateway/src/files/office.ts`) reads the zip's directory from memory, writes nothing
+  to disk, and opens only what decides, each with its own cap and one for the whole file: the list of
+  content types (256 KB), every list of relationships, links to other workbooks, and the workbooks Word
+  keeps for its charts, which must pass the same check as a sent workbook (one level only). Every entry's
+  own header must agree with the directory, entries may not overlap, and nothing may sit before, between
+  or after them.
+- **What a file brings in from outside** is refused: a template on the web or a server, objects, frames,
+  sub-documents, chunks, and an Excel link to a program (`ddeLink`, `oleLink`). Allowed, because ordinary
+  files have them: web links, pictures on the web, links to other workbooks, a template on the person's
+  own disk, and the workbook a Word chart was linked to (on the web or their own disk).
+- **Also refused:** rich text and parts named like a program (`.exe`, `.js` and so on).
+- **Looser than first planned, because ordinary programs need it:** sizes after the data (streamed zips),
+  extra fields, a zip64 field in an entry's own header, folders written with a backslash (older .NET),
+  a main part under another name (Word on the web), a type listed but not used (SheetJS), printer
+  settings, and in Word one workbook per chart, where Word keeps the chart's numbers.
+- **`office_files`** is the feature an app says in `x-twring-features` and a computer in
+  `connector.hello`; the server says it in `connector.ready`. Without it:
+  - an app gets the message without the file and with the line "[File: name. Update Twring to open it.]",
+    the media page leaves the file out, and its own upload of one is refused;
+  - a computer is never sent the turn: the message fails with `computer_files_update`.
+- What an older app gets is a list with one entry per feature (`DOWNGRADES` in
+  `threads/approval-details.ts`). A later kind of message adds its entry there.
+- **Private chats take neither type.** The server cannot check a sealed file, and an older phone of the
+  same person could not show it.
+
+### Known limits
+
+- Connections, web add-ins and `DDEAUTO` fields stay allowed: Office asks before running them.
+- A picture on the web is fetched when the document is opened, which tells its server so.
+- The check does not read every part's content. Twring never opens a file itself: the person's own Word or
+  Excel does, with its own protections.
+
+### Rollback
+
+`OFFICE_FILES_ENABLED=false` refuses new ones. Those already in chats stay, and still open.

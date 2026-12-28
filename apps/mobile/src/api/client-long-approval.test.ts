@@ -4,7 +4,7 @@ import { createTwringApi } from './client';
 
 const AGENT = 'agt_abcdefghij0123456789';
 const MESSAGE = `msg_${'a'.repeat(20)}`;
-const FEATURES = 'sealed_chat,approval_detail';
+const FEATURES = 'sealed_chat,approval_detail,office_files';
 const card = {
   id: MESSAGE,
   agent_id: AGENT,

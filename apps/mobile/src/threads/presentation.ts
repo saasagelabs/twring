@@ -203,7 +203,10 @@ const KNOWN_ERRORS: Record<string, string> = {
   too_long: 'this message is too long. Shorten it and send again.',
   seal_failed: "Twring couldn't make this message private. Try again.",
   file_too_large: 'this file is over 10 MB. Send a smaller one.',
-  unsupported_file_type: 'Twring can send photos, PDFs and text files. This file is another type.',
+  private_office_file: "Word and Excel files can't be sent in a private chat yet.",
+  computer_files_update: 'update Twring on your computer to send Word and Excel files.',
+  unsupported_file_type:
+    'Twring can send photos, PDFs, Word, Excel and text files. This file is another type.',
 };
 
 export type TextSegment =

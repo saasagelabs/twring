@@ -2301,13 +2301,13 @@ async def test_a_sixth_file_in_a_turn_is_posted_as_its_own_message(linked, sendi
 async def test_a_file_during_a_call_is_posted_to_the_chat(linked, sending):
     adapter, fake, events = linked
     event = await turn(fake, events, "Send me the chart", turn_id="o1")
-    answer = f"I sent it to your chat.\nMEDIA:{sending.make('chart.png')}\nMEDIA:{sending.make('a.docx')}"
+    answer = f"I sent it to your chat.\nMEDIA:{sending.make('chart.png')}\nMEDIA:{sending.make('a.pptx')}"
     await run(adapter, event, lambda event: streamed(adapter, event, answer))
     await fake.wait_for(lambda m: m["type"] == "done")
     assert [m["type"] for m in of_turn(fake, "o1")] == ["text.start", "text.delta", "text.end", "done"]
     assert said(fake, "o1") == "I sent it to your chat."
     assert [p["text"] for p in sending.posts] == [
-        "", "I could not send a.docx: Twring can send photos, PDFs and text files only."]
+        "", "I could not send a.pptx: Twring can send photos, PDFs, Word, Excel and text files only."]
 
 
 async def test_a_file_after_hang_up_follows_the_calls_answer_into_the_chat(linked, sending):
@@ -2333,14 +2333,14 @@ async def test_a_scheduled_jobs_file_never_joins_an_open_typed_turn(linked, send
 
     async def answer(event):
         # Cron sends from its own thread; the metadata of a file does not name the job.
-        files = [(sending.make("nightly.csv"), False), (sending.make("nightly.docx"), False)]
+        files = [(sending.make("nightly.csv"), False), (sending.make("nightly.pptx"), False)]
         errors.extend(await asyncio.to_thread(
             _send_media_via_adapter, adapter, "owner", files, {"notify": True}, asyncio.get_running_loop(), {"id": "j1"}))
         await streamed(adapter, event, "Hi.")
 
     await run(adapter, event, answer)
     await fake.wait_for(lambda m: m["type"] == "done")
-    refused = "I could not send nightly.docx: Twring can send photos, PDFs and text files only."
+    refused = "I could not send nightly.pptx: Twring can send photos, PDFs, Word, Excel and text files only."
     assert said(fake, "o1") == "Hi." and not any(m["type"] == "file" for m in fake.agent_frames())
     assert [(p["text"], len(p.get("file_ids", []))) for p in sending.posts] == [("", 1), (refused, 0)]
     assert len(errors) == 1 and refused in errors[0]
@@ -2411,14 +2411,14 @@ async def test_a_refused_file_is_said_once_in_plain_words_and_reported_as_failed
     adapter._send_files = watched
 
     async def answer(event):  # not streamed: here Hermes adds its own notice about a failed file
-        return "Done.\n" + "\n".join(f"MEDIA:{sending.make(n)}" for n in ("report.docx", "clip.mp4", "note.mp3"))
+        return "Done.\n" + "\n".join(f"MEDIA:{sending.make(n)}" for n in ("report.pptx", "clip.mp4", "note.mp3"))
 
     await run(adapter, event, answer)
     await fake.wait_for(lambda m: m["type"] == "done")
-    why = "Twring can send photos, PDFs and text files only."
+    why = "Twring can send photos, PDFs, Word, Excel and text files only."
     assert said(fake, "o1").split("\n\n")[0] == "Done."
     assert sorted(said(fake, "o1").split("\n\n")[1:]) == [
-        f"I could not send {n}: {why}" for n in ("clip.mp4", "note.mp3", "report.docx")]
+        f"I could not send {n}: {why}" for n in ("clip.mp4", "note.mp3", "report.pptx")]
     assert [r.success for r in results] == [False] * 3 and sending.uploads == sending.posts == []
 
 
@@ -2524,8 +2524,8 @@ def standalone(sending, linked, monkeypatch):
 
 
 async def test_a_job_without_the_gateway_sends_its_files_and_warns_about_a_refused_one(standalone, sending):
-    result = await standalone("Nightly report.", sending.make("a.csv"), sending.make("b.docx"), sending.make("c.png"))
-    refused = "I could not send b.docx: Twring can send photos, PDFs and text files only."
+    result = await standalone("Nightly report.", sending.make("a.csv"), sending.make("b.pptx"), sending.make("c.png"))
+    refused = "I could not send b.pptx: Twring can send photos, PDFs, Word, Excel and text files only."
     assert result["success"] and result["message_id"] == MESSAGE_ID and result["warnings"] == [refused]
     [post] = sending.posts
     assert post["text"] == f"Nightly report.\n\n{refused}" and len(post["file_ids"]) == 2
@@ -2537,8 +2537,8 @@ async def test_a_job_whose_result_is_only_a_file_is_delivered(standalone, sendin
 
 
 async def test_a_job_with_only_refused_files_is_an_error_the_owner_reads_too(standalone, sending):
-    result = await standalone("", sending.make("b.docx"))
-    assert not result.get("success") and "b.docx" in result["error"]
+    result = await standalone("", sending.make("b.pptx"))
+    assert not result.get("success") and "b.pptx" in result["error"]
     assert [p["text"] for p in sending.posts] == [result["error"]]
 
 

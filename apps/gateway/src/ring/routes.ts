@@ -62,7 +62,6 @@ import {
   sealedUploadBody,
   sendSealedBytes,
 } from '../files/sealed';
-import { sniffFile } from '../files/sniff';
 import type { FileService } from '../files/service';
 import { FileStoreError } from '../threads/store';
 import type { E2eDeviceStore } from '../e2e/devices-store';
@@ -436,16 +435,12 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
             return sendError(reply, 400, 'bad_request', 'File is empty.');
           if (!query.sealed && request.body.length > MAX_FILE_BYTES)
             return sendError(reply, 413, 'file_too_large', 'The file is too large.');
-          const type = query.sealed
+          const checked = query.sealed
             ? undefined
-            : sniffFile(request.body, request.headers['content-type'], query.name);
-          if (!query.sealed && !type)
-            return sendError(
-              reply,
-              415,
-              'unsupported_file_type',
-              'This file type is not supported.',
-            );
+            : options.files!.check(request.body, request.headers['content-type'], query.name);
+          if (checked?.refusal !== undefined)
+            return sendError(reply, 415, 'unsupported_file_type', checked.refusal);
+          const type = checked?.type;
           try {
             const result = await options.files!.upload({
               userId: recipient,
