@@ -58,9 +58,8 @@ import {
   ACK_LINE_FIRST_AFTER_MS,
   CUE_FINISH_GRACE_MS,
   GENERIC_PROGRESS_LINE_AFTER_MS,
-  HEARD_GENERIC_AFTER_MS,
+  HEARD_GENERIC_GAPS_MS,
   HEARD_LINE_AFTER_MS,
-  HEARD_LINE_GIVE_UP_MS,
   MAX_PROGRESS_LINES,
   OPENING_TURN_QUIET_MS,
   PRESENCE_TONE_AFTER_MS,
@@ -584,7 +583,16 @@ interface Turn {
   genericProgressSaid: boolean;
   /** When the heard-line was said for this turn (once). Progress lines then go on though muted. */
   heardLineAt?: number;
-  /** The caller asked for quiet ("one second"): no heard-line, and nothing more after one. */
+  /** "Still working on it." said since the heard-line: each waits longer than the one before. */
+  heardGenerics: number;
+  /** When the caller last heard this turn's speech, or a whole "one moment"; at first, its commit. */
+  lastHeardAt: number;
+  /** Speech or "one moment" came after the words that wait: it began since they were queued. */
+  heardSinceQueued: boolean;
+  /**
+   * The caller asked for quiet ("one second"): no heard-line, and nothing more after one, until a
+   * request of theirs is queued.
+   */
   quietAsked: boolean;
   /** The owner heard an acknowledgement for this request, here or in a turn it took in (ADR-032). */
   acked: boolean;
@@ -1717,21 +1725,20 @@ export class ConversationController {
     if (turn.approval !== undefined) return; // a question is open: no line over it
     if (turn.generationId !== undefined || turn.heldSpeech.trim() !== '' || this.cue !== undefined)
       return;
-    const quiet = turn.heardLineAt !== undefined && turn.quietAsked;
-    if (this.options.acknowledge === true && !turn.acked && turn.visible === '' && !quiet) {
+    const lined = turn.heardLineAt !== undefined;
+    if (this.options.acknowledge === true && !turn.acked && turn.visible === '' && !lined) {
       this.acknowledge(turn);
       return;
     }
-    // The heard-line said the same a moment ago, or the caller asked for quiet after it.
-    const heardAt = turn.heardLineAt;
-    const saidEnough =
-      heardAt !== undefined &&
-      (turn.quietAsked || this.options.scheduler.now() - heardAt < HEARD_GENERIC_AFTER_MS);
-    if (saidEnough || turn.genericProgressSaid || turn.progressLines >= MAX_PROGRESS_LINES) {
+    // After a heard-line: a line said nearly the same a moment ago, or the caller asked for quiet.
+    const sinceLine = this.options.scheduler.now() - (turn.lastLineAt ?? 0);
+    const saidEnough = lined
+      ? turn.quietAsked || sinceLine < HEARD_GENERIC_GAPS_MS[0]
+      : turn.genericProgressSaid;
+    if (saidEnough || turn.progressLines >= MAX_PROGRESS_LINES) {
       this.playTone(turn);
       return;
     }
-    turn.genericProgressSaid = true;
     this.sayProgress(turn, undefined, 'generic');
   }
 
@@ -1766,7 +1773,6 @@ export class ConversationController {
     if (source === 'owner' && current !== undefined && this.keepsWorking(current, text)) return;
     if (current !== undefined && this.mustWaitBehind(current)) {
       this.queueTurn(current, text, startedAt);
-      if (isFloorControl(echoWords(text), this.language)) current.quietAsked = true;
       this.armHeard(current);
       this.releaseHeldSpeech(current); // what the agent said meanwhile waited for these words
       return;
@@ -1856,6 +1862,8 @@ export class ConversationController {
       turns: (previous?.turns ?? 0) + 1,
     };
     this.queued = queued;
+    // A request after "one second" is waited for like any other.
+    current.quietAsked = isFloorControl(echoWords(text), this.language);
     this.log('turn_queued', {
       turn_id: current.id,
       queued_turns: queued.turns,
@@ -1980,6 +1988,9 @@ export class ConversationController {
       lastTextAt: this.options.scheduler.now(),
       progressLines: 0,
       genericProgressSaid: false,
+      heardGenerics: 0,
+      lastHeardAt: this.options.scheduler.now(),
+      heardSinceQueued: false,
       quietAsked: false,
       // One acknowledgement per request: a follow-up to a turn that was acknowledged and not yet
       // answered (merged or not) gets none.
@@ -2089,6 +2100,8 @@ export class ConversationController {
           !turnOfLine.agentDone
         ) {
           turnOfLine.lastTextAt = this.options.scheduler.now();
+          turnOfLine.lastHeardAt = turnOfLine.lastTextAt;
+          turnOfLine.heardSinceQueued = true;
           this.scheduleProgress(turnOfLine);
         }
         // Words that waited for this line (or for the approval it was about) to end play now.
@@ -2104,9 +2117,11 @@ export class ConversationController {
     }
     const turn = this.turn;
     if (turn === undefined || turn.generationId !== generationId) return;
+    if (state === 'playing' || turn.speaking) turn.lastHeardAt = this.options.scheduler.now();
     switch (state) {
       case 'playing':
         turn.speaking = true;
+        turn.heardSinceQueued = true;
         // The previous answer playing is not this turn's: it still counts as unheard.
         if (!turn.inherited) {
           turn.heard = true;
@@ -2466,7 +2481,10 @@ export class ConversationController {
       this.timer(turn, 'total', turn.totalBudgetRemaining);
     }
     turn.lastTextAt = this.options.scheduler.now();
+    turn.lastHeardAt = turn.lastTextAt;
     this.scheduleProgress(turn);
+    // Words that wait, from before the question or during it, are answered as if said now.
+    if (this.queued !== undefined) this.armHeard(turn);
     if (decision === 'deny' && (by === 'voice' || by === 'tap'))
       this.speakCue(() => LINES[this.language].approvalDenied, 'approval');
     // Words that waited for the question play now; after a no, once Twring's line has ended
@@ -2601,7 +2619,8 @@ export class ConversationController {
    * while an ended generation is still playing out (appending to it would be lost).
    */
   private speak(turn: Turn, text: string): void {
-    if (turn.muted || turn.unread) return;
+    // Words held from before the unreadable part still play: left there, the turn would never end.
+    if (turn.muted || (turn.unread && text !== '')) return;
     if (this.unreadable(turn.heldSpeech + text)) {
       if (this.unreadable(turn.heldSpeech)) turn.heldSpeech = '';
       const begun = turn.generationId !== undefined && !turn.inherited;
@@ -3116,7 +3135,7 @@ export class ConversationController {
     if (turn.approval !== undefined) return;
     if (this.options.presenceCues !== true || turn.agentDone) return;
     if (turn.progressLines >= MAX_PROGRESS_LINES) return;
-    let due = turn.lastTextAt + PROGRESS_LINE_AFTER_MS;
+    let due = this.silentSince(turn) + PROGRESS_LINE_AFTER_MS;
     if (turn.lastLineAt !== undefined)
       due = Math.max(due, turn.lastLineAt + PROGRESS_LINE_REPEAT_MS);
     if (turn.lastProgressCheckAt !== undefined)
@@ -3128,31 +3147,45 @@ export class ConversationController {
 
   /**
    * The caller's words now wait behind `turn`: unless something is heard first, one line says so
-   * (ADR-028). More words start the wait again.
+   * (ADR-028). More words start the wait again. Once it was said, the progress lines go on.
    */
   private armHeard(turn: Turn): void {
     if (this.options.presenceCues !== true || this.options.heardLine !== true) return;
-    if (turn.heardLineAt !== undefined || turn.quietAsked || turn.agentDone) return;
+    if (turn.quietAsked || turn.agentDone) return;
+    if (turn.heardLineAt !== undefined) {
+      this.scheduleProgress(turn);
+      return;
+    }
+    turn.heardSinceQueued = false;
     const armedAt = this.options.scheduler.now();
     this.presenceTimer(turn, 'heard', HEARD_LINE_AFTER_MS, () => this.heardDue(turn, armedAt));
   }
 
   /**
    * "Got it, still working on it.", once per turn, also on a turn the caller talked over: its
-   * answer stays silent, but they must not wait for it in silence. Waits a while for a quiet
-   * moment, then is dropped.
+   * answer stays silent, but they must not wait for it in silence. Waits for a quiet moment with
+   * the phone in the call. An approval settled, or a request after "one second", arms it again.
    */
   private heardDue(turn: Turn, armedAt: number): void {
     if (this.closed || this.turn !== turn || turn.agentDone || turn.approval !== undefined) return;
     if (turn.heardLineAt !== undefined || turn.quietAsked || this.queued === undefined) return;
-    // The agent, or another line, was heard after the caller's words.
-    if (!turn.muted && Math.max(turn.lastTextAt, turn.lastLineAt ?? 0) > armedAt) return;
     const now = this.options.scheduler.now();
+    // The agent, or another line, was heard after the caller's words: due only if a long silence
+    // follows. Speech that was already playing over them and has ended since is no answer to them.
+    const lastLineAt = turn.lastLineAt ?? 0;
+    const heardAt = Math.max(turn.lastHeardAt, lastLineAt);
+    if (heardAt > armedAt) {
+      const answered = turn.heardSinceQueued || lastLineAt > armedAt;
+      const due = heardAt + (answered ? HEARD_GENERIC_GAPS_MS[0] : HEARD_LINE_AFTER_MS);
+      turn.heardSinceQueued = false;
+      const wait = Math.max(0, due - now);
+      this.presenceTimer(turn, 'heard', wait, () => this.heardDue(turn, heardAt));
+      return;
+    }
     if (this.lineMustWait(turn) || this.callerBusyOrAway()) {
-      if (now - armedAt < HEARD_LINE_AFTER_MS + HEARD_LINE_GIVE_UP_MS)
-        this.presenceTimer(turn, 'heard', PROGRESS_LINE_RECHECK_MS, () =>
-          this.heardDue(turn, armedAt),
-        );
+      this.presenceTimer(turn, 'heard', PROGRESS_LINE_RECHECK_MS, () =>
+        this.heardDue(turn, armedAt),
+      );
       return;
     }
     turn.heardLineAt = now;
@@ -3164,6 +3197,14 @@ export class ConversationController {
     });
     this.speakCue(() => LINES[this.language].heardWorking, 'heard', turn);
     this.scheduleProgress(turn);
+  }
+
+  /**
+   * Since when the turn's silence counts. After a heard-line, from what the caller really heard:
+   * the text of a muted answer, or a code block only the screen shows, ends no silence.
+   */
+  private silentSince(turn: Turn): number {
+    return turn.heardLineAt === undefined ? turn.lastTextAt : turn.lastHeardAt;
   }
 
   /** Someone is speaking, or words wait to be spoken: no line of Twring's now. */
@@ -3195,6 +3236,8 @@ export class ConversationController {
   private progressDue(turn: Turn): void {
     if (turn.approval !== undefined) return;
     if (this.closed || this.turn !== turn || turn.agentDone) return;
+    // Answering a "hello?" may have used the last one up after this was armed.
+    if (turn.progressLines >= MAX_PROGRESS_LINES) return;
     const heardAt = turn.heardLineAt;
     if (heardAt === undefined) {
       if (turn.muted || turn.yielded) return;
@@ -3204,17 +3247,20 @@ export class ConversationController {
       return;
     }
     const now = this.options.scheduler.now();
-    if (now - turn.lastTextAt < PROGRESS_LINE_AFTER_MS) {
+    const silentSince = this.silentSince(turn);
+    if (now - silentSince < PROGRESS_LINE_AFTER_MS) {
       this.scheduleProgress(turn);
       return;
     }
     let label = spokenActivityLabel(turn.activity);
-    let genericDue = turn.lastTextAt + GENERIC_PROGRESS_LINE_AFTER_MS;
+    let genericDue = silentSince + GENERIC_PROGRESS_LINE_AFTER_MS;
     if (heardAt !== undefined) {
       // Nothing new to name (or a language that never names it): the wait may be minutes long, so
-      // the generic line still comes, once, well after the heard-line.
+      // the generic line still comes, at growing gaps.
       if (label === turn.lastSpokenProgressLabel || this.language !== 'en') label = undefined;
-      genericDue = Math.max(genericDue, heardAt + HEARD_GENERIC_AFTER_MS);
+      const last = HEARD_GENERIC_GAPS_MS.length - 1;
+      const gap = HEARD_GENERIC_GAPS_MS[Math.min(turn.heardGenerics, last)] ?? 0;
+      genericDue = Math.max(genericDue, (turn.lastLineAt ?? heardAt) + gap);
     }
     if (label === undefined && now < genericDue) {
       // Nothing real to say yet: "Still working on it." only after a long silence.
@@ -3222,24 +3268,27 @@ export class ConversationController {
       return;
     }
     if (
-      (label === undefined &&
-        (turn.genericProgressSaid ||
-          (heardAt === undefined && turn.lastSpokenProgressLabel !== undefined))) ||
-      (label !== undefined && label === turn.lastSpokenProgressLabel)
+      heardAt === undefined &&
+      ((label === undefined &&
+        (turn.genericProgressSaid || turn.lastSpokenProgressLabel !== undefined)) ||
+        (label !== undefined && label === turn.lastSpokenProgressLabel))
     ) {
       turn.lastProgressCheckAt = now;
       this.scheduleProgress(turn);
       return;
     }
     const labelKind = label === undefined ? 'generic' : (turn.activityKind ?? 'activity');
-    if (label === undefined) turn.genericProgressSaid = true;
-    else turn.lastSpokenProgressLabel = label;
+    if (label !== undefined) turn.lastSpokenProgressLabel = label;
     this.sayProgress(turn, label === undefined ? undefined : turn.activity, labelKind);
   }
 
   /** Speaks one progress line, counts it, and arms the next. */
   private sayProgress(turn: Turn, activity: string | undefined, labelKind: string): void {
     turn.progressLines += 1;
+    if (labelKind === 'generic') {
+      turn.genericProgressSaid = true;
+      if (turn.heardLineAt !== undefined) turn.heardGenerics += 1;
+    }
     turn.lastLineAt = this.options.scheduler.now();
     this.log('progress_line', {
       turn_id: turn.id,

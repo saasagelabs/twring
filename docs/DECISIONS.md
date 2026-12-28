@@ -755,17 +755,21 @@ owner talked over got no Twring line at all.
 
 - **The heard-line.** When the owner's words are queued behind a working turn and nothing is heard
   for 3 s (`HEARD_LINE_AFTER_MS`, from their last words), Twring says "Got it, still working on it."
-  in the call's language, once per turn, also on a turn they talked over. It waits up to 10 s more
-  (`HEARD_LINE_GIVE_UP_MS`) while anyone speaks or the phone is away, then is dropped. Never after
-  the owner asked for quiet (floor-control words such as "one second"), during an approval, or once
-  the agent is done.
+  in the call's language, once per turn, also on a turn they talked over. While anyone speaks, or
+  the phone is away, it waits and plays when that is over. During an approval there is none; once
+  the approval settles, words still queued get it 3 s later.
+- **Something heard first.** If the agent speaks, or another Twring line plays, after those words,
+  the heard-line comes only after 45 s of silence since. Text that only the screen shows (a code
+  block, a muted answer) is not something heard.
+- **Quiet.** Floor-control words ("one second" over the agent, "sorry") stop it. A request queued
+  after them is waited for like any other, so it lifts the quiet. A stop request ends the turn.
 - **After it, progress lines go on**, though the turn is muted, while the owner's words still wait:
-  lines that name a new activity, with the gap and cap above, and "Still working on it." at most
-  once, 45 s or more after the heard-line (`HEARD_GENERIC_AFTER_MS`), also when an activity was
-  named before. Outside English, where activities are not named, only that one line. If the owner
-  asks for quiet or says stop after the heard-line, nothing more is said about that turn.
-- Unchanged: the muted answer itself is never spoken, and a muted turn with no heard-line (a
-  barge-in that was only noise, or a request for quiet) stays silent.
+  lines that name a new activity, with the gap and cap above, and otherwise "Still working on it."
+  45 s after the line before it, then 90 s, then every 180 s (`HEARD_GENERIC_GAPS_MS`). Outside
+  English, where activities are not named, only that line. All of a turn's progress lines count
+  towards the one cap of 4. "Hello?" within 45 s of a line gets the tone, not "One moment.".
+- Unchanged: the muted answer itself is never spoken, a turn with no heard-line keeps the rules
+  above, and a barge-in that was only noise stays silent.
 - It is a Twring line like the others: echo-matched, cut by the owner or the agent's first words,
   never sent to the agent, not in captions or the transcript. Logged `heard_line` with `turn_id`,
   `muted` and `queued_turns`.

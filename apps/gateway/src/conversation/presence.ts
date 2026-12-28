@@ -28,10 +28,11 @@ export const PROGRESS_LINE_RECHECK_MS = 1_000;
  * heard ("Got it, still working on it."), once per turn.
  */
 export const HEARD_LINE_AFTER_MS = 3_000;
-/** The heard-line waits at most this much longer for a moment it can play in, then is dropped. */
-export const HEARD_LINE_GIVE_UP_MS = 10_000;
-/** After the heard-line, "Still working on it." says nearly the same: not before this. */
-export const HEARD_GENERIC_AFTER_MS = 45_000;
+/**
+ * On a turn with a heard-line, "Still working on it." comes this long after the line before it: the
+ * first time, the second, and every later one. A wait of minutes is never all silence.
+ */
+export const HEARD_GENERIC_GAPS_MS = [45_000, 90_000, 180_000] as const;
 /** No progress line in an answered ring's opening turn before this (the agent speaks first). */
 export const OPENING_TURN_QUIET_MS = 2_000;
 

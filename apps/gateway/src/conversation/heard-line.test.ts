@@ -8,13 +8,13 @@ import { ConversationController, isFloorControl, type SpeechOutput } from './con
 import { echoWords } from './echo';
 import { LINES, type LineLanguage } from './lines';
 import {
-  HEARD_GENERIC_AFTER_MS,
+  HEARD_GENERIC_GAPS_MS,
   HEARD_LINE_AFTER_MS,
-  HEARD_LINE_GIVE_UP_MS,
   MAX_PROGRESS_LINES,
   PROGRESS_LINE_REPEAT_MS,
 } from './presence';
 
+const [FIRST_GAP, SECOND_GAP, LAST_GAP] = HEARD_GENERIC_GAPS_MS;
 const LANGUAGES = Object.keys(LINES) as LineLanguage[];
 const HEARD = LINES.en.heardWorking;
 const heardLines = new Set(LANGUAGES.map((l) => LINES[l].heardWorking));
@@ -93,7 +93,16 @@ class Run {
 
 /** The controller's own view, for checks the outside cannot make. */
 interface Inside {
-  turn?: { id: string; muted: boolean; agentDone: boolean; approval?: object };
+  turn?: {
+    id: string;
+    muted: boolean;
+    agentDone: boolean;
+    approval?: object;
+    generationId?: string;
+    heldSpeech: string;
+  };
+  cue?: { kind: string };
+  heldShort?: object;
   queued?: { text: string };
 }
 
@@ -321,7 +330,7 @@ describe('the heard-line after talking over a working agent (ADR-028)', () => {
     await t.say(MORE);
     const from = t.now();
     await t.wait(60_000);
-    expect(t.lines().map((line) => line.kind)).toEqual(['generic', 'heard']);
+    expect(t.lines().map((line) => line.kind)).toEqual(['generic', 'heard', 'generic']);
     expect(t.heard()[0]!.at).toBe(from + HEARD_LINE_AFTER_MS);
   });
 
@@ -335,16 +344,28 @@ describe('the heard-line after talking over a working agent (ADR-028)', () => {
     expect(t.heard().map((line) => line.at)).toEqual([from + HEARD_LINE_AFTER_MS]);
   });
 
-  it('C: "one second" over the agent stays silent, and so do later words on that turn', async () => {
+  it('C: "one second" over the agent stays silent until a real request is queued', async () => {
     const t = await talking();
     await t.say('one second');
     await t.wait(60_000);
     expect(t.lines()).toEqual([]);
+    await t.say('sorry');
+    await t.wait(60_000);
+    expect(t.lines()).toEqual([]);
     await t.say(MORE);
+    const from = t.now();
+    await t.wait(30_000);
+    expect(t.heard().map((line) => line.at)).toEqual([from + HEARD_LINE_AFTER_MS]);
+    await t.runs[0]!.done();
+    expect(t.sent()).toEqual([REQUEST, `sorry ${MORE}`]);
+  });
+
+  it('C: floor words after the request silence it again', async () => {
+    const t = await cutAndQueued();
+    await t.wait(1_000);
+    await t.say('sorry');
     await t.wait(120_000);
     expect(t.lines()).toEqual([]);
-    await t.runs[0]!.done();
-    expect(t.sent()).toEqual([REQUEST, MORE]);
   });
 
   it('D: a barge-in that was noise stays as it was', async () => {
@@ -416,21 +437,73 @@ describe('the heard-line after talking over a working agent (ADR-028)', () => {
   });
 
   it.each(['talking', 'loud', 'away'] as const)(
-    'is dropped when the caller is %s past the give-up time',
+    'waits however long the caller is %s, then plays',
     async (why) => {
       const t = await cutAndQueued();
       if (why === 'talking') t.conversation.userSpeechStarted();
       if (why === 'loud') t.phone.loud = true;
       if (why === 'away') t.phone.present = false;
-      await t.wait(HEARD_LINE_AFTER_MS + HEARD_LINE_GIVE_UP_MS + 1_000);
+      await t.wait(60_000);
+      expect(t.lines()).toEqual([]);
+      expect(t.conversation.retainedState().turnTimers).toBeLessThanOrEqual(4);
       if (why === 'talking') t.conversation.userSpeechDiscarded();
       t.phone.loud = false;
       t.phone.present = true;
-      await t.wait(60_000);
-      expect(t.lines()).toEqual([]);
-      expect(t.conversation.retainedState().turnTimers).toBeLessThanOrEqual(3);
+      await t.wait(1_000);
+      expect(t.lines().map((line) => line.kind)).toEqual(['heard']);
     },
   );
+
+  it.each(['cut', 'quiet'] as const)(
+    'plays 3 s after an approval settles, for words from before or during it (%s)',
+    async (how) => {
+      for (const when of ['before', 'during'] as const) {
+        for (const end of ['approve', 'deny', 'expiry'] as const) {
+          const name = `${when} ${end}`;
+          const t = await talking();
+          if (how === 'quiet') await t.wait(3_000);
+          if (when === 'before' || how === 'cut') await t.say(when === 'before' ? MORE : 'sorry');
+          await t.runs[0]!.approval('ap_1');
+          if (when === 'during') await t.say(`${MORE} in Chennai for tomorrow`);
+          expect(t.inside.queued, name).toBeDefined();
+          await t.wait(20_000);
+          expect(t.heard(), name).toEqual([]);
+          if (end === 'expiry') await t.wait(100_000);
+          else t.conversation.resolveApproval('ap_1', end, 'tap');
+          expect(t.inside.turn?.muted, name).toBe(how === 'cut');
+          expect(t.heard(), name).toEqual([]);
+          await t.wait(HEARD_LINE_AFTER_MS + 2_000);
+          expect(t.heard(), name).toHaveLength(1);
+        }
+      }
+    },
+  );
+
+  it('text only the screen shows is not something heard', async () => {
+    const t = await quietAndQueued();
+    await t.runs[0]!.text('```\nconst a = 1;\n```\n');
+    await t.runs[0]!.tool();
+    await t.wait(6_000);
+    // The first code block is announced; that was heard, and the next words wait anew.
+    expect(t.heard()).toEqual([]);
+    await t.say('and the traffic to the airport');
+    await t.wait(1_000);
+    await t.runs[0]!.text('```\nconst b = 2;\n```\n');
+    await t.wait(2_000);
+    expect(t.heard()).toHaveLength(1);
+  });
+
+  it('after an answer that was heard, it waits as long as the generic line would', async () => {
+    const t = await quietAndQueued();
+    await t.runs[0]!.text('Two meetings today. ');
+    await t.runs[0]!.tool();
+    await t.wait(12_000);
+    expect(t.heard()).toEqual([]);
+    await t.wait(120_000);
+    expect(t.heard()).toHaveLength(1);
+    const generic = t.lines().find((line) => line.kind === 'generic')!;
+    expect(t.heard()[0]!.at - generic.at).toBeGreaterThanOrEqual(FIRST_GAP);
+  });
 
   it('plays as soon as a phone that was away for a moment is back', async () => {
     const t = await cutAndQueued();
@@ -471,8 +544,79 @@ describe('the heard-line after talking over a working agent (ADR-028)', () => {
     await t.say('hello?');
     await t.wait(800);
     expect(t.lines().map((line) => line.kind)).toEqual(['heard']);
-    await t.wait(HEARD_GENERIC_AFTER_MS);
+    await t.wait(FIRST_GAP);
     expect(t.lines().map((line) => line.kind)).toEqual(['heard', 'generic']);
+  });
+
+  it('"hello?" right after it, never acknowledged before, gets no "one moment"', async () => {
+    const t = setup({ acknowledge: true });
+    await t.say(REQUEST);
+    await t.runs[0]!.tool();
+    await t.say(MORE);
+    // Loud at the moment the acknowledgement was due, so it was skipped.
+    t.conversation.userSpeechStarted();
+    await t.wait(2_600);
+    t.conversation.userSpeechDiscarded();
+    await t.wait(2_000);
+    expect(t.lines().map((line) => line.kind)).toEqual(['heard']);
+    await t.say('hello?');
+    await t.wait(20_000);
+    expect(t.lines().map((line) => line.kind)).toEqual(['heard']);
+    expect(t.events('presence_tone').length).toBeGreaterThan(0);
+  });
+
+  it('an answer already playing over the words, and over just after them, is no reply', async () => {
+    const t = setup({ audioMs: 1_600 });
+    await t.say(REQUEST);
+    await t.runs[0]!.tool();
+    await t.say(MORE);
+    await t.runs[0]!.text('Two meetings today. ');
+    await t.runs[0]!.done();
+    await t.wait(300);
+    expect(t.sent()).toEqual([REQUEST, MORE]);
+    await t.runs[1]!.tool();
+    // Two words over the first answer are held; the next one starts meanwhile.
+    await t.say('traffic too');
+    await t.runs[1]!.text('Sunny all day. ');
+    await t.runs[1]!.tool();
+    await t.wait(1_500);
+    expect(t.inside.queued?.text).toBe('traffic too');
+    expect(t.inside.turn?.generationId).toBeDefined();
+    await t.wait(HEARD_LINE_AFTER_MS + 2_500);
+    expect(t.heard()).toHaveLength(1);
+  });
+
+  it('a "hello?" that used up the last line leaves no other to come', async () => {
+    const t = await quietAndQueued();
+    for (const label of ['Reading files', 'Running a command', 'Searching the web']) {
+      await t.runs[0]!.tool(label);
+      await t.wait(20_000);
+    }
+    t.phone.loud = true;
+    await t.wait(60_000);
+    await t.say('hello?');
+    await t.wait(800);
+    t.phone.loud = false;
+    expect(t.events('progress_line')).toHaveLength(MAX_PROGRESS_LINES);
+    await t.wait(600_000);
+    expect(t.events('progress_line')).toHaveLength(MAX_PROGRESS_LINES);
+  });
+
+  it('words held before a part the voice cannot read still play, and the turn ends', async () => {
+    const t = setup({ language: 'ta' });
+    await t.say(REQUEST);
+    await t.runs[0]!.tool();
+    await t.say(MORE);
+    await t.runs[0]!.approval('ap_1');
+    await t.runs[0]!.text('Two meetings today. ');
+    expect(t.inside.turn?.heldSpeech).toContain('Two meetings');
+    t.conversation.leaveLanguage('ta', 'en', 'undone');
+    // Its note is still in Tamil, which the voice of now cannot read.
+    await t.runs[0]!.text('\n```\nconst a = 1;\n```\n');
+    await t.runs[0]!.done();
+    await t.wait(10_000);
+    expect(t.spoken.map((s) => s.text).join('')).toContain('Two meetings today.');
+    expect(t.sent()).toEqual([REQUEST, MORE]);
   });
 
   it('fifty barge-ins and queued turns in one turn: one line, bounded timers', async () => {
@@ -574,18 +718,18 @@ describe('the heard-line in each language', () => {
     expect(t.heard().map((line) => line.text)).toEqual([LINES.ta.heardWorking, HEARD]);
   });
 
-  it('outside English the generic words still wait 45 s, whatever the agent names', async () => {
+  it('outside English the generic words keep their gaps, whatever the agent names', async () => {
     const t = await cutAndQueued({ language: 'ta' });
     for (const label of ['Reading files', 'Running a command', 'Searching the web']) {
       await t.runs[0]!.tool(label);
       await t.wait(20_000);
     }
-    await t.wait(100_000);
+    await t.wait(20_000);
     const [heard, generic, ...rest] = t.lines();
     expect(rest).toEqual([]);
     expect(heard!.text).toBe(LINES.ta.heardWorking);
     expect(generic!.text).toBe(LINES.ta.progress);
-    expect(generic!.at - heard!.at).toBeGreaterThanOrEqual(HEARD_GENERIC_AFTER_MS);
+    expect(generic!.at - heard!.at).toBeGreaterThanOrEqual(FIRST_GAP);
   });
 });
 
@@ -605,28 +749,48 @@ describe('after the heard-line, on a wait of minutes', () => {
     ]);
   });
 
-  it('five minutes with nothing to name: one generic line, 45 s after it', async () => {
+  it('ten minutes with nothing to name: the generic line at growing gaps, up to the cap', async () => {
     const t = await cutAndQueued();
-    await t.wait(300_000);
-    const heardAt = t.from + HEARD_LINE_AFTER_MS;
-    expect(t.lines()).toEqual([
-      { at: heardAt, text: HEARD, kind: 'heard' },
-      { at: heardAt + HEARD_GENERIC_AFTER_MS, text: LINES.en.progress, kind: 'generic' },
-    ]);
+    await t.wait(600_000);
+    const gaps = [HEARD_LINE_AFTER_MS, FIRST_GAP, SECOND_GAP, LAST_GAP, LAST_GAP];
+    let at = t.from;
+    expect(t.lines()).toEqual(
+      gaps.map((gap, i) => {
+        at += gap;
+        return i === 0
+          ? { at, text: HEARD, kind: 'heard' }
+          : { at, text: LINES.en.progress, kind: 'generic' };
+      }),
+    );
+    expect(t.lines()).toHaveLength(1 + MAX_PROGRESS_LINES);
     await t.runs[0]!.done();
     expect(t.sent()).toEqual([REQUEST, MORE]);
   });
 
-  it('five minutes on the one tool already named: the generic line still comes', async () => {
-    const t = setup();
-    await t.say(REQUEST);
-    await t.runs[0]!.text('Let me look. ');
-    await t.runs[0]!.tool('Searching the web');
-    await t.wait(6_000);
-    expect(t.lines().map((line) => line.kind)).toEqual(['label']);
-    await t.say(MORE);
-    await t.wait(300_000);
-    expect(t.lines().map((line) => line.kind)).toEqual(['label', 'heard', 'generic']);
+  it.each([undefined, 'Searching the web'])(
+    'a line said before the words (tool named: %s) takes none of the later ones away',
+    async (label) => {
+      const t = setup();
+      await t.say(REQUEST);
+      await t.runs[0]!.text('Let me look. ');
+      await t.runs[0]!.tool(label);
+      await t.wait(20_000);
+      const first = label === undefined ? 'generic' : 'label';
+      expect(t.lines().map((line) => line.kind)).toEqual([first]);
+      await t.say(MORE);
+      await t.wait(300_000);
+      const kinds = t.lines().map((line) => line.kind);
+      expect(kinds).toEqual([first, 'heard', 'generic', 'generic']);
+    },
+  );
+
+  it('text of the muted answer does not hold the lines back', async () => {
+    const t = await cutAndQueued();
+    for (let i = 0; i < 20; i += 1) {
+      await t.wait(3_000);
+      await t.runs[0]!.text(`Part ${i} of it. `);
+    }
+    expect(t.lines().map((line) => line.kind)).toEqual(['heard', 'generic']);
   });
 
   it('five busy minutes: never more than the cap, never close together, none after the end', async () => {
@@ -664,7 +828,7 @@ describe('after the heard-line, on a wait of minutes', () => {
     ['sorry', 'over the line', 500],
     ['one sec', 'after it', 8_000],
     ['excuse me', 'after it', 8_000],
-  ])('"%s" %s: nothing more on that turn', async (words, _when, after) => {
+  ])('"%s" %s: nothing more until a new request', async (words, _when, after) => {
     const t = await cutAndQueued();
     await t.wait(HEARD_LINE_AFTER_MS + after);
     await t.say(words);
@@ -672,9 +836,11 @@ describe('after the heard-line, on a wait of minutes', () => {
       await t.runs[0]!.tool(label);
       await t.wait(60_000);
     }
-    await t.say('and the traffic too');
-    await t.wait(60_000);
     expect(t.lines().map((line) => line.kind)).toEqual(['heard']);
+    // A new request lifts the quiet: the turn's lines go on, without a second heard-line.
+    await t.say('and the traffic too');
+    await t.wait(40_000);
+    expect(t.lines().map((line) => line.kind)).toEqual(['heard', 'label']);
   });
 
   it('the same on a turn the caller never cut, "hello?" included', async () => {
@@ -720,7 +886,7 @@ function random(seed: number) {
 }
 
 describe('random calls', () => {
-  const RUNS = 1_500;
+  const RUNS = Number(process.env.HEARD_RUNS ?? 1_500);
   const STEPS = 50;
   const LABELS = ['Reading files', 'Running a command', 'Searching the web', undefined];
 
@@ -741,7 +907,78 @@ describe('random calls', () => {
     const quiet = new Set<string>();
     const muted = new Set<string>();
     const heardAt = new Map<string, number>();
-    const counts = { heard: 0, after: 0, queued: 0 };
+    const counts = { heard: 0, after: 0, queued: 0, watched: 0 };
+    /** The latest words were only floor words: no line is owed until others are queued. */
+    let hushed = false;
+    let lastWords = '';
+    let queuedText: string | undefined;
+    /** When the caller's words last joined the queue, or an approval let them wait again. */
+    let waitingFrom = 0;
+    let asking = false;
+    /** Takes in what happened since the last look; called before every rule is checked. */
+    const look = () => {
+      const { turn } = inside;
+      const text = inside.queued?.text;
+      if (text !== queuedText) {
+        queuedText = text;
+        waitingFrom = t.now();
+        hushed = isFloorControl(echoWords(lastWords));
+        if (!hushed && turn !== undefined) quiet.delete(turn.id);
+      }
+      const open = turn?.approval !== undefined;
+      if (asking && !open) waitingFrom = t.now();
+      asking = open;
+    };
+
+    /** When the agent or a line was last heard. */
+    let heardLast = 0;
+    /** Lines that say nearly the same: the last one of each turn. */
+    const alike = new Map<string, number>();
+    const acksCut = () => t.events('presence_cue_cut').filter((e) => e.kind === 'ack').length;
+    let cuts = 0;
+    const generics = new Map<string, number>();
+    /** Liveness, looked at four times a second: how long a waiting caller has heard nothing. */
+    let clearFrom = 0;
+    const watch = () => {
+      look();
+      const { turn } = inside;
+      const now = t.now();
+      const speech = turn?.generationId !== undefined || (turn?.heldSpeech ?? '').trim() !== '';
+      if (speech || (inside.cue !== undefined && inside.cue.kind !== 'approval')) heardLast = now;
+      if (
+        turn === undefined ||
+        turn.agentDone ||
+        turn.approval !== undefined ||
+        inside.queued === undefined ||
+        inside.heldShort !== undefined ||
+        inside.cue !== undefined ||
+        speech ||
+        speaking ||
+        hushed ||
+        quiet.has(turn.id) ||
+        t.phone.loud ||
+        !t.phone.present
+      ) {
+        clearFrom = now;
+        return;
+      }
+      counts.watched += 1;
+      const said = t.events('progress_line').filter((e) => e.turn_id === turn.id).length;
+      if (heardAt.has(turn.id)) {
+        if (said >= MAX_PROGRESS_LINES) return;
+        const gap = HEARD_GENERIC_GAPS_MS[Math.min(generics.get(turn.id) ?? 0, 2)]!;
+        // After an approval or the like, the usual 12 s of silence before a generic line.
+        check(
+          now <= Math.max(clearFrom + 14_000, waitingFrom + 14_000, heardLast + gap + 2_000),
+          'silence after it',
+        );
+      } else {
+        const heardSince = heardLast > waitingFrom ? heardLast + FIRST_GAP + 2_000 : 0;
+        const soon = Math.max(clearFrom, waitingFrom) + HEARD_LINE_AFTER_MS + 2_500;
+        check(now <= Math.max(soon, heardSince), 'words waited in silence');
+      }
+    };
+    const stopWatch = t.scheduler.setInterval(watch, 250);
 
     t.hooks.onSpoken = (text) => {
       const turn = inside.turn;
@@ -749,6 +986,7 @@ describe('random calls', () => {
       if (said !== undefined) check(!muted.has(`turn_${said}`), `muted answer spoken: ${text}`);
       const kind = lineKind(text);
       if (kind === undefined) return;
+      look();
       history.push(`  ${t.now()} [${kind}] on ${turn?.id}`);
       check(!closed, 'a line after the call ended');
       check(!speaking, 'a line over the caller');
@@ -757,16 +995,30 @@ describe('random calls', () => {
       if (turn === undefined) return;
       check(!quiet.has(turn.id), 'a line after the caller asked for quiet');
       const since = heardAt.get(turn.id);
+      if (kind === 'heard' || since !== undefined) {
+        check(leaving || (t.phone.present && !t.phone.loud), 'a line to nobody, or over noise');
+      }
+      if (kind !== 'ack') heardLast = t.now();
+      if (kind !== 'label') {
+        // Only the caller's own words, or an approval, may come between two that sound the same.
+        // (An acknowledgement cut short by a noise was not heard.)
+        if (acksCut() > cuts) alike.delete(turn.id);
+        const before = alike.get(turn.id);
+        if (!leaving && before !== undefined && (kind === 'heard' || since !== undefined)) {
+          const between = kind === 'heard' && waitingFrom >= before;
+          check(between || t.now() - before >= FIRST_GAP, 'two lines alike close together');
+        }
+        alike.set(turn.id, t.now());
+        cuts = acksCut();
+      }
       if (turn.muted) check(kind === 'heard' || since !== undefined, 'a muted turn got a line');
       if (kind === 'heard') {
-        check(t.phone.present, 'a heard-line to nobody');
         check(since === undefined || leaving, 'two heard-lines on one turn');
         if (since === undefined) heardAt.set(turn.id, t.now());
         counts.heard += 1;
       } else if (since !== undefined) {
         counts.after += 1;
-        if (kind === 'generic' && !leaving)
-          check(t.now() - since >= HEARD_GENERIC_AFTER_MS, 'the generic line came too soon');
+        if (kind === 'generic') generics.set(turn.id, (generics.get(turn.id) ?? 0) + 1);
       }
     };
 
@@ -774,6 +1026,7 @@ describe('random calls', () => {
     let waiting = new Set<string>();
     const queuedItems = () => new Set(inside.queued?.text.match(/item\d+/g) ?? []);
     const settle = () => {
+      look();
       const dropped = t.events('queued_turn_dropped').length;
       const now = queuedItems();
       counts.queued = Math.max(counts.queued, now.size);
@@ -802,12 +1055,14 @@ describe('random calls', () => {
     const speak = async (text: string) => {
       history.push(`${t.now()} caller: ${text}`);
       speaking = true;
+      t.phone.present = true; // words only come from a phone in the call
+      t.phone.loud = false;
       conversation.userSpeechStarted();
       if (r.next() < 0.8) conversation.userPartial(text);
       settle();
       await t.wait(r.int(0, 2_500));
       const turn = inside.turn;
-      const asking = turn?.approval !== undefined;
+      const answering = turn?.approval !== undefined;
       const rejected = t.events('echo_rejected').length;
       const cutNow = turn?.muted === true;
       speaking = false;
@@ -817,8 +1072,13 @@ describe('random calls', () => {
         return;
       }
       const floors = t.events('floor_control').length;
+      const before = lastWords;
+      lastWords = text;
       conversation.userTurn(text);
-      if (turn === undefined || asking || t.events('echo_rejected').length > rejected) return;
+      if (t.events('echo_rejected').length > rejected) lastWords = before;
+      look();
+      if (turn === undefined || answering || t.events('echo_rejected').length > rejected) return;
+      if (t.events('floor_control').length > floors) hushed = true;
       const floorCut = t.events('floor_control').length > floors && (cutNow || inside.turn?.muted);
       const floorLater = isFloorControl(echoWords(text)) && heardAt.has(turn.id);
       if (floorCut === true || floorLater) quiet.add(turn.id);
@@ -830,7 +1090,8 @@ describe('random calls', () => {
       const roll = r.next();
       if (roll < 0.2 || run === undefined) {
         items += 1;
-        return speak(`please also check item${items}`);
+        const more = r.next() < 0.3 ? ' for me before tomorrow' : '';
+        return speak(`please also check item${items}${more}`);
       }
       if (roll < 0.26) {
         items += 1;
@@ -852,15 +1113,20 @@ describe('random calls', () => {
         return;
       }
       if (roll < 0.41) {
-        t.phone.present = !t.phone.present;
+        // Whoever is away or loud mostly comes back or falls quiet.
+        t.phone.present = !t.phone.present || r.next() < 0.3;
+        t.phone.loud = !t.phone.loud && r.next() < 0.5;
+        history.push(`${t.now()} present ${t.phone.present} loud ${t.phone.loud}`);
         return;
       }
+      if (roll < 0.43 && inside.cue !== undefined) return speak(t.spoken.at(-1)!.text);
       const approval = t.statuses.findLast((s) => s.type === 'approval');
       if (roll < 0.45 && approval?.type === 'approval') {
         conversation.resolveApproval(approval.approval_id, r.pick(['approve', 'deny']), 'tap');
         return;
       }
-      if (roll < 0.7 || live === undefined) return t.wait(r.pick([300, 1_500, 5_000, 20_000]));
+      if (roll < 0.7 || live === undefined)
+        return t.wait(r.pick([300, 1_500, 5_000, 20_000, 60_000]));
       if (roll < 0.83) {
         history.push(`${t.now()} tool`);
         return live.tool(r.pick(LABELS));
@@ -869,6 +1135,7 @@ describe('random calls', () => {
         return live.push({ type: 'tool.end', tool_call_id: 't1', status: 'completed' });
       if (roll < 0.93) {
         history.push(`${t.now()} agent text ${live.turn.turnId}`);
+        if (r.next() < 0.4) return live.text('\n```\nconst a = 1;\n```\n');
         return live.text(`Here is a part of T${live.turn.turnId.slice(5)} for you. `);
       }
       if (roll < 0.95) {
@@ -897,6 +1164,7 @@ describe('random calls', () => {
       }
       check(inside.queued === undefined, 'words still waiting after every answer');
     }
+    stopWatch();
     conversation.close();
     closed = true;
     await flushMicrotasks();
@@ -907,16 +1175,18 @@ describe('random calls', () => {
   }
 
   it(`keeps the rules in ${RUNS} random calls`, async () => {
-    const total = { heard: 0, after: 0, queued: 0 };
+    const total = { heard: 0, after: 0, queued: 0, watched: 0 };
     for (let seed = 1; seed <= RUNS; seed += 1) {
       const counts = await play(seed);
       total.heard += counts.heard;
       total.after += counts.after;
       total.queued += counts.queued;
+      total.watched += counts.watched;
     }
     // The calls really reached the cases the rules are about.
     expect(total.heard).toBeGreaterThan(300);
     expect(total.after).toBeGreaterThan(100);
     expect(total.queued).toBeGreaterThan(300);
-  }, 120_000);
+    expect(total.watched).toBeGreaterThan(10_000);
+  }, 600_000);
 });
