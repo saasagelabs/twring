@@ -3,7 +3,8 @@
 A file the owner sends reaches this computer as a signed link that works for a few minutes. The
 same rules as Twring's own connector (apps/connector/src/turn-files.ts): only the linked server is
 asked, redirects are refused, and a file must be exactly as long as Twring said. A file Hermes
-sends is read only when Hermes's own path check allows it, uploaded, then named by its id.
+sends is read only when the owner turned that on and Hermes's own path check allows it, uploaded,
+then named by its id.
 """
 
 from __future__ import annotations
@@ -175,6 +176,13 @@ _NOT_SENT = {
 }
 
 
+#: Said instead of sending while the owner has files off. No name: that is the computer's too.
+FILES_OFF_LINE = (
+    "I did not send a file: sending files from this computer is off. To turn it on, run "
+    "`hermes twring files on` on the computer Hermes runs on."
+)
+
+
 @dataclass(frozen=True)
 class SentFile:
     """A file of Hermes's that Twring holds, not yet in the chat."""
@@ -268,12 +276,16 @@ async def upload_files(
     token: str,
     paths: list[str],
     *,
+    allowed: bool,
     delivery: uuid.UUID,
     name: str | None = None,
     total_s: float = float("inf"),
 ) -> tuple[list[SentFile], list[str]]:
     """Uploads each file Hermes sends, in order; returns those Twring holds and a line for the owner
-    about each one it does not. `total_s` bounds them all together."""
+    about each one it does not. `total_s` bounds them all together. Unless `allowed` (the owner's
+    choice, `files_allowed`) no file is looked at or named, and one line says so."""
+    if not allowed:
+        return [], [FILES_OFF_LINE]
     clock = asyncio.get_running_loop().time
     give_up = clock() + total_s
     files: list[SentFile] = []

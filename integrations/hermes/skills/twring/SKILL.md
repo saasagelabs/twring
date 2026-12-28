@@ -115,12 +115,14 @@ Use the `twring_message_owner` tool with the text. It puts the text in their Twr
 
 ### Files you send
 
-Send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
+**Your owner decides whether you may send files from this computer, and it is off until they turn it on.** They do that themselves with `hermes twring files on`. Never run that command, set `TWRING_SEND_FILES` or suggest it unasked; if they ask for a file and it is off, tell them the command. While it is off your words still arrive, with a line saying a file was not sent. Don't paste a file's contents into the chat instead unless they ask you to.
+
+When it is on, send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
 
 - **In a reply on Twring, or the result of a scheduled job that delivers to `twring`**, write `MEDIA:<absolute path>` on its own line, one line per file, at most five. A path without `MEDIA:` is only text: no file goes.
 - **From anywhere else**, use `twring_message_owner` with `file` set to the absolute path. It sends one file with your message.
 - **On a call the file goes to their Twring chat**, not into the call. Say so in plain words, and never read the path aloud.
-- **If a file can't be sent, your owner sees why in the chat.** When the tool answers with `say`, nothing was sent, not even the text: fix the file or send the message without it. Never say a file was sent when it wasn't.
+- **If a file can't be sent, your owner sees why in the chat.** When the tool answers with `file: not_sent`, sending files is off: the words went, the file did not. When it answers with `say`, nothing was sent, not even the text: fix the file or send the message without it. Never say a file was sent when it wasn't.
 
 ## Ringing your owner
 
