@@ -20,14 +20,16 @@ import httpx
 
 try:  # loaded by Hermes as a package
     from .twring_core import DEFAULT_SERVER, PLUGIN_VERSION, no_em_dashes
-    from .twring_files import FILE_TIMEOUT_S, FileRefused, not_sent_line, post_files, read_outbound, upload_file
+    from .twring_files import (
+        FILE_TIMEOUT_S, FILES_OFF_LINE, FileRefused, not_sent_line, post_files, read_outbound, upload_file,
+    )
     from .twring_link import (
         LinkError, cancel_ring, check_server, post_message, post_message_delivery, post_ring,
     )
 except ImportError:  # loaded directly (tests)
     from twring_core import DEFAULT_SERVER, PLUGIN_VERSION, no_em_dashes  # type: ignore[no-redef]
     from twring_files import (  # type: ignore[no-redef]
-        FILE_TIMEOUT_S, FileRefused, not_sent_line, post_files, read_outbound, upload_file,
+        FILE_TIMEOUT_S, FILES_OFF_LINE, FileRefused, not_sent_line, post_files, read_outbound, upload_file,
     )
     from twring_link import (  # type: ignore[no-redef]
         LinkError, cancel_ring, check_server, post_message, post_message_delivery, post_ring,
@@ -46,6 +48,8 @@ WAITING_SAY = (
     "chat. Twring will try to ring them once when that call ends; if it cannot, they see a missed "
     "call. Do not ring again for this."
 )
+#: The owner's own choice, per Hermes profile: may Hermes send files from this computer? Off when unset.
+SEND_FILES = "TWRING_SEND_FILES"
 USER_AGENT = f"twring-hermes/{PLUGIN_VERSION}"
 
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -69,6 +73,23 @@ def setting(name: str) -> str:
         logger.warning("twring: %s could not be read from this profile (%s); acting as not linked", name, type(error).__name__)
         return ""
     return str(value or "").strip()
+
+
+def files_allowed() -> bool:
+    """Whether the owner of the active Hermes profile turned on files from Hermes
+    (`hermes twring files on`). Asked each time, before any file is looked at. The profile's `.env`
+    comes first, so turning it off reaches a gateway that is already running. Anything else than a
+    clear yes, a failed read included, is no."""
+    try:
+        from hermes_cli.config import get_env_value_prefer_dotenv as read
+    except ImportError:
+        read = setting
+    try:
+        value = read(SEND_FILES)
+    except Exception as error:  # noqa: BLE001: no answer is not a yes
+        logger.warning("twring: %s could not be read from this profile (%s); sending no files", SEND_FILES, type(error).__name__)
+        return False
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def settings() -> Optional[tuple[str, str]]:
@@ -133,7 +154,8 @@ def _why(error: Exception) -> str:
 def send_message(text: str, file: Optional[str] = None) -> dict[str, Any]:
     """Posts `text`, with the file at the path `file` if given, to the owner's Hermes chat in Twring
     (a push, no ring). Never raises. A file that cannot be sent stops the message too, and `say`
-    tells why in plain words: Hermes decides what to do instead.
+    tells why in plain words: Hermes decides what to do instead. While the owner has files off the
+    file is not looked at, the words go with a line saying so, and `file` is `not_sent`.
     `push` `none` with `why` `on_call` or `chat_open` means no notification was needed: the owner is
     on a call with Hermes or reading its chat, and the message is there."""
     body = str(text or "").strip()
@@ -143,6 +165,9 @@ def send_message(text: str, file: Optional[str] = None) -> dict[str, Any]:
     if found is None:
         return {"delivered": "none", "why": "not_linked"}
     server, token = found
+    extra: dict[str, Any] = {}
+    if file is not None and not files_allowed():
+        file, body, extra = None, f"{body}\n\n{FILES_OFF_LINE}", {"file": "not_sent", "file_why": "files_off"}
     try:
         if file is None:
             delivery, why = _run(lambda http: post_message_delivery(http, server, token, body))
@@ -154,8 +179,8 @@ def send_message(text: str, file: Optional[str] = None) -> dict[str, Any]:
         logger.debug("Twring: message not delivered (%s)", _why(error))
         return {"delivered": "none", "why": _why(error)}
     if why is not None:
-        return {"delivered": "chat", "push": delivery, "why": why}
-    return {"delivered": "chat", "push": delivery}
+        return {"delivered": "chat", "push": delivery, "why": why, **extra}
+    return {"delivered": "chat", "push": delivery, **extra}
 
 
 def _send_with_file(server: str, token: str, text: str, path: str) -> tuple[str, Optional[str]]:

@@ -1,4 +1,4 @@
-"""`hermes twring link | status | unlink`, and the Twring step in `hermes gateway setup`.
+"""`hermes twring link | status | files | approvals | unlink`, and the Twring step in `hermes gateway setup`.
 
 Linking saves the computer token through Hermes's own `.env` route (`save_env_values`); this plugin
 never writes a credential file of its own and never prints the token.
@@ -15,9 +15,11 @@ import httpx
 try:  # loaded by Hermes as a package
     from .twring_core import CHAT_ID, DEFAULT_SERVER, OWNER_ID, PLUGIN_VERSION
     from .twring_link import LinkError, check_server, start_link, wait_for_approval
+    from .twring_outbound import SEND_FILES, files_allowed
 except ImportError:  # loaded directly (tests)
     from twring_core import CHAT_ID, DEFAULT_SERVER, OWNER_ID, PLUGIN_VERSION  # type: ignore[no-redef]
     from twring_link import LinkError, check_server, start_link, wait_for_approval  # type: ignore[no-redef]
+    from twring_outbound import SEND_FILES, files_allowed  # type: ignore[no-redef]
 
 USER_AGENT = f"twring-hermes/{PLUGIN_VERSION}"
 
@@ -135,6 +137,39 @@ def approvals_command(
     return 0
 
 
+FILES_QUESTION = "Let Hermes send files from this computer to your Twring chat? [y/N] "
+
+
+def set_send_files(
+    on: bool, *, save: Callable[..., None] = _hermes_save, allowed: Callable[[], bool] = files_allowed
+) -> bool:
+    """Saves the owner's choice in this Hermes profile; False when Hermes did not keep it. Off is
+    written out, never left blank: a blank would let an older value in the environment win."""
+    try:
+        save(**{SEND_FILES: "true" if on else "false"})
+    except (SystemExit, Exception):
+        return False
+    return allowed() is on
+
+
+def files_command(
+    action: str,
+    *,
+    out: Callable[[str], None] = print,
+    set_files: Callable[[bool], bool] = set_send_files,
+    allowed: Callable[[], bool] = files_allowed,
+) -> int:
+    """`hermes twring files on | off | status`: may Hermes send files from this computer?"""
+    if action in ("on", "off") and not set_files(action == "on"):
+        out(f"Hermes did not accept the change. Set {SEND_FILES} to {'true' if action == 'on' else 'false'} in this profile's Hermes .env, or try again.")
+        return 1
+    if allowed():
+        out("Sending files is on: photos, PDFs and text files Hermes attaches go to your Twring chat, with their names. To stop:  hermes twring files off")
+    else:
+        out("Sending files is off: Hermes sends you text only. To let it send files from this computer:  hermes twring files on")
+    return 0
+
+
 def _default_client() -> httpx.Client:
     return httpx.Client(timeout=40.0, follow_redirects=False, headers={"User-Agent": USER_AGENT})
 
@@ -149,6 +184,7 @@ def link_flow(
     render_qr: Callable[[str], Optional[str]] = _terminal_qr,
     ask: Optional[Callable[[str], str]] = None,
     set_approvals: Callable[[bool], bool] = set_phone_approvals,
+    set_files: Callable[[bool], bool] = set_send_files,
 ) -> int:
     """Links this Hermes to the owner's Twring account. Returns a process exit code."""
     try:
@@ -182,6 +218,7 @@ def link_flow(
         TWRING_SERVER=base,
         TWRING_ALLOWED_USERS=OWNER_ID,
         TWRING_HOME_CHANNEL=CHAT_ID,
+        **{SEND_FILES: "false"},  # a yes belongs to the link it was given for
     )
     who = f" to {result.owner_name}'s Twring" if result.owner_name else " to Twring"
     out(f"Linked{who}. Start the gateway so your phone can reach Hermes:  hermes gateway")
@@ -197,6 +234,16 @@ def link_flow(
                 out("Hermes did not accept the change. Try:  hermes twring approvals on")
         else:
             out("Hermes keeps asking at the computer. To answer from your phone later:  hermes twring approvals on")
+        try:
+            answer = ask(FILES_QUESTION).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            answer = "n"
+        if answer not in ("y", "yes"):
+            out("Hermes sends you text only. To let it send files later:  hermes twring files on")
+        elif set_files(True):
+            out("Hermes can send photos, PDFs and text files from this computer. To stop:  hermes twring files off")
+        else:
+            out("Hermes did not accept the change. Try:  hermes twring files on")
     return 0
 
 
@@ -218,11 +265,12 @@ def _status(out: Callable[[str], None] = print) -> int:
         out("Twring is not linked. Run:  hermes twring link")
         return 1
     out(f"Twring is linked ({server}). Calls reach Hermes while `hermes gateway` runs.")
+    out(f"Sending files from this computer is {'on' if files_allowed() else 'off'}. To change it:  hermes twring files on|off")
     return 0
 
 
 def _unlink(out: Callable[[str], None] = print) -> int:
-    _hermes_save(TWRING_TOKEN="")
+    _hermes_save(TWRING_TOKEN="", **{SEND_FILES: "false"})
     out("Twring is unlinked on this computer. In the Twring app, open Hermes and tap Delete agent too.")
     return 0
 
@@ -234,6 +282,8 @@ def _setup_parser(parser: Any) -> None:
     link.add_argument("--name", default=None, help="How this computer is named in the app")
     approvals = sub.add_parser("approvals", help="Answer Hermes's approvals from your phone")
     approvals.add_argument("action", nargs="?", choices=("on", "off", "status"), default="status")
+    files = sub.add_parser("files", help="Let Hermes send files from this computer to your Twring chat (off by default)")
+    files.add_argument("action", nargs="?", choices=("on", "off", "status"), default="status")
     sub.add_parser("status", help="Show whether Twring is linked")
     sub.add_parser("unlink", help="Forget the Twring link on this computer")
 
@@ -246,6 +296,8 @@ def _handle(args: Any) -> int:
         return _unlink()
     if command == "approvals":
         return approvals_command(getattr(args, "action", "status") or "status")
+    if command == "files":
+        return files_command(getattr(args, "action", "status") or "status")
     return _status()
 
 

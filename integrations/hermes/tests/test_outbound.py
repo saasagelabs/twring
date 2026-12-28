@@ -8,8 +8,9 @@ import httpx
 import pytest
 
 import twring_outbound
+from twring_files import FILES_OFF_LINE
 from twring_outbound import (
-    clean_reason, place_ring, ring_owner, run_in_background, send_message, settings, stop_ring,
+    clean_reason, files_allowed, place_ring, ring_owner, run_in_background, send_message, settings, stop_ring,
 )
 
 SERVER = "https://api.twring.com"
@@ -118,7 +119,8 @@ def test_send_message_reports_twrings_refusal_code(fake):
 
 
 @pytest.fixture
-def report(tmp_path, allow_paths):
+def report(tmp_path, allow_paths, monkeypatch):
+    monkeypatch.setenv("TWRING_SEND_FILES", "true")
     allow_paths(lambda path: path)
     path = tmp_path / "report.pdf"
     path.write_bytes(b"%PDF")
@@ -147,9 +149,54 @@ def test_a_refused_file_sends_nothing_and_says_why(fake, report):
     assert [c["path"] for c in fake.calls] == [UPLOAD]
 
 
+@pytest.mark.parametrize("value", [None, "", "false", "0", "off", "maybe"])
+def test_until_the_owner_turns_files_on_the_words_go_and_no_file_is_looked_at(fake, report, monkeypatch, value):
+    if value is None:  # linked before this setting existed
+        monkeypatch.delenv("TWRING_SEND_FILES")
+    else:
+        monkeypatch.setenv("TWRING_SEND_FILES", value)
+    monkeypatch.setattr(twring_outbound, "read_outbound", lambda path: pytest.fail("the file was looked at"))
+    assert send_message("The report.", report) == {
+        "delivered": "chat", "push": "push", "file": "not_sent", "file_why": "files_off",
+    }
+    [post] = fake.calls
+    assert post["body"] == {"local_agent": "hermes", "text": f"The report.\n\n{FILES_OFF_LINE}", "origin": "agent"}
+    assert "report.pdf" not in str(post)
+    assert send_message("Only words.") == {"delivered": "chat", "push": "push"}
+
+
+class TestFilesAllowed:
+    """The owner's choice as Hermes keeps it, per profile."""
+
+    @pytest.fixture
+    def hermes_env(self, monkeypatch):
+        import sys
+        import types
+
+        config = types.ModuleType("hermes_cli.config")
+        for name, module in (("hermes_cli", types.ModuleType("hermes_cli")), ("hermes_cli.config", config)):
+            monkeypatch.setitem(sys.modules, name, module)
+        return config
+
+    def test_the_profiles_answer_beats_the_process_env(self, hermes_env, monkeypatch):
+        monkeypatch.setenv("TWRING_SEND_FILES", "true")
+        hermes_env.get_env_value_prefer_dotenv = lambda name: {"TWRING_SEND_FILES": "false"}[name]
+        assert files_allowed() is False
+
+    def test_an_answer_that_cannot_be_read_is_no(self, hermes_env, monkeypatch):
+        monkeypatch.setenv("TWRING_SEND_FILES", "true")
+
+        def broken(name):
+            raise RuntimeError("no profile scope")
+
+        hermes_env.get_env_value_prefer_dotenv = broken
+        assert files_allowed() is False
+
+
 def test_without_hermes_path_check_no_file_is_sent(fake, tmp_path, monkeypatch):
     import sys
 
+    monkeypatch.setenv("TWRING_SEND_FILES", "true")
     monkeypatch.setitem(sys.modules, "gateway.platforms.base", None)
     path = tmp_path / "a.txt"
     path.write_text("x")
