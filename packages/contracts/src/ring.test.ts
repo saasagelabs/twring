@@ -15,6 +15,10 @@ import {
   ringCancelPushSchema,
   ringSettingsSchema,
   connectorMessageRequestSchema,
+  connectorMessageResponseSchema,
+  DEFAULT_RING_SETTINGS,
+  messageMeInputSchema,
+  messageUrgencySchema,
   messagePushSchema,
   base64urlDecode,
   base64urlEncode,
@@ -22,6 +26,41 @@ import {
   deviceRegistrationSchema,
   sealKey32Schema,
 } from './index';
+
+describe('message urgency (ADR-073)', () => {
+  it('knows three words, in an MCP message too', () => {
+    expect(messageUrgencySchema.options).toEqual(['normal', 'soon', 'urgent']);
+    expect(messageMeInputSchema.parse({ text: 'Hi', urgency: 'soon' }).urgency).toBe('soon');
+    expect(messageMeInputSchema.safeParse({ text: 'Hi', urgency: 'now' }).success).toBe(false);
+  });
+  it('stays out of the body, which older servers read strictly', () => {
+    const body = { local_agent: 'hermes', text: 'Hi', origin: 'agent', urgency: 'soon' };
+    expect(connectorMessageRequestSchema.safeParse(body).success).toBe(false);
+  });
+  it('answers with what the phone does only when asked', () => {
+    const answer = { message_id: `msg_${'a'.repeat(20)}`, delivery: 'push' };
+    expect(connectorMessageResponseSchema.parse(answer)).toEqual(answer);
+    expect(connectorMessageResponseSchema.parse({ ...answer, ring: 'later' }).ring).toBe('later');
+    expect(connectorMessageResponseSchema.safeParse({ ...answer, ring: 'soon' }).success).toBe(
+      false,
+    );
+  });
+  it('waits 1 to 30 minutes before a soon message rings, 2 by default', () => {
+    const settings = { dnd: false, quiet_hours: null };
+    expect(DEFAULT_RING_SETTINGS.soon_ring_after_s).toBe(120);
+    expect(ringSettingsSchema.parse(settings)).toEqual(settings);
+    for (const [seconds, ok] of [
+      [59, false],
+      [60, true],
+      [1800, true],
+      [1801, false],
+      [90.5, false],
+    ] as const)
+      expect(
+        ringSettingsSchema.safeParse({ ...settings, soon_ring_after_s: seconds }).success,
+      ).toBe(ok);
+  });
+});
 
 describe('connector messages', () => {
   const base = {

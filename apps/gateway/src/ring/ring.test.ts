@@ -12,8 +12,10 @@ import {
   userRef,
   connectorMessageResponseSchema,
   DELIVERY_WHY_HEADER,
+  URGENCY_HEADER,
 } from '@twring/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { flushMicrotasks, ManualScheduler, recordingLogger } from '../calls/testing';
 import { startConnectorGateway, type ConnectorGateway } from '../connectors/harness';
@@ -22,7 +24,13 @@ import { newAgentId } from '../calls/ids';
 import { OPENING_LEAD_IN_MS } from '../calls/runtime';
 
 import { RingService } from './service';
-import { InviteRepository, type InviteRecord, type RingStores } from './store';
+import {
+  InviteRepository,
+  RingSettingsRepository,
+  type InviteRecord,
+  type RingSettingsRecord,
+  type RingStores,
+} from './store';
 
 /** The agent rings its owner (ADR-024). */
 
@@ -147,6 +155,118 @@ describe('ringing', () => {
     });
     expect(older.statusCode).toBe(201);
     expect(Object.keys(older.json()).sort()).toEqual(['delivery', 'message_id']);
+  });
+
+  /** The strict answer computers released before urgencies read (production, 9ea45d0). */
+  const releasedAnswer = z
+    .object({
+      message_id: z.string(),
+      delivery: z.enum(['ring', 'push', 'none']),
+      delivery_why: z.enum(['on_call', 'chat_open']).optional(),
+    })
+    .strict();
+
+  it('an urgency header rings now; an older computer still gets its strict answer', async () => {
+    const g = await gateway({ ring: {}, threads: {} });
+    const { token } = await setupAgent(g);
+    await device(g, 'alice', 'phone-0001', 'fcm-token-aaaaaaaaaaaaaaaa');
+    const send = (key: string, headers: Record<string, string> = {}) =>
+      g.send('POST', '/v1/connectors/messages', {
+        headers: { ...bearer(token), 'idempotency-key': key, ...headers },
+        body: { local_agent: 'claude-code', text: 'The server is down.', origin: 'agent' },
+      });
+    const old = await send('u-1', { [DELIVERY_WHY_HEADER]: '1' });
+    expect(releasedAnswer.parse(old.json()).delivery).toBe('push');
+    // A word this server does not know is a plain message, for a newer computer.
+    const unknown = await send('u-2', { [URGENCY_HEADER]: 'whenever' });
+    expect(releasedAnswer.parse(unknown.json()).delivery).toBe('push');
+    const normal = await send('u-3', { [URGENCY_HEADER]: 'normal' });
+    expect(connectorMessageResponseSchema.parse(normal.json())).toMatchObject({
+      delivery: 'push',
+      ring: 'no',
+    });
+    const soon = await send('u-4', { [URGENCY_HEADER]: 'soon' });
+    expect(soon.json()).toMatchObject({ delivery: 'push', ring: 'later' });
+    const urgent = await send('u-5', { [URGENCY_HEADER]: 'urgent' });
+    expect(urgent.json()).toMatchObject({ delivery: 'ring', ring: 'now' });
+    await g.ring!.service.idle();
+    const again = await send('u-5', { [URGENCY_HEADER]: 'urgent' });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toMatchObject({ delivery: 'none', ring: 'now' });
+    const types = () => g.ring!.pushes.map((push) => push.data.type);
+    expect(types().filter((type) => type === 'cord.ring')).toHaveLength(1);
+    expect(g.ring!.pushes.find((push) => push.data.type === 'cord.message')?.data).toMatchObject({
+      silent: '0',
+    });
+  });
+
+  it('reading the chat stops the ring on every phone, through the read route', async () => {
+    const g = await gateway({ ring: {}, threads: {} });
+    const { token, agentId } = await setupAgent(g);
+    await device(g, 'alice', 'phone-0001', 'fcm-token-aaaaaaaaaaaaaaaa');
+    await device(g, 'alice', 'phone-0002', 'fcm-token-bbbbbbbbbbbbbbbb');
+    await g.send('POST', '/v1/connectors/messages', {
+      headers: { ...bearer(token), 'idempotency-key': 'r-1', [URGENCY_HEADER]: 'urgent' },
+      body: { local_agent: 'claude-code', text: 'Down.', origin: 'agent' },
+    });
+    await g.ring!.service.idle();
+    const read = await g.send('PUT', `/v1/agents/${agentId}/read`, {
+      user: 'alice',
+      body: { seq: 1 },
+    });
+    expect(read.statusCode).toBeLessThan(300);
+    await g.ring!.service.idle();
+    const stopped = g.ring!.pushes.filter((push) => push.data.type === 'cord.ring_cancel');
+    expect(stopped.map((push) => push.token).sort()).toEqual([
+      'fcm-token-aaaaaaaaaaaaaaaa',
+      'fcm-token-bbbbbbbbbbbbbbbb',
+    ]);
+  });
+
+  it('signing out of the last phone ends the ring; signing out of another does not', async () => {
+    const g = await gateway({ ring: {}, threads: {} });
+    const { token } = await setupAgent(g);
+    await device(g, 'alice', 'phone-0001', 'fcm-token-aaaaaaaaaaaaaaaa');
+    await device(g, 'alice', 'phone-0002', 'fcm-token-bbbbbbbbbbbbbbbb');
+    await g.send('POST', '/v1/connectors/messages', {
+      headers: { ...bearer(token), 'idempotency-key': 's-1', [URGENCY_HEADER]: 'urgent' },
+      body: { local_agent: 'claude-code', text: 'Down.', origin: 'agent' },
+    });
+    await g.send('DELETE', '/v1/me/devices/phone-0001', { user: 'alice' });
+    expect(await g.ring!.service.listPending('alice')).toHaveLength(1);
+    await g.send('DELETE', '/v1/me/devices/phone-0002', { user: 'alice' });
+    expect(await g.ring!.service.listPending('alice')).toEqual([]);
+  });
+
+  it('keeps the soon-ring time when an older app saves without it', async () => {
+    const g = await gateway({ threads: {} });
+    await setupAgent(g);
+    const put = (body: object) => g.send('PUT', '/v1/me/ring-settings', { user: 'alice', body });
+    const base = { dnd: false, quiet_hours: null };
+    expect((await put(base)).json()).toMatchObject({ soon_ring_after_s: 120 });
+    expect((await put({ ...base, soon_ring_after_s: 600 })).json()).toMatchObject({
+      soon_ring_after_s: 600,
+    });
+    expect((await put({ ...base, dnd: true })).json()).toMatchObject({
+      dnd: true,
+      soon_ring_after_s: 600,
+    });
+    expect((await put({ ...base, soon_ring_after_s: 30 })).statusCode).toBe(400);
+    const now = await g.send('GET', '/v1/me/ring-settings', { user: 'alice' });
+    expect(now.json()).toMatchObject({ dnd: true, soon_ring_after_s: 600 });
+  });
+
+  it('stores the soon-ring time only when it is not the usual one', async () => {
+    // An older server sets aside a row with a field it does not know, quiet hours and all.
+    const rows = new MemoryCollection<RingSettingsRecord>();
+    const settings = new RingSettingsRepository(rows);
+    await settings.put('alice', { dnd: true, quiet_hours: null });
+    expect((await rows.read())[0]).not.toHaveProperty('soon_ring_after_s');
+    await settings.put('alice', { dnd: true, quiet_hours: null, soon_ring_after_s: 300 });
+    expect((await rows.read())[0]).toMatchObject({ soon_ring_after_s: 300 });
+    await settings.put('alice', { dnd: true, quiet_hours: null, soon_ring_after_s: 120 });
+    expect((await rows.read())[0]).not.toHaveProperty('soon_ring_after_s');
+    expect(await settings.get('alice')).toMatchObject({ soon_ring_after_s: 120 });
   });
 
   it('saves a call reply without its hang-up marker, and refuses a marker alone', async () => {
@@ -306,6 +426,7 @@ describe('ringing', () => {
     const { token } = await setupAgent(g);
     const defaults = await g.send('GET', '/v1/me/ring-settings', { user: 'alice' });
     expect(defaults.json()).toEqual({
+      soon_ring_after_s: 120,
       dnd: false,
       quiet_hours: null,
       after_call_result: 'ring',

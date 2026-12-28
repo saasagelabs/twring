@@ -322,10 +322,11 @@ async def upload_files(
 
 
 async def post_files(
-    client: httpx.AsyncClient, server: str, token: str, text: str, files: list[SentFile], *, delivery: uuid.UUID
+    client: httpx.AsyncClient, server: str, token: str, text: str, files: list[SentFile], *, delivery: uuid.UUID,
+    urgency: str | None = None,
 ) -> tuple[Posted, list[SentFile]]:
     """Posts uploaded files to the chat, five to a message, `text` with the first; returns that
-    message and the files a later one could not carry. Raises LinkError when the first fails, with
+    message and the files a later one could not carry. Only the first has the `urgency`. Raises LinkError when the first fails, with
     nothing posted."""
     first: Posted | None = None
     lost: list[SentFile] = []
@@ -336,6 +337,7 @@ async def post_files(
                 client, server, token, "" if start else text,
                 file_ids=[file.id for file in group],
                 idempotency_key=f"{delivery.hex}-{start // MAX_FILES}",
+                **({"urgency": urgency} if urgency is not None and not start else {}),
             )
         except LinkError:
             if first is None:

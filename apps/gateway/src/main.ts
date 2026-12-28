@@ -626,6 +626,8 @@ const calls: LiveKitCalls | undefined =
     onCallFinished: ({ ownerId, startedAt, durationS }) =>
       dailyLimits.addCallSeconds(ownerId, utcDay(startedAt), durationS),
     onRoomUsage: (gatewayConnectedS) => livekitMonth.addCall(gatewayConnectedS),
+    // Whoever calls an agent needs no ring about its messages (ADR-073).
+    onCallStarted: ({ ownerId, agentId }) => threadService?.callStarted(ownerId, agentId),
     // A ring held for after this call (ADR-063).
     onCallOver: ({ ownerId, agentId }) => ringService.callEnded(ownerId, agentId),
   });
@@ -755,6 +757,9 @@ const ringService = new RingService({
   // Private chats (ADR-044): rings carry fixed words. The store is created below.
   privateChat: (userId, agentId) =>
     threadStore ? threadStore.isPrivate(userId, agentId) : Promise.resolve(false),
+  // A message's ring is over once it is seen (ADR-073). The store is created below.
+  messageWaits: (userId, agentId, messageId) =>
+    threadStore?.awaitsOwner(userId, agentId, messageId) ?? true,
   onSettled: async (invite) => {
     if (threadService && invite.status !== 'pending') {
       const cardId = await threadService.recordRing({ ...invite, status: invite.status });

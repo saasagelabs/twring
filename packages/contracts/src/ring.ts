@@ -251,6 +251,11 @@ export const ringSettingsSchema = z
      * person turns it on. A `PUT` without it keeps the stored value (older apps never send it).
      */
     call_transcripts: z.boolean().optional(),
+    /**
+     * How long a `soon` message waits unread before it rings (ADR-073). A `PUT` without it keeps the
+     * stored value.
+     */
+    soon_ring_after_s: z.number().int().min(60).max(1800).optional(),
     quiet_hours: z
       .object({
         enabled: z.boolean(),
@@ -269,6 +274,7 @@ export const DEFAULT_RING_SETTINGS: RingSettings = {
   quiet_hours: null,
   after_call_result: 'ring',
   call_transcripts: false,
+  soon_ring_after_s: 120,
 };
 
 // Connector side
@@ -395,12 +401,28 @@ export const DELIVERY_WHY_HEADER = 'twring-delivery-why';
  */
 export const connectorDeliveryWhySchema = z.enum(['on_call', 'chat_open']);
 export type ConnectorDeliveryWhy = z.infer<typeof connectorDeliveryWhySchema>;
+/**
+ * How soon the owner needs to see a message (ADR-073): `normal` notifies without a sound, `soon`
+ * notifies and rings later if it is still unread, `urgent` rings now. No urgency: a notification.
+ */
+export const messageUrgencySchema = z.enum(['normal', 'soon', 'urgent']);
+export type MessageUrgency = z.infer<typeof messageUrgencySchema>;
+/**
+ * Carries the urgency on `POST /v1/connectors/messages`. A header, because older servers refuse an
+ * unknown body field; they ignore this one, and the message is a plain one.
+ */
+export const URGENCY_HEADER = 'twring-urgency';
+/** What a message with an urgency does to the phone: rings now, may ring later, or does not ring. */
+export const messageRingSchema = z.enum(['now', 'later', 'no']);
+export type MessageRing = z.infer<typeof messageRingSchema>;
 export const connectorMessageResponseSchema = z
   .object({
     message_id: threadMessageIdSchema,
     delivery: z.enum(['ring', 'push', 'none']),
     /** Only with `DELIVERY_WHY_HEADER`, and only when `delivery` is `none` for one of these reasons. */
     delivery_why: connectorDeliveryWhySchema.optional(),
+    /** Only with a valid `URGENCY_HEADER`: older clients parse this answer strictly. */
+    ring: messageRingSchema.optional(),
   })
   .strict();
 export type ConnectorMessageResponse = z.infer<typeof connectorMessageResponseSchema>;

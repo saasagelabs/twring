@@ -180,20 +180,28 @@ export class RingSettingsRepository {
       quiet_hours: row.quiet_hours,
       after_call_result: row.after_call_result ?? 'ring',
       call_transcripts: row.call_transcripts ?? false,
+      soon_ring_after_s: row.soon_ring_after_s ?? DEFAULT_RING_SETTINGS.soon_ring_after_s,
     };
   }
 
   put(userId: string, settings: RingSettings): Promise<RingSettings> {
     return this.rows.update((items) => {
       const previous = items.find((r) => r.user_id === userId);
+      const soon = settings.soon_ring_after_s ?? previous?.soon_ring_after_s;
       const merged = {
         ...settings,
         after_call_result: settings.after_call_result ?? previous?.after_call_result ?? 'ring',
         // An older app never sends it: changing Do Not Disturb must not turn transcripts off.
         call_transcripts: settings.call_transcripts ?? previous?.call_transcripts ?? false,
+        soon_ring_after_s: soon ?? DEFAULT_RING_SETTINGS.soon_ring_after_s,
       };
+      const row: RingSettingsRecord = { ...merged, user_id: userId };
+      // An older server cannot read a row with this field, and would lose the person's quiet hours
+      // with it: only someone who chose another time has it stored.
+      if (row.soon_ring_after_s === DEFAULT_RING_SETTINGS.soon_ring_after_s)
+        delete row.soon_ring_after_s;
       return {
-        items: [...items.filter((r) => r.user_id !== userId), { ...merged, user_id: userId }],
+        items: [...items.filter((r) => r.user_id !== userId), row],
         result: merged,
       };
     });
@@ -234,6 +242,10 @@ export const inviteRecordSchema = z.object({
    * a rolled-back gateway included, then sees a ring that is over, never one that is ringing.
    */
   held: z.literal(true).optional(),
+  /** The ring is about a message, and is over once the owner has seen that message (ADR-073). */
+  until_seen: z.literal(true).optional(),
+  /** Its message was already notified: a ring nobody takes sends no second notification. */
+  notified: z.literal(true).optional(),
   /** When a held ring started ringing. */
   released_at: z.iso.datetime().optional(),
 });

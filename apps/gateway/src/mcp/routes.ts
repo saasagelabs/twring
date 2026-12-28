@@ -8,6 +8,7 @@ import {
   twringStatusInputSchema,
   mcpClientIdSchema,
   stripHangupMarkers,
+  type MessageRing,
 } from '@twring/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AuthError, type McpIdentity } from '../auth';
@@ -31,6 +32,8 @@ const rpcSchema = z.object({
   params: z.unknown().optional(),
 });
 const versions = new Set(['2025-03-26', '2025-06-18', '2025-11-25']);
+const URGENCY_DESCRIPTION =
+  "Most messages are normal: a silent notification. Use soon only if waiting would cost the owner something: it rings later if they have not seen it. Use urgent only if it can't wait at all: it rings now. Both share the limit of 6 rings per hour.";
 const schemas = {
   ring_me: {
     type: 'object',
@@ -54,6 +57,11 @@ const schemas = {
           required: ['url'],
           additionalProperties: false,
         },
+      },
+      urgency: {
+        type: 'string',
+        enum: ['normal', 'soon', 'urgent'],
+        description: URGENCY_DESCRIPTION,
       },
     },
     anyOf: [
@@ -150,6 +158,13 @@ const refusal: Record<RingRefusal, string> = {
     "The owner has no voice minutes left, so the phone won't ring. Use message_me instead.",
   ring_pending: 'The phone is already ringing. Use message_me instead.',
   ring_rate_limited: 'The ring limit of 6 per hour was reached. Use message_me instead.',
+};
+/** What `message_me` with an urgency did to the phone (ADR-073). */
+const MESSAGE_RING_TEXT: Record<MessageRing, string> = {
+  now: 'Sent. Their phone is ringing. Do not ring again for this.',
+  later:
+    'Sent. Their phone rings once later if they have not seen it and rings are allowed then. Do not ring again for this.',
+  no: 'Sent. Their phone did not ring; the message is in their chat. Do not ring for this.',
 };
 /** `ring_me` while the owner is on another call: the ring is held (ADR-063). */
 const HELD_RING_TEXT =
@@ -391,14 +406,21 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
             return rpcResult(rpc.id ?? null, output);
           }
         }
-        await options.threads.deliverResult(identity.id, agent.id, {
+        const { urgency } = input.data;
+        const sent = await options.threads.deliverResult(identity.id, agent.id, {
           text: input.data.text ?? '',
+          ...(urgency !== undefined && { urgency }),
           origin: 'agent',
           idempotencyKey: key,
           ...(fileIds.length && { fileIds }),
           target: { agentName: agent.name },
         });
-        output = result('Sent.');
+        // A normal one was never meant to ring.
+        output = result(
+          urgency === undefined || urgency === 'normal' || sent.ring === undefined
+            ? 'Sent.'
+            : MESSAGE_RING_TEXT[sent.ring],
+        );
       } else if (name === 'check_replies' || name === 'twring_status') {
         const input =
           name === 'check_replies'

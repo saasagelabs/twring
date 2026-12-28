@@ -81,8 +81,9 @@ const exists = (path: string) =>
   );
 
 describe('cord-connect', () => {
-  async function messageServer() {
+  async function messageServer(answer: object = {}) {
     const bodies: unknown[] = [];
+    const urgencies: unknown[] = [];
     const server = createServer((req, res) => {
       let body = '';
       req.setEncoding('utf8');
@@ -90,15 +91,34 @@ describe('cord-connect', () => {
         body += chunk;
       });
       req.on('end', () => {
-        bodies.push(JSON.parse(body) as unknown);
+        const upload = req.url?.includes('/uploads') === true;
+        if (!upload) {
+          bodies.push(JSON.parse(body) as unknown);
+          urgencies.push(req.headers['twring-urgency']);
+        }
         res.writeHead(201, { 'content-type': 'application/json' });
-        res.end('{}');
+        res.end(JSON.stringify(answer));
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-    return { url: `http://localhost:${(server.address() as AddressInfo).port}`, bodies };
+    const url = `http://localhost:${(server.address() as AddressInfo).port}`;
+    return { url, bodies, urgencies };
   }
+
+  it('message --urgency goes out as a header and says what the phone does', async () => {
+    const dir = await tempDir();
+    const gateway = await messageServer({ ring: 'later' });
+    await saveConfig(join(dir, 'config.json'), config(gateway.url, dir));
+    const sent = await runCli(dir, ['message', 'Look soon', '--urgency', 'soon']);
+    const wrong = await runCli(dir, ['message', 'Look', '--urgency', 'now']);
+    expect(sent.code).toBe(0);
+    expect(sent.stdout).toContain('rings once later');
+    expect(wrong.code).toBe(1);
+    expect(wrong.stdout).toContain('Use --urgency normal, soon or urgent.');
+    expect(gateway.bodies).toEqual([{ local_agent: 'echo', text: 'Look soon', origin: 'agent' }]);
+    expect(gateway.urgencies).toEqual(['soon']);
+  }, 30_000);
 
   it('sends message arguments and piped stdin', async () => {
     const dir = await tempDir();

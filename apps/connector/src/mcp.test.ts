@@ -19,8 +19,8 @@ describe('stdio MCP', () => {
           calls.push(`ring:${reason}:${wait}`);
           return Promise.resolve('answered');
         },
-        message: (message, files) => {
-          calls.push(`message:${message}:${files.join(',')}`);
+        message: (message, files, urgency) => {
+          calls.push(`message:${message}:${files.join(',')}${urgency ? `:${urgency}` : ''}`);
           return Promise.resolve('sent');
         },
         status: () => Promise.resolve('Linked; online.'),
@@ -39,6 +39,8 @@ describe('stdio MCP', () => {
     send(6, 'tools/call', { name: 'twring_status', arguments: {} });
     send(7, 'ping');
     send(8, 'unknown');
+    send(9, 'tools/call', { name: 'message_owner', arguments: { text: 'Up', urgency: 'soon' } });
+    send(10, 'tools/call', { name: 'message_owner', arguments: { text: 'Up', urgency: 'now' } });
     input.end();
     await running;
     const lines = chunks
@@ -53,7 +55,7 @@ describe('stdio MCP', () => {
             error?: { code: number };
           },
       );
-    expect(lines).toHaveLength(8);
+    expect(lines).toHaveLength(10);
     expect(lines[0]?.result).toMatchObject({
       protocolVersion: '2025-06-18',
       capabilities: { tools: {} },
@@ -69,7 +71,8 @@ describe('stdio MCP', () => {
         (tool) => tool.inputSchema.type === 'object',
       ),
     ).toBe(true);
-    expect(calls).toEqual(['ring:Help:true', 'message::report.pdf']);
+    expect(calls).toEqual(['ring:Help:true', 'message::report.pdf', 'message:Up::soon']);
+    expect(lines[9]?.result).toMatchObject({ isError: true });
     expect(lines[4]?.result).toMatchObject({ isError: true });
     expect(lines[7]?.error?.code).toBe(-32601);
   });

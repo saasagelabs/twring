@@ -12,6 +12,7 @@ import {
   MAX_STORED_AGENT_MESSAGE_CHARS,
   claimResponseSchema,
   errorResponseSchema,
+  messageUrgencySchema,
   relinkResponseSchema,
 } from '@twring/contracts';
 
@@ -94,6 +95,8 @@ import {
   CONNECTOR_VERSION,
   RING_EXIT,
   sendMessage,
+  sentLine,
+  urgencyHeader,
 } from './ring';
 import { installSkill, refreshInstalledSkills, skillLines, skillTargets } from './skill-install';
 import { sweepTurnFolders } from './turn-files';
@@ -176,6 +179,7 @@ Send your phone a message (no ring):
   node ${CONNECTOR_CLI_NAME}.mjs message "The nightly backup finished." [--agent <id>]
   node ${CONNECTOR_CLI_NAME}.mjs message --file <path> [--file <path> ...] ["optional caption"]
   Up to five photos, PDFs, Word, Excel or text files, 10 MB each.
+  --urgency normal|soon|urgent: a silent notification, a ring later if it is not seen, or a ring now.
 
 Teach Twring words it mishears in calls and voice notes (names, people, projects, places):
   node ${CONNECTOR_CLI_NAME}.mjs words "Gowri" "Lightsail" [--agent <id>]
@@ -886,6 +890,12 @@ async function messageCommand(
     output(`Not linked yet. Link this computer first: node ${CONNECTOR_CLI_NAME}.mjs`);
     return MESSAGE_EXIT.error;
   }
+  const asked = messageUrgencySchema.optional().safeParse(values.urgency);
+  if (!asked.success) {
+    output('Use --urgency normal, soon or urgent.');
+    return MESSAGE_EXIT.error;
+  }
+  const urgency = asked.data;
   const text = args.length > 0 ? args.join(' ') : await readStdin();
   const stop = new AbortController();
   process.once('SIGINT', () => stop.abort());
@@ -912,6 +922,7 @@ async function messageCommand(
       const server = checkServerUrl(config.server);
       const store = (change: (current: E2eConfig) => E2eConfig) => updateE2e(configPath(), change);
       const idempotencyKey = randomUUID();
+      let line = '';
       /**
        * Posts the message. 'seal_required': the chat is private and this body was plain.
        * 'plain': the chat is ordinary (or the gateway too old) and this body was sealed.
@@ -933,6 +944,7 @@ async function messageCommand(
                 'content-type': 'application/json',
                 'Idempotency-Key': key,
                 ...(plain && CAN_SEAL),
+                ...urgencyHeader(urgency),
               },
               body,
               redirect: 'error',
@@ -942,7 +954,10 @@ async function messageCommand(
             if (stop.signal.aborted)
               throw new UploadError('cancelled', 'Message sending cancelled.');
           }
-          if (response?.ok) return 'sent';
+          if (response?.ok) {
+            line = await sentLine(response, urgency);
+            return 'sent';
+          }
           if (plain && (await isSealRequired(response))) return 'seal_required';
           if (!plain && (await shouldSendPlain(response))) return 'plain';
           if (response !== undefined && response.status !== 429 && response.status < 500) {
@@ -1043,7 +1058,7 @@ async function messageCommand(
           throw new UploadError('message_failed', 'Could not send the message.');
         }
       }
-      output('Sent to your Twring chat.');
+      output(line);
       return MESSAGE_EXIT.sent;
     } catch (error) {
       process.stderr.write(
@@ -1054,7 +1069,7 @@ async function messageCommand(
   }
   return sendMessage(
     config,
-    { text, ...(typeof values.agent === 'string' && { agent: values.agent }) },
+    { text, urgency, ...(typeof values.agent === 'string' && { agent: values.agent }) },
     {
       print: output,
       signal: stop.signal,
@@ -1258,6 +1273,7 @@ async function main(): Promise<void> {
       options: {
         agent: { type: 'string' },
         file: { type: 'string', multiple: true },
+        urgency: { type: 'string' },
         session: { type: 'string' },
         wait: { type: 'boolean' },
         cancel: { type: 'boolean' },
@@ -1335,11 +1351,14 @@ async function main(): Promise<void> {
       process.stdout,
       {
         ring: async (reason, wait) => ringForTool(await linked(), { reason, wait }),
-        message: async (message, files) => {
+        message: async (message, files, urgency) => {
           await linked();
-          const result = await messageCommand({}, [message], files, () => undefined);
+          let said = '';
+          const result = await messageCommand({ urgency }, [message], files, (line) => {
+            said = line;
+          });
           if (result !== 0) throw new Error('Could not send the message.');
-          return 'Sent to your Twring chat.';
+          return said;
         },
         status: async () => {
           const config = await loadConfig(configPath());

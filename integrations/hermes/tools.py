@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 TOOLSET = "twring"
 REASON_MAX = twring_outbound.RING_REASON_MAX
+URGENCIES = ("normal", "soon", "urgent")
 
 _NO_SHELL = (
     "Never read TWRING_TOKEN, run twring-connect, or use the shell, curl or a timer to reach Twring: "
@@ -51,7 +52,14 @@ MESSAGE_DESCRIPTION = (
     "with a line saying how to turn it on. If the result has `say`, "
     "nothing was sent: that is why, in words for your owner. A result with push none and why "
     "on_call or chat_open is a success: the owner is on a call with you or reading your chat, so no "
-    "notification was needed. " + _NO_SHELL
+    "notification was needed. With `urgency`, `ring` says what the phone does: now, later (once, if "
+    "it is still unread and rings are allowed then) or no. Never ring again for that message. " + _NO_SHELL
+)
+
+URGENCY_DESCRIPTION = (
+    "Most messages are normal: a silent notification. Use soon only if waiting would cost your owner "
+    "something: it rings later if they have not seen it. Use urgent only if it can't wait at all: it "
+    "rings now. Both share the limit of six rings an hour."
 )
 
 Result = dict[str, Any]
@@ -94,9 +102,13 @@ def _message_owner(args: Any, **_: Any) -> str:
     file = args.get("file")
     if file is not None and not isinstance(file, str):
         return _bad()
+    urgency = args.get("urgency")
+    if urgency is not None and urgency not in URGENCIES:
+        return _bad()
+    extra = {} if urgency is None else {"urgency": urgency}
     if file is None or not file.strip():
-        return _guarded(lambda: twring_outbound.send_message(text))
-    return _guarded(lambda: twring_outbound.send_message(text, file))
+        return _guarded(lambda: twring_outbound.send_message(text, **extra))
+    return _guarded(lambda: twring_outbound.send_message(text, file, **extra))
 
 
 def _linked() -> bool:
@@ -135,6 +147,7 @@ _TOOLS: ToolTable = {
                 "type": "string",
                 "description": "Optional file to send with it: its absolute path on this computer.",
             },
+            "urgency": {"type": "string", "enum": list(URGENCIES), "description": URGENCY_DESCRIPTION},
         },
         ["text"],
     ),

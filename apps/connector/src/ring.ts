@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import {
   MAX_STORED_AGENT_MESSAGE_CHARS,
   connectorMessageResponseSchema,
+  URGENCY_HEADER,
   errorResponseSchema,
+  messageRingSchema,
   ringResponseSchema,
   ringStatusResponseSchema,
   sanitizeRingText,
@@ -11,7 +13,9 @@ import {
   sessionScopeSchema,
   truncateRingText,
   type InviteStatus,
+  type MessageUrgency,
 } from '@twring/contracts';
+import { z } from 'zod';
 
 import type { LocalAgentConfig } from './agents';
 import { apiUrl, checkServerUrl, configDir, type ConnectorConfig } from './config';
@@ -330,10 +334,40 @@ export function pickAgent(
   return config.agents[0];
 }
 
+/** The header that says how soon the owner needs a message (ADR-073); older servers ignore it. */
+export const urgencyHeader = (urgency: MessageUrgency | undefined): Record<string, string> =>
+  urgency === undefined ? {} : { [URGENCY_HEADER]: urgency };
+
+const sentRingSchema = z.object({ ring: messageRingSchema });
+/** What to tell the agent about a sent message; an older server says nothing about the ring. */
+export async function sentLine(
+  response: Response | undefined,
+  urgency: MessageUrgency | undefined,
+): Promise<string> {
+  const sent = 'Sent to your Twring chat.';
+  if (urgency === undefined || urgency === 'normal') return sent;
+  const parsed = sentRingSchema.safeParse(await response?.json().catch(() => undefined));
+  switch (parsed.data?.ring) {
+    case 'now':
+      return `${sent} The phone is ringing. Do not ring again for this.`;
+    case 'later':
+      return `${sent} The phone rings once later if it has not been seen and rings are allowed then. Do not ring again for this.`;
+    case 'no':
+      return `${sent} The phone did not ring. Do not ring for this.`;
+    case undefined:
+      return `${sent} This server does not ring for messages yet: it was sent as an ordinary one.`;
+  }
+}
+
 /** Saves an agent-initiated message in the owner's Twring chat. */
 export async function sendMessage(
   config: ConnectorConfig,
-  options: { text: string; agent?: string; scope?: string | undefined },
+  options: {
+    text: string;
+    agent?: string;
+    scope?: string | undefined;
+    urgency?: MessageUrgency | undefined;
+  },
   deps: {
     print: (line: string) => void;
     fetch?: FetchFn;
@@ -421,6 +455,7 @@ export async function sendMessage(
           'content-type': 'application/json',
           'Idempotency-Key': sealedBody === undefined ? idempotencyKey : `${idempotencyKey}:sealed`,
           ...(sealedBody === undefined && CAN_SEAL),
+          ...urgencyHeader(options.urgency),
         },
         body:
           sealedBody ??
@@ -452,7 +487,7 @@ export async function sendMessage(
       continue;
     }
     if (response?.status === 200 || response?.status === 201) {
-      deps.print('Sent to your Twring chat.');
+      deps.print(await sentLine(response, options.urgency));
       return MESSAGE_EXIT.sent;
     }
     if (response?.status === 404) {

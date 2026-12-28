@@ -252,6 +252,7 @@ export async function startConnectorGateway(
       },
       voice: { stt, tts: new FakeTtsProvider() },
       history: stores.history,
+      onCallStarted: ({ ownerId, agentId }) => threads?.service.callStarted(ownerId, agentId),
       onCallOver: ({ ownerId, agentId }) => ring?.service.callEnded(ownerId, agentId),
       scheduler,
       logger: recordingLogger(),
@@ -294,6 +295,8 @@ export async function startConnectorGateway(
       inCall: (userId) => registry?.hasCallInUse(userId) ?? false,
       hasLiveCall: (userId) => registry?.hasLiveCall(userId) ?? false,
       inCallWith: (userId, agentId) => registry?.hasLiveCallToAgent(userId, agentId) ?? false,
+      messageWaits: (userId, agentId, messageId) =>
+        threads?.store.awaitsOwner(userId, agentId, messageId) ?? true,
       onSettled: async (invite) => {
         if (threads === undefined || invite.status === 'pending') return;
         const cardId = await threads.service.recordRing({ ...invite, status: invite.status });

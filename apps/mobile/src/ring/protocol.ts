@@ -46,6 +46,8 @@ export const ringSettingsSchema = z.object({
   after_call_result: z.enum(['ring', 'message']).optional(),
   /** Each call's transcript goes on its card in the agent's chat (ADR-050). Off when absent. */
   call_transcripts: z.boolean().optional(),
+  /** How long a message marked `soon` waits unread before it rings (ADR-073). Absent: older server. */
+  soon_ring_after_s: z.number().int().positive().optional(),
   quiet_hours: quietHoursSchema.nullable(),
 });
 export type RingSettings = z.infer<typeof ringSettingsSchema>;

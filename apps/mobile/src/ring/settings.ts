@@ -9,6 +9,17 @@ export interface RingSettingsForm {
   afterCallResult?: 'ring' | 'message';
   /** Each call's transcript goes to the agent's chat. Off unless turned on. */
   callTranscripts?: boolean;
+  /** Seconds before a `soon` message nobody has seen rings. Absent when the server has no such setting. */
+  soonRingAfterS?: number;
+}
+
+/** What the row offers, in minutes. */
+export const SOON_RING_MINUTES = [1, 2, 5, 10, 30] as const;
+
+/** "1 minute", "2 minutes". */
+export function minutesLabel(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`;
 }
 
 export const DEFAULT_QUIET_START = '22:00';
@@ -22,7 +33,8 @@ export function sameForm(a: RingSettingsForm, b: RingSettingsForm): boolean {
     a.start === b.start &&
     a.end === b.end &&
     (a.afterCallResult ?? 'ring') === (b.afterCallResult ?? 'ring') &&
-    (a.callTranscripts ?? false) === (b.callTranscripts ?? false)
+    (a.callTranscripts ?? false) === (b.callTranscripts ?? false) &&
+    a.soonRingAfterS === b.soonRingAfterS
   );
 }
 
@@ -34,6 +46,9 @@ export function formFromSettings(settings: RingSettings): RingSettingsForm {
     end: settings.quiet_hours?.end ?? DEFAULT_QUIET_END,
     afterCallResult: settings.after_call_result ?? 'ring',
     callTranscripts: settings.call_transcripts ?? false,
+    ...(settings.soon_ring_after_s !== undefined && {
+      soonRingAfterS: settings.soon_ring_after_s,
+    }),
   };
 }
 
@@ -72,10 +87,15 @@ export function settingsFromForm(
     previous?.call_transcripts !== undefined || form.callTranscripts === true
       ? { call_transcripts: form.callTranscripts ?? false }
       : {};
+  // The same: only a server that has reported it takes it.
+  const soonRing =
+    previous?.soon_ring_after_s !== undefined
+      ? { soon_ring_after_s: form.soonRingAfterS ?? previous.soon_ring_after_s }
+      : {};
   if (!everSet) {
     return {
       ok: true,
-      settings: { dnd: form.dnd, quiet_hours: null, ...afterCall, ...transcripts },
+      settings: { dnd: form.dnd, quiet_hours: null, ...afterCall, ...transcripts, ...soonRing },
     };
   }
   const start = normalizeClock(form.start);
@@ -88,6 +108,7 @@ export function settingsFromForm(
       dnd: form.dnd,
       ...afterCall,
       ...transcripts,
+      ...soonRing,
       quiet_hours: { enabled: form.quietEnabled, start, end, tz: timeZone },
     },
   };
@@ -152,7 +173,8 @@ export function createSettingsReadGate() {
 }
 
 /** The part of the form one control edits, so a save can be tracked and reverted per control. */
-export type SaveField = 'dnd' | 'quietEnabled' | 'callTranscripts' | 'afterCallResult' | 'times';
+export type SaveField =
+  'dnd' | 'quietEnabled' | 'callTranscripts' | 'afterCallResult' | 'soonRingAfter' | 'times';
 
 /** `target` with only `fields` taken from `source`: the rest of `target` stays as it is. */
 export function applyFields(
@@ -174,6 +196,9 @@ export function applyFields(
         break;
       case 'afterCallResult':
         next.afterCallResult = source.afterCallResult;
+        break;
+      case 'soonRingAfter':
+        next.soonRingAfterS = source.soonRingAfterS;
         break;
       case 'times':
         next.start = source.start;

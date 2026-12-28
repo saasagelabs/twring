@@ -95,6 +95,8 @@ Run these on staging first, then once on production. Link Hermes with `hermes tw
 - [ ] In a Hermes chat, ask Hermes to ring you. The phone rings.
 - [ ] In the terminal (`hermes`), ask Hermes to message you, then to ring you. Both arrive.
 - [ ] Turn on Do Not Disturb (or quiet hours) in Twring and ask Hermes to ring you. The phone does not ring; the news is in Twring's Hermes chat, and Hermes does not retry.
+- [ ] Ask Hermes to send you a message marked soon, and leave it: a notification at once, and one ring after 2 minutes. Do it again and read the chat on another phone within 2 minutes: no ring.
+- [ ] Ask Hermes to send you an urgent message: the phone rings now. Open the chat on a second phone while it rings: the first phone stops. With Do Not Disturb on, an urgent message makes no ring and no sound.
 - [ ] Make a scheduled job stop on a model error. You get a ring (or, with `TWRING_RING_ON_DELIVERY=false`, a message): "A scheduled Hermes job stopped: <error type>." The error text is not in it.
 - [ ] Run `hermes twring link`. It asks "Approve Hermes's commands from your phone? [Y/n]", and pressing Enter turns phone approvals on.
 - [ ] Run `hermes twring approvals off`, then `status`, then `on`, then `status`. Each `status` reports the setting just made.

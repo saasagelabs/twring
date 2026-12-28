@@ -1677,6 +1677,8 @@ sees. `safetyCode` itself is left unchanged.
 
 ## ADR-047: Approvals outside a call (2026-11-28)
 
+**Amended by ADR-073 (2026-12-29):** messages marked `soon` use the same ring after a wait.
+
 **Status:** Accepted (owner: "go with step 1 and 2", 2026-11-28)
 **Amends:** ADR-029
 
@@ -2372,6 +2374,8 @@ lost call was made while offline.
 
 ## ADR-063: A ring during another call waits and rings once after it (2026-12-26)
 
+**Amended by ADR-073 (2026-12-29):** a held ring about a message ends quietly once the owner has seen it.
+
 ### Context
 
 A ring that arrived while the owner was on a call was refused with `owner_busy`. Nothing was
@@ -2978,3 +2982,57 @@ new type in it would make the whole chat fail to load, and an older computer dro
 ### Rollback
 
 `OFFICE_FILES_ENABLED=false` refuses new ones. Those already in chats stay, and still open.
+
+## ADR-073: An agent says how soon a message is needed (2026-12-29)
+
+**Status:** Accepted for 1.2.0 (owner, 2026-12-29)
+**Amends:** ADR-047 (the ring after a wait is now shared: `FollowUpRings`), ADR-063 (what ends a held ring)
+
+### Context
+
+An agent could message its owner (a notification) or ring them (a call). Nothing sat between: news that
+matters soon was either missed among notifications or rang at once.
+
+### Decision
+
+- A message can be `normal`, `soon` or `urgent`. A message with no word is announced exactly as before.
+  - `normal`: a notification without a sound.
+  - `soon`: a notification, and one ring later if the message is still unread. The owner sets the wait
+    (`soon_ring_after_s`: 1, 2, 5, 10 or 30 minutes, 2 by default). The ring opens the chat.
+  - `urgent`: a ring now, with the message's first sentence. Answering calls the agent. Where a ring is
+    refused, the message is notified instead.
+- **`urgent` overrides nothing.** Do Not Disturb, quiet hours, voice minutes, one ring at a time and six
+  rings an hour per agent hold for both, and `soon` shares that same limit. A chat on screen gets no
+  `urgent` ring. During a call with another agent an `urgent` ring is held (ADR-063); its message is
+  notified at once, so the ring sends no second notification.
+- **The ring is about the message, so it ends with it:** read on any phone, a message sent in that chat, a
+  call started with that agent, the message, chat, agent or account deleted, or the last phone signed out
+  or its notifications switched off. A wait ends, a held ring is dropped without a missed call, and a ring
+  in progress stops on every phone. The ring service asks the store again while it saves the invite and once
+  more before any push, so a message read in that same instant does not go on ringing.
+- **One wait per agent.** A newer `soon` message takes the older one's place and its time, so an agent that
+  writes every minute neither rings for each nor puts the ring off for ever. An `urgent` ring ends that wait.
+- A call or the chat on screen puts a `soon` ring off (looked at again every 15 seconds), as does another
+  agent's ring. It is given up 30 minutes after the message, or 10 minutes after its time when the
+  owner chose 30 minutes. Any other refusal ends it.
+- The urgency travels in the `twring-urgency` header, because older servers refuse an unknown body field:
+  they ignore the header and the message is a plain one. The answer's `ring` (`now`, `later`, `no`) comes only
+  to a client that sent the header, because older computers read the answer strictly. A word the server
+  does not know counts as none.
+- A request repeated with its `Idempotency-Key` never rings again; its `ring` says what the first one's ring
+  is doing.
+- **A private chat ignores the urgency:** it would tell the server something about a sealed message.
+- `soon` waits are kept in memory only, like approval rings. A restart drops them; the notification was sent.
+  Urgent and held rings are stored rings and survive it.
+
+### Known limits
+
+- "Read" is the chat's read marker, which the app moves when the message was on screen. A notification seen
+  but not opened is not read, so `soon` still rings.
+- `soon_ring_after_s` is stored only when it is not 2 minutes. A server from before this cannot read a
+  settings row with it, and would fall back to no quiet hours for that person.
+
+### Rollback
+
+Deploy the older server: it ignores the header. First take `soon_ring_after_s` out of the stored ring
+settings, or the people who chose another time lose Do Not Disturb and quiet hours until they set them again.

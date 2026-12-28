@@ -1571,6 +1571,25 @@ export class SqliteThreadStore {
     };
   }
 
+  /**
+   * Whether a message still waits for the owner (ADR-073): it is there, unread, and they have not
+   * written in that chat or called the agent since. Synchronous, for a check at the very moment a
+   * ring would start.
+   */
+  awaitsOwner(userId: string, agentId: string, messageId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM messages m JOIN threads t ON t.id=m.thread_id
+           WHERE m.id=? AND m.user_id=? AND t.user_id=? AND t.agent_id=? AND m.seq>t.read_seq
+             AND NOT EXISTS (SELECT 1 FROM messages later WHERE later.thread_id=t.id AND later.seq>m.seq
+               AND (later.kind IN ('user_text','call')
+                 OR (later.kind='sealed' AND json_extract(later.meta,'$.author')='user')))`,
+        )
+        .get(messageId, userId, userId, agentId) !== undefined
+    );
+  }
+
   async markRead(userId: string, agentId: string, seq: number): Promise<void> {
     this.db
       .prepare(

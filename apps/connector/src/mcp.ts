@@ -1,14 +1,23 @@
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
-import { MAX_AGENT_KEYTERMS, agentKeytermSchema } from '@twring/contracts';
+import {
+  MAX_AGENT_KEYTERMS,
+  agentKeytermSchema,
+  messageUrgencySchema,
+  type MessageUrgency,
+} from '@twring/contracts';
 
 const ringArgs = z.object({ reason: z.string().min(1).max(140), wait: z.boolean().optional() });
 const wordsArgs = z.object({
   words: z.array(agentKeytermSchema).min(1).max(MAX_AGENT_KEYTERMS),
 });
 const messageArgs = z
-  .object({ text: z.string().optional(), files: z.array(z.string()).max(5).optional() })
+  .object({
+    text: z.string().optional(),
+    files: z.array(z.string()).max(5).optional(),
+    urgency: messageUrgencySchema.optional(),
+  })
   .refine((v) => Boolean(v.text?.trim()) || Boolean(v.files?.length));
 const tools = [
   {
@@ -30,6 +39,12 @@ const tools = [
       properties: {
         text: { type: 'string' },
         files: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+        urgency: {
+          type: 'string',
+          enum: messageUrgencySchema.options,
+          description:
+            "Most messages are normal: a silent notification. Use soon only if waiting would cost your owner something: it rings later if they have not seen it. Use urgent only if it can't wait at all: it rings now. Both share the limit of six rings an hour.",
+        },
       },
     },
   },
@@ -60,7 +75,7 @@ const tools = [
 
 export interface McpHandlers {
   ring(reason: string, wait: boolean): Promise<string>;
-  message(text: string, files: string[]): Promise<string>;
+  message(text: string, files: string[], urgency?: MessageUrgency): Promise<string>;
   status(): Promise<string>;
   words(words: string[]): Promise<string>;
 }
@@ -109,7 +124,7 @@ export async function serveMcp(
           }
           case 'message_owner': {
             const args = messageArgs.parse(params.arguments);
-            result = await handlers.message(args.text ?? '', args.files ?? []);
+            result = await handlers.message(args.text ?? '', args.files ?? [], args.urgency);
             break;
           }
           case 'twring_status':

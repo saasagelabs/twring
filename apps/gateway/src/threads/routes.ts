@@ -861,7 +861,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     const body = readMarkerRequestSchema.safeParse(request.body);
     if (!body.success) return error(reply, 400, 'bad_request', 'Invalid read marker.');
     if (!writes.tryAcquire(userId)) return limited(reply);
-    await options.store.markRead(userId, request.params.agentId, body.data.seq);
+    await options.service.markRead(userId, request.params.agentId, body.data.seq);
     return reply.code(204).send();
   });
 
