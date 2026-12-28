@@ -7,6 +7,7 @@ never writes a credential file of its own and never prints the token.
 from __future__ import annotations
 
 import socket
+import sys
 from typing import Any, Callable, Optional
 from urllib.parse import quote
 
@@ -158,10 +159,14 @@ def files_command(
     out: Callable[[str], None] = print,
     set_files: Callable[[bool], bool] = set_send_files,
     allowed: Callable[[], bool] = files_allowed,
+    at_keyboard: Callable[[], bool] = lambda: bool(sys.stdin and sys.stdin.isatty()),
 ) -> int:
     """`hermes twring files on | off | status`: may Hermes send files from this computer?"""
+    if action == "on" and not at_keyboard():  # the owner's own yes, never a script's or Hermes's
+        out("Only you can turn this on: run  hermes twring files on  yourself, in a terminal.")
+        return 1
     if action in ("on", "off") and not set_files(action == "on"):
-        out(f"Hermes did not accept the change. Set {SEND_FILES} to {'true' if action == 'on' else 'false'} in this profile's Hermes .env, or try again.")
+        out(f"Hermes did not accept the change. Set {SEND_FILES} to {'true' if action == 'on' else 'false'} in this profile's Hermes .env (or in your managed Hermes settings), or try again.")
         return 1
     if allowed():
         out("Sending files is on: photos, PDFs and text files Hermes attaches go to your Twring chat, with their names. To stop:  hermes twring files off")
@@ -185,6 +190,7 @@ def link_flow(
     ask: Optional[Callable[[str], str]] = None,
     set_approvals: Callable[[bool], bool] = set_phone_approvals,
     set_files: Callable[[bool], bool] = set_send_files,
+    allowed: Callable[[], bool] = files_allowed,
 ) -> int:
     """Links this Hermes to the owner's Twring account. Returns a process exit code."""
     try:
@@ -214,11 +220,11 @@ def link_flow(
         out("Stopped. Nothing was saved.")
         return 1
     save(
+        **{SEND_FILES: "false"},  # first: a yes belongs to the link it was given for
         TWRING_TOKEN=result.token,
         TWRING_SERVER=base,
         TWRING_ALLOWED_USERS=OWNER_ID,
         TWRING_HOME_CHANNEL=CHAT_ID,
-        **{SEND_FILES: "false"},  # a yes belongs to the link it was given for
     )
     who = f" to {result.owner_name}'s Twring" if result.owner_name else " to Twring"
     out(f"Linked{who}. Start the gateway so your phone can reach Hermes:  hermes gateway")
@@ -239,7 +245,10 @@ def link_flow(
         except (EOFError, KeyboardInterrupt):
             answer = "n"
         if answer not in ("y", "yes"):
-            out("Hermes sends you text only. To let it send files later:  hermes twring files on")
+            if allowed():  # a managed Hermes can keep its own answer
+                out(f"Your managed Hermes settings let Hermes send files. To stop that, set {SEND_FILES} to false there.")
+            else:
+                out("Hermes sends you text only. To let it send files later:  hermes twring files on")
         elif set_files(True):
             out("Hermes can send photos, PDFs and text files from this computer. To stop:  hermes twring files off")
         else:
