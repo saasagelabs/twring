@@ -265,7 +265,10 @@ export function apiErrorCopy(
       });
     case 'unsupported_file_type':
       return withDetail({
-        message: 'Twring can send photos, PDFs and text files. This file is another type.',
+        // The server's sentence says what is wrong with this file, e.g. that it has macros.
+        message:
+          serverMessage ??
+          'Twring can send photos, PDFs, Word, Excel and text files. This file is another type.',
         retryable: false,
       });
     case 'storage_full':

@@ -40,6 +40,8 @@ MAX_APPROVAL_DESCRIPTION = 200
 #: (`connector.ready`), this computer (`connector.hello`) and, in a typed turn, the owner's app
 #: (`app_features`) all say this. Its limits are in UTF-16 units and in UTF-8 bytes.
 APPROVAL_DETAIL = "approval_detail"
+#: Word and Excel files (packages/contracts/src/files.ts): said, or Twring never sends one here.
+OFFICE_FILES = "office_files"
 MAX_APPROVAL_DETAIL, MAX_APPROVAL_DETAIL_BYTES = 20_000, 48_000
 #: Largest event Twring takes in a turn, as sent, and room in it for all but an approval's `detail`.
 MAX_EVENT_BYTES, EVENT_REST_BYTES = 64 * 1024, 3072
@@ -70,7 +72,7 @@ def connector_hello(version: str) -> dict[str, Any]:
         "agent_protocol": AGENT_PROTOCOL,
         "agents": [{"id": AGENT_ID, "label": AGENT_LABEL, "kind": AGENT_KIND}],
         "version": version,
-        "features": [APPROVAL_DETAIL],
+        "features": [APPROVAL_DETAIL, OFFICE_FILES],
         "control_commands": list(CONTROL_COMMANDS),
     }
 

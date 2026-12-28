@@ -5,6 +5,7 @@ import {
   base64urlDecode,
   base64urlEncode,
   fileAad,
+  isOfficeMime,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_FILE_BYTES,
   MAX_QUOTE_CHARS,
@@ -15,6 +16,7 @@ import {
   MAX_STORED_AGENT_MESSAGE_CHARS,
   newFileKey,
   newMessageKey,
+  OFFICE_FILES_FEATURE,
   sealFile,
   SCOPED_SESSIONS_FEATURE,
   DEVICES_CHANGED_FEATURE,
@@ -136,22 +138,28 @@ export class FailureBudget {
   }
 }
 
+/** The server cannot check what a sealed one holds, so a private chat takes none (ADR-072). */
+export const PRIVATE_OFFICE_LINE = "Word and Excel files can't be sent in a private chat yet.";
+
+/** What every connector of this version supports, private chats or not. */
+const ALWAYS = [SCOPED_SESSIONS_FEATURE, OFFICE_FILES_FEATURE] as const;
+
 /**
- * What this computer says it supports: `sealed_chat` (and `sealed_cancel`, Stop for a private
- * turn, and `devices_changed`, a prompt device sync) only once it trusts a phone.
+ * What this computer says it supports: `ALWAYS`, and `sealed_chat` (and `sealed_cancel`, Stop for
+ * a private turn, and `devices_changed`, a prompt device sync) only once it trusts a phone.
  */
 export function helloFeatures(e2e: E2eConfig | undefined): string[] {
   const phones = e2e?.devices.some((device) => device.kind === 'phone') ?? false;
   return phones
     ? [
-        SCOPED_SESSIONS_FEATURE,
+        ...ALWAYS,
         SEALED_CHAT_FEATURE,
         SEALED_CANCEL_FEATURE,
         DEVICES_CHANGED_FEATURE,
         SEALED_WORKING_FEATURE,
         SEALED_FILES_FEATURE,
       ]
-    : [SCOPED_SESSIONS_FEATURE];
+    : [...ALWAYS];
 }
 
 /**
@@ -511,6 +519,10 @@ export class PrivateChats {
     const aad = fileAad({ accountId: this.options.connectorId, agentId: frame.agent });
     for (const file of files) {
       const name = cleanName(file.name);
+      if (isOfficeMime(file.mimeType)) {
+        lines.push(`Could not send ${name}: ${PRIVATE_OFFICE_LINE}`);
+        continue;
+      }
       if (file.data.byteLength === 0) {
         lines.push(`Could not send ${name}: it is empty.`);
         continue;

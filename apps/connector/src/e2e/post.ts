@@ -8,6 +8,7 @@ import {
   CAN_SEAL_HEADER,
   errorResponseSchema,
   fileAad,
+  isOfficeMime,
   MAX_FILE_BYTES,
   newFileKey,
   sealFile,
@@ -20,9 +21,11 @@ import { mimeForName, UploadError, uploadFile } from '../upload';
 import { cleanName } from '../turn-files';
 import type { E2eConfig } from './keys';
 import { ReplayWindow, sealOutgoing, type SealContext } from './sealed';
-import { CHUNK_CHARS, splitText } from './turn';
+import { CHUNK_CHARS, PRIVATE_OFFICE_LINE, splitText } from './turn';
 
 export const UNPAIRED_LINE = 'This chat is private. Pair this computer again from your phone.';
+
+const TYPES_LINE = 'Twring can send photos, PDFs, Word, Excel and text files.';
 
 export class PrivatePostError extends Error {
   constructor(
@@ -114,6 +117,19 @@ export async function sealedPost(
   if (saved === undefined || !saved.devices.some((device) => device.kind === 'phone'))
     throw unpaired();
   const aad = fileAad({ accountId: options.config.connector_id, agentId: options.localAgent });
+  const upload = (bytes: Uint8Array, name: string) =>
+    uploadFile({
+      server: options.server,
+      token: options.token,
+      localAgent: options.localAgent,
+      bytes,
+      name,
+      sealed: true,
+      sessionScope: options.sessionScope,
+      clientId: randomUUID(),
+      ...(options.signal !== undefined && { signal: options.signal }),
+      ...(options.fetch !== undefined && { fetch: options.fetch }),
+    });
   const files: NonNullable<SealedPayload['files']> = [];
   const lines: string[] = [];
   for (const path of options.paths) {
@@ -121,15 +137,21 @@ export async function sealedPost(
     const mime = mimeForName(name);
     // With strict these fail the way a plain upload does (uploadFile), so nothing is posted.
     if (mime === undefined) {
-      if (options.strict === true)
-        throw new UploadError(
-          'unsupported_file_type',
-          'Twring can send photos, PDFs and text files.',
-        );
-      lines.push(`Could not send ${name}: Twring can send photos, PDFs and text files.`);
+      if (options.strict === true) throw new UploadError('unsupported_file_type', TYPES_LINE);
+      lines.push(`Could not send ${name}: ${TYPES_LINE}`);
+      continue;
+    }
+    if (isOfficeMime(mime) && options.strict !== true) {
+      lines.push(`Could not send ${name}: ${PRIVATE_OFFICE_LINE}`);
       continue;
     }
     try {
+      if (isOfficeMime(mime)) {
+        // An ordinary chat takes it plain, a private one does not, and only the server knows which
+        // this is. One sealed byte asks: the file itself must not reach a private chat's server.
+        await upload(sealFile(newFileKey(), new Uint8Array(1), aad), 'probe');
+        throw new UploadError('private_office_file', PRIVATE_OFFICE_LINE);
+      }
       const size = (await stat(path)).size;
       if (size === 0) {
         if (options.strict === true) throw new UploadError('empty_file', 'The file is empty.');
@@ -144,18 +166,7 @@ export async function sealedPost(
       }
       const data = await readFile(path);
       const key = newFileKey();
-      const id = await uploadFile({
-        server: options.server,
-        token: options.token,
-        localAgent: options.localAgent,
-        bytes: sealFile(key, data, aad),
-        name,
-        sealed: true,
-        sessionScope: options.sessionScope,
-        clientId: randomUUID(),
-        ...(options.signal !== undefined && { signal: options.signal }),
-        ...(options.fetch !== undefined && { fetch: options.fetch }),
-      });
+      const id = await upload(sealFile(key, data, aad), name);
       files.push({ file_id: id, key: base64urlEncode(key), name, mime, size: data.byteLength });
     } catch (error) {
       if (options.signal?.aborted)

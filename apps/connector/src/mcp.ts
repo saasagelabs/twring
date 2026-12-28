@@ -24,7 +24,7 @@ const tools = [
   {
     name: 'message_owner',
     description:
-      "Send your owner a message in their Twring chat, without a call; they get a notification. Use it for results, reports, links and anything they can read later. 'files' are local paths: up to five photos, PDFs or text files, 10 MB each.",
+      "Send your owner a message in their Twring chat, without a call; they get a notification. Use it for results, reports, links and anything they can read later. 'files' are local paths: up to five photos, PDFs, Word (.docx), Excel (.xlsx) or text files, 10 MB each.",
     inputSchema: {
       type: 'object',
       properties: {

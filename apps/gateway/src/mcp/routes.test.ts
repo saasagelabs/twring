@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/require-await -- Fastify inject JSON and test doubles are intentionally dynamic. */
 import Fastify from 'fastify';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadGatewayEnv } from '@twring/config/gateway';
+import { OFFICE_MIME_TYPES } from '@twring/contracts';
 import { gatewayEnvFixture } from '@twring/test-fixtures';
 import { buildApp } from '../app';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,7 @@ import type { RingService } from '../ring/service';
 import type { ThreadService } from '../threads/service';
 import type { SqliteThreadStore } from '../threads/store';
 import type { FileService } from '../files/service';
+import { checkFile } from '../files/sniff';
 import type { fetchAgentFile } from '../files/fetch-agent-file';
 import { displayName, mcpClientKind, McpContacts, type ConnectedAppBlock } from './contacts';
 import { mcpTools, registerConnectedAppRoutes, registerMcpRoutes } from './routes';
@@ -74,7 +76,11 @@ function setup(options: { deleted?: readonly string[] } = {}) {
     ring: ring as unknown as RingService,
     threads: threads as unknown as ThreadService,
     threadStore: threadStore as unknown as SqliteThreadStore,
-    files: { upload: fileUploads } as unknown as FileService,
+    files: {
+      upload: fileUploads,
+      check: (bytes: Buffer, type: string | undefined, name: string) =>
+        checkFile(bytes, type, name, true),
+    } as unknown as FileService,
     fetchFile,
   });
   registerConnectedAppRoutes(app, {
@@ -386,6 +392,28 @@ describe('MCP transport and contacts', () => {
       10,
     );
     expect(insecure.json().result).toMatchObject({ isError: true });
+    expect(delivered).toHaveLength(1);
+  });
+
+  it('sends a Word file, and says why one is refused', async () => {
+    const { post, fetchFile, fileUploads, delivered } = setup();
+    const ask = async (sample: string, name: string) => {
+      const bytes = readFileSync(join(__dirname, '../files/office-samples', sample));
+      fetchFile.mockResolvedValueOnce({ bytes, contentType: 'application/octet-stream' });
+      const sent = await post(
+        'tools/call',
+        { name: 'message_me', arguments: { files: [{ url: 'https://files.example/a', name }] } },
+        11,
+      );
+      return sent.json().result.content[0].text as string;
+    };
+    expect(await ask('word.docx', 'plan.docx')).toBe('Sent.');
+    expect(fileUploads).toHaveBeenCalledWith(
+      expect.objectContaining({ mimeType: OFFICE_MIME_TYPES[0] }),
+    );
+    expect(await ask('word.docm', 'plan.docx')).toBe(
+      "Could not attach plan.docx. This Word file has macros, so it can't be sent.",
+    );
     expect(delivered).toHaveLength(1);
   });
 

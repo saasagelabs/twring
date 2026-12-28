@@ -127,7 +127,7 @@ export class ApiError extends Error {
     /** HTTP status of an `http` failure; tells apart codes this build does not know yet. */
     readonly status?: number,
     readonly currentMessage?: ThreadMessage,
-    /** The server's own sentence; only the speech key codes show it (it names the provider). */
+    /** The server's own sentence, kept only for the codes in `keepsServerMessage`. */
     readonly serverMessage?: string,
   ) {
     super(`cord api ${kind}${code ? ` ${code}` : ''}`);
@@ -483,6 +483,7 @@ function keepsServerMessage(code: string): boolean {
     code.startsWith('speech_key_') ||
     code === 'device_removed' ||
     code === 'auth_required' ||
+    code === 'unsupported_file_type' ||
     PLAN_CODES.has(code)
   );
 }
@@ -766,6 +767,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
           contentType: file.mimeType,
           signal,
           timeoutMs: 60_000,
+          features: true,
         }),
       ).file;
     },
@@ -884,6 +886,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
           contentType: 'audio/mp4',
           signal,
           timeoutMs: 45_000,
+          features: true,
         }),
       ).message;
     },
@@ -893,7 +896,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         await request(
           'POST',
           `${agentPath(agentId)}/messages/${encodeURIComponent(messageId)}/stop`,
-          { body: {}, signal },
+          { body: {}, signal, features: true },
         ),
       ).message;
     },
@@ -920,7 +923,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
       const suffix = queryString(query);
       return parse(
         mediaPageResponseSchema,
-        await request('GET', `${agentPath(agentId)}/media${suffix}`, { signal }),
+        await request('GET', `${agentPath(agentId)}/media${suffix}`, { signal, features: true }),
       );
     },
     async decideChatApproval(agentId, messageId, decision, signal, read) {

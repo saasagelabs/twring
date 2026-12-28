@@ -7,6 +7,7 @@ import {
   fileAad,
   openFile,
   openBody,
+  OFFICE_MIME_TYPES,
   unwrapKey,
   type SealedEnvelopeV1,
   type ThreadMessage,
@@ -271,6 +272,19 @@ describe('sealed photos and files from the phone', () => {
       fileAad({ accountId: ACCOUNT, agentId: LOCAL }),
     );
     expect(Buffer.from(opened).equals(Buffer.from(PLAIN))).toBe(true);
+  });
+
+  it('a Word file is refused before sealing: private chats do not take them', async () => {
+    const t = await setup();
+    const mimeType = OFFICE_MIME_TYPES[0];
+    t.controller.sendFiles(privateAgent, '', [{ ...PHOTO, name: 'a.docx', mimeType }]);
+    await vi.waitFor(() =>
+      expect(t.controller.getPending(privateAgent).map((p) => p.errorCode)).toEqual([
+        'private_office_file',
+      ]),
+    );
+    expect(t.uploads).toHaveLength(0);
+    expect(t.api.sendSealedMessage).not.toHaveBeenCalled();
   });
 
   it('a 0-byte or over-10 MB file is refused before sealing', async () => {

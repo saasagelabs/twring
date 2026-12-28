@@ -169,7 +169,7 @@ def files_command(
         out(f"Hermes did not accept the change. Set {SEND_FILES} to {'true' if action == 'on' else 'false'} in this profile's Hermes .env (or in your managed Hermes settings), or try again.")
         return 1
     if allowed():
-        out("Sending files is on: photos, PDFs and text files Hermes attaches go to your Twring chat, with their names. To stop:  hermes twring files off")
+        out("Sending files is on: photos, PDFs, Word, Excel and text files Hermes attaches go to your Twring chat, with their names. To stop:  hermes twring files off")
     else:
         out("Sending files is off: Hermes sends you text only. To let it send files from this computer:  hermes twring files on")
     return 0
@@ -250,7 +250,7 @@ def link_flow(
             else:
                 out("Hermes sends you text only. To let it send files later:  hermes twring files on")
         elif set_files(True):
-            out("Hermes can send photos, PDFs and text files from this computer. To stop:  hermes twring files off")
+            out("Hermes can send photos, PDFs, Word, Excel and text files from this computer. To stop:  hermes twring files off")
         else:
             out("Hermes did not accept the change. Try:  hermes twring files on")
     return 0

@@ -1,6 +1,8 @@
 import {
   fileIdSchema,
   fileUploadResponseSchema,
+  isOfficeMime,
+  OFFICE_FILES_FEATURE,
   MAX_FILE_BYTES,
   type Attachment,
   type ErrorCode,
@@ -11,9 +13,9 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { devUserResolver, type UserResolver } from '../auth';
 import { FixedWindowLimiter } from '../rate-limit';
 import type { AgentRepository } from '../store/repositories';
+import { clientFeatures } from '../threads/approval-details';
 import { FileStoreError } from '../threads/store';
 import { parseUploadQuery, sealedSizeRefusal, sealedUploadBody, sendSealedBytes } from './sealed';
-import { sniffFile } from './sniff';
 import type { FileService } from './service';
 
 export interface FileRoutesOptions {
@@ -96,11 +98,24 @@ export function registerFileRoutes(app: FastifyInstance, options: FileRoutesOpti
           return error(reply, 400, 'bad_request', 'File is empty.');
         if (!query.sealed && request.body.length > MAX_FILE_BYTES)
           return error(reply, 413, 'file_too_large', 'The file is too large.');
-        const type = query.sealed
+        const checked = query.sealed
           ? undefined
-          : sniffFile(request.body, request.headers['content-type'], query.name);
-        if (!query.sealed && !type)
-          return error(reply, 415, 'unsupported_file_type', 'This file type is not supported.');
+          : options.service.check(request.body, request.headers['content-type'], query.name);
+        if (checked?.refusal !== undefined)
+          return error(reply, 415, 'unsupported_file_type', checked.refusal);
+        const type = checked?.type;
+        // This app could not read the chat again with such a file in it.
+        if (
+          type &&
+          isOfficeMime(type.mimeType) &&
+          !clientFeatures(request.headers).has(OFFICE_FILES_FEATURE)
+        )
+          return error(
+            reply,
+            415,
+            'unsupported_file_type',
+            'Update Twring to send Word and Excel files.',
+          );
         try {
           const result = await options.service.upload({
             userId,

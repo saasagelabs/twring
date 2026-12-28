@@ -17,7 +17,6 @@ import type { ThreadService } from '../threads/service';
 import type { SqliteThreadStore } from '../threads/store';
 import type { FileService } from '../files/service';
 import { fetchAgentFile } from '../files/fetch-agent-file';
-import { sniffFile } from '../files/sniff';
 import { RecordLimitError } from '../store/record-limits';
 import type { AgentRepository } from '../store/repositories';
 import { addAgentWords } from '../agents/words';
@@ -361,6 +360,7 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
         const fileIds: string[] = [];
         for (const [index, file] of (input.data.files ?? []).entries()) {
           const name = file.name || `file ${index + 1}`;
+          let why = '';
           try {
             if (!options.files) throw new Error('Files are unavailable');
             const fetched = await (options.fetchFile ?? fetchAgentFile)(
@@ -368,8 +368,11 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
               AbortSignal.timeout(20_000),
               { env: options.fileFetchEnv ?? 'production' },
             );
-            const type = sniffFile(fetched.bytes, fetched.contentType, name);
-            if (!type) throw new Error('Unsupported file type');
+            const { type, refusal } = options.files.check(fetched.bytes, fetched.contentType, name);
+            if (refusal !== undefined) {
+              why = ` ${refusal}`;
+              throw new Error('Unsupported file type');
+            }
             const saved = await options.files.upload({
               userId: identity.id,
               agentId: agent.id,
@@ -383,7 +386,7 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
             });
             fileIds.push(saved.file.id);
           } catch {
-            output = result(`Could not attach ${name}.`, { isError: true });
+            output = result(`Could not attach ${name}.${why}`, { isError: true });
             logTool('file_error');
             return rpcResult(rpc.id ?? null, output);
           }

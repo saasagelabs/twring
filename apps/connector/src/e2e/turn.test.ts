@@ -4,6 +4,7 @@ import {
   generateSealKeyPair,
   MAX_RELAY_MESSAGE_BYTES,
   MAX_SEALED_REPLY_CHUNKS,
+  OFFICE_FILES_FEATURE,
   SCOPED_SESSIONS_FEATURE,
   DEVICES_CHANGED_FEATURE,
   SEALED_CANCEL_FEATURE,
@@ -448,7 +449,7 @@ describe('private turns', () => {
 
 describe('helloFeatures', () => {
   it('does not announce sealed_chat without a trusted phone', () => {
-    expect(helloFeatures(undefined)).toEqual([SCOPED_SESSIONS_FEATURE]);
+    expect(helloFeatures(undefined)).toEqual([SCOPED_SESSIONS_FEATURE, OFFICE_FILES_FEATURE]);
     expect(helloFeatures(ensureDeviceKey(baseConfig).config.e2e)).not.toContain(
       SEALED_CHAT_FEATURE,
     );
@@ -472,6 +473,7 @@ describe('helloFeatures', () => {
       }),
     ).toEqual([
       SCOPED_SESSIONS_FEATURE,
+      OFFICE_FILES_FEATURE,
       SEALED_CHAT_FEATURE,
       SEALED_CANCEL_FEATURE,
       DEVICES_CHANGED_FEATURE,

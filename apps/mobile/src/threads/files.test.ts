@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { fileCheck, filesPreview, humanSize, typeLabel } from './files';
+import { OFFICE_MIME_TYPES } from '@twring/contracts';
+
+import {
+  fileCheck,
+  filesPreview,
+  humanSize,
+  pickedType,
+  PRIVATE_DOCUMENT_TYPES,
+  typeLabel,
+} from './files';
 
 describe('file helpers', () => {
   it('labels types and human sizes', () => {
@@ -20,6 +29,26 @@ describe('file helpers', () => {
       'unsupported_file_type',
     );
     expect(fileCheck({ mimeType: 'application/pdf', sizeBytes: 10 }, 5)).toBe('too_many_files');
+  });
+  it('takes Word and Excel files, but not in a private chat', () => {
+    for (const mimeType of OFFICE_MIME_TYPES) {
+      expect(fileCheck({ mimeType, sizeBytes: 10 }, 0)).toBeUndefined();
+      expect(fileCheck({ mimeType, sizeBytes: 10 }, 0, PRIVATE_DOCUMENT_TYPES)).toBe(
+        'unsupported_file_type',
+      );
+    }
+    expect(
+      fileCheck({ mimeType: 'application/pdf', sizeBytes: 1 }, 0, PRIVATE_DOCUMENT_TYPES),
+    ).toBe(undefined);
+    expect(OFFICE_MIME_TYPES.map(typeLabel)).toEqual(['Word document', 'Excel workbook']);
+  });
+  it('goes by the name when the phone gives no real type', () => {
+    expect(pickedType('Plan.DOCX', undefined)).toBe(OFFICE_MIME_TYPES[0]);
+    expect(pickedType('a.xlsx', 'application/octet-stream')).toBe(OFFICE_MIME_TYPES[1]);
+    expect(pickedType('a.xlsx', 'application/zip')).toBe(OFFICE_MIME_TYPES[1]);
+    expect(pickedType('a.docx', 'application/pdf')).toBe('application/pdf');
+    expect(pickedType('a.zip', 'application/zip')).toBe('application/zip');
+    expect(pickedType('a', undefined)).toBe('');
   });
   it('summarizes photos and documents', () => {
     const photo = {

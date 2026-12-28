@@ -79,7 +79,7 @@ describe('sealedPost', () => {
   it('with strict, refuses an unsupported, empty or too large file like a plain upload', async () => {
     const fixture = pairedFixture();
     const dir = await tempDir();
-    const docx = join(dir, 'report.docx');
+    const docx = join(dir, 'report.pptx');
     await writeFile(docx, 'bytes');
     const empty = join(dir, 'empty.txt');
     await writeFile(empty, '');
@@ -116,6 +116,44 @@ describe('sealedPost', () => {
     const kept = await post(docx);
     const opened = openIncoming(fixture.phoneCtx, kept.sealed[0]!);
     expect((opened as { payload: SealedPayload }).payload.text).toContain('Could not send');
+  });
+
+  it('never puts a Word or Excel file in a private chat, and lets an ordinary one have it', async () => {
+    const fixture = pairedFixture();
+    const path = join(await tempDir(), 'plan.docx');
+    await writeFile(path, 'the document itself');
+    const bodies: number[] = [];
+    const post = (answer: () => Response, strict?: true) =>
+      sealedPost({
+        store: fixture.store,
+        config: fixture.config,
+        localAgent: AGENT,
+        text: 'hi',
+        paths: [path],
+        server: 'https://api.twring.com',
+        token: baseConfig.token,
+        fetch: ((_url: string, init?: RequestInit) => {
+          bodies.push((init!.body as Buffer).byteLength);
+          return Promise.resolve(answer());
+        }) as typeof globalThis.fetch,
+        ...(strict && { strict }),
+      });
+    const text = "Word and Excel files can't be sent in a private chat yet.";
+    await expect(post(() => okUpload(`fil_${'a'.repeat(20)}`), true)).rejects.toMatchObject({
+      message: text,
+    });
+    // The server learns nothing of the file: one sealed byte asked which kind of chat this is.
+    expect(bodies).toEqual([1 + SEALED_FILE_OVERHEAD]);
+    const plain = () =>
+      new Response(
+        JSON.stringify({ error: { code: 'not_private', message: 'x', request_id: 'r' } }),
+        { status: 409 },
+      );
+    await expect(post(plain, true)).rejects.toMatchObject({ code: 'not_private' });
+    const reply = await post(() => okUpload(`fil_${'a'.repeat(20)}`));
+    expect(reply.fileIds).toEqual([]);
+    const opened = openIncoming(fixture.phoneCtx, reply.sealed[0]!) as { payload: SealedPayload };
+    expect(opened.payload.text).toBe(`hi\nCould not send plan.docx: ${text}`);
   });
 
   it('lists only files that were uploaded and says in one plain line which could not be sent', async () => {

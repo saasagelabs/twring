@@ -26,6 +26,8 @@ const TYPES: Record<string, FileMimeType> = {
   '.md': 'text/markdown',
   '.csv': 'text/csv',
   '.json': 'application/json',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
 /** What the gateway answers a sealed upload: no name or type, it never learned them. */
@@ -75,11 +77,19 @@ export interface UploadFileOptions {
 
 const ERROR_MESSAGES: Record<string, string> = {
   file_too_large: 'The file is too large (maximum 10 MB).',
-  unsupported_file_type: 'Twring can send photos, PDFs and text files.',
+  unsupported_file_type: 'Twring can send photos, PDFs, Word, Excel and text files.',
   storage_full: "Storage is full: the owner's file space is used up.",
   files_daily_limit: "The owner's daily file limit has been reached (100 files).",
   rate_limited: 'Too many requests. Try again later.',
 };
+
+/** The server's own words for a file it checked and refused: which of many reasons, e.g. macros. */
+function refusedText(code: string, message: string): string | undefined {
+  if (code !== 'unsupported_file_type') return undefined;
+  // eslint-disable-next-line no-control-regex -- a terminal must not act on what a server says
+  const plain = message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim();
+  return plain === '' ? undefined : plain.slice(0, 200);
+}
 
 /** Uploads one file with an idempotent client id. Never includes a name or path in errors. */
 export async function uploadFile(options: UploadFileOptions): Promise<string> {
@@ -145,7 +155,8 @@ export async function uploadFile(options: UploadFileOptions): Promise<string> {
   if (!response.ok) {
     const parsed = errorResponseSchema.safeParse(await response.json().catch(() => undefined));
     const code = parsed.success ? parsed.data.error.code : `http_${response.status}`;
-    throw new UploadError(code, ERROR_MESSAGES[code] ?? 'Could not send the file.');
+    const words = parsed.success ? refusedText(code, parsed.data.error.message) : undefined;
+    throw new UploadError(code, words ?? ERROR_MESSAGES[code] ?? 'Could not send the file.');
   }
   const json: unknown = await response.json().catch(() => undefined);
   if (options.sealed === true) {

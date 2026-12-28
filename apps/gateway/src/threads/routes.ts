@@ -1,6 +1,7 @@
 import {
   type SpeakerLanguage,
-  APPROVAL_DETAIL_FEATURE,
+  OFFICE_FILES_FEATURE,
+  OFFICE_MIME_TYPES,
   approvalDetailResponseSchema,
   approvalDecisionRequestSchema,
   sealedApprovalDecisionRequestSchema,
@@ -35,7 +36,7 @@ import { FixedWindowLimiter } from '../rate-limit';
 import { toSafeError } from '../redact';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { voiceNoteBilledSeconds } from './voice-note-length';
-import { clientFeatures, messageForApp } from './approval-details';
+import { clientFeatures, messageForApp, NOTED_APP_FEATURES } from './approval-details';
 import { ThreadServiceError, type ThreadService } from './service';
 import type { SqliteThreadStore } from './store';
 import { quoteOf } from './quote';
@@ -153,7 +154,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
   const agentFor = async (userId: string, agentId: string) =>
     agentIdSchema.safeParse(agentId).success && (await options.agents.get(userId, agentId));
   /**
-   * Notes what the app in use can show, for the next long approval. Only where someone is in a
+   * Notes what the app in use can show, e.g. for the next long approval. Only where someone is in a
    * chat, and where every app sends its features, so silence means an app that has none.
    */
   const appFor = (request: FastifyRequest, userId: string): ReadonlySet<string> => {
@@ -161,10 +162,14 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     if (options.recentlyDeleted?.(userId) !== true)
       options.store.setAppFeatures(
         userId,
-        features.has(APPROVAL_DETAIL_FEATURE) ? [APPROVAL_DETAIL_FEATURE] : [],
+        NOTED_APP_FEATURES.filter((feature) => features.has(feature)),
       );
     return features;
   };
+  /** The answer to a send, stop or decision, as this app may see its message. */
+  const messageBody = (request: FastifyRequest, message: ThreadMessage) => ({
+    message: threadMessageSchema.parse(messageForApp(message, clientFeatures(request.headers))),
+  });
   /** The agent to write to, or the error already sent (404, or 409 for an outdated link). */
   const writable = async (
     userId: string,
@@ -334,7 +339,10 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     );
     // Any phone still signed in reads the list with every message, in the background too: that never
     // says the person went back to an old app. Someone without a chat (or account) leaves no note.
-    if (features.has(APPROVAL_DETAIL_FEATURE) && existing.some((thread) => thread !== undefined))
+    if (
+      NOTED_APP_FEATURES.some((feature) => features.has(feature)) &&
+      existing.some((thread) => thread !== undefined)
+    )
       appFor(request, userId);
     return threadListResponseSchema.parse({
       threads: existing
@@ -387,13 +395,13 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         request.params.agentId,
         body.data.client_id,
       );
-      if (prior) return reply.code(200).send({ message: threadMessageSchema.parse(prior) });
+      if (prior) return reply.code(200).send(messageBody(request, prior));
       const sendKey = `${userId}\0${request.params.agentId}\0${body.data.client_id}`;
       const pending = sends.get(sendKey);
       if (pending) {
         try {
           const result = await pending;
-          return reply.code(200).send({ message: threadMessageSchema.parse(result.message) });
+          return reply.code(200).send(messageBody(request, result.message));
         } catch (cause) {
           return sendFailure(reply, cause);
         }
@@ -419,9 +427,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       try {
         const result = await work;
         if (!result.created) release();
-        return reply
-          .code(result.created ? 201 : 200)
-          .send({ message: threadMessageSchema.parse(result.message) });
+        return reply.code(result.created ? 201 : 200).send(messageBody(request, result.message));
       } catch (cause) {
         release();
         return sendFailure(reply, cause);
@@ -460,7 +466,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
           server_readable: consent,
         } = query.data;
         const prior = await options.store.findUserMessageByClientId(userId, agentId, clientId);
-        if (prior) return reply.code(200).send({ message: threadMessageSchema.parse(prior) });
+        if (prior) return reply.code(200).send(messageBody(request, prior));
         // A private chat hears a voice note only with the person's consent (ADR-044), checked
         // before any audio leaves for transcription.
         const privateChat = await options.store.isPrivate(userId, agentId);
@@ -491,7 +497,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         ) => {
           try {
             const result = await pending;
-            return reply.code(200).send({ message: threadMessageSchema.parse(result.message) });
+            return reply.code(200).send(messageBody(request, result.message));
           } catch (cause) {
             return sendFailure(reply, cause);
           }
@@ -629,9 +635,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         try {
           const result = await work;
           created = result.created;
-          return reply
-            .code(created ? 201 : 200)
-            .send({ message: threadMessageSchema.parse(result.message) });
+          return reply.code(created ? 201 : 200).send(messageBody(request, result.message));
         } catch (cause) {
           return sendFailure(reply, cause);
         } finally {
@@ -667,7 +671,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       const message = await options.service.stop(userId, request.params.messageId);
       if (!message || message.agent_id !== request.params.agentId)
         return error(reply, 404, 'not_found', 'No such message.');
-      return { message: threadMessageSchema.parse(message) };
+      return messageBody(request, message);
     },
   );
 
@@ -702,7 +706,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
               body.data!.decision,
               body.data!.read === true,
             );
-        return { message: threadMessageSchema.parse(message) };
+        return messageBody(request, message);
       } catch (cause) {
         if (cause instanceof ThreadServiceError) {
           if (cause.code === 'approval_not_found')
@@ -808,6 +812,9 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       const page = await options.store.listMedia(userId, request.params.agentId, {
         limit: query.data.limit,
         ...(before && { before }),
+        ...(!clientFeatures(request.headers).has(OFFICE_FILES_FEATURE) && {
+          withoutTypes: OFFICE_MIME_TYPES,
+        }),
       });
       const last = page.items.at(-1);
       return mediaPageResponseSchema.parse({

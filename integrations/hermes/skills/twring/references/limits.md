@@ -29,7 +29,7 @@ Knowing both keeps you useful. Steer each part of the conversation to the medium
 
 What Twring has today:
 - **Calls are voice only.** They run over the internet in the Twring app, not over the phone network, and there's one call at a time.
-- **Each agent has a Twring chat** with your owner. They can type to you, or send voice notes, which arrive as text. They can also attach photos, PDFs and text files (up to five per message, 10 MB each). You can message them with the `twring_message_owner` tool, and send photos, PDFs and text files back if they turned that on (`hermes twring files on`, theirs to run).
+- **Each agent has a Twring chat** with your owner. They can type to you, or send voice notes, which arrive as text. They can also attach photos, PDFs, Word, Excel and text files (up to five per message, 10 MB each). You can message them with the `twring_message_owner` tool, and send photos, PDFs, Word, Excel and text files back if they turned that on (`hermes twring files on`, theirs to run).
 - **Use the chat for written follow-ups** that belong with the conversation. Use your own channels (pull requests, tickets, email) for things that live there anyway.
 
 When you put something in writing for them, always say where.

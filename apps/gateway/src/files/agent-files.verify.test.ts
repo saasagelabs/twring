@@ -2,13 +2,17 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect, type Socket } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
 import { loadGatewayEnv } from '@twring/config/gateway';
-import { connectorEndpointUrl, MAX_STORED_AGENT_MESSAGE_CHARS } from '@twring/contracts';
+import {
+  connectorEndpointUrl,
+  MAX_STORED_AGENT_MESSAGE_CHARS,
+  OFFICE_MIME_TYPES,
+} from '@twring/contracts';
 import type { AgentEvent, UserTurn } from '@twring/contracts';
 import { gatewayEnvFixture } from '@twring/test-fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -707,6 +711,26 @@ describe('verifier 4a: file events in a typed turn', () => {
     expect(reply).toMatchObject({ text: "A file couldn't be saved." });
     expect(bin.hits.count).toBe(1);
     expect(t.db.staleUnattachedFiles(new Date(Date.now() + 1e9))).toHaveLength(0);
+  });
+
+  it('takes a Word file from a url, and says why one with macros is not there', async () => {
+    const sample = (name: string) => readFileSync(join(__dirname, 'office-samples', name));
+    const good = await serveFile(sample('word.docx'), 'application/octet-stream');
+    const macros = await serveFile(sample('word.docm'), 'application/octet-stream');
+    const t = await setup({
+      script: () => [
+        fileEvent({ url: `${good.base}/a`, name: 'plan.docx' }),
+        fileEvent({ url: `${macros.base}/a`, name: 'plan2.docx' }),
+      ],
+    });
+    await t.sendTyped();
+    const reply = await t.reply();
+    expect(reply?.text).toBe(
+      "A file couldn't be saved. This Word file has macros, so it can't be sent.",
+    );
+    expect(reply?.attachments).toMatchObject([
+      { name: 'plan.docx', mime_type: OFFICE_MIME_TYPES[0] },
+    ]);
   });
 
   it('does not time the turn out while a slow fetch runs, and the next event gets a fresh idle budget', async () => {

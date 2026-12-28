@@ -1534,20 +1534,27 @@ export class SqliteThreadStore {
   async listMedia(
     userId: string,
     agentId: string,
-    options: { before?: { createdAt: string; id: string }; limit: number },
+    options: {
+      before?: { createdAt: string; id: string };
+      limit: number;
+      /** Types the app asking does not know: left out, so its pages stay full. */
+      withoutTypes?: readonly string[];
+    },
   ): Promise<{ items: MediaRow[]; hasMore: boolean }> {
     const before = options.before;
+    const without = options.withoutTypes ?? [];
     const rows = this.db
       .prepare(
         `SELECT f.* FROM files f JOIN messages m ON m.id=f.message_id AND m.user_id=f.user_id
           JOIN threads t ON t.id=m.thread_id AND t.user_id=f.user_id AND t.agent_id=f.agent_id
-          WHERE f.user_id=? AND f.agent_id=? AND f.sealed=0${before ? ' AND (f.created_at<? OR (f.created_at=? AND f.id<?))' : ''}
+          WHERE f.user_id=? AND f.agent_id=? AND f.sealed=0${before ? ' AND (f.created_at<? OR (f.created_at=? AND f.id<?))' : ''}${without.length ? ` AND f.mime_type NOT IN (${without.map(() => '?').join(',')})` : ''}
           ORDER BY f.created_at DESC, f.id DESC LIMIT ?`,
       )
       .all(
         userId,
         agentId,
         ...(before ? [before.createdAt, before.createdAt, before.id] : []),
+        ...without,
         options.limit + 1,
       ) as StoredFile[];
     return {

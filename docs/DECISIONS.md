@@ -2894,3 +2894,50 @@ its normal screen, and a second tap works.
 Set `macos-15` and Xcode 26.3 in `ios-testflight.yml` and `ios-build-check.yml`. The scene life cycle also
 works with that SDK; to take it out too, remove `expo-build-properties` and `withReactWithoutScene` from
 `app.config.ts` and `reactDelegateHandlers` from the call module's `expo-module.config.json`.
+
+## ADR-072: Word and Excel files in chats (2026-12-29)
+
+**Status:** Accepted for 1.2.0 (owner, 2026-12-29)
+**Amends:** ADR-045 (what a chat's files may be); private chats are unchanged
+
+### Context
+
+People ask their agents for documents and spreadsheets, and send them their own. Chats carried photos,
+PDFs and text files only. A .docx or .xlsx is a zip file: it can hold programs, other files, or a small
+file that opens into a huge one. Older apps read a message page with a closed list of file types, so one
+new type in it would make the whole chat fail to load, and an older computer drops the whole turn.
+
+### Decision
+
+- `.docx` and `.xlsx` are taken from the phone, from a computer, from Hermes and from AI apps, at most
+  10 MB, as before. The type comes from the content, never from the name or the sender's word.
+- **Refused, each with one plain sentence:** macros, ActiveX controls, files put inside (OLE objects,
+  other documents), a password, templates, the old `.doc` and `.xls`, `.xlsb`, a damaged file, a name that
+  says the other program, and a file over 150 MB or 2,000 parts once opened. The sentence travels in the
+  `message` of `unsupported_file_type` (415), and the app, the connector and the Hermes plugin show it.
+- **The check** (`apps/gateway/src/files/office.ts`) reads the zip's directory from memory, writes nothing
+  to disk, and opens only the list of content types, at most 1 MB. Every entry's own header must agree
+  with the directory, entries may not overlap, and nothing may sit before, between or after them.
+- **Looser than first planned, because ordinary programs need it:** sizes after the data (streamed zips),
+  extra fields, a zip64 field in an entry's own header, folders written with a backslash (older .NET),
+  a main part under another name (Word on the web), a type listed but not used (SheetJS), printer
+  settings, and in Word one workbook per chart, where Word keeps the chart's numbers.
+- **`office_files`** is the feature an app says in `x-twring-features` and a computer in
+  `connector.hello`; the server says it in `connector.ready`. Without it:
+  - an app gets the message without the file and with the line "[File: name. Update Twring to open it.]",
+    the media page leaves the file out, and its own upload of one is refused;
+  - a computer is never sent the turn: the message fails with `computer_files_update`.
+- What an older app gets is a list with one entry per feature (`DOWNGRADES` in
+  `threads/approval-details.ts`). A later kind of message adds its entry there.
+- **Private chats take neither type.** The server cannot check a sealed file, and an older phone of the
+  same person could not show it.
+
+### Known limits
+
+- The check reads names and types, not every part's content. A workbook kept for a Word chart is not
+  opened, and links to outside pictures or data are not looked for. Twring never opens a file itself: the
+  person's own Word or Excel does, with its own protections.
+
+### Rollback
+
+`OFFICE_FILES_ENABLED=false` refuses new ones. Those already in chats stay, and still open.

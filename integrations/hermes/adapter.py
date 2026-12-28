@@ -176,7 +176,7 @@ TEXT_TURN_TAG = "[Twring message]"
 # files never learns of them from CALL_HINT. The first typed message after a start says it once, and
 # only while the owner has files from Hermes turned on.
 FILES_NOTE = (
-    "[Twring: your owner lets you send files here. To send a photo, PDF or text file, write "
+    "[Twring: your owner lets you send files here. To send a photo, PDF, Word, Excel or text file, write "
     "MEDIA:<absolute path> on its own line in your reply.]"
 )
 # The same for the work list, on calls too: most owners update the plugin and then just call.
@@ -293,7 +293,7 @@ CALL_HINT = (
     "still working on something your owner asked for, keep going and finish it: your final reply "
     "reaches their Twring chat, and Twring may ring them with it. Sending files is off until your "
     "owner turns it on with `hermes twring files on`: that is their choice, so never run it or change "
-    "it yourself. When it is on, send a photo, PDF or text file by writing MEDIA:<absolute path> on "
+    "it yourself. When it is on, send a photo, PDF, Word, Excel or text file by writing MEDIA:<absolute path> on "
     "its own line; on a call it goes to their Twring chat, so say it goes there. When it is off, only "
     "your words arrive. To reach your owner later, use "
     "the twring_message_owner tool, or twring_ring_owner when they must act now; a cron job that "

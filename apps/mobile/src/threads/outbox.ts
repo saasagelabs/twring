@@ -1,4 +1,5 @@
 import {
+  isOfficeMime,
   MAX_FILE_BYTES,
   sealedEnvelopeV1Schema,
   type Attachment,
@@ -157,6 +158,7 @@ const NOT_RETRYABLE: ReadonlySet<string> = new Set([
   'too_long',
   'file_too_large',
   'unsupported_file_type',
+  'private_office_file',
 ]);
 
 /**
@@ -621,6 +623,9 @@ export class Outbox {
     for (const file of item.files) {
       if (file.sealedUpload !== undefined) continue;
       // Refused before sealing; a file of the wrong size never costs an upload.
+      // Attached before the chat became private: the picker offers none in a private chat.
+      if (isOfficeMime(file.mimeType))
+        return this.failPrivate(clientId, { code: 'private_office_file' });
       if (file.sizeBytes < 1) return this.failPrivate(clientId, { code: 'unsupported_file_type' });
       if (file.sizeBytes > MAX_FILE_BYTES)
         return this.failPrivate(clientId, { code: 'file_too_large' });

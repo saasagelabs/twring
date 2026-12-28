@@ -449,6 +449,8 @@ export const gatewayEnvSchema = z
     PHONE_SOCKET_RATE_PER_MINUTE: ratePerMinute(20),
     THREADS_ENABLED: envBoolean.default(false),
     FILES_ENABLED: envBoolean.default(false),
+    /** Word and Excel files in chats (ADR-072). Off: refused; those already stored stay readable. */
+    OFFICE_FILES_ENABLED: envBoolean.default(true),
     /** Private chats with computer agents (ADR-044): sealed messages relayed as opaque blobs. */
     PRIVATE_CHATS_ENABLED: envBoolean.default(false),
     /** Account ids allowed private chats, comma-separated; unset means everyone once enabled. */
