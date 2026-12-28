@@ -7,14 +7,15 @@ import {
   DECIDER,
   LanguageDecider,
   SwitchWatch,
+  asksForTamil,
   scriptShare,
   type Decision,
   type DetectorTurn,
   type EnglishWitness,
 } from './language-decider';
-import { LiveRoute } from './live-route';
+import { LiveRoute, type FirstTurn } from './live-route';
 import { STT_SAMPLE_RATE } from './deepgram-stt';
-import { EnglishEar } from './english-ear';
+import { EnglishEar, HEARD } from './english-ear';
 import { SttBacklog } from './stt-backlog';
 import { SwitchedHearing, closeQuietly, errorOf, type SwitchedCall } from './switched-hearing';
 import type { SttCall, SttEvent, SttProvider, SttSession, VoiceError } from './types';
@@ -95,30 +96,36 @@ const MAX_EARLIER_TURNS = 4;
  * Live (ADR-069), and only on a call that has a voice for it (`onLanguage`), one clear sentence in
  * another language makes the second listener the call's hearing: the English session's unfinished
  * turn is replaced by the sentence as it was really said, and it goes on beside, as the only one that
- * can tell accented English (`SwitchedHearing`). A switch is undone once (`SwitchWatch`): the English
- * session then hears the call again, and nothing listens for a language after that.
+ * can tell accented English (`SwitchedHearing`). When the caller goes back to English (`SwitchWatch`)
+ * that session hears the call again, and a fresh second listener waits for the next switch: the old
+ * one was told to expect both languages, and writes English in the other's letters.
  */
 export function createDetectingStt(options: DetectingSttOptions): SttProvider {
   const { english, gate, logger } = options;
   let call: SttCall | undefined;
   let tried = false;
+  /** The latest second listener, how many there were, and the audio of those before it. */
   let detection: Detection | undefined;
+  let listeners = 0;
+  let earlierMs = 0;
   /** Samples the English session got while it only listened beside. */
   let besideSamples = 0;
   /** The call's hearing once it switched. */
   let switched:
     | {
         hearing: SttProvider;
+        /** The one of now: any other's events are late ones of a session that is gone. */
         route: LiveRoute;
         failures: number;
         at: number;
         /** Until the switch was undone, or could not be any more. */
         watch?: SwitchWatch;
-        undone: boolean;
+        /** `going`: the switch was undone, and English does not hear the call yet. */
+        hears: 'many' | 'going' | 'english';
+        /** The new voice was lost: no more switches. */
+        voiceLost?: boolean;
         /** The many-language session of now, and the way back from it. */
         session?: SwitchedHearing;
-        /** The English chain hears the call again. */
-        english: boolean;
       }
     | undefined;
 
@@ -150,13 +157,15 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       try {
         undone = call?.undoLanguage?.() === true;
       } finally {
-        state.undone = true;
+        state.hears = 'going';
+        state.voiceLost = !undone;
         state.session?.goBack();
       }
       if (!undone) return;
       logger.info({
         event: 'lang_reverted',
         call_id: call?.callId,
+        listener: listeners,
         language: watch.language,
         reason_code: reason,
         heard_by: watch.heardBy,
@@ -172,21 +181,84 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     }
   }
 
+  function liveRoute(
+    onEvent: (event: SttEvent) => void,
+    onAdopted: (event: SttEvent) => void,
+    nextTurn?: number,
+  ): LiveRoute {
+    const route: LiveRoute = new LiveRoute(
+      onEvent,
+      options.scheduler,
+      (fields) => logger.info({ event: 'lang_hold', call_id: call?.callId, ...fields }),
+      (event) => {
+        if (switched?.route === route) onAdopted(event);
+      },
+      nextTurn,
+    );
+    return route;
+  }
+
+  /** A second listener beside the English session that hears the call, when there is a place for it. */
+  function listen(
+    attached: SttCall,
+    signal: AbortSignal,
+    route: LiveRoute | undefined,
+    /** Makes its session the call's hearing. */
+    adopt: (many: SttSession, leave: () => void) => SwitchedHearing,
+  ): Detection | undefined {
+    const listener = (listeners += 1);
+    const place = options.onMainKey() ? gate.enter() : { refused: 'link_down' as const };
+    if ('refused' in place) {
+      logger.info({
+        event: 'lang_detect_off',
+        call_id: attached.callId,
+        ...(route !== undefined && { listener }),
+        reason_code: place.refused,
+      });
+      return undefined;
+    }
+    earlierMs += detection?.audioMs ?? 0;
+    detection = new Detection(
+      options,
+      attached,
+      place.leave,
+      signal,
+      route,
+      (hearing, language, many) => {
+        const session = adopt(many, place.leave);
+        const at = options.scheduler.now();
+        const watch = new SwitchWatch(language);
+        switched = { hearing, route: route!, failures: 0, at, watch, hears: 'many', session };
+      },
+      listener,
+    );
+    return detection;
+  }
+
+  /** An event of the English session while it hears the call. */
+  function inEnglish(event: SttEvent, route: LiveRoute, along: Detection | undefined): void {
+    if (along?.asked(event) === true) return;
+    route.english(event, () => along?.liveSoFar() === true);
+    tell(event, along);
+  }
+
+  function tell(event: SttEvent, along: Detection | undefined): void {
+    if (event.type === 'error') along?.stop('english_ended');
+    else along?.english(event);
+  }
+
   /** Hearing on the many-language session after the switch, which can go back to English. */
   function switchedHearing(
     many: SttSession,
-    route: LiveRoute,
     onEvent: (event: SttEvent) => void,
     signal: AbortSignal,
     first?: { session: SttSession; ear: EnglishEar; leave: () => void },
     keyterms?: readonly string[],
   ): SwitchedHearing {
+    let along: Detection | undefined;
     const hearingCall: SwitchedCall = {
       emit: onEvent,
-      nextTurn: () => route.nextTurn,
-      sent: (turnIndex) => {
-        route.nextTurn = Math.max(route.nextTurn, turnIndex + 1);
-      },
+      nextTurn: () => switched!.route.nextTurn,
       check: checkSwitch,
       ownVoice: (text) => call?.ownVoice?.(text) === true,
       enter: () => gate.enter(),
@@ -197,16 +269,42 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
         logger.info({ event: 'lang_beside_lost', call_id: call?.callId, reason_code: reason });
       },
       back(error) {
-        if (error === undefined) switched!.english = true;
         logger.info({
           event: error === undefined ? 'lang_hearing_back' : 'lang_hearing_back_failed',
           call_id: call?.callId,
           ...(error !== undefined && { reason_code: sttReasonCode(error, 'open') }),
         });
+        if (error !== undefined) return undefined;
+        const state = switched!;
+        state.hears = 'english';
+        const emit = (event: SttEvent) => {
+          if (!hearing.closed) onEvent(event);
+        };
+        const route = liveRoute(emit, (event) => hearing.many(event), state.route.nextTurn);
+        state.route = route;
+        // The place the other session gave back is taken in the same tick, so no other call gets it.
+        along =
+          state.voiceLost === true
+            ? undefined
+            : listen(call!, signal, route, (next, leave) => {
+                hearing.again(next, leave);
+                return hearing;
+              });
+        return along;
       },
+      english: (event) => inEnglish(event, switched!.route, along),
     };
     const { scheduler } = options;
-    return new SwitchedHearing(many, english, signal, scheduler, hearingCall, first, keyterms);
+    const hearing: SwitchedHearing = new SwitchedHearing(
+      many,
+      english,
+      signal,
+      scheduler,
+      hearingCall,
+      first,
+      keyterms,
+    );
+    return hearing;
   }
 
   /** A session after the switch, its turns numbered on from the last ones. */
@@ -215,27 +313,24 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     signal: AbortSignal,
   ): Promise<SttSession> {
     const state = switched!;
-    const { route } = state;
-    const base = route.nextTurn;
     let hearing: SwitchedHearing | undefined;
-    const emit = (event: SttEvent) => {
-      if (event.type === 'error') return onEvent(event);
-      const turnIndex = base + event.turnIndex;
-      route.nextTurn = Math.max(route.nextTurn, turnIndex + 1);
-      const numbered = { ...event, turnIndex };
-      if (hearing !== undefined) return hearing.many(numbered);
-      checkSwitch(numbered);
-      onEvent(numbered);
+    const onAdopted = (event: SttEvent) => {
+      if (hearing !== undefined) return hearing.many(event);
+      checkSwitch(event);
+      onEvent(event);
     };
+    const route = liveRoute(onEvent, onAdopted, state.route.nextTurn);
+    state.route = route;
+    const emit = (event: SttEvent) => route.adopted(event);
     state.session = undefined;
-    if (state.undone) {
-      state.english = true;
+    if (state.hears !== 'many') {
+      state.hears = 'english';
       return english.open(emit, signal);
     }
     try {
       const session = await state.hearing.open(emit, signal);
       state.failures = 0;
-      hearing = switchedHearing(session, route, onEvent, signal);
+      hearing = switchedHearing(session, onEvent, signal);
       state.session = hearing;
       return hearing;
     } catch (error) {
@@ -250,12 +345,13 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
 
   return {
     get name() {
-      return (switched === undefined || switched.english ? english : switched.hearing).name;
+      return (switched === undefined || switched.hears === 'english' ? english : switched.hearing)
+        .name;
     },
     attachCall(attached) {
       call = attached;
       const besideMs = () => (besideSamples / STT_SAMPLE_RATE) * 1000;
-      return { detectAudioMs: () => detection && detection.audioMs + besideMs() };
+      return { detectAudioMs: () => detection && earlierMs + detection.audioMs + besideMs() };
     },
     async open(onEvent, signal) {
       if (switched !== undefined) return reopen(onEvent, signal);
@@ -263,62 +359,31 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       if (options.hearingIn !== undefined && call?.onLanguage === undefined)
         return english.open(onEvent, signal);
       let lost = false;
-      let along: Detection | undefined;
+      let along: Detection | undefined = undefined;
       /** This session's hearing once the call switched. */
       let after: SwitchedHearing | undefined;
       let terms: readonly string[] | undefined;
       const route: LiveRoute | undefined =
         options.hearingIn !== undefined && !tried
-          ? new LiveRoute(
-              onEvent,
-              options.scheduler,
-              (fields) => logger.info({ event: 'lang_hold', call_id: call?.callId, ...fields }),
-              (event) => after?.many(event),
-            )
+          ? liveRoute(onEvent, (event) => after?.many(event))
           : undefined;
       const ear = new EnglishEar(() => options.scheduler.now());
       const session = await english.open((event) => {
         if (after !== undefined) return after.fromEnglish(event, ear);
         ear.hears(event);
         if (event.type === 'error') lost = true;
-        if (route === undefined) onEvent(event);
-        else route.english(event, along?.liveSoFar() === true);
-        if (event.type === 'error') along?.stop('english_ended');
-        else along?.english(event);
+        if (route !== undefined) return inEnglish(event, route, along);
+        onEvent(event);
+        tell(event, along);
       }, signal);
       if (call === undefined || tried || lost || signal.aborted) return session;
       tried = true;
-      const place = options.onMainKey() ? gate.enter() : { refused: 'link_down' as const };
-      if ('refused' in place) {
-        logger.info({
-          event: 'lang_detect_off',
-          call_id: call.callId,
-          reason_code: place.refused,
-        });
-        return session;
-      }
-      const listening = new Detection(
-        options,
-        call,
-        place.leave,
-        signal,
-        route,
-        (hearing, language, many) => {
-          const beside = { session, ear, leave: place.leave };
-          after = switchedHearing(many, route!, onEvent, signal, beside, terms);
-          switched = {
-            hearing,
-            route: route!,
-            failures: 0,
-            at: options.scheduler.now(),
-            watch: new SwitchWatch(language),
-            undone: false,
-            session: after,
-            english: false,
-          };
-        },
-      );
-      detection = along = listening;
+      const listening = listen(call, signal, route, (many, leave) => {
+        after = switchedHearing(many, onEvent, signal, { session, ear, leave }, terms);
+        return after;
+      });
+      if (listening === undefined) return session;
+      along = listening;
       return {
         sendAudio(samples) {
           if (after !== undefined) return after.sendAudio(samples);
@@ -363,6 +428,8 @@ class Detection {
   private done = false;
   /** The second listener's session, once it is the call's hearing. */
   adopted: SttSession | undefined;
+  /** The English session's latest turn. */
+  private englishTurn: { index: number; agentAudible: boolean; over: boolean } | undefined;
   private earlier: { startedAt: number; text: string }[] = [];
   private readonly onAbort = () => this.stop('call_ended');
 
@@ -377,10 +444,12 @@ class Detection {
       language: SpeakerLanguage,
       session: SttSession,
     ) => void,
+    /** How many times this call was listened to, with this one. */
+    private readonly listener: number,
   ) {
     const { scheduler } = options;
     this.startedAt = scheduler.now();
-    this.decider = new LanguageDecider(() => scheduler.now());
+    this.decider = new LanguageDecider(() => scheduler.now(), listener > 1);
     signal.addEventListener('abort', this.onAbort, { once: true });
     // A live call is listened to until it switches or ends: people change language late, too.
     if (route === undefined) this.after(DETECT_WINDOW_MS, () => this.windowEnd());
@@ -394,6 +463,36 @@ class Detection {
 
   english(event: SttEvent): void {
     this.guard(() => this.decider.english(event));
+  }
+
+  /**
+   * An event of the English session, before it goes out. True when its turn asked for the other
+   * language: the call switched, and the turn went out in its English words.
+   */
+  asked(event: SttEvent): boolean {
+    const { route } = this;
+    let switched = false;
+    this.guard(() => {
+      if (route === undefined || event.type === 'error') return;
+      const { turnIndex: index } = event;
+      if (this.englishTurn === undefined || index > this.englishTurn.index)
+        this.englishTurn = { index, agentAudible: this.call.agentAudible(), over: false };
+      const turn = this.englishTurn;
+      if (index < turn.index || turn.over) return;
+      turn.over = event.type === 'turn_ended' || event.type === 'speech_discarded';
+      if (
+        event.type !== 'turn_ended' ||
+        turn.agentAudible ||
+        (event.confidence?.mean ?? 0) < HEARD.askedMean ||
+        !asksForTamil(event.text) ||
+        this.call.ownVoice?.(event.text) === true
+      )
+        return;
+      route.letGo('new_turn');
+      const how = { first_turn: 'kept' as const, short_turns: false, asked: true };
+      switched = this.adopt('ta', how, () => route.takeAsked(event));
+    });
+    return switched;
   }
 
   /** A turn that sounds like a live language is going on: an English turn may wait for its end. */
@@ -464,10 +563,15 @@ class Detection {
     }
     const turn = this.decider.detector(event, () => this.call.agentAudible());
     if (this.route !== undefined) {
+      this.route.beside(event);
       if (turn !== undefined && event.type === 'turn_ended') {
         const switching = this.decider.takeoverNow(turn, event.text);
         if (switching !== undefined) {
-          this.switchTo(switching, turn, event, this.route);
+          const { route, earlier } = this;
+          const { language, since } = switching;
+          this.log('lang_turn', this.judged(turn).fields);
+          const how = { first_turn: route.fate(turn), short_turns: since !== undefined };
+          this.adopt(language, how, () => route.take(turn, event, earlier, since));
           return;
         }
         // Speech over the agent may be the agent's own voice.
@@ -479,25 +583,23 @@ class Detection {
       }
       if (!this.decider.liveSoFar()) this.route.letGo('not_live_language');
     }
-    if (turn === undefined) return;
+    if (turn === undefined || this.done) return; // a held turn may have ended the call
     this.pending.add(turn);
     this.after(DECIDER.spanMs, () => this.judge(turn));
   }
 
   /**
    * The call goes on in `language`, in this very tick. Everything that can refuse comes first, while
-   * the English session still hears the call: then nothing has changed.
+   * the English session still hears the call: then nothing has changed, and it is false. `send` lets
+   * the turn that switched it go out.
    */
-  private switchTo(
-    { language, since }: { language: SpeakerLanguage; since?: number },
-    turn: DetectorTurn,
-    event: Extract<SttEvent, { type: 'turn_ended' }>,
-    route: LiveRoute,
-  ): void {
+  private adopt(
+    language: SpeakerLanguage,
+    how: { first_turn: FirstTurn; short_turns: boolean; asked?: boolean },
+    send: () => void,
+  ): boolean {
     const { session } = this;
-    if (session === undefined) return;
-    this.log('lang_turn', this.judged(turn).fields);
-    const firstTurn = route.fate(turn);
+    if (session === undefined) return false;
     let hearing: SttProvider;
     try {
       hearing = this.options.hearingIn!(language);
@@ -506,9 +608,8 @@ class Detection {
     } catch {
       this.log('lang_switch_rolled_back', { language, reason_code: 'exception' });
       this.off('switch_failed');
-      return;
+      return false;
     }
-    const { earlier } = this;
     this.adopted = session;
     this.session = undefined;
     this.release();
@@ -518,14 +619,14 @@ class Detection {
       language,
       ...this.tally(),
       shadow: false,
-      first_turn: firstTurn,
-      short_turns: since !== undefined,
+      ...how,
     });
     try {
-      route.take(turn, event, earlier, since);
+      send();
     } catch {
-      this.log('lang_first_turn_failed', { first_turn: firstTurn });
+      this.log('lang_first_turn_failed', { first_turn: how.first_turn });
     }
+    return true;
   }
 
   private judge(turn: DetectorTurn): void {
@@ -658,7 +759,13 @@ class Detection {
   }
 
   private log(event: string, fields: Record<string, unknown>): void {
-    this.options.logger.info({ event, call_id: this.call.callId, ...fields });
+    const { listener, route } = this;
+    this.options.logger.info({
+      event,
+      call_id: this.call.callId,
+      ...(route !== undefined && { listener }),
+      ...fields,
+    });
   }
 }
 

@@ -28,7 +28,7 @@ import {
   type CallerOnset,
   type DuckSnapshot,
 } from '../voice/duck';
-import { asksForEnglish, writtenIn } from '../voice/language-decider';
+import { asksForEnglish, asksForTamil, writtenIn } from '../voice/language-decider';
 import {
   CallerVoiceDiagnostics,
   type EpisodeDuckOutcome,
@@ -1265,6 +1265,8 @@ export class ConversationController {
    */
   setLanguage(language: LineLanguage): void {
     this.language = language;
+    // The voice of now reads it, whatever an earlier one could not.
+    if (this.left === language) this.left = undefined;
     const approval = this.turn?.approval;
     if (approval !== undefined && PHONE_ONLY_APPROVALS.has(language)) approval.language = language;
   }
@@ -2492,10 +2494,11 @@ export class ConversationController {
             approval.language,
           ) !== undefined,
       );
-    // After an undo (ADR-069) "speak English" is for the agent too, however short it is.
+    // Around a switch (ADR-069) "speak English" or "speak Tamil" is for the agent too, however short.
     if (
       (words.length > MAX_APPROVAL_WORDS && !opensWithAnswer) ||
-      (this.left !== undefined && asksForEnglish(text))
+      (this.left !== undefined && asksForEnglish(text)) ||
+      (this.language === 'ta' && asksForTamil(text))
     ) {
       this.queueTurn(turn, text, spokenFrom ?? this.wallClock());
       return;

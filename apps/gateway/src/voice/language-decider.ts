@@ -59,6 +59,19 @@ export const ONE = {
 } as const;
 
 /**
+ * One turn the English model was lost on is enough with less, the two together being sure. Measured on the
+ * owner's call (2026-12-28): 9 words with an English one twice, all tagged `ta` at a mean of 0.89, 7 of
+ * them in Tamil letters. The English model heard no word of it, so the sentence reached nobody.
+ */
+export const ONE_UNHEARD = {
+  /** Most words the English model heard, for each word of the turn. */
+  englishWords: 0.2,
+  share: 0.9,
+  confidence: 0.8,
+  scriptShare: 0.6,
+} as const;
+
+/**
  * Short turns switch it too, a sentence's worth of them in a row: real callers say 3 or 4 joined Tamil
  * words at a time, which the English model often does not hear at all. Every word must be the language's.
  */
@@ -84,12 +97,13 @@ function liveLanguage(
   languages: Pick<TurnLanguages, 'words' | 'byCode'> | undefined,
   minWords: number,
   share: number,
+  ownLetters: number = ONE.scriptShare,
 ): LiveLanguage | undefined {
   if (languages === undefined || languages.words < minWords) return undefined;
   return LIVE_LANGUAGES.find(
     (code) =>
       (languages.byCode[code] ?? 0) / languages.words >= share &&
-      scriptShare(text, code) >= ONE.scriptShare,
+      scriptShare(text, code) >= ownLetters,
   );
 }
 
@@ -112,12 +126,18 @@ const VERB = [
   'back to',
 ].join('|');
 /**
- * What asks for English, as a whole clause: "can we switch to English now". Anything else in it
+ * What asks for a language, as a whole clause: "can we switch to English now". Anything else in it
  * makes it work for the agent ("write the reply in English") or a fact ("they speak English").
  */
-const ENGLISH_ASKED = new RegExp(
-  `^${LEAD}(?:(?:${WANTED})?${LEAD}(?:${VERB}) english${TAIL}|(?:in )?english please|please (?:in )?english|wrong language)$`,
-);
+const asked = (name: string) =>
+  `^${LEAD}(?:(?:${WANTED})?${LEAD}(?:${VERB}) ${name}${TAIL}|(?:in )?${name} please|please (?:in )?${name})$`;
+const ENGLISH_ASKED = new RegExp(`${asked('english')}|^${LEAD}wrong language$`);
+const TAMIL_ASKED = new RegExp(`^(?!.*\\bshould i )${asked('(?:tamil|tamizh|thamizh)')}`);
+/** Says nothing by itself around a request. */
+const FILLER =
+  '(?:ok|okay|alright|right|yes|yeah|no|hey|hi|hello|sorry|please|thanks|thank you|now|so|well|actually|oh|um|uh|and|but)';
+const ONLY_FILLER = new RegExp(`^${FILLER}(?: ${FILLER})*$`);
+const LEADING_FILLER = new RegExp(`^(?:${FILLER} )+`);
 /** The same asked in Tamil, where the verb comes last. */
 const ENGLISH_ASKED_IN_TAMIL =
   /^(?:please |you |now |to me )*(?:in )?english (?:to me )?(?:speak|switch)(?: please)?$/;
@@ -148,16 +168,30 @@ function inLatinLetters(word: string): string {
 
 /** A turn that asks for English: "speak English", "Okay, can we switch to English?". */
 export function asksForEnglish(text: string): boolean {
+  return clauses(text).some(
+    (phrase) => ENGLISH_ASKED.test(phrase) || ENGLISH_ASKED_IN_TAMIL.test(phrase),
+  );
+}
+
+/**
+ * A turn that asks for Tamil and says nothing else, in the English model's words: "Okay. Can we switch
+ * back to Tamil?". In a longer one the words may be about anything ("I can read, write, and speak Tamil").
+ */
+export function asksForTamil(text: string): boolean {
+  const said = clauses(text).filter((phrase) => phrase !== '' && !ONLY_FILLER.test(phrase));
+  return (
+    said.length > 0 && said.every((phrase) => TAMIL_ASKED.test(phrase.replace(LEADING_FILLER, '')))
+  );
+}
+
+function clauses(text: string): string[] {
   return text
     .normalize('NFC')
     .toLowerCase()
     .replaceAll('’', "'")
     .replace(/,(?= ?please)|(?<=please),/g, ' ')
     .split(/[.,!?;:]+/)
-    .some((clause) => {
-      const phrase = (clause.match(/[\p{L}\p{M}\p{N}']+/gu) ?? []).map(inLatinLetters).join(' ');
-      return ENGLISH_ASKED.test(phrase) || ENGLISH_ASKED_IN_TAMIL.test(phrase);
-    });
+    .map((clause) => (clause.match(/[\p{L}\p{M}\p{N}']+/gu) ?? []).map(inLatinLetters).join(' '));
 }
 
 /** When a switch is undone by itself, and what shows that it was right (ADR-069). */
@@ -169,6 +203,8 @@ export const UNDO = {
   heardWords: 4,
   /** One it did not, of this many words or more, starts that count again. */
   notHeardWords: 3,
+  /** One turn heard as English is enough from this many of its words: a sentence of both is shorter. */
+  longWords: 10,
 } as const;
 
 /** What the English session beside the many-language one made of a finished turn. */
@@ -186,9 +222,10 @@ export interface EnglishWitness {
 
 /**
  * The turns after a switch: two English sentences in a row undo it, and so does asking for English,
- * by the many-language model's tags or by what the English model heard, each with its own count.
- * The caller may have really changed to the new language and back (the owner's call, 2026-12-28), so
- * a clear turn in it (`confirmed`) is only for the log.
+ * by the many-language model's tags or by what the English model heard, each with its own count. One
+ * long sentence the English model heard is enough. The caller may have really changed to the new
+ * language and back (the owner's call, 2026-12-28), so a clear turn in it (`confirmed`) is only for
+ * the log.
  */
 export class SwitchWatch {
   confirmed = false;
@@ -207,7 +244,7 @@ export class SwitchWatch {
     event: Extract<SttEvent, { type: 'turn_ended' }>,
     ownVoice: () => boolean,
     witness?: EnglishWitness,
-  ): 'english' | 'asked' | undefined {
+  ): 'english' | 'asked' | 'long' | undefined {
     if (event.turnIndex <= this.last) return undefined; // the same end again
     this.last = event.turnIndex;
     if (witness?.ownVoice === true || ownVoice()) return undefined;
@@ -227,6 +264,10 @@ export class SwitchWatch {
     if (this.heardRun >= UNDO.englishTurns) {
       this.heardBy = 'english';
       return 'english';
+    }
+    if (heard && witness.words >= UNDO.longWords) {
+      this.heardBy = 'english';
+      return 'long';
     }
     if (
       !heard &&
@@ -300,8 +341,6 @@ export class LanguageDecider {
   private short:
     | { language: LiveLanguage; since: number; endedAt: number; turns: number; words: number }
     | undefined;
-  /** The many-language model heard an English sentence. */
-  private englishSentence = false;
   private lastEnded = -1;
   private replay: { at: number; ms: number } | undefined;
   /** Up to here the English model's words belong to a turn already judged. */
@@ -313,7 +352,11 @@ export class LanguageDecider {
   foreignTurns = 0;
   englishTurnsHeard = 0;
 
-  constructor(private readonly now: () => number) {}
+  constructor(
+    private readonly now: () => number,
+    /** The many-language model heard an English sentence, or the call came back to English. */
+    private englishSentence = false,
+  ) {}
 
   /** An event of the English model. */
   english(event: SttEvent): void {
@@ -401,9 +444,16 @@ export class LanguageDecider {
     const share = this.englishSentence ? ONE.shareAfterEnglish : ONE.share;
     // Over the agent it may be the agent's own English.
     if (!turn.agentAudible && englishSentence(turn)) this.englishSentence = true;
-    if (turn.agentAudible || turn.confidence === undefined || turn.confidence < ONE.confidence)
-      return undefined;
-    return liveLanguage(text, turn, ONE.minWords, share);
+    if (turn.agentAudible || turn.confidence === undefined) return undefined;
+    const clear =
+      turn.confidence >= ONE.confidence ? liveLanguage(text, turn, ONE.minWords, share) : undefined;
+    if (
+      clear !== undefined ||
+      turn.confidence < ONE_UNHEARD.confidence ||
+      this.englishOver(turn).words > ONE_UNHEARD.englishWords * turn.words
+    )
+      return clear;
+    return liveLanguage(text, turn, ONE.minWords, ONE_UNHEARD.share, ONE_UNHEARD.scriptShare);
   }
 
   private shortTurns(
@@ -444,6 +494,7 @@ export class LanguageDecider {
       confidence: englishConfidence,
       pending: englishPending,
     } = this.englishOver(turn);
+    this.judgedTo = turn.endedAt + DECIDER.spanMs;
     const e = byCode.en ?? 0;
     const [language, x] = topForeign(byCode);
     const mostlyForeign = x / n >= DECIDER.foreignShare;
@@ -534,7 +585,7 @@ export class LanguageDecider {
     if (turn.counts.at(-1)?.words !== words) turn.counts.push({ at: this.now(), words });
   }
 
-  /** What the English model heard over the turn's time; its confidence only once its turns ended. */
+  /** What the English model heard over the turn's time, as far as it is now; its confidence only once its turns ended. */
   private englishOver(turn: DetectorTurn): {
     words: number;
     confidence?: number;
@@ -542,7 +593,6 @@ export class LanguageDecider {
   } {
     const from = Math.max(turn.startedAt - DECIDER.spanMs, Math.min(this.judgedTo, turn.endedAt));
     const to = turn.endedAt + DECIDER.spanMs;
-    this.judgedTo = to;
     let words = 0;
     let weighted = 0;
     let known = true;

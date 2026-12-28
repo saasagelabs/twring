@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ManualScheduler, recordingLogger } from '../calls/testing';
 
 import { LanguageDetectGate, MAX_DETECTING_CALLS, createDetectingStt } from './detecting-stt';
+import { HOLD_MS } from './live-route';
 import { VoiceProviderError, type SttEvent, type SttProvider, type SttSession } from './types';
 
 /** The same numbers for the same seed (mulberry32). */
@@ -24,8 +25,10 @@ class Line {
   closed = false;
   samples = 0;
   terms: readonly string[] = [];
-  private index = -1;
-  private open = false;
+  index = -1;
+  open = false;
+  /** When its latest turn began. */
+  startedAt = 0;
   private words: string[] = [];
   private lastEvent: Turn | undefined;
 
@@ -34,6 +37,7 @@ class Line {
     readonly send: (event: SttEvent) => void,
     private readonly random: () => number,
     private readonly word: (kind: Kind) => string,
+    private readonly now: () => number,
   ) {}
 
   next(): Turn {
@@ -41,6 +45,7 @@ class Line {
     if (this.lastEvent !== undefined && random() < 0.08) return this.lastEvent;
     if (!this.open) {
       this.open = true;
+      this.startedAt = this.now();
       this.index += random() < 0.1 ? 2 : 1;
       this.words = [];
       if (random() < 0.8) return this.say({ type: 'speech_started', turnIndex: this.index });
@@ -68,8 +73,9 @@ class Line {
   private said() {
     const { words, random } = this;
     const sure = random() < 0.8 ? 0.99 : 0.5;
+    const asks = this.kind === 'many' ? '. Speak English' : '. Switch to Tamil';
     return {
-      text: words.join(' ') + (this.kind === 'many' && random() < 0.1 ? '. Speak English' : ''),
+      text: words.join(' ') + (random() < 0.1 ? asks : ''),
       languages: { codes: ['ta'], words: words.length, byCode: { ta: words.length } },
       ...(random() < 0.95 && { wordConfidences: words.map(() => sure) }),
     };
@@ -92,12 +98,13 @@ async function call(seed: number) {
   /** Opens that still wait. */
   let waiting: (() => void)[] = [];
   let calm = true;
+  let switches = 1;
   const provider = (kind: Kind): SttProvider => ({
     name: kind,
     open: (onEvent) =>
       new Promise<SttSession>((resolve, reject) => {
         const open = () => {
-          const line = new Line(kind, onEvent, random, word);
+          const line = new Line(kind, onEvent, random, word, () => scheduler.now());
           lines.push(line);
           resolve({
             sendAudio: (samples) => void (line.samples += samples.length),
@@ -111,7 +118,7 @@ async function call(seed: number) {
         };
         if (calm) return open();
         waiting.push(() => {
-          if (chance(0.3))
+          if (chance(0.15))
             reject(new VoiceProviderError({ code: 'connection_lost', recoverable: chance(0.7) }));
           else open();
         });
@@ -130,7 +137,11 @@ async function call(seed: number) {
     callId: 'call_a',
     agentAudible: () => false,
     ownVoice: () => chance(0.05),
-    onLanguage: () => undefined,
+    onLanguage: () => {
+      if (calm) return;
+      if (chance(0.03)) throw new Error('no voice');
+      switches += 1;
+    },
     undoLanguage: () => {
       if (chance(0.05)) throw new Error('no undo');
       return true;
@@ -142,9 +153,12 @@ async function call(seed: number) {
   let last = -1;
   let hangUpAtTurn = false;
   const ends = new Set<number>();
+  const sent = new Set<string>();
   const controller = new AbortController();
-  /** When each finished turn of the many-language session must have gone out. */
+  /** When each finished turn of the session that hears the call must have gone out. */
   let due: number[] = [];
+  /** Turns that may go out or not: their words are the last ones before a change. */
+  let spare = 0;
   const back = () => stt.name === 'english';
   let failed = false;
   /** Collected, as the code under test catches what its call throws. */
@@ -166,10 +180,14 @@ async function call(seed: number) {
     }
     check(!ends.has(event.turnIndex), 'one end');
     ends.add(event.turnIndex);
-    if (!back()) {
-      const at = due.shift();
-      check(at !== undefined && scheduler.now() <= at, 'an end nobody said, or late');
-    }
+    const at = due.shift();
+    if (at === undefined) check((spare -= 1) >= 0, 'an end nobody said');
+    else check(scheduler.now() <= at, 'late');
+    if (event.type === 'turn_ended')
+      for (const one of event.text.match(/(?:சொல்|word)\d+/g) ?? []) {
+        check(!sent.has(one), 'a word sent twice');
+        sent.add(one);
+      }
     if (event.type === 'turn_ended' && hangUpAtTurn) {
       over = true;
       due = [];
@@ -212,31 +230,47 @@ async function call(seed: number) {
   expect(logger.names()).toContain('lang_decision');
   const next = new Map<Line, number>([[listener!, 0]]);
   calm = false;
+  /** A turn begun until then may be about the words before the last change. */
+  let unsure = 0;
 
-  for (let step = 0; step < 60 && !over; step += 1) {
+  for (let step = 0; step < 600 && !over; step += 1) {
     const what = random();
+    const wasBack = back();
     const live = lines.filter((line) => !line.closed);
     const line = live[Math.floor(random() * live.length)];
     if (what < 0.65 && line !== undefined) {
       const event = line.next();
       const ended = next.get(line) ?? -1;
       const end = event.type === 'turn_ended' || event.type === 'speech_discarded';
-      if (line.kind === 'many' && end && event.turnIndex > ended) {
+      if (end && event.turnIndex > ended) {
         next.set(line, event.turnIndex);
-        due.push(scheduler.now() + 300);
+        if (line.kind === (wasBack ? 'english' : 'many')) {
+          if (line.startedAt <= unsure) spare += 1;
+          else due.push(scheduler.now() + (wasBack ? HOLD_MS : 300));
+        }
       }
+      // The sentence that switches the call is a turn of the other session.
+      const before = spare;
+      if (wasBack && line.kind === 'many') spare += 1;
       line.send(event);
-    } else if (what < 0.68 && line !== undefined) {
-      const wasBack = back();
+      if (wasBack && back()) spare = Math.min(spare, before);
+    } else if (what < 0.652 && line !== undefined) {
       line.send({ type: 'error', error: { code: 'connection_lost', recoverable: chance(0.8) } });
       if (line.kind === 'english' && !wasBack) expect(failed, 'only beside').toBe(false);
-    } else if (what < 0.85) scheduler.advance(Math.floor(random() * 700));
-    else if (what < 0.92) session!.sendAudio(new Int16Array(320));
-    else if (what < 0.94) session!.updateKeyterms!([String(step)]);
-    else if (what < 0.95) hangUpAtTurn = true;
+    } else if (what < 0.82) scheduler.advance(Math.floor(random() * 700));
+    else if (what < 0.88) session!.sendAudio(new Int16Array(320));
+    else if (what < 0.899) session!.updateKeyterms!([String(step)]);
+    else if (what < 0.902) hangUpAtTurn = true;
     else {
       waiting.shift()?.();
       await settle();
+    }
+    if (back() !== wasBack) {
+      // On the way to English every turn is out; the other way the Tamil sentence took its place.
+      if (!wasBack) check(due.length === 0, 'a turn lost on the way back');
+      due = [];
+      spare = 0;
+      unsure = scheduler.now() + (wasBack && line?.kind === 'english' ? 1_500 : 0);
     }
     expect(
       due.every((at) => at >= scheduler.now()),
@@ -258,24 +292,28 @@ async function call(seed: number) {
   await session?.close();
   for (const one of waiting) one();
   await settle();
+  const { pending } = scheduler;
+  scheduler.advance(10 * 60_000); // the pause after failures is over
   if (!plain) for (const line of lines) line.send(line.next());
-  return { scheduler, logger, gate, lines, wrong };
+  return { pending, switches, logger, gate, lines, wrong };
 }
 
 describe('two hearing sessions in any order (ADR-069)', () => {
   it('lose no turn, send none twice, and leave nothing open', async () => {
     const seen = new Set<string>();
     const wrong: string[] = [];
+    let most = 0;
     for (let seed = 1; seed <= 400; seed += 1) {
       try {
-        const { scheduler, logger, gate, lines, wrong: rules } = await call(seed);
+        const { pending, switches, logger, gate, lines, wrong: rules } = await call(seed);
+        most = Math.max(most, switches);
         expect(rules).toEqual([]);
         for (const name of logger.names()) seen.add(name);
         expect(
           lines.filter((line) => !line.closed).map((l) => l.kind),
           'open sessions',
         ).toEqual([]);
-        expect(scheduler.pending, 'timers').toBe(0);
+        expect(pending, 'timers').toBe(0);
         const places = Array.from({ length: MAX_DETECTING_CALLS }, () => gate.enter());
         expect(
           places.every((place) => 'leave' in place),
@@ -287,6 +325,7 @@ describe('two hearing sessions in any order (ADR-069)', () => {
       }
     }
     expect(wrong).toEqual([]);
+    expect(most).toBeGreaterThan(5);
     expect([...seen]).toEqual(
       expect.arrayContaining(['lang_hearing_back', 'lang_beside_lost', 'lang_hearing_back_failed']),
     );

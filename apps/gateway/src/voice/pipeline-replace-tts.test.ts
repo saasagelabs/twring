@@ -258,6 +258,30 @@ describe('another voice in the middle of a call (ADR-069)', () => {
       expect([p.old.opens, p.next.opens]).toEqual([3, 1]);
     });
 
+    it('the voice it left is no way out once the first one is open', async () => {
+      const p = await setup();
+      await p.replace();
+      p.pipeline.undoReplaceTts();
+      await flushMicrotasks();
+      p.old.send({ type: 'error', error: REFUSED });
+      await flushMicrotasks();
+      expect(p.next.opens).toBe(1);
+      expect(p.fatal).toEqual(['tts auth_failed']);
+    });
+
+    it('and to the new voice again, which still has a way out', async () => {
+      const p = await setup();
+      await p.replace();
+      p.pipeline.undoReplaceTts();
+      await flushMicrotasks();
+      await p.replace();
+      p.next.send({ type: 'error', error: REFUSED });
+      await flushMicrotasks();
+      expect(p.failed()).toBe(1);
+      expect([p.old.opens, p.next.opens]).toEqual([3, 2]);
+      expect(p.fatal).toEqual([]);
+    });
+
     it('while the new voice is still failing to open: it is not tried again', async () => {
       const p = await setup();
       p.next.failures = [DROP, DROP];

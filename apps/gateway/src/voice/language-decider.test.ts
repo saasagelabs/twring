@@ -6,6 +6,7 @@ import {
   LanguageDecider,
   SwitchWatch,
   asksForEnglish,
+  asksForTamil,
   countWords,
   scriptShare,
   writtenIn,
@@ -484,7 +485,54 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
     ['begun over the agent', { ta: 7, agentAudible: true }, undefined],
     ['English', { ta: 0, en: 5 }, undefined],
   ])('%s', (_name, said, language) => {
-    expect(live().end(said)).toBe(language);
+    const t = live();
+    // The English model heard something of it, so only the first rule counts.
+    t.decider.english({ type: 'partial', turnIndex: 0, text: LATIN.slice(0, 3).join(' ') });
+    expect(t.end(said)).toBe(language);
+  });
+
+  /** The owner's sentence: 9 words, 2 of them in Latin letters, all tagged Tamil. */
+  const UNHEARD: Said = { ta: 9, latin: 2, confidence: 0.89 };
+  it.each<[string, Said, number, string | undefined]>([
+    ['nothing of it', UNHEARD, 0, 'ta'],
+    ['one word', UNHEARD, 1, 'ta'],
+    ['two of nine', UNHEARD, 2, undefined],
+    ['nothing, just sure enough', { ...UNHEARD, confidence: 0.8 }, 0, 'ta'],
+    ['nothing, not sure enough', { ...UNHEARD, confidence: 0.79 }, 0, undefined],
+    ['nothing, over the agent', { ...UNHEARD, agentAudible: true }, 0, undefined],
+    ['nothing, 6 of 10 in its letters', { ta: 10, latin: 4, confidence: 0.85 }, 0, 'ta'],
+    ['nothing, 5 of 9', { ...UNHEARD, latin: 4 }, 0, undefined],
+    ['nothing, one word tagged English', { ta: 8, en: 1, confidence: 0.89 }, 0, undefined],
+    ['nothing, four words', { ta: 4, confidence: 0.89 }, 0, undefined],
+  ])('the English model heard %s', (_name, said, english, language) => {
+    const t = live();
+    t.decider.english({ type: 'speech_started', turnIndex: 0 });
+    if (english > 0)
+      t.decider.english({
+        ...{ type: 'partial', turnIndex: 0 },
+        text: LATIN.slice(0, english).join(' '),
+      });
+    t.decider.english({ type: 'speech_discarded', turnIndex: 0 });
+    expect(t.end(said)).toBe(language);
+  });
+
+  it('looking at the English words early leaves the later judgement as it was', () => {
+    const judged = (look: boolean) => {
+      const decider = new LanguageDecider(() => 0);
+      decider.english({ type: 'partial', turnIndex: 0, text: 'part of it' });
+      const words = [...TAMIL.slice(0, 7), 'part', 'part'].join(' ');
+      const turn = decider.detector(
+        {
+          ...{ type: 'turn_ended', turnIndex: 0, text: words, confidence: summary(0.89) },
+          languages: { codes: ['ta'], words: 9, byCode: { ta: 9 } },
+        },
+        () => false,
+      )!;
+      if (look) decider.takeoverNow(turn, words);
+      return decider.judge(turn);
+    };
+    expect(judged(true)).toEqual(judged(false));
+    expect(judged(true).englishWords).toBe(3);
   });
 
   it.each<[string, Said[], string | undefined]>([
@@ -639,6 +687,47 @@ describe('asking for English', () => {
   ])('not: %s', (said) => expect(asksForEnglish(said)).toBe(false));
 });
 
+describe('asking for Tamil', () => {
+  it.each([
+    'Can we switch back to Tamil?',
+    'Speak in Tamil.',
+    'Tamil, please.',
+    'okay, let’s go back to Tamizh',
+    'I want to talk in Thamizh now',
+    'Okay. Let’s speak in Tamil.',
+    'Speak Tamil, please.',
+    'No, talk to me in Tamil.',
+    'Well, actually, can you speak Tamil now? Thanks.',
+    'Actually can we switch to Tamil?',
+    'Speak Tamil. Speak Tamil!',
+  ])('%s', (said) => expect(asksForTamil(said)).toBe(true));
+
+  it.each([
+    '',
+    'Okay, thanks.',
+    'I can read, write, and speak Tamil.',
+    'At home we, like, speak Tamil.',
+    'He asked me, can you speak Tamil?',
+    'Translate this email, in Tamil please.',
+    'Should I speak Tamil?',
+    'Okay, should I switch to Tamil?',
+    'The weather is fine. Switch to Tamil.',
+    'they speak Tamil',
+    'I speak Tamil',
+    'write it in Tamil',
+    'Tamil',
+    'reply in Tamil and send it to Ravi',
+    'please do not switch to Tamil',
+    'speak Tamil to my mother tomorrow',
+    'wrong language',
+    'Speak English.',
+  ])('not: %s', (said) => expect(asksForTamil(said)).toBe(false));
+
+  it('is not asking for English', () => {
+    expect(asksForEnglish('Switch to Tamil.')).toBe(false);
+  });
+});
+
 it('knows its own letters, and no others', () => {
   expect(writtenIn('Meeting சரி', 'ta')).toBe(true);
   expect(writtenIn('Meeting ok, नमस्ते', 'ta')).toBe(false);
@@ -767,6 +856,20 @@ describe('the turns after a switch (ADR-069)', () => {
     );
     expect(results.at(-1)).toBe(expected);
     expect(watch.heardBy).toBe(expected ?? 'many');
+  });
+
+  it.each<[words: number, heard: boolean, expected: 'long' | undefined]>([
+    [9, true, undefined],
+    [10, true, 'long'],
+    [17, true, 'long'],
+    [12, false, undefined],
+  ])('one turn of %i English words, heard as English %s: %s', (words, heard, expected) => {
+    const watch = new SwitchWatch('ta');
+    const event = { type: 'turn_ended', turnIndex: 0, text: text(words) } as const;
+    const witness = { words, mean: 1, min: 1, heard, asked: false, ownVoice: false };
+    expect(watch.turn(event, () => false, witness)).toBe(expected);
+    const own = new SwitchWatch('ta');
+    expect(own.turn(event, () => false, { ...witness, ownVoice: true })).toBeUndefined();
   });
 
   it('asked for by voice, also once settled, but never in the agent’s own voice', () => {

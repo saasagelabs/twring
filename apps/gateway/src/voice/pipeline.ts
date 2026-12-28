@@ -183,7 +183,10 @@ export class VoicePipeline {
   private keyterms: readonly string[] | undefined;
   private tts: TtsSession | undefined;
   private ttsProvider: TtsProvider;
-  /** The voice before `replaceTts`: the call goes back to it, once, if the new one breaks for good. */
+  /**
+   * The voice before the last change: the call goes back to it, once, if the new one breaks for good,
+   * or, after `undoReplaceTts`, if the first one cannot open.
+   */
   private previousVoice: { provider: TtsProvider; onFailed?: () => void } | undefined;
   private reconnecting = { stt: false, tts: false };
   private attempts = { stt: 0, tts: 0 };
@@ -438,6 +441,8 @@ export class VoicePipeline {
     }
     this.tts = session;
     this.reconnecting.tts = false;
+    // Back on the first voice, the one it left is no way out any more.
+    if (this.previousVoice?.onFailed === undefined) this.previousVoice = undefined;
     this.log('tts_replaced', { attempts: attempt + 1 });
     this.resumeSpeech();
   }
