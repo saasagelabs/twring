@@ -1,23 +1,9 @@
-# Installable Android APK on PRs that can change the app binary (see docs/DEVELOPMENT.md → CI).
+# Twring Staging for Android, as testers install it (see docs/DEVELOPMENT.md → CI).
 name: 'Android: installable APK'
 
-# On PRs that can change the app binary (GitHub Actions billing cleared 2026-10-12, ADR-016).
+# Only by hand, at most one build a day with all of that day's app changes in it (ADR-016). Pull
+# requests don't build the app. Built here because a laptop build can run it out of memory.
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      [
-        'apps/mobile/**',
-        'packages/**',
-        'package.json',
-        'pnpm-lock.yaml',
-        'pnpm-workspace.yaml',
-        '.github/workflows/android.yml',
-        '!**/*.md',
-      ]
-  # By hand: Twring Staging for the staging server, as testers install it, built here because a
-  # laptop build can run it out of memory (2026-12-25).
   workflow_dispatch:
     inputs:
       version_code:
@@ -26,7 +12,7 @@ on:
         type: string
 
 concurrency:
-  group: android-${{ github.event.pull_request.number || github.ref }}
+  group: android-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -34,7 +20,6 @@ permissions:
 
 jobs:
   staging:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -69,7 +54,7 @@ jobs:
           set -euo pipefail
           [ -n "$GOOGLE_SERVICES_JSON" ] || { echo "ANDROID_STAGING_GOOGLE_SERVICES_JSON is not set: agents could not ring the app."; exit 1; }
           printf '%s' "$GOOGLE_SERVICES_JSON" > "$CORD_GOOGLE_SERVICES_FILE"
-          # The Expo template's 2 GB heap is too small here (see the apk job).
+          # The Expo template's 2 GB heap is too small: past builds died with D8 OutOfMemoryError.
           mkdir -p ~/.gradle
           echo 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' >> ~/.gradle/gradle.properties
           CORD_VERSION_CODE="$VERSION_CODE" bash apps/mobile/scripts/build-android-release.sh staging
@@ -79,93 +64,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: twring-staging-apk
-          path: dist/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
-  apk:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    # Staging identity + placeholder endpoint: the binary installs beside local dev builds
-    # (different app ID) and never points at production. No secrets: EXPO_PUBLIC_* ship in the app.
-    env:
-      APP_VARIANT: staging
-      EXPO_PUBLIC_CORD_ENV: staging
-      EXPO_PUBLIC_REDESIGN: '1'
-      EXPO_PUBLIC_API_BASE_URL: https://api.staging.cord.invalid
-      SENTRY_DISABLE_AUTO_UPLOAD: 'true'
-      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Enable pnpm (corepack)
-        run: |
-          corepack enable pnpm
-          node --version
-          pnpm --version
-          echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
-      - name: Cache pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.PNPM_STORE }}
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-${{ runner.os }}-
-      - name: Install dependencies (frozen lockfile)
-        run: pnpm install --frozen-lockfile
-      - name: Generate Android project (CNG)
-        working-directory: apps/mobile
-        run: pnpm exec expo prebuild --platform android --clean --no-install
-      - name: Assemble release APK
-        working-directory: apps/mobile/android
-        # Release = JS bundle embedded, runs without a Metro server. Expo's template signs
-        # release with the debug keystore, which is installable but not Play-uploadable.
-        # arm64-v8a covers physical phones; x86_64 covers emulators on Intel/AMD hosts.
-        # Past failures were heap exhaustion (D8 OutOfMemoryError in mergeDexRelease, and
-        # packageRelease dying in the splitter) at ~20 min, well inside the 60 min timeout.
-        # The Expo template's 2 GB heap is too small: the runner has 4 cores and 16 GB, so
-        # give Gradle 4 GB, cap metaspace, and match workers to the cores.
-        run: |
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace \
-            --max-workers="$(nproc)" \
-            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=build/reports -Dfile.encoding=UTF-8" \
-            -PreactNativeArchitectures=arm64-v8a,x86_64
-      - name: Upload Gradle reports and JVM crash logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-build-reports
-          path: |
-            apps/mobile/android/app/build/reports
-            apps/mobile/android/build/reports/problems
-            apps/mobile/android/**/hs_err_pid*.log
-            apps/mobile/android/**/*.hprof
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Verify APK signature and stage artifact
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          BUILD_TOOLS="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
-          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
-          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
-          # awk reads the whole stream; `head` would exit early and SIGPIPE aapt2 (exit 141
-          # under pipefail).
-          "$BUILD_TOOLS/aapt2" dump badging "$APK" | awk 'NR <= 3'
-          mkdir -p dist
-          cp "$APK" "dist/cord-staging-${GITHUB_RUN_NUMBER}-${HEAD_SHA:0:7}.apk"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cord-staging-apk
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 7

@@ -1,26 +1,15 @@
-# Unsigned iPhone simulator build: catches iPhone-only compile breaks before a release. Runs on
-# pull requests that change native inputs, and by hand. No secrets.
+# Unsigned iPhone simulator build: catches iPhone-only compile breaks. Only by hand, for a risky
+# native change; the day's TestFlight build finds the rest (ADR-016). No secrets.
 name: 'iOS: simulator build check'
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'apps/mobile/package.json'
-      - 'apps/mobile/app.config.ts'
-      - 'apps/mobile/plugins/**'
-      - 'apps/mobile/modules/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - '.github/workflows/ios-build-check.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-build-check-${{ github.event.pull_request.number || github.ref }}
+  group: ios-build-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
