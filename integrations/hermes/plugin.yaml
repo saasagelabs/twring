@@ -7,8 +7,10 @@ description: >
   Call Hermes from your phone and let it call you back, through the Twring app (iPhone and
   Android). Live two-way voice calls and typed chat in one conversation with your own Hermes,
   dangerous-command approvals answered by voice or tap, and Hermes can message you or ring your
-  phone from any chat, the terminal or a scheduled job. Photos, PDFs and text files go both ways in the chat: the ones Hermes sends
-  are uploaded to the Twring server (POST on /v1/connectors/files) after Hermes's own path check.
+  phone from any chat, the terminal or a scheduled job. Photos, PDFs and text files you attach in the app reach Hermes. Files from
+  Hermes are off until you turn them on for this Hermes profile (`hermes twring files on|off|status`);
+  while off, no file is read and only text goes. When on, the ones Hermes sends are uploaded with
+  their names to the Twring server (POST on /v1/connectors/files) after Hermes's own path check.
   What you ask for goes on a work list you see in the app: its title, state and a one-line note, sent
   to and read from the Twring server (POST and GET on /v1/connectors/tasks).
   Twring does the speech; Hermes keeps its own model, memory and tools. `hermes twring link` asks whether to approve Hermes's commands from
@@ -61,4 +63,8 @@ optional_env:
   - name: TWRING_RING_ON_DELIVERY
     description: 'Ring your phone when a scheduled job delivers a result or stops on an error (true or false, default true)'
     prompt: 'Ring on delivery? (true/false)'
+    password: false
+  - name: TWRING_SEND_FILES
+    description: 'Let Hermes send files from this computer to your Twring chat (true or false, default false); `hermes twring files on|off` sets it'
+    prompt: 'Let Hermes send files? (true/false)'
     password: false
