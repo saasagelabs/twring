@@ -13,17 +13,20 @@ import { RING_RECHECK_MS } from './invite-state';
  */
 
 type Effect = { deps?: unknown[]; cleanup?: () => void; pending?: () => unknown };
-const hooks = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  effects: [] as Effect[],
-  cursor: 0,
-  effectCursor: 0,
-  dirty: false,
-  cached: undefined as { id: string; protocol: string }[] | undefined,
-  appListeners: [] as ((next: string) => void)[],
-  api: undefined as Record<string, unknown> | undefined,
-  params: { inviteId: 'inv_one' },
-}));
+const hooks = vi.hoisted(() => {
+  const ringParams = (): Record<string, string> => ({ inviteId: 'inv_one' });
+  return {
+    slots: [] as unknown[],
+    effects: [] as Effect[],
+    cursor: 0,
+    effectCursor: 0,
+    dirty: false,
+    cached: undefined as { id: string; protocol: string }[] | undefined,
+    appListeners: [] as ((next: string) => void)[],
+    api: undefined as Record<string, unknown> | undefined,
+    params: ringParams(),
+  };
+});
 const changed = (a: unknown[] | undefined, b: unknown[] | undefined) =>
   a === undefined ||
   b === undefined ||
