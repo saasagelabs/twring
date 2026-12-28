@@ -182,3 +182,29 @@ describe('app config purpose strings', () => {
     }
   });
 });
+
+describe('app config scene life cycle (iPhone)', () => {
+  // The iOS 27 SDK stops an app without it at launch; a ring that wakes the closed app then needs
+  // our own start (ADR-070).
+  it.each(['development', 'staging', 'production'])(
+    '%s turns scene support on and can start React without a scene',
+    async (variant) => {
+      const config = await configFor(variant);
+      expect(config.plugins).toContainEqual([
+        'expo-build-properties',
+        { ios: { enableSceneSupport: true } },
+      ]);
+      type Mod = (config: unknown) => Promise<{ modResults: { contents: string } }>;
+      const mod = (config as { mods?: { ios?: Record<string, Mod> } }).mods?.ios?.appDelegate;
+      const contents = '    reactNativeFactory = factory\n';
+      const modRequest = { projectRoot: '', platform: 'ios', modName: 'appDelegate' };
+      const done = await mod?.({
+        ...config,
+        modRawConfig: config,
+        modRequest,
+        modResults: { language: 'swift', contents },
+      });
+      expect(done?.modResults.contents).toContain('CordStartReactWithoutScene');
+    },
+  );
+});

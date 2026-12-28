@@ -448,6 +448,8 @@ final class CordRing: NSObject, PKPushRegistryDelegate, CXProviderDelegate,
     for type: PKPushType, completion: @escaping () -> Void
   ) {
     reportRing(payload.dictionaryPayload, completion: completion)
+    // After the call is reported: JS must run to answer it, and a closed app may have no scene.
+    DispatchQueue.main.async { CordReactRoot.startWithoutScene() }
   }
 
   private static func stringKeyed(_ raw: [AnyHashable: Any]) -> [String: Any] {
@@ -553,6 +555,8 @@ final class CordRing: NSObject, PKPushRegistryDelegate, CXProviderDelegate,
     try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat)
     lock.withLock { answered = ring.payload }
     emit("onRingAnswered", ["invite_id": ring.inviteId])
+    // Backstop for the start after the push: does nothing when JS already runs.
+    DispatchQueue.main.async { CordReactRoot.startWithoutScene() }
     action.fulfill()
   }
 
