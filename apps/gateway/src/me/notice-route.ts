@@ -13,6 +13,11 @@ export interface NoticeRouteOptions {
   notice?: ServiceNotice;
   /** Voice minutes (ADR-057); absent while BILLING_MODE is off, and then no tester reminder. */
   billing?: Pick<BillingService, 'enforcing' | 'account'>;
+  /** Self-hosted only: "a newer Twring is out", for the server's admins and nobody else. */
+  update?: {
+    notice: () => ServiceNotice | undefined;
+    isAdmin: (userId: string) => Promise<boolean>;
+  };
   userFor?: UserResolver;
   readRatePerMinute?: number;
   now?: () => Date;
@@ -66,7 +71,7 @@ function accountTag(userId: string): string {
   return createHash('sha256').update(userId).digest('hex').slice(0, 10);
 }
 
-/** `GET /v1/me/notice`: the one banner for this person; a per-account reminder wins. */
+/** `GET /v1/me/notice`: the one banner for this person; a per-account reminder wins, then an update. */
 export function registerNoticeRoute(app: FastifyInstance, options: NoticeRouteOptions): void {
   const userFor = options.userFor ?? devUserResolver;
   const now = options.now ?? (() => new Date());
@@ -99,6 +104,18 @@ export function registerNoticeRoute(app: FastifyInstance, options: NoticeRouteOp
         request.log.warn(
           { event: 'billing_notice_unavailable', err: toSafeError(error) },
           'tester reminder unavailable',
+        );
+      }
+    }
+    const update = options.update?.notice();
+    if (update !== undefined) {
+      try {
+        // Before the service notice: on a self-hosted server the admin wrote that one themselves.
+        if (await options.update?.isAdmin(userId)) return { notice: update };
+      } catch (error) {
+        request.log.warn(
+          { event: 'update_notice_unavailable', err: toSafeError(error) },
+          'update notice unavailable',
         );
       }
     }

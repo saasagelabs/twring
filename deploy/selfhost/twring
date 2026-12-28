@@ -160,6 +160,39 @@ ring_line() {
   esac
 }
 
+# Whether to look for a newer version: TWRING_UPDATE_CHECK in twring.env, as the server reads it.
+update_check_on() {
+  value=$(sed -n 's/^[[:space:]]*TWRING_UPDATE_CHECK[[:space:]]*=//p' "$ROOT/twring.env" | tail -n 1 |
+    sed 's/[[:space:]]#.*//' | tr -d "\"' \t\r" | tr '[:upper:]' '[:lower:]')
+  case $value in off | false | no | 0) return 1 ;; esac
+}
+
+# One line when `twring update` would install a newer version of this server's track. Says nothing
+# when twring.com cannot be reached within 3 seconds, or its list is not one we know.
+update_line() {
+  update_check_on || return 0
+  VERSIONS=$(curl --proto '=https' --tlsv1.2 -fsS --connect-timeout 2 --max-time 3 \
+    -A twring-selfhost -H 'accept: application/json' "$VERSIONS_URL" 2>/dev/null | head -c 65536) || return 0
+  digest=$(json_digest "$TWRING_VERSION")
+  [ -n "$digest" ] || return 0
+  # "x.y.z sha256:..." lines; the versions of this image and of the track, compared as numbers.
+  newer=$(printf '%s' "$VERSIONS" | tr ',{}' '\n\n\n' |
+    sed -n 's/^[[:space:]]*"\([0-9][0-9.]*\)"[[:space:]]*:[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1 \2/p' |
+    awk -v here="${TWRING_IMAGE##*@}" -v track="$digest" '
+      $1 !~ /^[0-9]+[.][0-9]+[.][0-9]+$/ || length($1) > 20 { next }
+      $2 == here { mine = $1 }
+      $2 == track { next_one = $1 }
+      END {
+        if (mine == "" || next_one == "") exit
+        split(mine, a, "."); split(next_one, b, ".")
+        for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) {
+          if (b[i] + 0 > a[i] + 0) print next_one
+          exit
+        }
+      }')
+  if [ -n "$newer" ]; then say "Update ready: Twring $newer. To install it, run: twring update"; fi
+}
+
 cmd_status() {
   say "Address: $TWRING_ADDRESS"
   if [ "$TWRING_AUDIO" = own ]; then
@@ -183,6 +216,7 @@ cmd_status() {
   else
     say "The server is not answering yet."
   fi
+  update_line || true
 }
 
 # Whose agents to link: --user, else TWRING_AGENT_USER, else the person who ran sudo, else asked.

@@ -346,6 +346,9 @@ need it, the audio service. The operator guide is https://twring.com/self-hostin
   addresses) on every self-hosted server and, with chats on, tells the computer's owner in a chat,
   at most once an hour.
 - Hosted sign-up (ADR-051): `places.json` keeps one row per Supabase user id (email, join time, how they joined). `GET /v1/me/access` is rate limited (30/h per user, 60/h per IP). `GET /v1/signup/status` is public, hosted-only (a self-hosted server answers 404), never returns counts and is limited to 60/min per IP. CORS for these two routes is for `SITE_ALLOWED_ORIGINS` only. The gateway accepts email-code sessions; password-style sign-ins work only for the reviewer emails in `PASSWORD_SIGNIN_EMAILS`.
+- Update check (ADR-071): one GET a day to the fixed `https://twring.com/selfhost/versions.json`, with
+  no version or id, no redirects, a 10 s timeout and a 64 KB cap. Only version numbers are taken from
+  the file, only admins are told, and nothing is installed. `TWRING_UPDATE_CHECK=off` stops it.
 
 ### Admin listener
 

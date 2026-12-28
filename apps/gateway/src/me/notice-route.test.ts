@@ -92,6 +92,42 @@ describe('GET /v1/me/notice', () => {
     ).toEqual(PLANS);
   });
 
+  describe('a newer Twring for a self-hosted server', () => {
+    const UPDATE = { id: 'update-1-0-6', text: 'Twring 1.0.6 is out.' };
+    const update = (
+      isAdmin: () => Promise<boolean>,
+      found: typeof UPDATE | undefined = UPDATE,
+    ) => ({
+      notice: () => found,
+      isAdmin,
+    });
+
+    it('an admin sees it, before the service notice; a member never does', async () => {
+      const admin = update(() => Promise.resolve(true));
+      const member = update(() => Promise.resolve(false));
+      expect(await notice({ update: admin })).toEqual(UPDATE);
+      expect(await notice({ update: admin, notice: PLANS })).toEqual(UPDATE);
+      expect(await notice({ update: member })).toBeNull();
+      expect(await notice({ update: member, notice: PLANS })).toEqual(PLANS);
+    });
+
+    it('a per-account reminder still wins', async () => {
+      const shown = await notice({
+        update: update(() => Promise.resolve(true)),
+        billing: billingStub({ tester_until: TESTER_UNTIL }),
+        now: () => new Date('2027-03-01T08:00:00Z'),
+      });
+      expect(shown?.id).toMatch(/^tester-end-1-/);
+    });
+
+    it('with nothing newer nobody is looked up; a failed lookup falls back', async () => {
+      const never = () => Promise.reject(new Error('disk'));
+      const none = { notice: () => undefined, isAdmin: never };
+      expect(await notice({ update: none })).toBeNull();
+      expect(await notice({ update: update(never), notice: PLANS })).toEqual(PLANS);
+    });
+  });
+
   it('answers 429 past the read rate', async () => {
     const app = Fastify();
     registerNoticeRoute(app, { userFor: () => 'user-1', readRatePerMinute: 1 });
