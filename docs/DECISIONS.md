@@ -2887,7 +2887,7 @@ the Agents screen from `GET /v1/me/notice`.
   `twring update`. Members never see it. Dismissing it lasts until the next release.
 - `twring status` prints an "Update ready" line when `twring update` would install a newer version.
 - It never updates anything. `TWRING_UPDATE_CHECK=off` in `twring.env` stops both.
-- The request says nothing about the server: two fixed headers, no version, id, cookie or query, and no
+- The request says only that it comes from a Twring server (its IP address shows, as in any web request): two fixed headers, no version, id, cookie or query, and no
   redirects. We could count servers with it, and chose not to.
 - Only numbers are taken from the file, compared as numbers. A failed check says nothing and keeps the
   last answer.

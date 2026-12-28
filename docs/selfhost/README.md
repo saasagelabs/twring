@@ -5,8 +5,8 @@ The operator guide is published at https://twring.com/self-hosting/guide/. Its s
 (`scripts/deploy-site.sh`).
 
 Update notice: once a day a self-hosted server asks twring.com whether a newer version is out, and
-tells its admins in the app and in `twring status`. It never updates by itself, and the request says
-nothing about the server. To switch it off, set `TWRING_UPDATE_CHECK=off` in
+tells its admins in the app and in `twring status`. It never updates by itself. The request
+says it comes from a Twring server and shows its IP address; it carries no version or id. To switch it off, set `TWRING_UPDATE_CHECK=off` in
 `/opt/twring/twring.env` and run `twring start` (the server restarts for a moment).
 
 Related:
