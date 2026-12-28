@@ -232,6 +232,10 @@ A caller who only checks in while the agent works ("hello?", "are you there?") d
 (ADR-060). Twring answers with the line above or "Still working on it.", each at most once per turn,
 then only with the tone.
 
+When the caller's words must wait behind a working turn, also one they talked over, Twring says "Got it,
+still working on it." once after 3 s of silence (ADR-028 amendment, 2026-12-29). Never after they asked
+for quiet. `PRESENCE_HEARD=off` disables it.
+
 ## 14. TTS cancellation contract
 
 TTS session exposes conceptually:

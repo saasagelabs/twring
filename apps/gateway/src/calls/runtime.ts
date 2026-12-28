@@ -193,6 +193,8 @@ export interface CallRuntimeOptions {
   presenceCues?: boolean;
   /** The short spoken acknowledgement while the agent is still silent (ADR-032). */
   acknowledge?: boolean;
+  /** The line that says words waiting behind a working turn were heard (ADR-028). */
+  heardLine?: boolean;
   /** Grace for a one- or two-word normal turn. */
   shortTurnHoldMs?: number;
   /**
@@ -842,6 +844,8 @@ export class CallRuntime {
       ...(this.options.language !== undefined && { language: this.options.language }),
       presenceCues: this.options.presenceCues === true,
       acknowledge: this.options.acknowledge === true,
+      heardLine: this.options.heardLine === true,
+      callerPresent: () => this.callerPresent,
       shortTurnHoldMs: this.options.shortTurnHoldMs,
       speech: {
         begin: (committedAt) => pipeline.beginSpeech(committedAt),

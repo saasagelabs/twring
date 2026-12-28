@@ -23,6 +23,15 @@ export const PROGRESS_LINE_REPEAT_MS = 15_000;
 export const MAX_PROGRESS_LINES = 4;
 /** A due progress line that cannot play yet (someone is speaking) is looked at again this soon. */
 export const PROGRESS_LINE_RECHECK_MS = 1_000;
+/**
+ * The caller's words wait behind a working turn: after this much silence one line says they were
+ * heard ("Got it, still working on it."), once per turn.
+ */
+export const HEARD_LINE_AFTER_MS = 3_000;
+/** The heard-line waits at most this much longer for a moment it can play in, then is dropped. */
+export const HEARD_LINE_GIVE_UP_MS = 10_000;
+/** After the heard-line, "Still working on it." says nearly the same: not before this. */
+export const HEARD_GENERIC_AFTER_MS = 45_000;
 /** No progress line in an answered ring's opening turn before this (the agent speaks first). */
 export const OPENING_TURN_QUIET_MS = 2_000;
 

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { AdapterError, FakeAgentAdapter, type TwringAgentAdapter } from '@twring/agent-adapter';
 
+import { LINES } from '../conversation/lines';
 import type { SpeechDetector } from '../voice/speech-detector';
 import { SAMPLES_PER_FRAME } from '../audio/pcm';
 import { createDeepgramTts } from '../voice/deepgram-tts';
@@ -1228,6 +1229,71 @@ describe('CallRuntime spoken acknowledgement switch (ADR-032)', () => {
     for (const switches of [{ presenceCues: true }, { acknowledge: true }]) {
       const { runtime, tts } = await silentAgentCall(switches);
       expect(tts.calls, JSON.stringify(switches)).toEqual([]);
+      await runtime.end('hangup');
+    }
+  });
+});
+
+describe('CallRuntime heard-line switch (ADR-028, 2026-12-29)', () => {
+  /** The agent's tool runs until the call ends; the caller's second turn waits behind it. */
+  async function waitingCall(switches: { presenceCues?: boolean; heardLine?: boolean }) {
+    const transport = new FakeTransport();
+    const scheduler = new ManualScheduler();
+    const stt = new FakeSttProvider();
+    const tts = new FakeTtsProvider();
+    const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+      ms === 0
+        ? Promise.resolve()
+        : new Promise((_resolve, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason as Error)),
+          );
+    const runtime = new CallRuntime({
+      callId: CALL_ID,
+      transport,
+      audioMode: 'agent',
+      maxDurationMs: 600_000,
+      scheduler,
+      logger: recordingLogger(),
+      voice: { stt, tts },
+      createAgent: withAgent(new FakeAgentAdapter({ sleep, thinkMs: 0 })),
+      ...switches,
+    });
+    await runtime.start();
+    transport.emit({ type: 'caller_joined' });
+    for (const [turnIndex, text] of ['check my calendar please', 'and the weather too'].entries()) {
+      stt.send({ type: 'speech_started', turnIndex });
+      stt.send({ type: 'turn_ended', turnIndex, text });
+      await settleAll(20);
+      // The line that names the tool comes first, so only the heard-line is left to come.
+      if (turnIndex === 0) scheduler.advance(5_000);
+      await settleAll();
+    }
+    const heard = () => tts.calls.filter((call) => call.endsWith(LINES.en.heardWorking)).length;
+    return { runtime, transport, scheduler, heard };
+  }
+
+  it('says the words were heard, but not while the phone is away', async () => {
+    const { runtime, transport, scheduler, heard } = await waitingCall({
+      presenceCues: true,
+      heardLine: true,
+    });
+    transport.emit({ type: 'caller_left' });
+    scheduler.advance(3_000);
+    await settleAll();
+    expect(heard()).toBe(0);
+    transport.emit({ type: 'caller_joined' });
+    scheduler.advance(1_000);
+    await settleAll();
+    expect(heard()).toBe(1);
+    await runtime.end('hangup');
+  });
+
+  it('stays quiet when switched off', async () => {
+    for (const switches of [{ presenceCues: true }, { heardLine: true }]) {
+      const { runtime, scheduler, heard } = await waitingCall(switches);
+      scheduler.advance(3_500);
+      await settleAll();
+      expect(heard(), JSON.stringify(switches)).toBe(0);
       await runtime.end('hangup');
     }
   });

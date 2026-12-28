@@ -316,6 +316,7 @@ describe('loadGatewayEnv', () => {
       SIGNUP_DAILY_LIMIT: null,
       SITE_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       PRESENCE_ACK: 'on',
+      PRESENCE_HEARD: 'on',
       SHORT_TURN_HOLD_MS: 800,
       AGENT_TESTS_ENABLED: true,
       VOICE_SAMPLES_ENABLED: true,
@@ -567,6 +568,15 @@ describe('loadGatewayEnv', () => {
     expect(loadGatewayEnv(gatewayEnvFixture({ PRESENCE_CUES: 'off' })).PRESENCE_CUES).toBe('off');
     expect(loadGatewayEnv(gatewayEnvFixture({ PRESENCE_CUES: '' })).PRESENCE_CUES).toBe('on');
     expect(() => loadGatewayEnv(gatewayEnvFixture({ PRESENCE_CUES: 'false' }))).toThrow(
+      ConfigError,
+    );
+  });
+
+  it('turns the heard-line on by default and off only on request (ADR-028)', () => {
+    expect(loadGatewayEnv(gatewayEnvFixture({})).PRESENCE_HEARD).toBe('on');
+    expect(loadGatewayEnv(gatewayEnvFixture({ PRESENCE_HEARD: 'off' })).PRESENCE_HEARD).toBe('off');
+    expect(loadGatewayEnv(gatewayEnvFixture({ PRESENCE_HEARD: '' })).PRESENCE_HEARD).toBe('on');
+    expect(() => loadGatewayEnv(gatewayEnvFixture({ PRESENCE_HEARD: 'false' }))).toThrow(
       ConfigError,
     );
   });

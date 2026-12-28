@@ -15,6 +15,8 @@ export interface Lines {
   /** Acknowledgements, taken in turn. None may be only stop words (an echo would read as "wait"). */
   ack: readonly [string, string, string];
   progress: string;
+  /** The caller's words wait until the work in progress ends: they were heard (ADR-028). */
+  heardWorking: string;
   stopped: string;
   /** After an answer that broke off: says only that the rest was lost, nothing about the work. */
   replyBroken: string;
@@ -158,6 +160,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   en: {
     ack: ['Okay, one moment.', 'Sure, let me see.', 'Right, let me think.'],
     progress: 'Still working on it.',
+    heardWorking: 'Got it, still working on it.',
     stopped: 'Okay, stopped.',
     replyBroken: 'I lost the rest of that answer.',
     noAnswer: "I didn't get an answer in time. You can ask me again.",
@@ -174,6 +177,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   es: {
     ack: ['De acuerdo, veamos.', 'Claro, déjame ver.', 'Bien, déjame pensar.'],
     progress: 'Sigo trabajando en ello.',
+    heardWorking: 'Entendido, sigo trabajando en ello.',
     stopped: 'De acuerdo, me detengo.',
     replyBroken: 'Lo siento, perdí el resto de esa respuesta.',
     noAnswer: 'Lo siento, la respuesta no llegó a tiempo. Puedes volver a preguntarme.',
@@ -189,6 +193,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   hi: {
     ack: ['ठीक है, ज़रा देखते हैं।', 'अच्छा, एक पल दीजिए।', 'जी, सोचने दीजिए।'],
     progress: 'अभी भी इस पर काम चल रहा है।',
+    heardWorking: 'ठीक है, सुन लिया। अभी काम चल रहा है।',
     stopped: 'ठीक है, रोक दिया।',
     replyBroken: 'माफ़ कीजिए, उस जवाब का बाकी हिस्सा खो गया।',
     noAnswer: 'माफ़ कीजिए, समय पर जवाब नहीं मिला। आप फिर से पूछ सकते हैं।',
@@ -204,6 +209,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   fr: {
     ack: ["D'accord, voyons.", 'Bien sûr, je regarde.', 'Bon, je réfléchis.'],
     progress: 'Je suis encore dessus.',
+    heardWorking: 'Bien noté, je suis encore dessus.',
     stopped: "D'accord, j'arrête.",
     replyBroken: "Désolé, j'ai perdu la fin de cette réponse.",
     noAnswer: "Désolé, la réponse n'est pas arrivée à temps. Vous pouvez me redemander.",
@@ -220,6 +226,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   de: {
     ack: ['Okay, einen Moment.', 'Klar, ich schaue mal.', 'Gut, ich überlege kurz.'],
     progress: 'Ich arbeite noch daran.',
+    heardWorking: 'Verstanden, ich arbeite noch daran.',
     stopped: 'Okay, gestoppt.',
     replyBroken: 'Entschuldigung, der Rest dieser Antwort ist verloren gegangen.',
     noAnswer:
@@ -236,6 +243,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   ru: {
     ack: ['Хорошо, одну секунду.', 'Сейчас посмотрю.', 'Так, дайте подумать.'],
     progress: 'Всё ещё работаю над этим.',
+    heardWorking: 'Понятно, всё ещё работаю над этим.',
     stopped: 'Хорошо, останавливаюсь.',
     replyBroken: 'Извините, остаток этого ответа потерялся.',
     noAnswer: 'Извините, ответ не пришёл вовремя. Можете спросить ещё раз.',
@@ -251,6 +259,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   pt: {
     ack: ['Certo, um momento.', 'Claro, vou ver.', 'Bom, vou pensar.'],
     progress: 'Ainda estou nisso.',
+    heardWorking: 'Entendi, ainda estou nisso.',
     stopped: 'Certo, parei.',
     replyBroken: 'Desculpe, perdi o resto dessa resposta.',
     noAnswer: 'Desculpe, a resposta não chegou a tempo. Você pode me perguntar de novo.',
@@ -267,6 +276,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   ja: {
     ack: ['はい、少々お待ちください。', '確認しますね。', 'ちょっと考えますね。'],
     progress: 'まだ作業中です。',
+    heardWorking: '承知しました。まだ作業中です。',
     stopped: 'はい、止めました。',
     replyBroken: 'すみません、その回答の続きが途切れました。',
     noAnswer: 'すみません、時間内に回答が届きませんでした。もう一度聞いてください。',
@@ -282,6 +292,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   it: {
     ack: ['Va bene, un momento.', 'Certo, vediamo.', 'Bene, ci penso un attimo.'],
     progress: 'Ci sto ancora lavorando.',
+    heardWorking: 'Capito, ci sto ancora lavorando.',
     stopped: 'Va bene, mi fermo.',
     replyBroken: 'Scusa, ho perso il resto di quella risposta.',
     noAnswer: 'Scusa, la risposta non è arrivata in tempo. Puoi chiedermelo di nuovo.',
@@ -298,6 +309,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   nl: {
     ack: ['Oké, een momentje.', 'Tuurlijk, ik kijk even.', 'Goed, even denken.'],
     progress: 'Ik ben er nog mee bezig.',
+    heardWorking: 'Begrepen, ik ben er nog mee bezig.',
     stopped: 'Oké, gestopt.',
     replyBroken: 'Excuses, de rest van dat antwoord is verloren gegaan.',
     noAnswer: 'Excuses, het antwoord kwam niet op tijd. Je kunt het me opnieuw vragen.',
@@ -314,6 +326,7 @@ export const LINES: Record<LineLanguage, Lines> = {
   id: {
     ack: ['Baik, sebentar ya.', 'Oke, saya cek dulu.', 'Baik, saya pikirkan dulu.'],
     progress: 'Masih saya kerjakan.',
+    heardWorking: 'Baik, masih saya kerjakan.',
     stopped: 'Baik, saya berhenti.',
     replyBroken: 'Maaf, sisa jawaban tadi terputus.',
     noAnswer: 'Maaf, jawabannya tidak datang tepat waktu. Silakan tanya lagi.',
@@ -334,6 +347,7 @@ export const LINES: Record<LineLanguage, Lines> = {
       'சரி, கொஞ்சம் யோசிக்கிறேன்.',
     ],
     progress: 'இன்னும் அதைச் செய்துகொண்டிருக்கிறேன்.',
+    heardWorking: 'சரி, கேட்டுக்கொண்டேன். இன்னும் அதைச் செய்துகொண்டிருக்கிறேன்.',
     stopped: 'சரி, நிறுத்திவிட்டேன்.',
     replyBroken: 'மன்னிக்கவும், அந்தப் பதிலின் மீதி கிடைக்கவில்லை.',
     noAnswer: 'மன்னிக்கவும், சரியான நேரத்தில் பதில் வரவில்லை. மீண்டும் கேட்கலாம்.',

@@ -407,6 +407,11 @@ export const gatewayEnvSchema = z
      * still silent 1.5 s after the owner's turn (ADR-032). Also off when PRESENCE_CUES is off.
      */
     PRESENCE_ACK: z.enum(['on', 'off']).default('on'),
+    /**
+     * Kill switch for "Got it, still working on it." when the caller's words wait behind a working
+     * turn (ADR-028), and the progress lines after it. Also off when PRESENCE_CUES is off.
+     */
+    PRESENCE_HEARD: z.enum(['on', 'off']).default('on'),
     /** Grace for a one- or two-word normal turn; 0 sends it immediately. */
     SHORT_TURN_HOLD_MS: z.coerce.number().int().min(0).max(3000).default(800),
     /**

@@ -57,7 +57,9 @@ export interface CallRegistryOptions {
     | 'GATEWAY_AUDIO_TEST_MODE'
     | 'DEBUG_AUDIO_CAPTURE_DIR'
   > &
-    Partial<Pick<GatewayEnv, 'PRESENCE_CUES' | 'PRESENCE_ACK' | 'SHORT_TURN_HOLD_MS'>> &
+    Partial<
+      Pick<GatewayEnv, 'PRESENCE_CUES' | 'PRESENCE_ACK' | 'PRESENCE_HEARD' | 'SHORT_TURN_HOLD_MS'>
+    > &
     RateEnv;
   /**
    * The call's audio: the server's own LiveKit or Twring's (self-hosted). Without it, the server's
@@ -786,6 +788,7 @@ export class CallRegistry {
       ...(speech?.language !== undefined && { language: speech.language }),
       presenceCues: env.PRESENCE_CUES !== 'off',
       acknowledge: env.PRESENCE_ACK !== 'off',
+      heardLine: env.PRESENCE_HEARD !== 'off',
       ...(env.SHORT_TURN_HOLD_MS !== undefined && { shortTurnHoldMs: env.SHORT_TURN_HOLD_MS }),
       scheduler,
       logger,

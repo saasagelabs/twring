@@ -747,6 +747,30 @@ All of this is gateway-side (`conversation/presence.ts`, `ConversationController
 - A bare "wait" with nothing running no longer reaches the agent.
 - TTS characters for the lines count in voice usage (they are real synthesis), not in agent turns.
 
+### Amendment (2026-12-29, owner-approved): words that wait are answered
+
+In 14 days of production, 6 of 17 waits after a barge-in whose words were queued behind a working
+turn (ADR-026) lasted 10 s or longer, up to 310 s, in full silence, and callers hung up. A turn the
+owner talked over got no Twring line at all.
+
+- **The heard-line.** When the owner's words are queued behind a working turn and nothing is heard
+  for 3 s (`HEARD_LINE_AFTER_MS`, from their last words), Twring says "Got it, still working on it."
+  in the call's language, once per turn, also on a turn they talked over. It waits up to 10 s more
+  (`HEARD_LINE_GIVE_UP_MS`) while anyone speaks or the phone is away, then is dropped. Never after
+  the owner asked for quiet (floor-control words such as "one second"), during an approval, or once
+  the agent is done.
+- **After it, progress lines go on**, though the turn is muted, while the owner's words still wait:
+  lines that name a new activity, with the gap and cap above, and "Still working on it." at most
+  once, 45 s or more after the heard-line (`HEARD_GENERIC_AFTER_MS`), also when an activity was
+  named before. Outside English, where activities are not named, only that one line. If the owner
+  asks for quiet or says stop after the heard-line, nothing more is said about that turn.
+- Unchanged: the muted answer itself is never spoken, and a muted turn with no heard-line (a
+  barge-in that was only noise, or a request for quiet) stays silent.
+- It is a Twring line like the others: echo-matched, cut by the owner or the agent's first words,
+  never sent to the agent, not in captions or the transcript. Logged `heard_line` with `turn_id`,
+  `muted` and `queued_turns`.
+- `PRESENCE_HEARD` (`on` by default) turns it and the lines after it off; `PRESENCE_CUES=off` does too.
+
 ## ADR-029: Approving agent actions on a call (2026-10-06)
 
 - ACP agents can request one pending approval during a live turn; other adapters do not emit approvals in v0.01. The owner decides by a short yes/no voice response or an owner-scoped phone tap. The first decision wins.
