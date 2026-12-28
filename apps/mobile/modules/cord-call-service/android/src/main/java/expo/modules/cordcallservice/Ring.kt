@@ -98,8 +98,17 @@ object Ring {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     ensureChannel(manager)
     val caller = Person.Builder().setName(agentName).setImportant(true).build()
-    val open = activityIntent(context, inviteId, answer = false)
-    val answer = activityIntent(context, inviteId, answer = true)
+    // The screen's first frame already says who rings and why: it never waits for the server.
+    val details = mapOf(
+      "agentId" to data["agent_id"],
+      "agentName" to agentName,
+      "reason" to reason,
+      "expiresAt" to data["expires_at"],
+      "serverTime" to data["server_time"],
+      "receivedAt" to System.currentTimeMillis().toString(),
+    )
+    val open = activityIntent(context, inviteId, answer = false, details)
+    val answer = activityIntent(context, inviteId, answer = true, details)
     val decline = PendingIntent.getBroadcast(
       context,
       inviteId.hashCode(),
@@ -282,11 +291,20 @@ object Ring {
   }
 
   /** Opens the app's /incoming/<id> route (Expo Router deep link); `answer` answers at once. */
-  private fun activityIntent(context: Context, inviteId: String, answer: Boolean): PendingIntent {
+  private fun activityIntent(
+    context: Context,
+    inviteId: String,
+    answer: Boolean,
+    details: Map<String, String?>,
+  ): PendingIntent {
     val scheme = scheme(context)
     val intent = if (scheme != null) {
-      val query = if (answer) "?answer=1" else ""
-      Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://incoming/${Uri.encode(inviteId)}$query"))
+      val link = Uri.parse("$scheme://incoming/${Uri.encode(inviteId)}").buildUpon()
+      if (answer) link.appendQueryParameter("answer", "1")
+      for ((name, value) in details) {
+        if (!value.isNullOrEmpty()) link.appendQueryParameter(name, value)
+      }
+      Intent(Intent.ACTION_VIEW, link.build())
         .setPackage(context.packageName)
     } else {
       // No scheme: open the app; it finds the pending invite itself.
