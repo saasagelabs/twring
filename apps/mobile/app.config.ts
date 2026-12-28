@@ -19,7 +19,7 @@ const VERSION_NAME = '1.1.1';
  * can coexist on one device. It is a build-time switch, separate from EXPO_PUBLIC_CORD_ENV
  * (which backend the JS talks to). Release builds set both to the same value:
  * scripts/build-android-release.sh from its target, .github/workflows/ios-testflight.yml from its
- * `app` input, and .github/workflows/android.yml (pull request APKs) to staging. Local development
+ * `app` input, and .github/workflows/android.yml (Twring Staging) to staging. Local development
  * builds read both from apps/mobile/.env.local; an unset APP_VARIANT means development.
  */
 type AppVariant = 'development' | 'staging' | 'production';

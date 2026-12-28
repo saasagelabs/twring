@@ -257,6 +257,8 @@ Decided 2026-10-07: `com.twring.app` (owner).
 
 **Amended 2026-11-03:** with the repository public, every CI job runs on GitHub Actions (Linux and macOS runners are free for public repositories), including the signed TestFlight build (protected environment, stored distribution certificate). Codemagic is retired.
 
+**Amended 2026-12-28 (owner decision):** app builds no longer run on pull requests. In the week before, pull requests started 72 Android and 24 iPhone builds, about 30 hours of runner time. The Android APK and the iPhone simulator check now start only by hand, and each platform gets at most one build a day with all of that day's app changes in it. `verify` still runs on every pull request. A native break can therefore show up in the day's build instead of on the pull request.
+
 ---
 
 ## ADR-017: Floor-control words and short barge-in grace
