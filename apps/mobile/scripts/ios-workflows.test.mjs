@@ -93,7 +93,9 @@ describe('app builds', () => {
     '%s starts only by hand, so pull requests never build the app',
     (name) => {
       expect(read(name)).toMatch(/^on:\s*\n\s+workflow_dispatch:/m);
-      expect(read(name)).not.toMatch(/^\s+(pull_request|push|schedule):/m);
+      expect(read(name)).not.toMatch(
+        /^\s+(pull_request(_target)?|push|schedule|workflow_run|merge_group):/m,
+      );
     },
   );
 });
