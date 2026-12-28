@@ -45,6 +45,8 @@ Speech providers: **Deepgram** (speech-to-text and text-to-speech). Some deploym
 - **Your place:** when you join Twring, your account id, email address and the time you joined, so we can tell who has joined and apply a daily limit on new people. Delete account removes this record; Delete my data keeps it, so you keep your place. We keep no waitlist or invite-request emails any more.
 - **Your Twring ID and username:** a random code for your account (like TW-7K4M-9XQ2) that you can give us when you ask for help, made the first time the app shows it, and a username if you choose one. If you change your username, we keep the old one for a year, so nobody else can take it and pose as you (not if you correct your first choice within a day). Only you and Twring support can see them. Delete my data keeps them; Delete account removes them. After Delete account, only a keyed hash of your username (and of any old one from the past year) stays, for at most a year, for the same reason; it can't be turned back into the name.
 - **Operational logs:** request and call events with ids and error codes, with credentials, tokens, and URL query strings redacted. For each call they also note your phone's system version, its model (Android only), the app build, and where the sound plays (for example speaker or Bluetooth), so we can find out why a call sounded wrong. Crash reports and performance traces (Sentry) carry the same redacted information: no transcripts, no tokens, no email addresses, and your user id only in hashed form.
+- **Web server logs:** when your phone, computer or browser contacts Twring, our web server notes the IP address, the time, the address requested and the type of app or browser. We use this to keep Twring secure and working, not to follow you or work out where you live. Passwords, sign-in tokens and cookies are left out. Deleted after 30 days.
+- **Backups:** every night we make a copy of what the Twring server stores, so we can bring it back if something breaks. Only Twring's operator can open the copies. What you delete goes from Twring at once, but can stay in these copies for up to 16 days, until they are deleted too. Call audio is never in them, because we never store it.
 
 The camera is used to scan the code your computer shows when you link it, and to take a photo you choose to send in a chat. A scanned code is read on your phone: the picture is never stored or sent, only the code it contains. A photo you send is handled like any file in a chat (above).
 
@@ -109,6 +111,8 @@ To remove an app, go to Settings, Connected AI apps, Remove. This deletes its ch
 | Push tokens, notification keys, ring settings | Until you remove the phone (sign out), switch its notifications off (Android), or delete your data |
 | Ring history                     | One day for the ring itself; a missed ring stays with your call summaries                |
 | Server logs and crash reports    | 30 days                                                                                  |
+| Web server logs (IP address, app or browser type) | 30 days |
+| Backups | Up to 16 days; what you delete is gone from them by then |
 
 ## 6. Deletion
 
@@ -117,6 +121,7 @@ To remove an app, go to Settings, Connected AI apps, Remove. This deletes its ch
 - **Delete my data** (Settings → Delete my data): removes all your agents, keys, chats (with their files and any call transcripts you kept), call summaries, call ratings, notes you sent from Settings, linked computers, connected AI apps, your own voice account keys, speech counters, push tokens, notification keys, ring settings, rings, and your private chat devices, approvals and recovery key backup, and ends any call in progress. The app shows what was deleted.
 - **Delete account** (Settings → Delete account): removes all of the above, your place, your Twring ID and username, and your sign-in account (email and Google or Apple profile at Supabase), your plan and any top-up minutes, then signs you out. Deleting your account does not cancel a store subscription: cancel it in the App Store or Google Play. The keyed hashes used for one trial and one free account per person are kept, and a keyed hash of your username for a year (section 2). Signing out alone (Settings → Sign out) removes the session from your phone but keeps the account.
 - **Without the app:** the account deletion page (`/account-deletion` on the Twring server) explains how to ask by email; write to {{CONTACT_EMAIL}} from the address you sign in with. We delete within 30 days and reply to confirm.
+- **Backups:** deleted data can stay in our nightly backups for up to 16 days (section 2). We don't use it there, and if we ever had to bring back a backup, we would delete it again.
 
 ## 7. Security
 
@@ -175,7 +180,7 @@ Under Play's definitions, data sent to a service provider that processes it for 
 | Audio → Voice or sound recordings | Yes (processed in transit, not stored) | No | App functionality | Required to make a call; voice notes optional | Call audio and voice notes go to Deepgram (or xAI with the user's own key) for speech-to-text; never stored |
 | Personal info → Email address | Yes | No | App functionality, account management, developer communications | No (sign-in is required) | From sign-in (an email code, Google or Apple); also on notes sent from Settings; one reminder email to connect an agent |
 | Personal info → Name | Yes | No | Account management | Yes (only with Google or Apple sign-in) | Profile name from Google or Apple sign-in; email code sign-in has none |
-| Personal info → User IDs | Yes | No | App functionality, account management | No | Sign-in account id and Twring user id |
+| Personal info → User IDs | Yes | No | App functionality, account management | No | Sign-in account id, Twring user id, Twring ID and username (optional) |
 | Personal info → Other info | Yes | No | App functionality | Yes | User-entered agent name and address, linked computer name |
 | Device or other IDs | Yes | No | App functionality, fraud prevention | Yes (sent only once the user allows notifications) | Push token per phone, so an agent can ring it; withdrawn again if notifications are switched off. From 1 February 2027, a keyed hash of the app install id, for one trial and one free account per phone |
 | Messages → Other in-app messages | Yes (stored, encrypted at rest) | No | App functionality | Yes (chats are optional) | Chats with the user's agents and connected AI apps; deletable (Clear chat, Delete agent, Delete my data) |
