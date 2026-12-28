@@ -167,13 +167,33 @@ PLIST
   ls "$RUNNER_TEMP/ios-export"/*.ipa >/dev/null
 }
 
+# altool first downloads a settings file from Apple, Defaults.properties. When that times out it stops
+# with "couldn't be opened" before sending anything, so the same build can go again. Any other error,
+# and a finished upload, is never repeated: Apple takes a build number once.
+altool_upload() {
+  local ipa="$1" log="$WORK/altool.log" pause=${UPLOAD_RETRY_PAUSE_S:-30} attempt status
+  mkdir -p "$WORK"
+  for attempt in 1 2 3 4 5; do
+    status=0
+    xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
+      2>&1 | tee "$log" || status=$?
+    [ "$status" -ne 0 ] || return 0
+    if [ "$attempt" -eq 5 ] || ! grep -qF 'Defaults.properties' "$log" || grep -qF 'UPLOAD' "$log"; then
+      return "$status"
+    fi
+    echo "Apple's upload service did not answer (attempt $attempt of 5). Trying again in ${pause}s."
+    sleep "$pause"
+    pause=$((pause * 2))
+  done
+}
+
 upload() {
   local ipa
   ipa=$(ls "$RUNNER_TEMP/ios-export"/*.ipa | head -1)
   mkdir -p "$HOME/.appstoreconnect/private_keys"
   cp "${ASC_KEY_P8_PATH:?}" "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
   if xcrun --find altool >/dev/null 2>&1; then
-    xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+    altool_upload "$ipa"
   else
     node -e 'const fs=require("fs");fs.writeFileSync(process.argv[1],JSON.stringify({key_id:process.env.ASC_KEY_ID,issuer_id:process.env.ASC_ISSUER_ID,key:fs.readFileSync(process.env.ASC_KEY_P8_PATH,"utf8")}),{mode:0o600})' "$WORK/asc-key.json"
     fastlane run upload_to_testflight ipa:"$ipa" api_key_path:"$WORK/asc-key.json" \
