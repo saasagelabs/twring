@@ -112,12 +112,13 @@ const VERB = [
   'back to',
 ].join('|');
 /**
- * What asks for English, as a whole clause: "can we switch to English now". Anything else in it
+ * What asks for a language, as a whole clause: "can we switch to English now". Anything else in it
  * makes it work for the agent ("write the reply in English") or a fact ("they speak English").
  */
-const ENGLISH_ASKED = new RegExp(
-  `^${LEAD}(?:(?:${WANTED})?${LEAD}(?:${VERB}) english${TAIL}|(?:in )?english please|please (?:in )?english|wrong language)$`,
-);
+const asked = (name: string) =>
+  `^${LEAD}(?:(?:${WANTED})?${LEAD}(?:${VERB}) ${name}${TAIL}|(?:in )?${name} please|please (?:in )?${name})$`;
+const ENGLISH_ASKED = new RegExp(`${asked('english')}|^${LEAD}wrong language$`);
+const TAMIL_ASKED = new RegExp(asked('(?:tamil|tamizh|thamizh)'));
 /** The same asked in Tamil, where the verb comes last. */
 const ENGLISH_ASKED_IN_TAMIL =
   /^(?:please |you |now |to me )*(?:in )?english (?:to me )?(?:speak|switch)(?: please)?$/;
@@ -148,16 +149,24 @@ function inLatinLetters(word: string): string {
 
 /** A turn that asks for English: "speak English", "Okay, can we switch to English?". */
 export function asksForEnglish(text: string): boolean {
+  return clauses(text).some(
+    (phrase) => ENGLISH_ASKED.test(phrase) || ENGLISH_ASKED_IN_TAMIL.test(phrase),
+  );
+}
+
+/** A turn that asks for Tamil, in the English model's words: "Can we switch back to Tamil?". */
+export function asksForTamil(text: string): boolean {
+  return clauses(text).some((phrase) => TAMIL_ASKED.test(phrase));
+}
+
+function clauses(text: string): string[] {
   return text
     .normalize('NFC')
     .toLowerCase()
     .replaceAll('’', "'")
     .replace(/,(?= ?please)|(?<=please),/g, ' ')
     .split(/[.,!?;:]+/)
-    .some((clause) => {
-      const phrase = (clause.match(/[\p{L}\p{M}\p{N}']+/gu) ?? []).map(inLatinLetters).join(' ');
-      return ENGLISH_ASKED.test(phrase) || ENGLISH_ASKED_IN_TAMIL.test(phrase);
-    });
+    .map((clause) => (clause.match(/[\p{L}\p{M}\p{N}']+/gu) ?? []).map(inLatinLetters).join(' '));
 }
 
 /** When a switch is undone by itself, and what shows that it was right (ADR-069). */
@@ -169,6 +178,8 @@ export const UNDO = {
   heardWords: 4,
   /** One it did not, of this many words or more, starts that count again. */
   notHeardWords: 3,
+  /** One turn heard as English is enough from this many of its words: a sentence of both is shorter. */
+  longWords: 10,
 } as const;
 
 /** What the English session beside the many-language one made of a finished turn. */
@@ -186,9 +197,10 @@ export interface EnglishWitness {
 
 /**
  * The turns after a switch: two English sentences in a row undo it, and so does asking for English,
- * by the many-language model's tags or by what the English model heard, each with its own count.
- * The caller may have really changed to the new language and back (the owner's call, 2026-12-28), so
- * a clear turn in it (`confirmed`) is only for the log.
+ * by the many-language model's tags or by what the English model heard, each with its own count. One
+ * long sentence the English model heard is enough. The caller may have really changed to the new
+ * language and back (the owner's call, 2026-12-28), so a clear turn in it (`confirmed`) is only for
+ * the log.
  */
 export class SwitchWatch {
   confirmed = false;
@@ -207,7 +219,7 @@ export class SwitchWatch {
     event: Extract<SttEvent, { type: 'turn_ended' }>,
     ownVoice: () => boolean,
     witness?: EnglishWitness,
-  ): 'english' | 'asked' | undefined {
+  ): 'english' | 'asked' | 'long' | undefined {
     if (event.turnIndex <= this.last) return undefined; // the same end again
     this.last = event.turnIndex;
     if (witness?.ownVoice === true || ownVoice()) return undefined;
@@ -227,6 +239,10 @@ export class SwitchWatch {
     if (this.heardRun >= UNDO.englishTurns) {
       this.heardBy = 'english';
       return 'english';
+    }
+    if (heard && witness.words >= UNDO.longWords) {
+      this.heardBy = 'english';
+      return 'long';
     }
     if (
       !heard &&
@@ -300,8 +316,6 @@ export class LanguageDecider {
   private short:
     | { language: LiveLanguage; since: number; endedAt: number; turns: number; words: number }
     | undefined;
-  /** The many-language model heard an English sentence. */
-  private englishSentence = false;
   private lastEnded = -1;
   private replay: { at: number; ms: number } | undefined;
   /** Up to here the English model's words belong to a turn already judged. */
@@ -313,7 +327,11 @@ export class LanguageDecider {
   foreignTurns = 0;
   englishTurnsHeard = 0;
 
-  constructor(private readonly now: () => number) {}
+  constructor(
+    private readonly now: () => number,
+    /** The many-language model heard an English sentence, or the call came back to English. */
+    private englishSentence = false,
+  ) {}
 
   /** An event of the English model. */
   english(event: SttEvent): void {

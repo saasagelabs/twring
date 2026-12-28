@@ -6,6 +6,7 @@ import {
   LanguageDecider,
   SwitchWatch,
   asksForEnglish,
+  asksForTamil,
   countWords,
   scriptShare,
   writtenIn,
@@ -639,6 +640,33 @@ describe('asking for English', () => {
   ])('not: %s', (said) => expect(asksForEnglish(said)).toBe(false));
 });
 
+describe('asking for Tamil', () => {
+  it.each([
+    'Can we switch back to Tamil?',
+    'Speak in Tamil.',
+    'Tamil, please.',
+    'okay, let’s go back to Tamizh',
+    'I want to talk in Thamizh now',
+    'The weather is fine. Switch to Tamil.',
+  ])('%s', (said) => expect(asksForTamil(said)).toBe(true));
+
+  it.each([
+    'they speak Tamil',
+    'I speak Tamil',
+    'write it in Tamil',
+    'Tamil',
+    'reply in Tamil and send it to Ravi',
+    'please do not switch to Tamil',
+    'speak Tamil to my mother tomorrow',
+    'wrong language',
+    'Speak English.',
+  ])('not: %s', (said) => expect(asksForTamil(said)).toBe(false));
+
+  it('is not asking for English', () => {
+    expect(asksForEnglish('Switch to Tamil.')).toBe(false);
+  });
+});
+
 it('knows its own letters, and no others', () => {
   expect(writtenIn('Meeting சரி', 'ta')).toBe(true);
   expect(writtenIn('Meeting ok, नमस्ते', 'ta')).toBe(false);
@@ -767,6 +795,20 @@ describe('the turns after a switch (ADR-069)', () => {
     );
     expect(results.at(-1)).toBe(expected);
     expect(watch.heardBy).toBe(expected ?? 'many');
+  });
+
+  it.each<[words: number, heard: boolean, expected: 'long' | undefined]>([
+    [9, true, undefined],
+    [10, true, 'long'],
+    [17, true, 'long'],
+    [12, false, undefined],
+  ])('one turn of %i English words, heard as English %s: %s', (words, heard, expected) => {
+    const watch = new SwitchWatch('ta');
+    const event = { type: 'turn_ended', turnIndex: 0, text: text(words) } as const;
+    const witness = { words, mean: 1, min: 1, heard, asked: false, ownVoice: false };
+    expect(watch.turn(event, () => false, witness)).toBe(expected);
+    const own = new SwitchWatch('ta');
+    expect(own.turn(event, () => false, { ...witness, ownVoice: true })).toBeUndefined();
   });
 
   it('asked for by voice, also once settled, but never in the agent’s own voice', () => {
