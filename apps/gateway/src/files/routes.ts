@@ -104,6 +104,13 @@ export function registerFileRoutes(app: FastifyInstance, options: FileRoutesOpti
         if (checked?.refusal !== undefined)
           return error(reply, 415, 'unsupported_file_type', checked.refusal);
         const type = checked?.type;
+        // A private chat takes none: this phone does not know yet that the chat became private.
+        if (
+          type &&
+          isOfficeMime(type.mimeType) &&
+          (await options.service.store.isPrivate(userId, request.params.agentId))
+        )
+          return error(reply, 409, 'seal_required', 'This chat is private: seal the file.');
         // This app could not read the chat again with such a file in it.
         if (
           type &&

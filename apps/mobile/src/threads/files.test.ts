@@ -7,6 +7,7 @@ import {
   humanSize,
   pickedType,
   PRIVATE_DOCUMENT_TYPES,
+  refusedFileNote,
   typeLabel,
 } from './files';
 
@@ -41,6 +42,16 @@ describe('file helpers', () => {
       fileCheck({ mimeType: 'application/pdf', sizeBytes: 1 }, 0, PRIVATE_DOCUMENT_TYPES),
     ).toBe(undefined);
     expect(OFFICE_MIME_TYPES.map(typeLabel)).toEqual(['Word document', 'Excel workbook']);
+  });
+  it('says a private chat takes no Word file only in a private chat', () => {
+    const [docx] = OFFICE_MIME_TYPES;
+    const note = (mimeType: string, sizeBytes: number, privateChat: boolean) =>
+      refusedFileNote({ mimeType, sizeBytes }, privateChat);
+    expect(note(docx, 0, false)).toBe('This file is empty.');
+    expect(note(docx, 10, true)).toMatch(/private chat/);
+    expect(note('text/plain', 0, true)).toBe('This file is empty.');
+    expect(note('application/zip', 10, true)).toBeUndefined();
+    expect(note(docx, 11e6, false)).toBeUndefined();
   });
   it('goes by the name when the phone gives no real type', () => {
     expect(pickedType('Plan.DOCX', undefined)).toBe(OFFICE_MIME_TYPES[0]);

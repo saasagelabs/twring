@@ -210,6 +210,21 @@ describe('durable outbox', () => {
     expect(voiceOf(no)?.serverReadable).toBeUndefined();
   });
 
+  it('a Word file the server wants sealed shows the words a private chat has for it', async () => {
+    const outbox = new Outbox(
+      vi.fn<Send>(() =>
+        Promise.reject(new ApiError('http', 'seal_required', undefined, undefined, 409)),
+      ),
+      () => undefined,
+      timers,
+    );
+    outbox.send(agent, 'look');
+    await settle();
+    const [failed] = outbox.list(agent);
+    expect(failed).toMatchObject({ state: 'failed', errorCode: 'private_office_file' });
+    expect(canRetry(failed)).toBe(false);
+  });
+
   it('discards a failed voice note for good, with its kept copy', async () => {
     const store = memoryStore();
     const files = memoryFiles(['cache://rec.m4a']);

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import {
   APPROVAL_DETAIL_FEATURE,
+  CAN_SEAL_HEADER,
   CLIENT_FEATURES_HEADER,
   errorResponseSchema,
   fileMimeTypeSchema,
@@ -193,6 +194,41 @@ describe('Word and Excel files in a chat', () => {
       message: "This is not a real Word file, or it is damaged, so it can't be sent.",
     });
     expect((await t.upload('a.docx', Buffer.alloc(MAX_FILE_BYTES + 1))).statusCode).toBe(413);
+    expect(t.g.threads!.store.staleUnattachedFiles(new Date(Date.now() + 1e9))).toHaveLength(0);
+  });
+
+  it('in a private chat it is refused unsealed from the phone, and nothing is kept', async () => {
+    const t = await setup();
+    await t.g.threads!.store.setPrivate('alice', t.agentId);
+    for (const headers of [NEW_APP, OLD_APP])
+      expect(refusal(await t.upload('a.docx', sample('word.docx'), headers))).toMatchObject({
+        status: 409,
+        code: 'seal_required',
+      });
+    // What is wrong with the file itself still comes first, and older types are as before.
+    expect(refusal(await t.upload('a.docx', sample('word.docm')))).toMatchObject({ status: 415 });
+    expect((await t.upload('a.txt', Buffer.from('hi'))).statusCode).toBe(201);
+    expect(t.g.threads!.store.staleUnattachedFiles(new Date(Date.now() + 1e9))).toHaveLength(1);
+  });
+
+  it('a computer can ask which kind of chat this is, and nothing is stored', async () => {
+    const t = await setup();
+    const ask = () =>
+      t.g.send(
+        'POST',
+        `/v1/connectors/files?local_agent=claude-code&client_id=${randomUUID()}&name=empty`,
+        {
+          headers: {
+            authorization: `Bearer ${t.token}`,
+            'content-type': 'application/octet-stream',
+            [CAN_SEAL_HEADER]: '1',
+          },
+          body: Buffer.alloc(0),
+        },
+      );
+    expect(refusal(await ask())).toMatchObject({ status: 400, code: 'bad_request' });
+    await t.g.threads!.store.setPrivate('alice', t.agentId);
+    expect(refusal(await ask())).toMatchObject({ status: 409, code: 'seal_required' });
     expect(t.g.threads!.store.staleUnattachedFiles(new Date(Date.now() + 1e9))).toHaveLength(0);
   });
 
