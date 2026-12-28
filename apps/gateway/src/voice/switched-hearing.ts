@@ -1,7 +1,7 @@
 import type { Scheduler } from '../calls/scheduler';
 
 import { STT_SAMPLE_RATE } from './deepgram-stt';
-import { EnglishEar, HEARD, heardAsEnglish, splitWords, wordsOf } from './english-ear';
+import { EnglishEar, HEARD, Tail, heardAsEnglish } from './english-ear';
 import { sttReasonCode } from './failover-stt';
 import { asksForEnglish, countWords, type EnglishWitness } from './language-decider';
 import { SttBacklog } from './stt-backlog';
@@ -34,8 +34,6 @@ export interface SwitchedCall {
   emit(event: SttEvent): void;
   /** Above every turn index sent so far. */
   nextTurn(): number;
-  /** The English session's event with this index goes out. */
-  sent(turnIndex: number): void;
   /** A finished turn, just before it goes out: it may undo the switch (`goBack`). Never throws. */
   check(event: EndedTurn, english: EnglishWitness | undefined): void;
   ownVoice(text: string): boolean;
@@ -45,8 +43,17 @@ export interface SwitchedCall {
   besideAudio(samples: number): void;
   /** Nothing listens beside, for now or for good. */
   besideLost(reason: string): void;
-  /** English hears the call again, or `error` says why not. */
-  back(error?: VoiceError): void;
+  /** English hears the call again, or `error` says why not. Something may listen along from then on. */
+  back(error?: VoiceError): ListensAlong | undefined;
+  /** An event of the English session, numbered on, while it hears the call again. */
+  english(event: SttEvent): void;
+}
+
+/** A second listener while English hears the call. */
+export interface ListensAlong {
+  audio(samples: Int16Array): void;
+  keyterms(keyterms: readonly string[]): void;
+  stop(reason: 'call_ended'): void;
 }
 
 /**
@@ -54,6 +61,7 @@ export interface SwitchedCall {
  * it. That model writes accented English in Tamil letters, so a turn the English one heard clearly
  * goes out in its words. After an undo the English session takes over between two turns, so no turn is
  * cut or heard twice. Without an English session everything goes out as the many-language one has it.
+ * The next switch begins it all again (`again`), with the same English session.
  */
 export class SwitchedHearing implements SttSession {
   private way: 'none' | 'going' | 'failed' | 'back' = 'none';
@@ -67,7 +75,9 @@ export class SwitchedHearing implements SttSession {
   private leave: (() => void) | undefined;
   private readonly controller = new AbortController();
   private readonly recent = new SttBacklog(RECENT_SAMPLES);
-  private closed = false;
+  /** What listens for the next switch, after the way back. */
+  private along: ListensAlong | undefined;
+  closed = false;
   /** The many-language session is in a turn. */
   private speaking = false;
   private ended = -1;
@@ -77,8 +87,8 @@ export class SwitchedHearing implements SttSession {
   /** After the way back: English turns from `floor` on go out, `base` added to their index. */
   private floor = 0;
   private base = 0;
-  /** The English turn open at the takeover: the words in `before` are not new. */
-  private tail: { index: number; before: string[]; out: boolean } | undefined;
+  /** The English turn open at the takeover. */
+  private tail: Tail | undefined;
   private readonly onAbort = () => closeQuietly(this);
 
   constructor(
@@ -107,12 +117,14 @@ export class SwitchedHearing implements SttSession {
     if (this.opening) this.recent.push(samples);
     this.current.sendAudio(samples);
     this.sendBeside(samples);
+    this.along?.audio(samples);
   }
 
   updateKeyterms(keyterms: readonly string[]): void {
     this.keyterms = keyterms;
     this.current.updateKeyterms?.(keyterms);
     this.beside?.updateKeyterms?.(keyterms);
+    this.along?.keyterms(keyterms);
   }
 
   close(): Promise<void> {
@@ -120,6 +132,7 @@ export class SwitchedHearing implements SttSession {
       this.closed = true;
       this.signal.removeEventListener('abort', this.onAbort);
       this.controller.abort();
+      this.along?.stop('call_ended');
       this.held?.cancel();
       this.held = undefined;
       this.dropBeside();
@@ -190,8 +203,10 @@ export class SwitchedHearing implements SttSession {
   /** An event of the English session that `ear` belongs to. */
   fromEnglish(event: SttEvent, ear: EnglishEar): void {
     if (this.closed || ear !== this.ear) return;
-    if (this.way === 'back') this.emitEnglish(event);
-    else if (event.type === 'error') this.lost(event.error, 'session');
+    if (this.way === 'back') {
+      ear.hears(event);
+      this.emitEnglish(event);
+    } else if (event.type === 'error') this.lost(event.error, 'session');
     else {
       ear.hears(event);
       if (this.held !== undefined && !this.behind(this.held.event)) this.release();
@@ -206,6 +221,19 @@ export class SwitchedHearing implements SttSession {
     this.retried = false;
     if (this.beside === undefined && !this.opening) this.openEnglish();
     this.current.updateLanguageHints?.(['en']);
+  }
+
+  /** The call switched again, while English heard it: `many` hears it, and English listens beside. */
+  again(many: SttSession, leave: () => void): void {
+    this.beside = this.current;
+    this.besideSince = this.scheduler.now();
+    this.current = many;
+    this.leave = leave;
+    this.along = undefined;
+    this.tail = undefined;
+    this.way = 'none';
+    this.retried = this.reported = false;
+    this.ear?.end();
   }
 
   /** The event in the English session's words when it was English; a finished turn is checked. */
@@ -353,46 +381,26 @@ export class SwitchedHearing implements SttSession {
     this.way = 'back';
     this.beside = undefined;
     this.current = beside;
-    this.tail = open && { ...open, out: false };
+    this.tail = open && new Tail(open.index, open.before);
     this.floor = open?.index ?? ear.nextIndex;
     this.base = this.call.nextTurn() - this.floor;
-    this.leavePlace();
-    this.call.back();
     closeQuietly(current);
+    this.leavePlace();
+    this.along = this.call.back();
   }
 
   /** An event of the English session once it is the call's hearing. */
   private emitEnglish(event: SttEvent): void {
     if (event.type === 'error') {
-      this.call.emit(event);
+      this.call.english(event);
       return;
     }
     if (event.turnIndex < this.floor) return; // over already, or a repeat
     const turnIndex = this.base + event.turnIndex;
-    const { tail } = this;
     if (event.type === 'turn_ended' || event.type === 'speech_discarded')
       this.floor = event.turnIndex + 1;
-    if (tail?.index !== event.turnIndex) {
-      this.send({ ...event, turnIndex });
-      return;
-    }
-    const { type } = event;
-    if (type === 'speech_started') return;
-    if (type !== 'partial') this.tail = undefined;
-    const words = type === 'speech_discarded' ? [] : splitWords(event.text);
-    const text = words.slice(wordsOf(tail.before, words)).join(' ');
-    if (type === 'speech_discarded' || text === '') {
-      if (type !== 'partial' && tail.out) this.send({ type: 'speech_discarded', turnIndex });
-      return;
-    }
-    if (!tail.out) this.send({ type: 'speech_started', turnIndex });
-    tail.out = true;
-    this.send({ type, turnIndex, text });
-  }
-
-  private send(event: Exclude<SttEvent, { type: 'error' }>): void {
-    this.call.sent(event.turnIndex);
-    this.call.emit(event);
+    const events = this.tail?.index === event.turnIndex ? this.tail.rest(event) : [event];
+    for (const one of events) this.call.english({ ...one, turnIndex });
   }
 }
 

@@ -725,3 +725,68 @@ describe('undoing a wrong switch (ADR-069)', () => {
     expect(JSON.stringify(c.logger.events)).not.toMatch(/\p{Script=Tamil}|Speak English|greeting/u);
   });
 });
+
+describe('Tamil, English and Tamil again (ADR-069)', () => {
+  const ASK = 'Can we switch back to Tamil?';
+  /** In English after a Tamil part, with the English session's own turn as the last one. */
+  async function returned(steps: Step[][]) {
+    const c = await call({ steps: [[{ text: 'Hi.' }], [{ text: 'Ok.' }], ...steps] });
+    await c.greet();
+    await tamil(c, 'listener');
+    await c.finishAnswer(c.newVoice);
+    await say(c, 2, 'Speak English.');
+    await c.finishAnswer(c.oldVoice);
+    return c;
+  }
+  const ask = async (c: Call, text = ASK) => {
+    c.english.send({ type: 'speech_started', turnIndex: 2 });
+    c.english.send({
+      ...{ type: 'turn_ended', turnIndex: 2, text },
+      confidence: { mean: 0.99, min: 0.99, lowWords: 0 },
+    });
+    await settle();
+    c.scheduler.advance(1_500);
+    await settle();
+  };
+
+  it('asked for: the agent gets it once, and its Tamil answer is spoken', async () => {
+    const c = await returned([[{ text: 'Sure.' }], [{ text: TAMIL_ANSWER }]]);
+    await ask(c);
+    expect(c.heard).toEqual([GREETING, TAMIL, 'Speak English.', ASK]);
+    expect(spoken(c.newVoice).join('')).toContain('மழை பெய்யும்');
+    expect(c.logger.names()).not.toContain('answer_unread');
+    expect(await lastMinute(c, c.newVoice)).toContain(LINES.ta.minuteLeft);
+    await c.runtime.end('hangup');
+    expect(JSON.stringify(c.logger.events)).not.toMatch(/\p{Script=Tamil}|Tamil\?/u);
+  });
+
+  it('the voice fails at the second switch: one English line, and no third switch', async () => {
+    const c = await returned([[{ text: 'Sure.' }], [{ text: TAMIL_ANSWER }]]);
+    refuse(c.newVoice);
+    await ask(c);
+    expect(spoken(c.oldVoice).filter((line) => line === LINES.en.answerOnScreen)).toHaveLength(1);
+    await c.finishAnswer(c.oldVoice);
+    const opens = c.listener.opens;
+    await say(c, 0, 'Speak English.');
+    c.scheduler.advance(1_500);
+    await settle();
+    expect(c.logger.events.filter((e) => e.fields.event === 'lang_hearing_back')).toHaveLength(2);
+    expect(c.listener.opens).toBe(opens);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('asked while an approval waits: on the phone only, and the agent is told after it', async () => {
+    const c = await returned([[{ approval: 'apr_1' }], [{ text: 'Sure.' }]]);
+    await c.finishAnswer(c.oldVoice);
+    await ask(c, 'Speak Tamil.');
+    expect(c.heard).not.toContain('Speak Tamil.');
+    await say(c, 0, 'yes');
+    expect(c.decisions).toEqual([]);
+    expect(c.runtime.decideApproval('apr_1', 'deny')).toBe('applied');
+    await settle();
+    await c.finishAnswer(c.newVoice);
+    expect(c.heard.slice(3)).toEqual(['Speak Tamil.']);
+    await c.runtime.end('hangup');
+  });
+});

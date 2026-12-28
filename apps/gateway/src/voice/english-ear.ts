@@ -1,3 +1,4 @@
+import { wordConfidence } from './deepgram-stt';
 import { DECIDER, countWords } from './language-decider';
 import type { SttEvent } from './types';
 
@@ -67,6 +68,43 @@ export function wordsOf(before: readonly string[], words: readonly string[]): nu
   }
   const least = Math.min(...costs);
   return same > 0 || least < old.length ? same + costs.lastIndexOf(least) : 0;
+}
+
+type TurnEvent = Exclude<SttEvent, { type: 'error' }>;
+
+/** A turn still open when its session becomes the call's hearing: the words in `before` are not new. */
+export class Tail {
+  private out = false;
+
+  constructor(
+    readonly index: number,
+    public before: string[],
+  ) {}
+
+  /** What goes out of an event of this turn: its new words, and an end only when some did. */
+  rest(event: TurnEvent): TurnEvent[] {
+    const { type, turnIndex } = event;
+    if (type === 'speech_started') return [];
+    const words = type === 'speech_discarded' ? [] : splitWords(event.text);
+    const from = wordsOf(this.before, words);
+    if (type === 'speech_discarded' || from >= words.length)
+      return type !== 'partial' && this.out ? [{ type: 'speech_discarded', turnIndex }] : [];
+    const { wordConfidences } = event;
+    const sure = wordConfidences?.length === words.length ? wordConfidences.slice(from) : undefined;
+    const start: TurnEvent[] = this.out ? [] : [{ type: 'speech_started', turnIndex }];
+    this.out = true;
+    const said = {
+      turnIndex,
+      text: words.slice(from).join(' '),
+      ...(sure && { wordConfidences: sure }),
+    };
+    return type === 'partial'
+      ? [...start, { type, ...said }]
+      : [
+          ...start,
+          { type, ...said, ...wordConfidence(sure?.map((confidence) => ({ confidence }))) },
+        ];
+  }
 }
 
 function plain(word: string): string {
