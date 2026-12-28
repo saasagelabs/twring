@@ -87,7 +87,7 @@ def files_allowed() -> bool:
     try:
         value = read(SEND_FILES)
     except Exception as error:  # noqa: BLE001: no answer is not a yes
-        logger.warning("twring: %s could not be read from this profile (%s); sending no files", SEND_FILES, type(error).__name__)
+        logger.debug("Twring: %s could not be read from this profile (%s); sending no files", SEND_FILES, type(error).__name__)
         return False
     return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 

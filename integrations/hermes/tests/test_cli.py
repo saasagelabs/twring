@@ -243,7 +243,7 @@ def test_only_a_clear_yes_at_link_lets_hermes_send_files(answer, turned):
         server=SERVER, computer_name="vps", out=lines.append, save=lambda **values: None,
         client_factory=approved_server(), render_qr=lambda payload: None,
         ask=lambda question: answer if question == FILES_QUESTION else "n",
-        set_files=lambda on: calls.append(on) or True,
+        set_files=lambda on: calls.append(on) or True, allowed=lambda: False,
     )
     assert calls == turned
     assert any(("files off" if turned else "files on") in line for line in lines)
@@ -265,7 +265,7 @@ def test_files_on_and_off_are_written_out_and_read_back(monkeypatch):
     for on, value in ((True, "true"), (False, "false")):
         lines = []
         save = lambda **values: [monkeypatch.setenv(k, v) for k, v in values.items()]  # noqa: E731
-        assert files_command("on" if on else "off", out=lines.append, set_files=lambda want: set_send_files(want, save=save)) == 0
+        assert files_command("on" if on else "off", out=lines.append, set_files=lambda want: set_send_files(want, save=save), at_keyboard=lambda: True) == 0
         assert os.environ["TWRING_SEND_FILES"] == value
         assert ("is on" if on else "is off") in lines[-1]
 
@@ -273,8 +273,24 @@ def test_files_on_and_off_are_written_out_and_read_back(monkeypatch):
 def test_files_on_that_hermes_did_not_keep_is_a_failure(monkeypatch):
     monkeypatch.delenv("TWRING_SEND_FILES", raising=False)
     lines = []
-    assert files_command("on", out=lines.append, set_files=lambda on: set_send_files(on, save=lambda **v: None)) == 1
+    assert files_command("on", out=lines.append, set_files=lambda on: set_send_files(on, save=lambda **v: None), at_keyboard=lambda: True) == 1
     assert "did not accept" in lines[-1] and not any("is on" in line for line in lines)
+
+
+def test_files_cannot_be_turned_on_without_a_terminal_but_can_always_be_turned_off():
+    lines, calls = [], []
+    options = dict(out=lines.append, set_files=lambda on: calls.append(on) or True, allowed=lambda: False, at_keyboard=lambda: False)
+    assert files_command("on", **options) == 1 and calls == [] and "Only you" in lines[-1]
+    assert files_command("off", **options) == 0 and calls == [False]
+
+
+def test_linking_turns_files_off_before_it_saves_the_new_token():
+    order = []
+    link_flow(
+        server=SERVER, computer_name="vps", out=lambda line: None, save=lambda **values: order.extend(values),
+        client_factory=approved_server(), render_qr=lambda payload: None,
+    )
+    assert order.index("TWRING_SEND_FILES") < order.index("TWRING_TOKEN")
 
 
 def test_unlinking_turns_files_off(monkeypatch):

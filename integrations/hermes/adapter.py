@@ -210,6 +210,8 @@ class FreshBox:
 #: The request Hermes is about to show: the command and its reason, while its card is measured.
 _ASKING: "contextvars.ContextVar[Optional[tuple[str, str]]]" = contextvars.ContextVar("twring_asking", default=None)
 _FRESH_BOX: "contextvars.ContextVar[Optional[FreshBox]]" = contextvars.ContextVar("twring_fresh", default=None)
+#: A job's files come one by one with no turn to count them by: "files are off" is said once in this time.
+FILES_OFF_AGAIN_S = 60.0
 #: Twring ends a quiet turn after 30 s; a working Hermes says so at least this often.
 ACTIVITY_EVERY_S = 10.0
 #: How long `connect()` waits for Twring to accept the link before reporting a failure.
@@ -436,6 +438,8 @@ class TwringAdapter(BasePlatformAdapter):
         self._not_fresh: dict[str, str] = {}  # channel -> the note that its new one could not start
         self._reset_lock = asyncio.Lock()  # held while Hermes changes session: no turn goes in
         self._files_off_told = ""  # the last turn whose owner heard that sending files is off
+        # The last turn whose owner heard that sending files is off, and when they last heard it.
+        self._files_off_told, self._files_off_at = "", float("-inf")
         # One gateway serves every Hermes profile, each with its own adapter: the owner's choice about
         # files is always read in the profile this one was made in, like its token above.
         self._profile = contextvars.copy_context()
@@ -1745,8 +1749,12 @@ class TwringAdapter(BasePlatformAdapter):
                 words, sent, message_id = "", sent + len(files) - len(lost), message_id or posted.message_id
             missing += [not_sent_line(file.name, "failed") for file in lost]
         told = missing
-        if not allowed and key:  # Hermes sends an answer's files one by one: said once for all of them
-            told, self._files_off_told = [] if self._files_off_told == key else missing, key
+        if not allowed:  # Hermes sends an answer's or a job's files one by one: said once for all of them
+            now = asyncio.get_running_loop().time()
+            if (self._files_off_told == key) if key else (now - self._files_off_at < FILES_OFF_AGAIN_S):
+                told = []
+            else:
+                self._files_off_told, self._files_off_at = key, now
         note = "\n\n".join(part for part in (words, "\n".join(told)) if part)
         if note:
             await self._tell_owner(key, note)
@@ -1754,7 +1762,7 @@ class TwringAdapter(BasePlatformAdapter):
 
     def _files_allowed(self) -> bool:
         """The owner's choice in the profile this adapter was made for, whoever calls now."""
-        return self._profile.run(files_allowed)
+        return self._profile.copy().run(files_allowed)
 
     def _was_stopped(self, key: str) -> bool:
         """The owner stopped the turn `key`: nothing more of its run reaches them."""

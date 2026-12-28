@@ -2590,7 +2590,17 @@ async def test_files_off_every_send_method_keeps_the_caption_and_drops_the_file(
         result = await send("owner", path, caption="Look")
         assert not result.success and result.error == files_off
     assert not (await adapter.send_multiple_images("owner", [(f"file://{path}", "Look")])).success
-    assert sending.uploads == [] and [p["text"] for p in sending.posts] == [f"Look\n\n{files_off}"] * 5
+    assert sending.uploads == [] and [p["text"] for p in sending.posts] == [f"Look\n\n{files_off}"] + ["Look"] * 4
+
+
+async def test_files_off_a_job_with_three_files_says_so_once_while_the_gateway_runs(linked, sending, files_off, monkeypatch):
+    adapter, _, _ = linked
+    for _ in range(3):
+        await adapter.send_document("owner", sending.make("a.csv"))
+    assert [p["text"] for p in sending.posts] == [files_off]
+    monkeypatch.setattr(twring, "FILES_OFF_AGAIN_S", 0.0)  # the next job, later
+    await adapter.send_document("owner", sending.make("a.csv"))
+    assert [p["text"] for p in sending.posts] == [files_off] * 2
 
 
 async def test_files_off_a_jobs_words_arrive_without_its_files(standalone, sending, files_off):
