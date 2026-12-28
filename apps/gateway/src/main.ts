@@ -40,6 +40,7 @@ import {
   type AccountAdminDeps,
 } from './me/account-admin';
 import { openIdentityStore } from './me/identity-store';
+import { startUpdateCheck } from './selfhost/update-check';
 import { buildSelfhost, ringPushWiring } from './selfhost/wiring';
 import { ConnectorHub } from './connectors/hub';
 import { E2eDeviceStore } from './e2e/devices-store';
@@ -488,6 +489,8 @@ async function loadSelfhostOrExit() {
   }
 }
 const selfhost = await loadSelfhostOrExit();
+// Tells a self-hosted server's admins when a newer Twring is out; it never updates anything.
+const updateCheck = selfhost && startUpdateCheck(env);
 const endpointPolicy = { env: env.CORD_ENV, connectors: connectorHub };
 // Self-hosted only: server agents shared with the space, each person in their own session.
 const sharedAgents =
@@ -1216,6 +1219,13 @@ const app = buildApp({
   },
   notice: {
     ...(serviceNotice !== undefined && { notice: serviceNotice }),
+    ...(selfhost !== undefined &&
+      updateCheck !== undefined && {
+        update: {
+          notice: () => updateCheck.notice(),
+          isAdmin: (userId: string) => selfhost.stores.people.isAdmin(userId),
+        },
+      }),
     readRatePerMinute: env.API_READ_RATE_PER_MINUTE,
   },
   publicPages: {
@@ -1297,6 +1307,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
         // Our own shutdown disconnects every computer: not something to alert about.
         eventAlerts?.stop();
         dropWatch?.stop();
+        updateCheck?.stop();
         stopLoopLag();
         calls?.registry.drain();
         ringService.drain();

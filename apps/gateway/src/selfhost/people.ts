@@ -117,6 +117,12 @@ export class PeopleRepository {
     );
   }
 
+  /** True for an admin still on the server. */
+  async isAdmin(id: string): Promise<boolean> {
+    const person = await this.get(id);
+    return person?.role === 'admin' && person.removed_at === undefined;
+  }
+
   async countAdmins(spaceId: string): Promise<number> {
     return (await this.list(spaceId)).filter((p) => p.role === 'admin').length;
   }

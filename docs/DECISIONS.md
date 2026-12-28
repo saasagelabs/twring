@@ -2868,3 +2868,37 @@ its normal screen, and a second tap works.
 Set `macos-15` and Xcode 26.3 in `ios-testflight.yml` and `ios-build-check.yml`. The scene life cycle also
 works with that SDK; to take it out too, remove `expo-build-properties` and `withReactWithoutScene` from
 `app.config.ts` and `reactDelegateHandlers` from the call module's `expo-module.config.json`.
+
+## ADR-071: Self-hosted servers tell their admins when a newer Twring is out (2026-12-29)
+
+**Status:** Accepted for 1.2.0.
+
+### Context
+
+People who run their own server had no way to learn about a new version, fixes for security included,
+unless they looked at the site. `versions.json` is already public, and the app already shows one line on
+the Agents screen from `GET /v1/me/notice`.
+
+### Decision
+
+- A self-hosted server reads `https://twring.com/selfhost/versions.json` 1 to 10 minutes after it starts
+  and then about once a day. Hosted Twring never does, nor does a build that is not an `x.y.z` release.
+- When a higher `x.y.z` is listed, the server's admins get a line in the app that says to run
+  `twring update`. Members never see it. Dismissing it lasts until the next release.
+- `twring status` prints an "Update ready" line when `twring update` would install a newer version.
+- It never updates anything. `TWRING_UPDATE_CHECK=off` in `twring.env` stops both.
+- The request says nothing about the server: two fixed headers, no version, id, cookie or query, and no
+  redirects. We could count servers with it, and chose not to.
+- Only numbers are taken from the file, compared as numbers. A failed check says nothing and keeps the
+  last answer.
+
+### Known limits
+
+- The app's line does not know the version a server is held to. One held to an exact version, or to an
+  older major, still hears of a newer release, and `twring update` stays on what was chosen.
+- `twring update` replaces the server image, not the `twring` command, so a server installed before this
+  gets the app's line after its next update but not the line in `twring status`.
+
+### Rollback
+
+Set `TWRING_UPDATE_CHECK=off`, or publish an image without the check.

@@ -94,6 +94,9 @@ describe('people', () => {
     const admin = await people.create({ displayName: 'A', role: 'admin', spaceId: 'default' });
     const member = await people.create({ displayName: 'M', role: 'member', spaceId: 'default' });
     expect(await people.countAdmins('default')).toBe(1);
+    expect(await people.isAdmin(admin.id)).toBe(true);
+    expect(await people.isAdmin(member.id)).toBe(false);
+    expect(await people.isAdmin('nobody')).toBe(false);
     expect(await people.remove(admin.id)).toBe('last_admin');
     expect(await people.remove(member.id)).toBe('removed');
     expect((await people.list('default')).map((p) => p.id)).toEqual([admin.id]);

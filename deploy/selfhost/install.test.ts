@@ -291,6 +291,7 @@ describe.skipIf(!canRun)('install.sh', { timeout: 60_000 }, () => {
       expect(env).toMatch(/^LIVEKIT_API_KEY=API[0-9a-f]{16}$/m);
       expect(env).toContain('TWRING_SERVER_KEY_FILE=/data/keys/server-key.pem');
       expect(env).toContain('TWRING_RELAY_KEY_FILE=/data/keys/relay-key');
+      expect(env).toMatch(/^TWRING_UPDATE_CHECK=on$/m);
       expect(chmodded(b, '600', `${b.root}/twring.env.new`)).toBe(true);
       expect(chmodded(b, '644', `${b.root}/livekit.yaml`)).toBe(true);
       if (!WIN) {
@@ -1083,6 +1084,61 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(out).toContain('People: 3 (1 admin), phones: 4');
     expect(out).toContain('Server id: srv_abc');
     expect(out).not.toContain('"server_id"');
+  });
+
+  describe('status and a newer version', () => {
+    const listed = (images: Record<string, string>) => JSON.stringify({ images }, null, 2);
+    const status = (list: string, b = installed()) => {
+      const { status: code, out } = b.run(TWRING, ['status'], { STUB_VERSIONS: list });
+      expect(code).toBe(0);
+      return out;
+    };
+    const LINE = 'Update ready: Twring 1.0.10. To install it, run: twring update';
+
+    it('says so in one line, comparing versions as numbers', () => {
+      const b = installed();
+      const out = status(listed({ '1.0.10': NEW, '1.0.9': OLD, latest: NEW }), b);
+      expect(out).toContain(LINE);
+      const curl = b.calls().filter((c) => c.cmd === 'curl');
+      expect(curl).toHaveLength(1);
+      expect(curl[0]!.args).toEqual(expect.arrayContaining(['--max-time', '3']));
+      expect(curl[0]!.args).not.toContain('-L');
+      // Nothing about this server goes along.
+      expect(curl[0]!.args.join(' ')).not.toMatch(/sha256|sslip|1\.0/);
+      expect(b.docker().some((c) => c.args[0] === 'pull')).toBe(false);
+    });
+
+    it.each([
+      ['the newest already runs', { '1.0.9': OLD, latest: OLD }],
+      ['the track points to an older version', { '1.0.10': OLD, '1.0.9': NEW, latest: NEW }],
+      ['the running image is not listed', { '1.0.10': NEW, latest: NEW }],
+      ['the track is gone', { '1.0.10': NEW, '1.0.9': OLD }],
+    ])('says nothing when %s', (_, images) => {
+      expect(status(listed(images))).not.toContain('Update ready');
+    });
+
+    it('follows the track in install.conf: a server held to one version hears nothing', () => {
+      const b = installed();
+      const conf = readFileSync(`${b.root}/install.conf`, 'utf8');
+      writeFileSync(`${b.root}/install.conf`, conf.replace("'latest'", "'1.0.9'"));
+      const list = listed({ '1.0.10': NEW, '1.0.9': OLD, latest: NEW });
+      expect(status(list, b)).not.toContain('Update ready');
+    });
+
+    it('offline or a broken list: the same status, no error', () => {
+      const plain = status(listed({}));
+      expect(plain).toContain('Server id:');
+      for (const list of ['', '<html>', '[]', listed({ '1.0.$(id)': NEW, latest: NEW })])
+        expect(status(list)).toBe(plain);
+    });
+
+    it.each(['off', '"OFF"', 'false', 'off # not needed'])('%s: asks nobody', (value) => {
+      const b = installed();
+      writeFileSync(`${b.root}/twring.env`, `TWRING_ADMIN_TOKEN=x\nTWRING_UPDATE_CHECK=${value}\n`);
+      const list = listed({ '1.0.10': NEW, '1.0.9': OLD, latest: NEW });
+      expect(status(list, b)).not.toContain('Update ready');
+      expect(b.calls().some((c) => c.cmd === 'curl')).toBe(false);
+    });
   });
 
   it('status says when call media runs over TCP only', () => {
