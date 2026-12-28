@@ -175,7 +175,7 @@ export const LINES: Record<LineLanguage, Lines> = {
       agent_not_running:
         "Your agent didn't start on your computer. Check it there, then ask me again.",
       computer_offline: "I lost the connection to your computer. Check that it's on and online.",
-      provider_error: "Your agent's model service had a problem. Ask me again in a moment.",
+      provider_error: "Your agent's AI service had a problem. Ask me again in a moment.",
     },
     minuteLeft: 'About one minute left.',
     codeOnScreen: "I've left the code on screen.",
@@ -247,10 +247,10 @@ export const LINES: Record<LineLanguage, Lines> = {
       "Désolé, un problème est survenu et je n'ai pas pu répondre. Vous pouvez me redemander.",
     failed: {
       sign_in_expired:
-        "Votre agent n'est pas connecté à son compte sur votre ordinateur. Connectez-le là-bas, puis redemandez-moi.",
+        "Votre agent n'est pas connecté à son compte. Connectez-le sur l'ordinateur, puis redemandez-moi.",
       usage_limit: "Votre agent a atteint sa limite d'utilisation. Réessayez plus tard.",
       agent_not_running:
-        "Votre agent n'a pas démarré sur votre ordinateur. Vérifiez là-bas, puis redemandez-moi.",
+        "Votre agent n'a pas démarré. Vérifiez sur l'ordinateur, puis redemandez-moi.",
       computer_offline:
         "J'ai perdu la connexion avec votre ordinateur. Vérifiez qu'il est allumé et connecté à Internet.",
       provider_error:
@@ -275,7 +275,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     agentFailed: 'Entschuldigung, da ist etwas schiefgegangen. Sie können mich noch einmal fragen.',
     failed: {
       sign_in_expired:
-        'Ihr Agent ist auf Ihrem Computer nicht angemeldet. Melden Sie ihn dort an und fragen Sie mich dann noch einmal.',
+        'Ihr Agent ist nicht angemeldet. Melden Sie ihn am Computer an und fragen Sie mich noch einmal.',
       usage_limit:
         'Ihr Agent hat sein Nutzungslimit erreicht. Versuchen Sie es später noch einmal.',
       agent_not_running:
@@ -358,7 +358,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     agentFailed: 'すみません、問題が起きて回答できませんでした。もう一度聞いてください。',
     failed: {
       sign_in_expired:
-        'パソコンでエージェントがサインインしていません。パソコンでサインインしてから、もう一度聞いてください。',
+        'エージェントがサインインしていません。パソコンでサインインして、もう一度聞いてください。',
       usage_limit: 'エージェントが利用上限に達しました。しばらくしてからもう一度お試しください。',
       agent_not_running:
         'パソコンでエージェントが起動しませんでした。パソコンで確認してから、もう一度聞いてください。',
@@ -473,13 +473,13 @@ export const LINES: Record<LineLanguage, Lines> = {
       sign_in_expired:
         'உங்கள் கணினியில் ஏஜென்ட் உள்நுழையவில்லை. அங்கே உள்நுழைந்து, மீண்டும் கேளுங்கள்.',
       usage_limit:
-        'உங்கள் ஏஜென்ட்டின் பயன்பாட்டு வரம்பு முடிந்துவிட்டது. சிறிது நேரம் கழித்து முயற்சிக்கவும்.',
+        'உங்கள் ஏஜென்ட்டின் பயன்பாட்டு வரம்பு முடிந்துவிட்டது. சிறிது நேரம் கழித்து முயற்சி செய்யுங்கள்.',
       agent_not_running:
         'உங்கள் கணினியில் ஏஜென்ட் தொடங்கவில்லை. அங்கே சரிபார்த்து, மீண்டும் கேளுங்கள்.',
       computer_offline:
         'உங்கள் கணினியுடன் இணைப்பு துண்டிக்கப்பட்டது. அது இயங்குகிறதா, இணையத்தில் உள்ளதா என்று பாருங்கள்.',
       provider_error:
-        'ஏஜென்ட்டின் மாடல் சேவையில் சிக்கல் ஏற்பட்டது. சிறிது நேரம் கழித்து மீண்டும் கேளுங்கள்.',
+        'ஏஜென்ட்டின் ஏஐ சேவையில் சிக்கல் ஏற்பட்டது. சிறிது நேரம் கழித்து மீண்டும் கேளுங்கள்.',
     },
     minuteLeft: 'இன்னும் சுமார் ஒரு நிமிடம் மட்டுமே உள்ளது.',
     codeOnScreen: 'குறியீட்டைத் திரையில் காட்டியுள்ளேன்.',

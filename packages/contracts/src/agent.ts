@@ -186,12 +186,10 @@ const FAILURE_REASONS: ReadonlyMap<string, AgentFailureReason> = new Map([
   ['agent_usage_limit', 'usage_limit'],
   ['agent_provider_error', 'provider_error'],
 ]);
-/** Codes whose reason speaks of the owner's computer: true only of an agent that runs there. */
+/** Codes whose reason speaks of "your computer": true only when the agent runs on the listener's. */
 const COMPUTER_FAILURE_REASONS: ReadonlyMap<string, AgentFailureReason> = new Map([
   ['agent_signed_out', 'sign_in_expired'],
-  ['agent_key_missing', 'sign_in_expired'],
   ['agent_unavailable', 'agent_not_running'],
-  ['agent_not_on_computer', 'agent_not_running'],
   ['agent_offline', 'computer_offline'],
   ['connection_lost', 'computer_offline'],
   ['connection_failed', 'computer_offline'],
@@ -201,7 +199,8 @@ const COMPUTER_FAILURE_REASONS: ReadonlyMap<string, AgentFailureReason> = new Ma
 /**
  * The reason behind a stable failure code (an `error` event's or an adapter's). Undefined for any
  * code that is unknown or could mean two things: then only "something went wrong" is true.
- * `onComputer`: the agent runs on the owner's computer (`cord-connector`).
+ * `onComputer`: the agent runs on the listener's own computer (`cord-connector`, not one shared with
+ * them).
  */
 export function agentFailureReason(
   code: string | undefined,

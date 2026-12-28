@@ -204,14 +204,14 @@ describe('chat presentation', () => {
     const plain = messageStatus('failed', 'Hermes', 'agent_failed');
     for (const code of [
       'agent_signed_out',
-      'agent_key_missing',
       'agent_unavailable',
       'agent_usage_limit',
       'agent_provider_error',
     ]) {
       const text = messageStatus('failed', 'Hermes', code);
-      expect(text).toMatch(/^Didn't go through: your agent/);
+      expect(text).toMatch(/^Didn't go through: (your|the) agent/);
       expect(text).not.toBe(plain);
+      expect(text).not.toContain('your computer');
     }
   });
   it('computer_update and private_unsent have copy', () => {

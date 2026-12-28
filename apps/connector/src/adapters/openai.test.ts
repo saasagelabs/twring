@@ -117,7 +117,8 @@ describe('OpenAI compatible adapter', () => {
   });
 
   it.each([
-    [401, 'agent_signed_out'],
+    [401, 'agent_failed'],
+    [402, 'agent_failed'],
     [429, 'agent_usage_limit'],
     [500, 'agent_provider_error'],
     [503, 'agent_provider_error'],
@@ -132,6 +133,40 @@ describe('OpenAI compatible adapter', () => {
       (e: unknown) => e,
     );
     expect(error).toMatchObject({ code, message: `The agent returned HTTP ${status}` });
+  });
+
+  it.each([
+    [
+      'a rate limit',
+      '{"error":{"type":"requests","code":"rate_limit_exceeded"}}',
+      'agent_usage_limit',
+    ],
+    [
+      'a spent balance',
+      '{"error":{"type":"insufficient_quota","code":"insufficient_quota"}}',
+      'agent_failed',
+    ],
+    ['a body too long to judge', 'x'.repeat(100_000), 'agent_failed'],
+  ])('a 429 for %s', async (_name, body, code) => {
+    const url = await fakeServer((_request, res) => {
+      res.writeHead(429);
+      res.end(body);
+    });
+    await expect(turn(new OpenAIAdapter({ id: 'x', url, model: 'm' }))).rejects.toMatchObject({
+      code,
+    });
+  });
+
+  it('a 429 whose body never ends fails soon, with the general code', async () => {
+    const url = await fakeServer((_request, res) => {
+      res.writeHead(429);
+      res.write('{"error":');
+    });
+    const started = Date.now();
+    await expect(turn(new OpenAIAdapter({ id: 'x', url, model: 'm' }))).rejects.toMatchObject({
+      code: 'agent_failed',
+    });
+    expect(Date.now() - started).toBeLessThan(4_000);
   });
 
   it('cancels an active turn and refuses remote cleartext', async () => {

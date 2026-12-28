@@ -217,7 +217,10 @@ function setup(
   onAgentUnusable?: (code: string) => void,
   timeouts?: ConversationOptions['timeouts'],
   extra: Partial<
-    Pick<ConversationOptions, 'agentName' | 'presenceCues' | 'shortTurnHoldMs' | 'wallClock'>
+    Pick<
+      ConversationOptions,
+      'agentName' | 'presenceCues' | 'sharedAgent' | 'shortTurnHoldMs' | 'wallClock'
+    >
   > = {},
 ) {
   const speech = new RecordingSpeech();
@@ -5864,7 +5867,6 @@ describe('ConversationController an agent that fails for a known reason', () => 
 
   it.each([
     ['agent_signed_out', 'sign_in_expired'],
-    ['agent_key_missing', 'sign_in_expired'],
     ['agent_usage_limit', 'usage_limit'],
     ['agent_unavailable', 'agent_not_running'],
     ['agent_provider_error', 'provider_error'],
@@ -5887,24 +5889,25 @@ describe('ConversationController an agent that fails for a known reason', () => 
     }
   });
 
-  it.each(['agent_failed', 'constructor', 'key sk-123 refused by example.com'])(
-    'an unknown code (%s) keeps the general line, and its text goes nowhere',
-    async (code) => {
-      const p = await asked();
-      await fail(p.agent, code);
-      expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
-      expect(p.of('notice')).toEqual([
-        { v: 1, type: 'notice', call_id: CALL_ID, code: 'agent_failed' },
-      ]);
-      if (code.includes(' '))
-        expect(p.speech.calls.join() + JSON.stringify(p.sent)).not.toContain(code);
-    },
-  );
+  it.each([
+    'agent_failed',
+    'agent_key_missing',
+    'constructor',
+    'key sk-123 refused by example.com',
+  ])('an unknown code (%s) keeps the general line, and its text goes nowhere', async (code) => {
+    const p = await asked();
+    await fail(p.agent, code);
+    expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+    expect(p.of('notice')).toEqual([
+      { v: 1, type: 'notice', call_id: CALL_ID, code: 'agent_failed' },
+    ]);
+    if (code.includes(' '))
+      expect(p.speech.calls.join() + JSON.stringify(p.sent)).not.toContain(code);
+  });
 
   it.each([
     ['connection_lost', 'computer_offline', 'agent_failed'],
     ['agent_offline', 'computer_offline', 'agent_failed'],
-    ['agent_not_on_computer', 'agent_not_running', 'agent_failed'],
   ] as const)('the computer going away (%s) is named, once', async (code, reason, notice) => {
     const p = await asked();
     p.agent.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'Bash' });
@@ -5939,6 +5942,33 @@ describe('ConversationController an agent that fails for a known reason', () => 
     expect(p.of('notice')).toEqual([
       expect.objectContaining({ code: 'agent_unreachable', reason: 'computer_offline' }),
     ]);
+  });
+
+  it('someone the agent is shared with hears nothing about "your computer"', async () => {
+    const { usage_limit, provider_error } = failed;
+    for (const [code, line] of [
+      ['agent_signed_out', LINES.en.agentFailed],
+      ['agent_unavailable', LINES.en.agentFailed],
+      ['agent_usage_limit', usage_limit],
+      ['agent_provider_error', provider_error],
+    ] as const) {
+      const p = await asked({ extra: { sharedAgent: true } });
+      await fail(p.agent, code);
+      expect(failures(p.speech)).toEqual([line]);
+      expect(line).not.toMatch(/computer/);
+    }
+    const p = await asked({ extra: { sharedAgent: true } });
+    p.agent.fail(new AdapterError('connection_lost'));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+    expect(p.of('notice')[0]).not.toHaveProperty('reason');
+  });
+
+  it('an agent whose computer no longer offers it gets the general line', async () => {
+    const p = await asked();
+    p.agent.fail(new AdapterError('agent_not_on_computer'));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
   });
 
   it('an agent elsewhere is never said to be on the computer', async () => {

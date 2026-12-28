@@ -7,9 +7,7 @@ import { noticeMessageSchema, parseStatusMessage } from './realtime';
 describe('why an agent failed', () => {
   it.each([
     ['agent_signed_out', 'sign_in_expired'],
-    ['agent_key_missing', 'sign_in_expired'],
     ['agent_unavailable', 'agent_not_running'],
-    ['agent_not_on_computer', 'agent_not_running'],
     ['agent_offline', 'computer_offline'],
     ['connection_lost', 'computer_offline'],
     ['connection_failed', 'computer_offline'],
@@ -32,6 +30,8 @@ describe('why an agent failed', () => {
     '',
     'agent_failed',
     'agent_error',
+    'agent_key_missing',
+    'agent_not_on_computer',
     'timeout',
     'protocol_violation',
     'constructor',

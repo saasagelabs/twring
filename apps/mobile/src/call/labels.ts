@@ -111,7 +111,7 @@ export function noticeText(code: NoticeMessage['code'], reason?: AgentFailureRea
     case 'computer_offline':
       return "Lost the connection to your computer. Check that it's on and online.";
     case 'provider_error':
-      return "Your agent's model service had a problem. Ask again in a moment.";
+      return "Your agent's AI service had a problem. Ask again in a moment.";
     case undefined:
       break;
   }

@@ -422,12 +422,15 @@ describe('claude-code adapter', () => {
   }
 
   it.each([
-    ['bad_key', 'agent_signed_out'],
+    ['signed_out', 'agent_signed_out'],
     ['rate_limit', 'agent_usage_limit'],
-    ['no_credit', 'agent_usage_limit'],
     ['server_500', 'agent_provider_error'],
     ['overloaded', 'agent_provider_error'],
     // Each of these could mean something else, so nothing more is claimed.
+    ['bad_key', 'agent_failed'],
+    ['forbidden', 'agent_failed'],
+    ['no_credit', 'agent_failed'],
+    ['needs_credits', 'agent_failed'],
     ['no_internet', 'agent_failed'],
     ['wrong_model', 'agent_failed'],
     ['too_large', 'agent_failed'],

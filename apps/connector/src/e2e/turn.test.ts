@@ -345,7 +345,7 @@ describe('private turns', () => {
 
   it.each([
     ['agent_signed_out', SIGNED_OUT_TEXT],
-    ['agent_key_missing', SIGNED_OUT_TEXT],
+    ['agent_key_missing', AGENT_FAILED_TEXT],
     ['agent_usage_limit', USAGE_LIMIT_TEXT],
     ['agent_provider_error', PROVIDER_ERROR_TEXT],
     ['agent_unavailable', NOT_STARTED_TEXT],
