@@ -116,6 +116,24 @@ describe('OpenAI compatible adapter', () => {
     ).rejects.toThrow('invalid stream');
   });
 
+  it.each([
+    [401, 'agent_signed_out'],
+    [429, 'agent_usage_limit'],
+    [500, 'agent_provider_error'],
+    [503, 'agent_provider_error'],
+    [403, 'agent_failed'],
+    [404, 'agent_failed'],
+  ])('HTTP %i fails the turn with %s and none of its text', async (status, code) => {
+    const url = await fakeServer((_request, res) => {
+      res.writeHead(status);
+      res.end('secret detail');
+    });
+    const error = await turn(new OpenAIAdapter({ id: 'x', url, model: 'default' })).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toMatchObject({ code, message: `The agent returned HTTP ${status}` });
+  });
+
   it('cancels an active turn and refuses remote cleartext', async () => {
     const url = await fakeServer((_request, res) => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });

@@ -12,6 +12,7 @@ import {
   type CallError,
   type CallErrorCode,
   type CallEvent,
+  type AgentFailureReason,
   type CallState,
   type CreateCallRequest,
   type CreateCallResponse,
@@ -65,6 +66,8 @@ export interface CallView {
   reply?: { turnId: string; text: string; final: boolean };
   /** The last turn didn't get an answer; cleared when the caller speaks again. */
   notice?: NoticeMessage['code'];
+  /** Why, when the server knows. */
+  noticeReason?: AgentFailureReason;
   /** When the call first reached LISTENING (for the duration clock). */
   connectedAt?: number;
   /** When the call ended or failed. */
@@ -274,6 +277,7 @@ function withoutReply(view: CallView): CallView {
   const next = { ...view };
   delete next.reply;
   delete next.notice;
+  delete next.noticeReason;
   return next;
 }
 
@@ -910,6 +914,8 @@ export class CallController {
       case 'notice':
         this.track(`notice_${message.code}`);
         this.view = { ...this.view, notice: message.code };
+        if (message.reason === undefined) delete this.view.noticeReason;
+        else this.view.noticeReason = message.reason;
         break;
       case 'approval':
         if (this.view.call.status === 'ENDING' || isTerminal(this.view.call)) return;

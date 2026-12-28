@@ -1,3 +1,4 @@
+import { agentFailureReasonSchema } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { approvalPrompt, approvalVoiceDecision } from './approvals';
@@ -39,6 +40,19 @@ describe('Twring lines per language', () => {
     expect(line.replace(/\p{M}/gu, '').length).toBeLessThan(40);
     if (language !== 'en') expect(line).not.toBe(LINES.en.minuteLeft);
     expect(isFloorControl(echoWords(line), language)).toBe(false);
+  });
+
+  it.each(LANGUAGES)('%s has a short line of its own for every failure reason', (language) => {
+    const lines = agentFailureReasonSchema.options.map((reason) => LINES[language].failed[reason]);
+    expect(new Set(lines).size).toBe(agentFailureReasonSchema.options.length);
+    for (const [i, line] of lines.entries()) {
+      expect(line.trim()).toBe(line);
+      expect(line.replace(/\p{M}/gu, '').length, line).toBeLessThan(115);
+      expect(line).not.toMatch(/\b(API|token|provider|connector|server)\b/i);
+      if (language !== 'en')
+        expect(line).not.toBe(LINES.en.failed[agentFailureReasonSchema.options[i]!]);
+      expect(isFloorControl(echoWords(line), language)).toBe(false);
+    }
   });
 
   it('keeps English byte-identical and uses the generic progress line elsewhere', () => {

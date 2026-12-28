@@ -661,6 +661,25 @@ describe('CallController happy path', () => {
     expect(ctx.controller.getView().call.status).toBe('USER_SPEAKING');
   });
 
+  it('keeps the reason with its notice only, until the caller speaks', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const emit = (message: StatusMessage) => ctx.transport.emit({ type: 'status', message });
+    const notice = { v: 1, type: 'notice', call_id: CALL_ID, code: 'agent_failed' } as const;
+    emit({ ...notice, reason: 'usage_limit' });
+    expect(ctx.controller.getView()).toMatchObject({
+      notice: 'agent_failed',
+      noticeReason: 'usage_limit',
+    });
+    emit(notice);
+    expect(ctx.controller.getView().notice).toBe('agent_failed');
+    expect(ctx.controller.getView().noticeReason).toBeUndefined();
+    emit({ ...notice, reason: 'computer_offline' });
+    emit({ v: 1, type: 'floor', call_id: CALL_ID, seq: 1, floor: 'user_speaking' });
+    expect(ctx.controller.getView().notice).toBeUndefined();
+    expect(ctx.controller.getView().noticeReason).toBeUndefined();
+  });
+
   it('shows the not-streaming notice alongside the reply without replacing it', async () => {
     const ctx = setup();
     await connect(ctx);

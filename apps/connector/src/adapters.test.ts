@@ -6,6 +6,7 @@ import { APPROVAL_HOLD_MS } from '@twring/contracts';
 
 import { ACP_APPROVAL_TIMEOUT_MS, AcpAdapter } from './adapters/acp';
 import { ClaudeCodeAdapter, isSignInFailure, READ_ONLY_TOOLS } from './adapters/claude-code';
+import { CLAUDE_ERROR_LINES, CLAUDE_ERROR_RESULT } from './adapters/claude-errors.fixture';
 import { CodexAdapter } from './adapters/codex';
 import { CommandAdapter } from './adapters/command';
 import { LocalAgentError, type LocalAgentEvent } from './events';
@@ -393,6 +394,64 @@ describe('claude-code adapter', () => {
     const error = await events.catch((e: unknown) => e);
     expect((error as LocalAgentError).code).toBe('agent_failed');
     adapter.close();
+  });
+
+  async function failsWith(...lines: object[]) {
+    const { adapter, spawned } = started();
+    const events: unknown[] = [];
+    const turn = (async () => {
+      for await (const event of adapter.sendTurn('hi', new AbortController().signal))
+        events.push(event);
+    })();
+    const child = await spawned[0]!;
+    const init = await child.next((m) => m.type === 'control_request');
+    child.out({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: init.request_id },
+    });
+    await child.next((m) => m.type === 'user');
+    for (const line of [...lines, CLAUDE_ERROR_RESULT]) child.out(line);
+    const error = await turn.then(
+      () => undefined,
+      (e: unknown) => e as LocalAgentError,
+    );
+    adapter.close();
+    // The error text itself is never an answer.
+    expect(events).toEqual([]);
+    return error;
+  }
+
+  it.each([
+    ['bad_key', 'agent_signed_out'],
+    ['rate_limit', 'agent_usage_limit'],
+    ['no_credit', 'agent_usage_limit'],
+    ['server_500', 'agent_provider_error'],
+    ['overloaded', 'agent_provider_error'],
+    // Each of these could mean something else, so nothing more is claimed.
+    ['no_internet', 'agent_failed'],
+    ['wrong_model', 'agent_failed'],
+    ['too_large', 'agent_failed'],
+  ] as const)('a real %s line fails the turn with %s', async (name, code) => {
+    const line = CLAUDE_ERROR_LINES[name];
+    const error = await failsWith(line);
+    expect(error?.code).toBe(code);
+    expect(error?.message).not.toContain(line.message.content[0]!.text);
+  });
+
+  it('takes the reason only from the last line of the turn itself, in its own words', async () => {
+    const limit = CLAUDE_ERROR_LINES.rate_limit;
+    const answer = { type: 'assistant', message: { model: 'claude-x', content: [] } };
+    // It got past the limit, then failed for something else.
+    expect((await failsWith(limit, answer))?.code).toBe('agent_failed');
+    // A subagent's limit is not why this turn failed.
+    expect((await failsWith({ ...limit, parent_tool_use_id: 'toolu_1' }))?.code).toBe(
+      'agent_failed',
+    );
+    // The model's own message can never name a reason.
+    const model = { ...limit, message: { ...limit.message, model: 'claude-x' } };
+    expect((await failsWith(model))?.code).toBe('agent_failed');
+    for (const error of ['constructor', 'brand_new', 7, null])
+      expect((await failsWith({ ...limit, error }))?.code).toBe('agent_failed');
   });
 
   it('recognises sign-in failures from Claude Code', () => {
@@ -871,6 +930,18 @@ describe('codex adapter', () => {
     next.out({ type: 'turn.failed', error: { message: 'x' } });
     next.exit(1);
     await expect(second).rejects.toBeInstanceOf(LocalAgentError);
+  });
+
+  it.each([
+    ['ENOENT', 'agent_unavailable'],
+    ['EACCES', 'agent_failed'],
+  ])('a program that fails to start with %s fails the turn with %s', async (code, expected) => {
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new CodexAdapter({ command: 'codex', cwd: '/work', spawn });
+    const events = collect(adapter.sendTurn('go', new AbortController().signal));
+    const child = await spawned[0]!;
+    child.emit('error', Object.assign(new Error('spawn codex'), { code }));
+    await expect(events).rejects.toMatchObject({ code: expected });
   });
 
   it('kills the process on cancel', async () => {

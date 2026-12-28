@@ -1,5 +1,11 @@
 import type { TwringAgentAdapter } from '@twring/agent-adapter';
-import type { AgentEvent, StatusMessage, UserTurn } from '@twring/contracts';
+import {
+  agentFailureReason,
+  agentFailureReasonSchema,
+  type AgentEvent,
+  type StatusMessage,
+  type UserTurn,
+} from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/testing';
@@ -20,6 +26,15 @@ const HEARD = LINES.en.heardWorking;
 const heardLines = new Set(LANGUAGES.map((l) => LINES[l].heardWorking));
 const genericLines = new Set(LANGUAGES.map((l) => LINES[l].progress));
 const ackLines = new Set(LANGUAGES.flatMap((l) => LINES[l].ack));
+
+const failureLines = new Map(
+  LANGUAGES.flatMap((l) => [
+    ...agentFailureReasonSchema.options.map((why) => [LINES[l].failed[why], why] as const),
+    [LINES[l].agentFailed, undefined] as const,
+    [LINES[l].replyBroken, undefined] as const,
+    [LINES[l].answerOnScreen, undefined] as const,
+  ]),
+);
 
 type LineKind = 'heard' | 'generic' | 'label' | 'ack';
 /** Which of Twring's working lines `text` is; undefined for the agent's words and the rest. */
@@ -76,9 +91,9 @@ class Run {
     this.over = true;
     return this.push({ type: 'done', status: 'completed' });
   };
-  fail = () => {
+  fail = (code = 'boom') => {
     this.over = true;
-    return this.push({ type: 'error', code: 'boom', retryable: false });
+    return this.push({ type: 'error', code, retryable: false });
   };
 
   async *[Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
@@ -101,6 +116,8 @@ interface Inside {
     heardLineAt?: number;
     generationId?: string;
     heldSpeech: string;
+    yielded: boolean;
+    saidNo: boolean;
   };
   cue?: { kind: string };
   heldShort?: object;
@@ -114,6 +131,7 @@ interface Options {
   language?: LineLanguage;
   /** Audio length of every generation. */
   audioMs?: number;
+  adapterName?: string;
 }
 
 const START_MS = 100;
@@ -138,7 +156,7 @@ function setup(options: Options = {}) {
     playing = undefined;
   };
   const adapter: TwringAgentAdapter = {
-    name: 'scripted',
+    name: options.adapterName ?? 'scripted',
     capabilities: {
       streamingText: true,
       cancellation: true,
@@ -244,6 +262,7 @@ function setup(options: Options = {}) {
     logger.events.filter((e) => e.fields.event === name).map((e) => e.fields);
   const inside = conversation as unknown as Inside;
   return {
+    adapterName: adapter.name,
     conversation,
     scheduler,
     logger,
@@ -951,13 +970,28 @@ function random(seed: number) {
 describe('random calls', () => {
   const RUNS = Number(process.env.HEARD_RUNS ?? 1_500);
   const STEPS = 50;
+  const FAILURE_CODES = [
+    'agent_signed_out',
+    'agent_key_missing',
+    'agent_unavailable',
+    'agent_usage_limit',
+    'agent_provider_error',
+    'boom',
+    'constructor',
+    'violation',
+  ];
   const LABELS = ['Reading files', 'Running a command', 'Searching the web', undefined];
 
   /** One random call; throws (with what happened) at the first broken rule. */
   async function play(seed: number) {
     const r = random(seed);
-    const t = setup({ acknowledge: r.next() < 0.5, audioMs: r.pick([400, 1_500, 4_000]) });
+    const t = setup({
+      acknowledge: r.next() < 0.5,
+      audioMs: r.pick([400, 1_500, 4_000]),
+      adapterName: r.pick(['cord-connector', 'cord-native']),
+    });
     const { conversation, inside } = t;
+    const onComputer = t.adapterName === 'cord-connector';
     const history: string[] = [];
     const check = (ok: boolean, rule: string) => {
       if (!ok) throw new Error(`seed ${seed}: ${rule}\n${history.join('\n')}`);
@@ -970,7 +1004,11 @@ describe('random calls', () => {
     const quiet = new Set<string>();
     const muted = new Set<string>();
     const heardAt = new Map<string, number>();
-    const counts = { heard: 0, after: 0, queued: 0, watched: 0 };
+    const counts = { heard: 0, after: 0, queued: 0, watched: 0, failures: 0, reasons: 0 };
+    /** The last failed turn: whether its line is owed, and how often one was said. */
+    let failure: { id: string; code: string; owed: boolean; said: number } | undefined;
+    /** Since when nothing keeps an owed failure line back. */
+    let failureFrom: number | undefined;
     /** The latest words were only floor words: no line is owed until others are queued. */
     let hushed = false;
     let lastWords = '';
@@ -1006,6 +1044,23 @@ describe('random calls', () => {
       look();
       const { turn } = inside;
       const now = t.now();
+      if (
+        failure?.owed === true &&
+        failure.said === 0 &&
+        turn === undefined &&
+        !speaking &&
+        inside.cue === undefined &&
+        inside.heldShort === undefined
+      ) {
+        // The caller cut what was left of the answer: silence is what they asked for (as before).
+        const { id } = failure;
+        if (t.events('barge_in').some((e) => e.turn_id === id)) failure.owed = false;
+        failureFrom ??= now;
+        check(
+          !failure.owed || now - failureFrom <= 500,
+          `silence after a failure (${failure.code})`,
+        );
+      } else failureFrom = undefined;
       const speech = turn?.generationId !== undefined || (turn?.heldSpeech ?? '').trim() !== '';
       if (speech || (inside.cue !== undefined && inside.cue.kind !== 'approval')) heardLast = now;
       if (
@@ -1045,6 +1100,20 @@ describe('random calls', () => {
       const turn = inside.turn;
       const said = /\bT(\d+)\b/.exec(text)?.[1];
       if (said !== undefined) check(!muted.has(`turn_${said}`), `muted answer spoken: ${text}`);
+      if (failureLines.has(text) && !leaving) {
+        history.push(`  ${t.now()} [failure] ${text}`);
+        check(!closed && !speaking, 'a failure line over the caller, or after the call');
+        check(turn === undefined, 'a failure line with no failed turn');
+        if (failure === undefined) return;
+        failure.said += 1;
+        check(failure.said === 1, 'two failure lines for one failed turn');
+        const why = agentFailureReason(failure.code, onComputer);
+        // What the voice could not read is on the screen, whatever happened after it.
+        const unread = text === LINES.en.answerOnScreen;
+        check(unread || failureLines.get(text) === why, `the wrong reason for ${failure.code}`);
+        counts.failures += 1;
+        if (why !== undefined) counts.reasons += 1;
+      }
       const kind = lineKind(text);
       if (kind === undefined) return;
       look();
@@ -1144,6 +1213,8 @@ describe('random calls', () => {
       const floors = t.events('floor_control').length;
       const before = lastWords;
       lastWords = text;
+      // Their words come first: a line still owed about an earlier failure is out of date.
+      if (failure !== undefined) failure.owed = false;
       conversation.userTurn(text);
       if (t.events('echo_rejected').length > rejected) lastWords = before;
       look();
@@ -1202,7 +1273,7 @@ describe('random calls', () => {
         return live.tool(r.pick(LABELS));
       }
       if (roll < 0.85)
-        return live.push({ type: 'tool.end', tool_call_id: 't1', status: 'completed' });
+        return live.push({ type: 'tool.end', tool_call_id: 't1', status: 'success' });
       if (roll < 0.93) {
         history.push(`${t.now()} agent text ${live.turn.turnId}`);
         if (r.next() < 0.4) return live.text('\n```\nconst a = 1;\n```\n');
@@ -1213,7 +1284,22 @@ describe('random calls', () => {
         return live.approval(`ap_${t.now()}_${r.int(0, 9_999)}`);
       }
       history.push(`${t.now()} agent over`);
-      return r.next() < 0.7 ? live.done() : live.fail();
+      if (r.next() < 0.5) return live.done();
+      const code = r.pick(FAILURE_CODES);
+      history.push(`  failed: ${code}`);
+      const now = inside.turn;
+      // No line for an answer the caller cut or hushed, after "I said no", or while words wait.
+      const owed =
+        now?.id === live.turn.turnId &&
+        !now.muted &&
+        !now.yielded &&
+        !now.saidNo &&
+        inside.queued === undefined &&
+        inside.heldShort === undefined;
+      failure = { id: live.turn.turnId, code, owed, said: 0 };
+      if (code !== 'violation') return live.fail(code);
+      live.over = true;
+      return live.push({ type: 'tool.end', tool_call_id: 't1', status: 'no such status' });
     };
 
     const steps = r.int(10, STEPS);
@@ -1245,18 +1331,22 @@ describe('random calls', () => {
   }
 
   it(`keeps the rules in ${RUNS} random calls`, async () => {
-    const total = { heard: 0, after: 0, queued: 0, watched: 0 };
+    const total = { heard: 0, after: 0, queued: 0, watched: 0, failures: 0, reasons: 0 };
     for (let seed = 1; seed <= RUNS; seed += 1) {
       const counts = await play(seed);
       total.heard += counts.heard;
       total.after += counts.after;
       total.queued += counts.queued;
       total.watched += counts.watched;
+      total.failures += counts.failures;
+      total.reasons += counts.reasons;
     }
     // The calls really reached the cases the rules are about.
     expect(total.heard).toBeGreaterThan(300);
     expect(total.after).toBeGreaterThan(100);
     expect(total.queued).toBeGreaterThan(300);
     expect(total.watched).toBeGreaterThan(10_000);
+    expect(total.failures).toBeGreaterThan(300);
+    expect(total.reasons).toBeGreaterThan(100);
   }, 600_000);
 });

@@ -143,9 +143,35 @@ function syntheticText(message: Record<string, unknown>): string {
     .slice(0, 4_096);
 }
 
+/** Every code a Claude Code error line can become, with Twring's own words for the log. */
+const FAILURE_MESSAGES = {
+  agent_signed_out: 'Claude Code is signed out',
+  agent_usage_limit: 'Claude Code reached its usage limit',
+  agent_provider_error: "Claude Code's model service had a problem",
+} as const;
+type ClaudeFailureCode = keyof typeof FAILURE_MESSAGES;
+
+/**
+ * The failure an assistant line reports, from its `error` and `api_error_status` fields (real lines:
+ * `claude-errors.fixture.ts`). Undefined when it could be more than one thing: `server_error` with no
+ * status is also a computer with no internet, and `model_not_found` is a setting, not the service.
+ */
+export function claudeFailureCode(message: Record<string, unknown>): ClaudeFailureCode | undefined {
+  const inner = isRecord(message.message) ? message.message : {};
+  if (inner.model !== '<synthetic>') return undefined;
+  const { error, api_error_status: status } = message;
+  if (error === 'authentication_failed' || isSignInFailure(syntheticText(message)))
+    return 'agent_signed_out';
+  if (error === 'rate_limit' || error === 'billing_error') return 'agent_usage_limit';
+  if (error === 'server_error' && typeof status === 'number' && status >= 500)
+    return 'agent_provider_error';
+  return undefined;
+}
+
 interface Turn {
   queue: EventQueue<LocalAgentEvent>;
-  signedOut?: boolean;
+  /** What the latest assistant line reported: the reason if the turn then ends in an error. */
+  failure?: ClaudeFailureCode;
   blocks: Map<number, 'text' | 'tool' | 'other'>;
   openTools: Set<string>;
   cancelling: boolean;
@@ -374,8 +400,8 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
       if (!turn.cancelling && (message.subtype !== 'success' || message.is_error === true)) {
         this.finish(
           turn,
-          turn.signedOut === true
-            ? new LocalAgentError('agent_signed_out', 'Claude Code is signed out')
+          turn.failure !== undefined
+            ? new LocalAgentError(turn.failure, FAILURE_MESSAGES[turn.failure])
             : new LocalAgentError('agent_failed', 'Claude Code reported an error'),
         );
       } else {
@@ -393,8 +419,10 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
       this.mapStreamEvent(turn, message.event);
     } else if (message.type === 'user') {
       this.mapToolResults(turn, message);
-    } else if (message.type === 'assistant' && isSignInFailure(syntheticText(message))) {
-      turn.signedOut = true;
+    } else if (message.type === 'assistant' && message.parent_tool_use_id == null) {
+      const failure = claudeFailureCode(message);
+      if (failure === undefined) delete turn.failure;
+      else turn.failure = failure;
     }
   }
 

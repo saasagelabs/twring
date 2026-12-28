@@ -431,7 +431,7 @@ function ActiveCall({
 
         <View style={{ minHeight: 24 * fontScale, justifyContent: 'center' }}>
           {view.notice !== undefined && (
-            <NoticeLine text={noticeText(view.notice)} tone="warning" />
+            <NoticeLine text={noticeText(view.notice, view.noticeReason)} tone="warning" />
           )}
         </View>
 

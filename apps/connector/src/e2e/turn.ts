@@ -94,7 +94,12 @@ const TIME_FLUSH_CHUNKS = MAX_SEALED_REPLY_CHUNKS - 8;
 
 export const AGENT_FAILED_TEXT = 'Something went wrong on this computer. Try again.';
 export const SIGNED_OUT_TEXT =
-  'Claude Code is signed out on this computer. Sign in to Claude Code there, then send your message again.';
+  "Your agent isn't signed in on this computer. Sign in there, then send your message again.";
+export const USAGE_LIMIT_TEXT = 'Your agent has reached its usage limit. Try again later.';
+export const PROVIDER_ERROR_TEXT =
+  "Your agent's model service had a problem. Try again in a moment.";
+export const NOT_STARTED_TEXT =
+  "Your agent didn't start on this computer. Check it there, then send your message again.";
 export const AGENT_MISSING_TEXT = 'This agent is not on this computer any more.';
 
 /** Messages that did not open, per sender device id per minute, that may cost a write or reply. */
@@ -207,6 +212,23 @@ export const SEQ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const
  * open never reaches the agent; the phone gets a sealed "could not open" notice instead. Logs
  * carry ids, counts and reasons only, never text or keys.
  */
+/** What the phone reads when the agent failed: Twring's words for its code, never the agent's. */
+function failedText(error: unknown): string {
+  switch (error instanceof LocalAgentError ? error.code : 'agent_failed') {
+    case 'agent_signed_out':
+    case 'agent_key_missing':
+      return SIGNED_OUT_TEXT;
+    case 'agent_usage_limit':
+      return USAGE_LIMIT_TEXT;
+    case 'agent_provider_error':
+      return PROVIDER_ERROR_TEXT;
+    case 'agent_unavailable':
+      return NOT_STARTED_TEXT;
+    default:
+      return AGENT_FAILED_TEXT;
+  }
+}
+
 export class PrivateChats {
   private seen: ReplayWindow | undefined;
   private readonly failures = new FailureBudget();
@@ -433,10 +455,7 @@ export class PrivateChats {
           // An agent that throws on its abort signal was stopped, not broken.
           if (!stopped.aborted) {
             this.options.log?.(`private turn ${frame.message_id} failed`);
-            const failed =
-              error instanceof LocalAgentError && error.code === 'agent_signed_out'
-                ? SIGNED_OUT_TEXT
-                : AGENT_FAILED_TEXT;
+            const failed = failedText(error);
             buffered += total === 0 ? failed : `\n\n${failed}`;
           }
         } finally {

@@ -519,6 +519,15 @@ Rules:
 - Reconnect happens only between turns, on the next turn: up to 3 attempts, after waits of 250 ms, 1 s and 3 s. A drop mid-turn fails that turn with retryable `connection_lost`, and Twring does not replay it.
 - Close: Twring closes with code 1000.
 
+Codes of the `error` event are the agent's own (up to 64 characters). Twring knows some of them and then tells the owner why the turn failed (`agentFailureReason`, ADR-032 amendment 2026-12-29); every other code gets the general line:
+
+| `error.code` | Send it when | Known from |
+| --- | --- | --- |
+| `agent_usage_limit` | the agent's plan or rate limit is reached | any agent |
+| `agent_provider_error` | the agent's model service failed | any agent |
+| `agent_signed_out`, `agent_key_missing` | the agent is not signed in on the computer | `cord-connector` |
+| `agent_unavailable` | the agent did not start on the computer | `cord-connector` |
+
 Adapter error codes (`AdapterError.code`; the `message` is always Twring's own safe text):
 
 | Code | Retryable | Meaning |

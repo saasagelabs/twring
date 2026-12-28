@@ -21,13 +21,17 @@ import { ensureDeviceKey, type E2eConfig, type TrustedDevice } from './keys';
 import { openIncoming, ReplayWindow, sealOutgoing, type SealContext } from './sealed';
 import { baseConfig } from './test-fixtures';
 import {
+  AGENT_FAILED_TEXT,
   CHUNK_INTERVAL_MS,
   helloFeatures,
+  NOT_STARTED_TEXT,
   PrivateChats,
+  PROVIDER_ERROR_TEXT,
   privateTurnText,
   SIGNED_OUT_TEXT,
   UNKNOWN_SENDER_BUDGET,
   UNKNOWN_SENDERS_BUDGET,
+  USAGE_LIMIT_TEXT,
 } from './turn';
 
 const AGENT = 'claude-code';
@@ -339,13 +343,19 @@ describe('private turns', () => {
     expect(run.phoneReads(message.message_id)).toMatch(/went wrong/);
   });
 
-  it('says Claude Code is signed out when the agent reports a sign-in failure', async () => {
-    const run = fakeRun({
-      agentThrows: new LocalAgentError('agent_signed_out', 'Claude Code is signed out'),
-    });
+  it.each([
+    ['agent_signed_out', SIGNED_OUT_TEXT],
+    ['agent_key_missing', SIGNED_OUT_TEXT],
+    ['agent_usage_limit', USAGE_LIMIT_TEXT],
+    ['agent_provider_error', PROVIDER_ERROR_TEXT],
+    ['agent_unavailable', NOT_STARTED_TEXT],
+    ['agent_failed', AGENT_FAILED_TEXT],
+    ['constructor', AGENT_FAILED_TEXT],
+  ])('says why when the agent fails with %s', async (code, text) => {
+    const run = fakeRun({ agentThrows: new LocalAgentError(code, 'inner detail') });
     const message = run.sealedFromPhone({ text: 'hi' });
     await run.receive(message);
-    expect(run.phoneReads(message.message_id)).toBe(SIGNED_OUT_TEXT);
+    expect(run.phoneReads(message.message_id)).toBe(text);
   });
 
   it('caps a reply of 4-byte characters at the stored limit, every frame under the relay limit', async () => {

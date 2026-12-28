@@ -168,6 +168,49 @@ export const agentEventSchema = z.discriminatedUnion('type', [
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 export type AgentEventType = AgentEvent['type'];
 
+/**
+ * Why the agent failed a turn, as far as Twring may tell the owner (ADR-032 amendment). A closed
+ * list: only these values reach the phone or the voice, never an agent's own text.
+ */
+export const agentFailureReasonSchema = z.enum([
+  'sign_in_expired',
+  'usage_limit',
+  'agent_not_running',
+  'computer_offline',
+  'provider_error',
+]);
+export type AgentFailureReason = z.infer<typeof agentFailureReasonSchema>;
+
+/** Codes that mean the same from any agent. */
+const FAILURE_REASONS: ReadonlyMap<string, AgentFailureReason> = new Map([
+  ['agent_usage_limit', 'usage_limit'],
+  ['agent_provider_error', 'provider_error'],
+]);
+/** Codes whose reason speaks of the owner's computer: true only of an agent that runs there. */
+const COMPUTER_FAILURE_REASONS: ReadonlyMap<string, AgentFailureReason> = new Map([
+  ['agent_signed_out', 'sign_in_expired'],
+  ['agent_key_missing', 'sign_in_expired'],
+  ['agent_unavailable', 'agent_not_running'],
+  ['agent_not_on_computer', 'agent_not_running'],
+  ['agent_offline', 'computer_offline'],
+  ['connection_lost', 'computer_offline'],
+  ['connection_failed', 'computer_offline'],
+  ['not_connected', 'computer_offline'],
+]);
+
+/**
+ * The reason behind a stable failure code (an `error` event's or an adapter's). Undefined for any
+ * code that is unknown or could mean two things: then only "something went wrong" is true.
+ * `onComputer`: the agent runs on the owner's computer (`cord-connector`).
+ */
+export function agentFailureReason(
+  code: string | undefined,
+  onComputer: boolean,
+): AgentFailureReason | undefined {
+  if (code === undefined) return undefined;
+  return FAILURE_REASONS.get(code) ?? (onComputer ? COMPUTER_FAILURE_REASONS.get(code) : undefined);
+}
+
 /** A committed user turn, sent to the agent exactly once (AGENT_ADAPTER_SPEC §6). */
 export interface UserTurn {
   callId: string;

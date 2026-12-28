@@ -22,6 +22,13 @@ export function checkOpenAIUrl(input: string): string {
   return url.toString().replace(/\/+$/, '');
 }
 
+/** 403 stays general: it can be a missing permission or a blocked place, not only the sign-in. */
+function httpFailureCode(status: number): string {
+  if (status === 401) return 'agent_signed_out';
+  if (status === 429) return 'agent_usage_limit';
+  return status >= 500 ? 'agent_provider_error' : 'agent_failed';
+}
+
 export class OpenAIAdapter implements LocalAgentAdapter {
   private key: string | undefined;
   private active: AbortController | undefined;
@@ -76,7 +83,10 @@ export class OpenAIAdapter implements LocalAgentAdapter {
         signal: controller.signal,
       });
       if (!response.ok || response.body === null)
-        throw new LocalAgentError('agent_failed', `The agent returned HTTP ${response.status}`);
+        throw new LocalAgentError(
+          httpFailureCode(response.status),
+          `The agent returned HTTP ${response.status}`,
+        );
       const decoder = new TextDecoder();
       let pending = '';
       let done = false;

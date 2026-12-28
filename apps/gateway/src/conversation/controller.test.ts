@@ -7,6 +7,7 @@ import {
   type AgentEvent,
   type StatusMessage,
   type UserTurn,
+  agentFailureReasonSchema,
 } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
@@ -5825,6 +5826,283 @@ describe('ConversationController an agent that fails before any words', () => {
     p.agent.push({ type: 'error', code: 'agent_failed' });
     await flushMicrotasks();
     expect(failedLine(p.speech)).toEqual([]);
+  });
+});
+
+// The caller hears why, when a stable code says so, and never the agent's own words.
+describe('ConversationController an agent that fails for a known reason', () => {
+  const REASONS = agentFailureReasonSchema.options;
+  const ENGLISH = new Set<string>([
+    ...REASONS.map((reason) => LINES.en.failed[reason]),
+    LINES.en.agentFailed,
+    LINES.en.replyBroken,
+    LINES.en.noAnswer,
+  ]);
+  /** Every failure line spoken, in order. */
+  const failures = (speech: RecordingSpeech, lines: ReadonlySet<string> = ENGLISH) =>
+    speech.calls.flatMap((c) => {
+      const text = /^append \S+ (.*)$/s.exec(c)?.[1];
+      return text !== undefined && lines.has(text) ? [text] : [];
+    });
+  const { failed } = LINES.en;
+
+  async function asked(
+    options: { onComputer?: boolean; extra?: Parameters<typeof setup>[3] } = {},
+  ) {
+    const adapter = new ScriptedAdapter();
+    if (options.onComputer ?? true) adapter.name = 'cord-connector';
+    const p = setup(adapter, undefined, undefined, options.extra);
+    p.conversation.userSpeechStarted();
+    p.conversation.userTurn('tell me about the build');
+    await flushMicrotasks();
+    return { ...p, agent: p.adapter.channels[0]! };
+  }
+  const fail = async (agent: ScriptedAdapter['channels'][0], code: string) => {
+    agent.push({ type: 'error', code });
+    await flushMicrotasks();
+  };
+
+  it.each([
+    ['agent_signed_out', 'sign_in_expired'],
+    ['agent_key_missing', 'sign_in_expired'],
+    ['agent_usage_limit', 'usage_limit'],
+    ['agent_unavailable', 'agent_not_running'],
+    ['agent_provider_error', 'provider_error'],
+  ] as const)('%s: says so once, and tells the phone', async (code, reason) => {
+    for (const language of ['en', 'ta'] as const) {
+      const p = await asked();
+      p.conversation.setLanguage(language);
+      await fail(p.agent, code);
+      p.scheduler.advance(120_000);
+      await flushMicrotasks();
+      const lines = LINES[language];
+      const all = new Set([...Object.values(lines.failed), lines.agentFailed, lines.replyBroken]);
+      expect(failures(p.speech, all)).toEqual([lines.failed[reason]]);
+      expect(p.of('notice')).toEqual([
+        { v: 1, type: 'notice', call_id: CALL_ID, code: 'agent_failed', reason },
+      ]);
+      expect(p.logger.events.map((e) => e.fields)).toContainEqual(
+        expect.objectContaining({ event: 'no_answer_line', reason: 'failed', why: reason }),
+      );
+    }
+  });
+
+  it.each(['agent_failed', 'constructor', 'key sk-123 refused by example.com'])(
+    'an unknown code (%s) keeps the general line, and its text goes nowhere',
+    async (code) => {
+      const p = await asked();
+      await fail(p.agent, code);
+      expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+      expect(p.of('notice')).toEqual([
+        { v: 1, type: 'notice', call_id: CALL_ID, code: 'agent_failed' },
+      ]);
+      if (code.includes(' '))
+        expect(p.speech.calls.join() + JSON.stringify(p.sent)).not.toContain(code);
+    },
+  );
+
+  it.each([
+    ['connection_lost', 'computer_offline', 'agent_failed'],
+    ['agent_offline', 'computer_offline', 'agent_failed'],
+    ['agent_not_on_computer', 'agent_not_running', 'agent_failed'],
+  ] as const)('the computer going away (%s) is named, once', async (code, reason, notice) => {
+    const p = await asked();
+    p.agent.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'Bash' });
+    p.agent.fail(new AdapterError(code));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([failed[reason]]);
+    expect(p.of('notice')).toEqual([expect.objectContaining({ code: notice, reason })]);
+    // The phone rejoins, and the computer is back: the old failure is not said again.
+    p.conversation.speechState('gen_1', 'finished');
+    p.conversation.resendFloor();
+    p.conversation.userSpeechStarted();
+    p.conversation.userTurn('what about the tests');
+    await flushMicrotasks();
+    p.adapter.channels[1]!.text('They pass. ');
+    p.adapter.channels[1]!.done();
+    await flushMicrotasks();
+    expect(failures(p.speech)).toHaveLength(1);
+    expect(p.of('notice')).toHaveLength(1);
+  });
+
+  it('a computer that cannot be reached for a later turn keeps the unreachable notice', async () => {
+    const p = await asked();
+    p.agent.text('Done. ');
+    p.agent.done();
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'finished');
+    p.conversation.userTurn('what about the tests');
+    await flushMicrotasks();
+    p.adapter.channels[1]!.fail(new AdapterError('connection_failed'));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([failed.computer_offline]);
+    expect(p.of('notice')).toEqual([
+      expect.objectContaining({ code: 'agent_unreachable', reason: 'computer_offline' }),
+    ]);
+  });
+
+  it('an agent elsewhere is never said to be on the computer', async () => {
+    for (const code of ['agent_signed_out', 'agent_unavailable']) {
+      const p = await asked({ onComputer: false });
+      await fail(p.agent, code);
+      expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+    }
+    const p = await asked({ onComputer: false });
+    p.agent.fail(new AdapterError('connection_lost'));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+    expect(p.of('notice')[0]).not.toHaveProperty('reason');
+  });
+
+  it('after part of the answer, the reason comes in place of "I lost the rest"', async () => {
+    const p = await asked();
+    p.agent.text('The first is ');
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'playing');
+    await fail(p.agent, 'agent_usage_limit');
+    expect(failures(p.speech)).toEqual([]);
+    p.conversation.speechState('gen_1', 'finished');
+    p.scheduler.advance(120_000);
+    expect(failures(p.speech)).toEqual([failed.usage_limit]);
+  });
+
+  it.each([
+    ['agent_usage_limit', LINES.en.failed.usage_limit],
+    ['agent_failed', LINES.en.replyBroken],
+  ])(
+    'part of the answer, then a noise as it ends (%s): the line waits it out',
+    async (code, line) => {
+      const p = await asked();
+      p.agent.text('The first is ');
+      await flushMicrotasks();
+      p.conversation.speechState('gen_1', 'playing');
+      await fail(p.agent, code);
+      p.conversation.userSpeechStarted();
+      p.conversation.speechState('gen_1', 'finished');
+      expect(failures(p.speech)).toEqual([]);
+      p.conversation.userSpeechDiscarded();
+      expect(failures(p.speech)).toEqual([line]);
+    },
+  );
+
+  it('waits out a noise, and the next words drop it', async () => {
+    const noise = await asked();
+    noise.conversation.userSpeechStarted();
+    await fail(noise.agent, 'agent_usage_limit');
+    expect(failures(noise.speech)).toEqual([]);
+    noise.conversation.userSpeechDiscarded();
+    expect(failures(noise.speech)).toEqual([failed.usage_limit]);
+
+    const words = await asked();
+    words.conversation.userSpeechStarted();
+    await fail(words.agent, 'agent_usage_limit');
+    words.conversation.userTurn('what about the tests');
+    await flushMicrotasks();
+    expect(failures(words.speech)).toEqual([]);
+    expect(words.adapter.channels).toHaveLength(2);
+  });
+
+  it('a barge-in on the answer: nothing over the caller, and their words go on', async () => {
+    const p = await asked();
+    p.agent.text('The first is a long one ');
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'playing');
+    p.conversation.userSpeechStarted();
+    p.conversation.userPartial('what about the weather');
+    await fail(p.agent, 'agent_usage_limit');
+    p.conversation.userTurn('what about the weather');
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([]);
+    expect(p.adapter.channels).toHaveLength(2);
+    // The same limit again: said now, once.
+    await fail(p.adapter.channels[1]!, 'agent_usage_limit');
+    expect(failures(p.speech)).toEqual([failed.usage_limit]);
+  });
+
+  it('words queued behind the failing turn are sent, without a line in between', async () => {
+    const p = await asked();
+    p.agent.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'Bash' });
+    await flushMicrotasks();
+    p.conversation.userSpeechStarted();
+    p.conversation.userTurn('and what is the weather');
+    await flushMicrotasks();
+    expect(p.adapter.channels).toHaveLength(1);
+    await fail(p.agent, 'agent_provider_error');
+    expect(failures(p.speech)).toEqual([]);
+    expect(p.adapter.channels).toHaveLength(2);
+    await fail(p.adapter.channels[1]!, 'agent_provider_error');
+    expect(failures(p.speech)).toEqual([failed.provider_error]);
+  });
+
+  it('while its own request is open: the request is closed, then one line', async () => {
+    const p = await asked();
+    p.agent.push({
+      type: 'approval.required',
+      approval_id: 'apr_1',
+      action: 'delete_files',
+      title: 'Delete files',
+    });
+    await flushMicrotasks();
+    await fail(p.agent, 'agent_signed_out');
+    expect(p.of('approval_resolved')).toEqual([
+      expect.objectContaining({ approval_id: 'apr_1', decision: 'deny' }),
+    ]);
+    p.scheduler.advance(120_000);
+    expect(failures(p.speech)).toEqual([failed.sign_in_expired]);
+  });
+
+  it('a timeout keeps its own line', async () => {
+    const p = await asked();
+    p.scheduler.advance(AGENT_TIMEOUTS.firstEventMs);
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([LINES.en.noAnswer]);
+    expect(p.of('notice')[0]).not.toHaveProperty('reason');
+  });
+
+  it.each(REASONS)('the echo of the %s line is not a turn, in any language', async (reason) => {
+    const code = {
+      sign_in_expired: 'agent_signed_out',
+      usage_limit: 'agent_usage_limit',
+      agent_not_running: 'agent_unavailable',
+      provider_error: 'agent_provider_error',
+      computer_offline: 'connection_lost',
+    }[reason];
+    for (const language of Object.keys(LINES) as (keyof typeof LINES)[]) {
+      const p = await asked();
+      p.conversation.setLanguage(language);
+      await fail(p.agent, code);
+      const id = `gen_${p.speech.calls.filter((c) => c.startsWith('begin')).length}`;
+      p.conversation.speechState(id, 'playing');
+      p.speech.totals.set(id, 5_000);
+      const line = LINES[language].failed[reason];
+      p.conversation.userSpeechStarted();
+      // The phone's speaker is heard as it plays, and all of it is taken for the caller's words.
+      for (let played = 500; played <= 5_000; played += 500) {
+        p.speech.played.set(id, played);
+        p.scheduler.advance(500);
+        const heard = line.slice(0, Math.floor((line.length * played) / 5_000));
+        // Whole words only, as speech recognition gives them (Japanese has no spaces).
+        p.conversation.userPartial(heard.replace(language === 'ja' ? /[A-Z]+$/ : /\S*$/, ''));
+      }
+      p.conversation.userTurn(line);
+      await flushMicrotasks();
+      expect(p.adapter.channels, `${language}: ${line}`).toHaveLength(1);
+    }
+  });
+
+  it('twenty failures in a row: one line each, never two at once', async () => {
+    const p = await asked();
+    for (let i = 0; i < 20; i += 1) {
+      await fail(p.adapter.channels[i]!, i % 2 === 0 ? 'agent_usage_limit' : 'agent_failed');
+      expect(failures(p.speech)).toHaveLength(i + 1);
+      p.conversation.speechState(`gen_${i + 1}`, 'playing');
+      p.conversation.speechState(`gen_${i + 1}`, 'finished');
+      p.scheduler.advance(10_000);
+      p.conversation.userSpeechStarted();
+      p.conversation.userTurn(`please try number ${i} again`);
+      await flushMicrotasks();
+    }
+    expect(p.speech.calls.filter((c) => c.startsWith('cancel'))).toEqual([]);
   });
 });
 

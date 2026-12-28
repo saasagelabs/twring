@@ -3,7 +3,9 @@ import { INTERRUPTION_KEYTERMS } from '@twring/config/gateway';
 import {
   AGENT_HANGUP_LINGER_MS,
   HANGUP_MARKERS,
+  agentFailureReason,
   type AgentEvent,
+  type AgentFailureReason,
   type CallTranscript,
   type FloorMessage,
   type StatusMessage,
@@ -605,6 +607,8 @@ interface Turn {
   replyBroken: boolean;
   /** The agent ran out of time, or failed, before any words: once the turn is over, Twring says so. */
   noAnswer: 'timeout' | 'failed' | 'unread' | undefined;
+  /** Why the agent failed, when its code says so: the line about it names the reason. */
+  failureReason?: AgentFailureReason;
   /** The rest of this answer is only on the screen: the voice was lost or cannot read it (ADR-069). */
   unread: boolean;
   /** Twring already told the caller this turn's request was not approved. */
@@ -743,7 +747,13 @@ export class ConversationController {
   /** A progress line, "Okay, stopped." (ADR-028) or an acknowledgement (ADR-032) playing. */
   private cue: Cue | undefined;
   /** A "no answer" line still owed: it waits for the caller's noise, or another line, to end. */
-  private owedLine: { turnId: string; reason: 'timeout' | 'failed' | 'unread' } | undefined;
+  private owedLine:
+    | {
+        turnId: string;
+        reason: 'timeout' | 'failed' | 'unread' | 'broken';
+        why?: AgentFailureReason;
+      }
+    | undefined;
   /** Acknowledgements spoken this call, to take turns between the lines (ADR-032). */
   private acks = 0;
   private language: LineLanguage;
@@ -2291,6 +2301,7 @@ export class ConversationController {
         },
         'agent stream failed',
       );
+      let reason: AgentFailureReason | undefined;
       if (isAdapterError(error)) {
         // 401 always means the credentials are wrong. A 403 or an agent never reached ends the call
         // only while no turn has been answered yet (likely a bad setup); later it fails the turn.
@@ -2301,13 +2312,18 @@ export class ConversationController {
           this.options.onAgentUnusable?.(error.code);
           return;
         }
+        reason = this.failureReason(error.code);
         if (error.code === 'connection_failed') {
-          this.finishAgent(turn, 'failed', 'agent_unreachable');
+          this.finishAgent(turn, 'failed', 'agent_unreachable', reason);
           return;
         }
       }
-      this.finishAgent(turn, 'failed');
+      this.finishAgent(turn, 'failed', undefined, reason);
     }
+  }
+
+  private failureReason(code: string): AgentFailureReason | undefined {
+    return agentFailureReason(code, this.options.adapter.name === 'cord-connector');
   }
 
   private onAgentEvent(turn: Turn, event: AgentEvent): void {
@@ -2358,7 +2374,7 @@ export class ConversationController {
         return;
       case 'error':
         this.log('agent_error', { turn_id: turn.id, code: event.code });
-        this.finishAgent(turn, 'failed');
+        this.finishAgent(turn, 'failed', undefined, this.failureReason(event.code));
         return;
       case 'done':
         this.finishAgent(turn, event.status === 'failed' ? 'failed' : 'completed');
@@ -2738,8 +2754,10 @@ export class ConversationController {
     turn: Turn,
     outcome: 'completed' | 'failed' | 'timeout',
     failureNotice: 'agent_failed' | 'agent_unreachable' = 'agent_failed',
+    failureReason?: AgentFailureReason,
   ): void {
     if (turn.agentDone) return;
+    if (failureReason !== undefined) turn.failureReason = failureReason;
     if (turn.approval !== undefined) this.resolveApproval(turn.approval.id, 'deny', 'call_end');
     turn.agentDone = true;
     turn.answered = outcome === 'completed';
@@ -2777,6 +2795,7 @@ export class ConversationController {
         type: 'notice',
         call_id: this.options.callId,
         code: outcome === 'timeout' ? 'agent_timeout' : failureNotice,
+        ...(failureReason !== undefined && { reason: failureReason }),
       });
       // Stop the agent working on a turn Twring has given up on.
       // A timeout goes on the wire as turn.cancel reason `timeout`.
@@ -2914,19 +2933,21 @@ export class ConversationController {
     }
     this.updateFloor();
     if (!turn.muted && !turn.yielded && !this.closed) {
-      if (turn.noAnswer !== undefined) {
-        this.owedLine = { turnId: turn.id, reason: turn.noAnswer };
+      const reason = turn.noAnswer ?? (turn.replyBroken ? 'broken' : undefined);
+      if (reason !== undefined) {
+        const why = turn.failureReason;
+        this.owedLine = { turnId: turn.id, reason, ...(why !== undefined && { why }) };
         this.sayOwedLine();
-      } else if (turn.replyBroken && !this.userSpeaking)
-        this.speakCue(() => LINES[this.language].replyBroken, 'reply_broken');
+      }
     }
     // Hang up only after a reply the owner heard to the end; a barge-in means they want to talk.
     if (turn.hangupRequested && !turn.muted && !turn.yielded) this.scheduleHangup();
   }
 
   /**
-   * Says that no answer is coming, once nobody is talking and no other Twring line plays. A noise at
-   * the moment the agent failed must not leave the caller in silence; their next words drop it.
+   * Says that no answer, or no more of it, is coming, and why when that is known, once nobody is
+   * talking and no other Twring line plays. A noise at the moment the agent failed must not leave the
+   * caller in silence; their next words drop it.
    */
   private sayOwedLine(): void {
     const owed = this.owedLine;
@@ -2940,13 +2961,20 @@ export class ConversationController {
     )
       return;
     this.owedLine = undefined;
-    const { reason } = owed;
+    const { reason, why } = owed;
     this.speakCue(() => {
       const lines = LINES[this.language];
       if (reason === 'timeout') return lines.noAnswer;
-      return (reason === 'unread' ? lines.answerOnScreen : undefined) ?? lines.agentFailed;
+      // Not a reason for text that is on the screen: that answer did come.
+      if (reason === 'unread') return lines.answerOnScreen ?? lines.agentFailed;
+      if (why !== undefined) return lines.failed[why];
+      return reason === 'broken' ? lines.replyBroken : lines.agentFailed;
     }, 'reply_broken');
-    this.log('no_answer_line', { turn_id: owed.turnId, reason: owed.reason });
+    this.log(reason === 'broken' ? 'reply_broken_line' : 'no_answer_line', {
+      turn_id: owed.turnId,
+      reason,
+      ...(why !== undefined && { why }),
+    });
   }
 
   /**

@@ -220,7 +220,11 @@ export class CodexAdapter implements LocalAgentAdapter {
       if (printed) this.resuming = false;
     };
     child.once('exit', onExit);
-    child.once('error', () => onExit(null));
+    child.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT')
+        failure ??= new LocalAgentError('agent_unavailable', 'Codex was not found');
+      onExit(null);
+    });
     const onAbort = () => {
       // `codex exec` has no documented interrupt: stopping the process is the cancel.
       child.killTree();

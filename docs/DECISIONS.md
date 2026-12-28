@@ -1004,6 +1004,32 @@ unchanged" above. In production 43 such failures in 11 days were followed by sil
 Twring line, to end; the caller's next words drop it. A failure is not announced after the caller
 (or the approval timeout) refused the agent's request, or when the agent asked to hang up.
 
+### Amendment (2026-12-29, owner-approved): say why the agent failed
+
+"Something went wrong" left callers asking again and again for something only they could fix.
+
+- **A closed list.** `agentFailureReason` (`packages/contracts/src/agent.ts`) turns a stable code into
+  one of five reasons: `sign_in_expired`, `usage_limit`, `agent_not_running`, `computer_offline`,
+  `provider_error`. Only these reach the voice, the phone and the new log field. An agent's own text
+  is never spoken or shown. An unknown code, or one that could mean two things, keeps the general line.
+- **Reasons that speak of "your computer"** are used only for an agent that runs there
+  (`cord-connector`). `usage_limit` and `provider_error` hold for any agent that sends
+  `agent_usage_limit` or `agent_provider_error`.
+- **One line per failed turn**, in the call's language, in place of the general line, and also in
+  place of "I lost the rest of that answer." when part of it was heard. A timeout keeps its own line.
+  When the line is said is as above. New: a failure after part of an answer now also waits out a
+  noise instead of staying silent. Words queued behind the failed turn are sent, with no line between.
+- **The notice** to the phone keeps its four codes and gains an optional `reason`. Apps built before
+  it drop the field; a value an app does not know counts as absent.
+- **What each agent can report.** Claude Code: sign-in, usage limit, model service problem (from the
+  `error` and `api_error_status` fields of its own error lines, captured from 2.1.332), not started.
+  An OpenAI-compatible agent on the computer: HTTP 401, 429 and 5xx; 403 stays general. Codex: only
+  "not found" (`codex exec --json` defines no codes for the rest). ACP: not started. Hermes and other
+  agents: nothing yet. Any agent on a computer: the computer went away.
+- Left general on purpose: Claude Code's `server_error` without a status (the computer may have no
+  internet), `model_not_found` (a setting) and `invalid_request`.
+- Logged: `why` on `no_answer_line`; `reply_broken_line` when the line follows part of an answer.
+
 ## ADR-033: Open source for adoption, subscriptions for revenue (2026-10-27)
 
 **Status:** Accepted (owner-approved: "yes add it to the ADR")

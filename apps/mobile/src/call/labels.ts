@@ -1,4 +1,9 @@
-import type { CallErrorCode, CallState, NoticeMessage } from '@twring/contracts';
+import type {
+  AgentFailureReason,
+  CallErrorCode,
+  CallState,
+  NoticeMessage,
+} from '@twring/contracts';
 
 /** Failures that mean the call never got going, whenever they are reported. */
 const NEVER_CONNECTED: ReadonlySet<CallErrorCode> = new Set<CallErrorCode>([
@@ -95,7 +100,21 @@ function looksLikeIdentifier(text: string): boolean {
  * What to tell the caller about their agent (UX_UI_SPEC §19): the last turn got no answer, or
  * (shown alongside the reply, once per call) the agent doesn't stream (ADAPTERS §12).
  */
-export function noticeText(code: NoticeMessage['code']): string {
+export function noticeText(code: NoticeMessage['code'], reason?: AgentFailureReason): string {
+  switch (reason) {
+    case 'sign_in_expired':
+      return "Your agent isn't signed in on your computer. Sign in there, then ask again.";
+    case 'usage_limit':
+      return 'Your agent has reached its usage limit. Try again later.';
+    case 'agent_not_running':
+      return "Your agent didn't start on your computer. Check it there, then ask again.";
+    case 'computer_offline':
+      return "Lost the connection to your computer. Check that it's on and online.";
+    case 'provider_error':
+      return "Your agent's model service had a problem. Ask again in a moment.";
+    case undefined:
+      break;
+  }
   switch (code) {
     case 'agent_not_streaming':
       return "This agent doesn't stream, so replies may take longer.";

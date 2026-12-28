@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-import { MAX_ACTIVITY_LABEL_CHARS, approvalActionSchema, approvalTitleSchema } from './agent';
+import {
+  MAX_ACTIVITY_LABEL_CHARS,
+  agentFailureReasonSchema,
+  approvalActionSchema,
+  approvalTitleSchema,
+} from './agent';
 
 /**
  * Media-plane signals between the gateway participant and the phone (ARCHITECTURE §6). They are
@@ -137,6 +142,8 @@ export const noticeMessageSchema = z.object({
   type: z.literal('notice'),
   call_id: z.string(),
   code: z.enum(['agent_failed', 'agent_timeout', 'agent_not_streaming', 'agent_unreachable']),
+  /** Why, when it is known. Older apps drop it; a value this build does not know counts as absent. */
+  reason: agentFailureReasonSchema.optional().catch(undefined),
 });
 export type NoticeMessage = z.infer<typeof noticeMessageSchema>;
 

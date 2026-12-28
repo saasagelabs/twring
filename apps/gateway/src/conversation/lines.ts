@@ -1,4 +1,4 @@
-import type { ApprovalAction, SpeakerLanguage } from '@twring/contracts';
+import type { AgentFailureReason, ApprovalAction, SpeakerLanguage } from '@twring/contracts';
 
 /**
  * Twring's own spoken lines in each language a person can speak (ADR-036). English is exactly
@@ -24,6 +24,8 @@ export interface Lines {
   noAnswer: string;
   /** After the agent failed before any words (an error, or its answer never came): same reason. */
   agentFailed: string;
+  /** In place of `agentFailed` or `replyBroken` when the reason is known; says no more than that. */
+  failed: Readonly<Record<AgentFailureReason, string>>;
   /** After an answer the voice cannot read (ADR-069). Only for a language a switch goes back to. */
   answerOnScreen?: string;
   /** Said once, about a minute before the plan's voice minutes end the call (ADR-057). */
@@ -166,6 +168,15 @@ export const LINES: Record<LineLanguage, Lines> = {
     noAnswer: "I didn't get an answer in time. You can ask me again.",
     agentFailed: "Something went wrong and I couldn't answer. You can ask me again.",
     answerOnScreen: "I can't read that answer out loud. It's on your screen.",
+    failed: {
+      sign_in_expired:
+        "Your agent isn't signed in on your computer. Sign in there, then ask me again.",
+      usage_limit: 'Your agent has reached its usage limit. Try again later.',
+      agent_not_running:
+        "Your agent didn't start on your computer. Check it there, then ask me again.",
+      computer_offline: "I lost the connection to your computer. Check that it's on and online.",
+      provider_error: "Your agent's model service had a problem. Ask me again in a moment.",
+    },
     minuteLeft: 'About one minute left.',
     codeOnScreen: "I've left the code on screen.",
     approvalPrompt: (agent, action) =>
@@ -182,6 +193,17 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'Lo siento, perdí el resto de esa respuesta.',
     noAnswer: 'Lo siento, la respuesta no llegó a tiempo. Puedes volver a preguntarme.',
     agentFailed: 'Lo siento, algo falló y no pude responder. Puedes volver a preguntarme.',
+    failed: {
+      sign_in_expired:
+        'Tu agente no tiene la sesión iniciada en tu computadora. Inicia sesión allí y vuelve a preguntarme.',
+      usage_limit: 'Tu agente llegó a su límite de uso. Inténtalo más tarde.',
+      agent_not_running:
+        'Tu agente no arrancó en tu computadora. Revísalo allí y vuelve a preguntarme.',
+      computer_offline:
+        'Perdí la conexión con tu computadora. Comprueba que esté encendida y conectada a internet.',
+      provider_error:
+        'El servicio de IA de tu agente tuvo un problema. Vuelve a preguntarme en un momento.',
+    },
     minuteLeft: 'Queda más o menos un minuto.',
     codeOnScreen: 'He dejado el código en la pantalla.',
     approvalPrompt: (agent, action) =>
@@ -198,6 +220,14 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'माफ़ कीजिए, उस जवाब का बाकी हिस्सा खो गया।',
     noAnswer: 'माफ़ कीजिए, समय पर जवाब नहीं मिला। आप फिर से पूछ सकते हैं।',
     agentFailed: 'माफ़ कीजिए, कुछ गड़बड़ हो गई और जवाब नहीं मिल पाया। आप फिर से पूछ सकते हैं।',
+    failed: {
+      sign_in_expired: 'आपके कंप्यूटर पर एजेंट साइन इन नहीं है। वहाँ साइन इन करके मुझसे फिर पूछिए।',
+      usage_limit: 'आपके एजेंट की इस्तेमाल की सीमा पूरी हो गई है। थोड़ी देर बाद कोशिश कीजिए।',
+      agent_not_running: 'आपके कंप्यूटर पर एजेंट शुरू नहीं हुआ। वहाँ देखकर मुझसे फिर पूछिए।',
+      computer_offline:
+        'आपके कंप्यूटर से संपर्क टूट गया। देखिए कि वह चालू है और इंटरनेट से जुड़ा है।',
+      provider_error: 'आपके एजेंट की एआई सेवा में दिक्कत आई। थोड़ी देर में मुझसे फिर पूछिए।',
+    },
     minuteLeft: 'लगभग एक मिनट बाकी है।',
     codeOnScreen: 'कोड स्क्रीन पर छोड़ दिया है।',
     approvalPrompt: (agent, action) =>
@@ -215,6 +245,17 @@ export const LINES: Record<LineLanguage, Lines> = {
     noAnswer: "Désolé, la réponse n'est pas arrivée à temps. Vous pouvez me redemander.",
     agentFailed:
       "Désolé, un problème est survenu et je n'ai pas pu répondre. Vous pouvez me redemander.",
+    failed: {
+      sign_in_expired:
+        "Votre agent n'est pas connecté à son compte sur votre ordinateur. Connectez-le là-bas, puis redemandez-moi.",
+      usage_limit: "Votre agent a atteint sa limite d'utilisation. Réessayez plus tard.",
+      agent_not_running:
+        "Votre agent n'a pas démarré sur votre ordinateur. Vérifiez là-bas, puis redemandez-moi.",
+      computer_offline:
+        "J'ai perdu la connexion avec votre ordinateur. Vérifiez qu'il est allumé et connecté à Internet.",
+      provider_error:
+        "Le service d'IA de votre agent a eu un problème. Redemandez-moi dans un instant.",
+    },
     minuteLeft: 'Il reste environ une minute.',
     codeOnScreen: "J'ai laissé le code à l'écran.",
     approvalPrompt: (agent, action) =>
@@ -232,6 +273,18 @@ export const LINES: Record<LineLanguage, Lines> = {
     noAnswer:
       'Entschuldigung, die Antwort kam nicht rechtzeitig. Sie können mich noch einmal fragen.',
     agentFailed: 'Entschuldigung, da ist etwas schiefgegangen. Sie können mich noch einmal fragen.',
+    failed: {
+      sign_in_expired:
+        'Ihr Agent ist auf Ihrem Computer nicht angemeldet. Melden Sie ihn dort an und fragen Sie mich dann noch einmal.',
+      usage_limit:
+        'Ihr Agent hat sein Nutzungslimit erreicht. Versuchen Sie es später noch einmal.',
+      agent_not_running:
+        'Ihr Agent ist auf Ihrem Computer nicht gestartet. Sehen Sie dort nach und fragen Sie mich dann noch einmal.',
+      computer_offline:
+        'Ich habe die Verbindung zu Ihrem Computer verloren. Prüfen Sie, ob er an und online ist.',
+      provider_error:
+        'Der KI-Dienst Ihres Agenten hatte ein Problem. Fragen Sie mich gleich noch einmal.',
+    },
     minuteLeft: 'Noch etwa eine Minute.',
     codeOnScreen: 'Den Code habe ich auf dem Bildschirm gelassen.',
     approvalPrompt: (agent, action) =>
@@ -248,6 +301,17 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'Извините, остаток этого ответа потерялся.',
     noAnswer: 'Извините, ответ не пришёл вовремя. Можете спросить ещё раз.',
     agentFailed: 'Извините, произошла ошибка, и ответить не получилось. Можете спросить ещё раз.',
+    failed: {
+      sign_in_expired:
+        'На вашем компьютере не выполнен вход в аккаунт агента. Войдите там и спросите меня ещё раз.',
+      usage_limit: 'Ваш агент исчерпал лимит использования. Попробуйте позже.',
+      agent_not_running:
+        'Агент не запустился на вашем компьютере. Проверьте его там и спросите меня ещё раз.',
+      computer_offline:
+        'Связь с вашим компьютером прервалась. Проверьте, что он включён и подключён к интернету.',
+      provider_error:
+        'В ИИ-сервисе вашего агента произошёл сбой. Спросите меня ещё раз чуть позже.',
+    },
     minuteLeft: 'Осталась примерно минута.',
     codeOnScreen: 'Код можно посмотреть на экране.',
     approvalPrompt: (agent, action) =>
@@ -265,6 +329,17 @@ export const LINES: Record<LineLanguage, Lines> = {
     noAnswer: 'Desculpe, a resposta não chegou a tempo. Você pode me perguntar de novo.',
     agentFailed:
       'Desculpe, algo deu errado e não consegui responder. Você pode me perguntar de novo.',
+    failed: {
+      sign_in_expired:
+        'Seu agente não está com a conta conectada no seu computador. Entre na conta por lá e me pergunte de novo.',
+      usage_limit: 'Seu agente atingiu o limite de uso. Tente mais tarde.',
+      agent_not_running:
+        'Seu agente não iniciou no seu computador. Verifique por lá e me pergunte de novo.',
+      computer_offline:
+        'Perdi a conexão com o seu computador. Veja se ele está ligado e com internet.',
+      provider_error:
+        'O serviço de IA do seu agente teve um problema. Me pergunte de novo daqui a pouco.',
+    },
     minuteLeft: 'Falta mais ou menos um minuto.',
     codeOnScreen: 'Deixei o código na tela.',
     approvalPrompt: (agent, action) =>
@@ -281,6 +356,17 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'すみません、その回答の続きが途切れました。',
     noAnswer: 'すみません、時間内に回答が届きませんでした。もう一度聞いてください。',
     agentFailed: 'すみません、問題が起きて回答できませんでした。もう一度聞いてください。',
+    failed: {
+      sign_in_expired:
+        'パソコンでエージェントがサインインしていません。パソコンでサインインしてから、もう一度聞いてください。',
+      usage_limit: 'エージェントが利用上限に達しました。しばらくしてからもう一度お試しください。',
+      agent_not_running:
+        'パソコンでエージェントが起動しませんでした。パソコンで確認してから、もう一度聞いてください。',
+      computer_offline:
+        'パソコンとの接続が切れました。電源が入っていて、インターネットにつながっているか確認してください。',
+      provider_error:
+        'エージェントのAIサービスで問題が起きました。少ししてからもう一度聞いてください。',
+    },
     minuteLeft: '残りあと1分ほどです。',
     codeOnScreen: 'コードは画面に表示しています。',
     approvalPrompt: (agent, action) =>
@@ -298,6 +384,17 @@ export const LINES: Record<LineLanguage, Lines> = {
     noAnswer: 'Scusa, la risposta non è arrivata in tempo. Puoi chiedermelo di nuovo.',
     agentFailed:
       'Scusa, qualcosa è andato storto e non sono riuscito a rispondere. Puoi chiedermelo di nuovo.',
+    failed: {
+      sign_in_expired:
+        "Il tuo agente non ha effettuato l'accesso sul tuo computer. Accedi da lì e poi chiedimelo di nuovo.",
+      usage_limit: 'Il tuo agente ha raggiunto il limite di utilizzo. Riprova più tardi.',
+      agent_not_running:
+        'Il tuo agente non si è avviato sul tuo computer. Controlla lì e poi chiedimelo di nuovo.',
+      computer_offline:
+        'Ho perso la connessione con il tuo computer. Controlla che sia acceso e connesso a Internet.',
+      provider_error:
+        'Il servizio di IA del tuo agente ha avuto un problema. Chiedimelo di nuovo tra poco.',
+    },
     minuteLeft: 'Manca circa un minuto.',
     codeOnScreen: 'Ho lasciato il codice sullo schermo.',
     approvalPrompt: (agent, action) =>
@@ -315,6 +412,16 @@ export const LINES: Record<LineLanguage, Lines> = {
     noAnswer: 'Excuses, het antwoord kwam niet op tijd. Je kunt het me opnieuw vragen.',
     agentFailed:
       'Excuses, er ging iets mis en ik kon niet antwoorden. Je kunt het me opnieuw vragen.',
+    failed: {
+      sign_in_expired:
+        'Je agent is niet ingelogd op je computer. Log daar in en vraag het me dan opnieuw.',
+      usage_limit: 'Je agent heeft zijn gebruikslimiet bereikt. Probeer het later opnieuw.',
+      agent_not_running:
+        'Je agent is niet gestart op je computer. Kijk daar even en vraag het me dan opnieuw.',
+      computer_offline:
+        'Ik ben de verbinding met je computer kwijt. Kijk of hij aanstaat en online is.',
+      provider_error: 'De AI-dienst van je agent had een probleem. Vraag het me zo nog eens.',
+    },
     minuteLeft: 'Nog ongeveer een minuut.',
     codeOnScreen: 'De code staat op het scherm.',
     approvalPrompt: (agent, action) =>
@@ -331,6 +438,16 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'Maaf, sisa jawaban tadi terputus.',
     noAnswer: 'Maaf, jawabannya tidak datang tepat waktu. Silakan tanya lagi.',
     agentFailed: 'Maaf, ada masalah dan saya tidak bisa menjawab. Silakan tanya lagi.',
+    failed: {
+      sign_in_expired:
+        'Agen Anda belum masuk ke akunnya di komputer Anda. Masuk dulu di sana, lalu tanya saya lagi.',
+      usage_limit: 'Agen Anda sudah mencapai batas pemakaian. Coba lagi nanti.',
+      agent_not_running:
+        'Agen Anda tidak bisa mulai di komputer Anda. Periksa di sana, lalu tanya saya lagi.',
+      computer_offline:
+        'Koneksi ke komputer Anda terputus. Pastikan komputernya menyala dan terhubung ke internet.',
+      provider_error: 'Layanan AI agen Anda sedang bermasalah. Tanya saya lagi sebentar lagi.',
+    },
     minuteLeft: 'Waktu tersisa sekitar satu menit.',
     codeOnScreen: 'Kodenya saya tampilkan di layar.',
     approvalPrompt: (agent, action) =>
@@ -339,7 +456,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     approvalTimeout: 'Tidak ada jawaban, jadi saya menolaknya.',
     approvalDenied: 'Baik, saya menolaknya.',
   },
-  // The owner approved the wording (2026-12-28).
+  // The owner approved the wording (2026-12-28), except `failed`, which waits for approval.
   ta: {
     ack: [
       'சரி, இதோ பார்க்கிறேன்.',
@@ -352,6 +469,18 @@ export const LINES: Record<LineLanguage, Lines> = {
     replyBroken: 'மன்னிக்கவும், அந்தப் பதிலின் மீதி கிடைக்கவில்லை.',
     noAnswer: 'மன்னிக்கவும், சரியான நேரத்தில் பதில் வரவில்லை. மீண்டும் கேட்கலாம்.',
     agentFailed: 'மன்னிக்கவும், ஏதோ தவறு நடந்ததால் பதில் சொல்ல முடியவில்லை. மீண்டும் கேட்கலாம்.',
+    failed: {
+      sign_in_expired:
+        'உங்கள் கணினியில் ஏஜென்ட் உள்நுழையவில்லை. அங்கே உள்நுழைந்து, மீண்டும் கேளுங்கள்.',
+      usage_limit:
+        'உங்கள் ஏஜென்ட்டின் பயன்பாட்டு வரம்பு முடிந்துவிட்டது. சிறிது நேரம் கழித்து முயற்சிக்கவும்.',
+      agent_not_running:
+        'உங்கள் கணினியில் ஏஜென்ட் தொடங்கவில்லை. அங்கே சரிபார்த்து, மீண்டும் கேளுங்கள்.',
+      computer_offline:
+        'உங்கள் கணினியுடன் இணைப்பு துண்டிக்கப்பட்டது. அது இயங்குகிறதா, இணையத்தில் உள்ளதா என்று பாருங்கள்.',
+      provider_error:
+        'ஏஜென்ட்டின் மாடல் சேவையில் சிக்கல் ஏற்பட்டது. சிறிது நேரம் கழித்து மீண்டும் கேளுங்கள்.',
+    },
     minuteLeft: 'இன்னும் சுமார் ஒரு நிமிடம் மட்டுமே உள்ளது.',
     codeOnScreen: 'குறியீட்டைத் திரையில் காட்டியுள்ளேன்.',
     approvalPrompt: (agent, action) =>
