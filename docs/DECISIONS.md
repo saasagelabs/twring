@@ -2954,15 +2954,19 @@ new type in it would make the whole chat fail to load, and an older computer dro
   `message` of `unsupported_file_type` (415), and the app, the connector and the Hermes plugin show it.
 - **The check** (`apps/gateway/src/files/office.ts`) reads the zip's directory from memory, writes nothing
   to disk, and opens only what decides, each with its own cap and one for the whole file: the list of
-  content types (256 KB), every list of relationships, links to other workbooks, and the workbooks Word
+  content types (512 KB), every list of relationships, links to other workbooks, and the workbooks Word
   keeps for its charts, which must pass the same check as a sent workbook (one level only). Every entry's
   own header must agree with the directory, entries may not overlap, and nothing may sit before, between
   or after them.
 - **What a file brings in from outside** is refused: a template on the web or a server, objects, frames,
-  sub-documents, chunks, and an Excel link to a program (`ddeLink`, `oleLink`). Allowed, because ordinary
-  files have them: web links, pictures on the web, links to other workbooks, a template on the person's
-  own disk, and the workbook a Word chart was linked to (on the web or their own disk).
-- **Also refused:** rich text and parts named like a program (`.exe`, `.js` and so on).
+  sub-documents, and an Excel link to a program (`ddeLink`, `oleLink`, looked for in the whole part).
+  Allowed, because ordinary files have them: web links, pictures on the web or the person's own disk,
+  links to other workbooks (only from Excel's own link parts), the workbook a Word chart was linked to (on
+  the web or their own disk), and on their own disk a template, mail-merge data and a pasted link.
+- **The settings part is held to more:** Word takes its template from there without looking at the kind of
+  link, so every outside link in it must be on the person's own disk.
+- **Also refused:** rich text, web pages and other documents Word would read into this one (`altChunk`), and
+  parts named like a program (`.exe`, `.js` and so on).
 - **Looser than first planned, because ordinary programs need it:** sizes after the data (streamed zips),
   extra fields, a zip64 field in an entry's own header, folders written with a backslash (older .NET),
   a main part under another name (Word on the web), a type listed but not used (SheetJS), printer
@@ -2981,6 +2985,10 @@ new type in it would make the whole chat fail to load, and an older computer dro
 
 - Connections, web add-ins and `DDEAUTO` fields stay allowed: Office asks before running them.
 - A picture on the web is fetched when the document is opened, which tells its server so.
+- A path on the person's own disk may be a network drive with a letter; the check cannot tell.
+- A document with more than 200 charts that keep their numbers is refused as too large.
+- A workbook whose saved copy of other workbooks opens to more than 16 MB is refused as too large.
+- Documents that a program made with `altChunk` are refused until Word has opened and saved them.
 - The check does not read every part's content. Twring never opens a file itself: the person's own Word or
   Excel does, with its own protections.
 
