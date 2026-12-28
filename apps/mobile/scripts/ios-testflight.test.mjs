@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -166,6 +167,81 @@ describe('ios-testflight.sh check-env for the staging app', () => {
       const { status, stderr } = run({ ...STAGING, EXPO_PUBLIC_API_BASE_URL: address });
       expect(status).toBe(1);
       expect(stderr).toContain('STAGING_API_BASE_URL');
+    },
+  );
+});
+
+describe('ios-testflight.sh upload', () => {
+  const TIMED_OUT = "Error: (null) 'The file Defaults.properties could not be opened.'";
+
+  /** Runs the upload with a stand-in xcrun that fails with `error` for the first `failures` calls. */
+  function upload(failures, error) {
+    const dir = mkdtempSync(join(tmpdir(), 'ios-upload-'));
+    try {
+      const posix = (path) => path.replaceAll('\\', '/');
+      const bin = join(dir, 'bin');
+      const calls = join(dir, 'calls');
+      for (const name of ['bin', 'home', 'ios-export']) mkdirSync(join(dir, name));
+      writeFileSync(join(dir, 'ios-export', 'Twring.ipa'), 'ipa');
+      writeFileSync(join(dir, 'key.p8'), 'secret-key');
+      writeFileSync(calls, '');
+      writeFileSync(
+        join(bin, 'xcrun'),
+        `#!/usr/bin/env bash
+[ "$1" != --find ] || exit 0
+echo call >>"$CALLS"
+[ "$(wc -l <"$CALLS")" -gt ${failures} ] || { echo "$ALTOOL_ERROR" >&2; exit 7; }
+echo "UPLOAD SUCCEEDED"
+`,
+        { mode: 0o755 },
+      );
+      const result = spawnSync(bash, [script, 'upload'], {
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+          HOME: posix(join(dir, 'home')),
+          RUNNER_TEMP: posix(dir),
+          ASC_KEY_P8_PATH: posix(join(dir, 'key.p8')),
+          ASC_KEY_ID: 'k',
+          ASC_ISSUER_ID: 'i',
+          IOS_BUILD_NUMBER: '45',
+          UPLOAD_RETRY_PAUSE_S: '0',
+          APP_VARIANT: 'production',
+          CALLS: posix(calls),
+          ALTOOL_ERROR: error,
+        },
+        encoding: 'utf8',
+      });
+      return { ...result, calls: readFileSync(calls, 'utf8').split('\n').length - 1 };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  itRunsScript('uploads once when it works', () => {
+    const { status, stdout, calls } = upload(0, '');
+    expect({ status, calls }).toEqual({ status: 0, calls: 1 });
+    expect(stdout).toContain('Uploaded build 45');
+  });
+
+  itRunsScript('tries again when Apple did not answer before anything was sent', () => {
+    const { status, stdout, calls } = upload(2, TIMED_OUT);
+    expect({ status, calls }).toEqual({ status: 0, calls: 3 });
+    expect(stdout).toContain('Uploaded build 45');
+  });
+
+  itRunsScript('gives up after five tries, with the error of altool', () => {
+    const { status, stdout, calls } = upload(9, TIMED_OUT);
+    expect({ status, calls }).toEqual({ status: 7, calls: 5 });
+    expect(stdout).not.toContain('Uploaded build');
+  });
+
+  itRunsScript.each(['Unable to authenticate. (-19209)', `UPLOAD FAILED. ${TIMED_OUT}`])(
+    'never repeats any other failure: %s',
+    (error) => {
+      const { status, stdout, calls } = upload(9, error);
+      expect({ status, calls }).toEqual({ status: 7, calls: 1 });
+      expect(stdout).not.toContain('Uploaded build');
     },
   );
 });
