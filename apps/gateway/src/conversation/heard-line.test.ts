@@ -98,6 +98,7 @@ interface Inside {
     muted: boolean;
     agentDone: boolean;
     approval?: object;
+    heardLineAt?: number;
     generationId?: string;
     heldSpeech: string;
   };
@@ -493,16 +494,35 @@ describe('the heard-line after talking over a working agent (ADR-028)', () => {
     expect(t.heard()).toHaveLength(1);
   });
 
-  it('after an answer that was heard, it waits as long as the generic line would', async () => {
+  it('a generic line said while the heard-line waits takes its place; the gaps follow it', async () => {
     const t = await quietAndQueued();
     await t.runs[0]!.text('Two meetings today. ');
     await t.runs[0]!.tool();
     await t.wait(12_000);
-    expect(t.heard()).toEqual([]);
+    expect(t.lines()).toEqual([]);
+    await t.wait(400_000);
+    const lines = t.lines();
+    expect(lines.map((line) => line.kind)).toEqual(['generic', 'generic', 'generic', 'generic']);
+    expect(lines.slice(1).map((line, n) => line.at - lines[n]!.at)).toEqual([
+      FIRST_GAP,
+      SECOND_GAP,
+      LAST_GAP,
+    ]);
+  });
+
+  it('after a long answer in one stretch it waits 45 s, as after a short one', async () => {
+    const t = setup({ audioMs: 60_000 });
+    await t.say(REQUEST);
+    // Named before the words, so no ordinary line comes after the answer.
+    await t.runs[0]!.tool('Reading files');
+    await t.wait(5_000);
+    expect(t.lines().map((line) => line.kind)).toEqual(['label']);
+    await t.say(MORE);
+    await t.runs[0]!.text('Here is everything about your day. ');
+    const over = t.now() + START_MS + 60_000;
+    await t.runs[0]!.tool('Reading files');
     await t.wait(120_000);
-    expect(t.heard()).toHaveLength(1);
-    const generic = t.lines().find((line) => line.kind === 'generic')!;
-    expect(t.heard()[0]!.at - generic.at).toBeGreaterThanOrEqual(FIRST_GAP);
+    expect(t.heard().map((line) => line.at)).toEqual([over + FIRST_GAP]);
   });
 
   it('plays as soon as a phone that was away for a moment is back', async () => {
@@ -586,18 +606,16 @@ describe('the heard-line after talking over a working agent (ADR-028)', () => {
     expect(t.heard()).toHaveLength(1);
   });
 
-  it('a "hello?" that used up the last line leaves no other to come', async () => {
-    const t = await quietAndQueued();
+  it('a "hello?" that used up the last line of a turn with no heard-line leaves no other', async () => {
+    const t = await quietAndQueued({ heardLine: false });
     for (const label of ['Reading files', 'Running a command', 'Searching the web']) {
       await t.runs[0]!.tool(label);
       await t.wait(20_000);
     }
-    t.phone.loud = true;
-    await t.wait(60_000);
     await t.say('hello?');
     await t.wait(800);
-    t.phone.loud = false;
     expect(t.events('progress_line')).toHaveLength(MAX_PROGRESS_LINES);
+    await t.runs[0]!.tool('Writing a note');
     await t.wait(600_000);
     expect(t.events('progress_line')).toHaveLength(MAX_PROGRESS_LINES);
   });
@@ -749,7 +767,7 @@ describe('after the heard-line, on a wait of minutes', () => {
     ]);
   });
 
-  it('ten minutes with nothing to name: the generic line at growing gaps, up to the cap', async () => {
+  it('ten minutes with nothing to name: the generic line at growing gaps', async () => {
     const t = await cutAndQueued();
     await t.wait(600_000);
     const gaps = [HEARD_LINE_AFTER_MS, FIRST_GAP, SECOND_GAP, LAST_GAP, LAST_GAP];
@@ -793,7 +811,50 @@ describe('after the heard-line, on a wait of minutes', () => {
     expect(t.lines().map((line) => line.kind)).toEqual(['heard', 'generic']);
   });
 
-  it('five busy minutes: never more than the cap, never close together, none after the end', async () => {
+  it('five quick tools do not use the later lines up', async () => {
+    const t = await cutAndQueued();
+    const names = ['Reading files', 'Running a command', 'Searching the web', 'Writing a note'];
+    for (const name of [...names, 'Checking the mail']) {
+      await t.runs[0]!.tool(name);
+      await t.wait(15_000);
+    }
+    await t.wait(525_000);
+    const lines = t.lines();
+    expect(lines.map((line) => line.kind)).toEqual([
+      'heard',
+      ...names.map(() => 'label'),
+      'generic',
+      'generic',
+      'generic',
+      'generic',
+    ]);
+    const gaps = lines.slice(5).map((line, n) => line.at - lines[n + 4]!.at);
+    expect(gaps).toEqual([FIRST_GAP, SECOND_GAP, LAST_GAP, LAST_GAP]);
+  });
+
+  it('"hello?" long after the tools used the cap up still gets a line, not the tone', async () => {
+    const t = await quietAndQueued();
+    const names = ['Reading files', 'Running a command', 'Searching the web', 'Writing a note'];
+    for (const name of [...names, 'Checking the mail']) {
+      await t.runs[0]!.tool(name);
+      await t.wait(15_000);
+    }
+    expect(t.lines().filter((line) => line.kind === 'label')).toHaveLength(MAX_PROGRESS_LINES);
+    // The generic line is due, but the caller is loud: their "hello?" is answered at once.
+    t.phone.loud = true;
+    await t.wait(60_000);
+    const before = t.lines().length;
+    await t.say('hello?');
+    await t.wait(800);
+    expect(
+      t
+        .lines()
+        .slice(before)
+        .map((line) => line.kind),
+    ).toEqual(['generic']);
+  });
+
+  it('five busy minutes: tools up to the cap, never close together, none after the end', async () => {
     const t = await cutAndQueued();
     const labels = ['Reading files', 'Running a command', 'Searching the web', 'Writing a note'];
     for (let i = 0; i < 30; i += 1) {
@@ -812,6 +873,8 @@ describe('after the heard-line, on a wait of minutes', () => {
     expect(lines.map((line) => line.kind)).toEqual([
       'heard',
       ...Array.from({ length: MAX_PROGRESS_LINES }, () => 'label'),
+      'generic',
+      'generic',
     ]);
     for (let i = 1; i < lines.length; i += 1)
       expect(lines[i]!.at - lines[i - 1]!.at).toBeGreaterThanOrEqual(PROGRESS_LINE_REPEAT_MS);
@@ -819,7 +882,7 @@ describe('after the heard-line, on a wait of minutes', () => {
     await t.wait(60_000);
     // The next turn is new: whatever it says is about its own work.
     expect(t.events('progress_line').filter((e) => e.turn_id === 'turn_1')).toHaveLength(
-      MAX_PROGRESS_LINES,
+      MAX_PROGRESS_LINES + 2,
     );
     expect(t.sent()).toEqual([REQUEST, MORE]);
   });
@@ -963,9 +1026,7 @@ describe('random calls', () => {
         return;
       }
       counts.watched += 1;
-      const said = t.events('progress_line').filter((e) => e.turn_id === turn.id).length;
       if (heardAt.has(turn.id)) {
-        if (said >= MAX_PROGRESS_LINES) return;
         const gap = HEARD_GENERIC_GAPS_MS[Math.min(generics.get(turn.id) ?? 0, 2)]!;
         // After an approval or the like, the usual 12 s of silence before a generic line.
         check(
@@ -1019,6 +1080,8 @@ describe('random calls', () => {
       } else if (since !== undefined) {
         counts.after += 1;
         if (kind === 'generic') generics.set(turn.id, (generics.get(turn.id) ?? 0) + 1);
+      } else if (kind === 'generic' && turn.heardLineAt !== undefined) {
+        heardAt.set(turn.id, t.now()); // it took the heard-line's place
       }
     };
 
@@ -1045,9 +1108,16 @@ describe('random calls', () => {
       if (inside.turn?.muted === true) muted.add(inside.turn.id);
       check(conversation.retainedState().turnTimers <= 9, 'too many turn timers');
       check(t.scheduler.pending < 30, 'too many timers');
-      for (const turn of heardAt.keys()) {
-        const progress = t.events('progress_line').filter((e) => e.turn_id === turn);
-        check(progress.length <= MAX_PROGRESS_LINES, 'too many progress lines');
+      const progress = new Map<string, { all: number; tools: number }>();
+      for (const { turn_id: id, label_kind: named } of t.events('progress_line')) {
+        const said = progress.get(String(id)) ?? { all: 0, tools: 0 };
+        said.all += 1;
+        if (named !== 'generic') said.tools += 1;
+        progress.set(String(id), said);
+      }
+      for (const [id, said] of progress) {
+        const counted = heardAt.has(id) ? said.tools : said.all;
+        check(counted <= MAX_PROGRESS_LINES, 'too many progress lines');
       }
     };
     let drops = 0;

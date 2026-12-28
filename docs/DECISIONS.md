@@ -760,14 +760,16 @@ owner talked over got no Twring line at all.
   the approval settles, words still queued get it 3 s later.
 - **Something heard first.** If the agent speaks, or another Twring line plays, after those words,
   the heard-line comes only after 45 s of silence since. Text that only the screen shows (a code
-  block, a muted answer) is not something heard.
+  block, a muted answer) is not something heard. If that other line is "Still working on it.", it
+  takes the heard-line's place, and the gaps below count from it.
 - **Quiet.** Floor-control words ("one second" over the agent, "sorry") stop it. A request queued
   after them is waited for like any other, so it lifts the quiet. A stop request ends the turn.
 - **After it, progress lines go on**, though the turn is muted, while the owner's words still wait:
-  lines that name a new activity, with the gap and cap above, and otherwise "Still working on it."
+  up to 4 lines that name a new activity, with the gap above, and otherwise "Still working on it."
   45 s after the line before it, then 90 s, then every 180 s (`HEARD_GENERIC_GAPS_MS`). Outside
-  English, where activities are not named, only that line. All of a turn's progress lines count
-  towards the one cap of 4. "Hello?" within 45 s of a line gets the tone, not "One moment.".
+  English, where activities are not named, only that line. It does not count towards the cap of 4,
+  so many quick tools never end in minutes of silence. "Hello?" within 45 s of a line gets the
+  tone, not "One moment.".
 - Unchanged: the muted answer itself is never spoken, a turn with no heard-line keeps the rules
   above, and a barge-in that was only noise stays silent.
 - It is a Twring line like the others: echo-matched, cut by the owner or the agent's first words,
@@ -2687,8 +2689,8 @@ itself, we need to know how many people this happens to and whether it can be to
 
 Unset `LANGUAGE_DETECT` and restart with no live calls. Nothing is stored for it.
 
-*2026-12-28: `LANGUAGE_DETECT=live` switches a call to Tamil by itself (ADR-069). `off` and `shadow` are
-as described here.*
+_2026-12-28: `LANGUAGE_DETECT=live` switches a call to Tamil by itself (ADR-069). `off` and `shadow` are
+as described here._
 
 ## ADR-069: One clear Tamil sentence switches the call (2026-12-28)
 

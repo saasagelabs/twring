@@ -19,7 +19,7 @@ export const GENERIC_PROGRESS_LINE_AFTER_MS = 12_000;
 export const CUE_FINISH_GRACE_MS = 500;
 /** Shortest gap between two progress lines of one turn. */
 export const PROGRESS_LINE_REPEAT_MS = 15_000;
-/** Most progress lines one turn ever gets. */
+/** Most progress lines one turn ever gets; after a heard-line, most that name an activity. */
 export const MAX_PROGRESS_LINES = 4;
 /** A due progress line that cannot play yet (someone is speaking) is looked at again this soon. */
 export const PROGRESS_LINE_RECHECK_MS = 1_000;

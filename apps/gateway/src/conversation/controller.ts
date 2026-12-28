@@ -581,7 +581,12 @@ interface Turn {
   lastProgressCheckAt?: number;
   lastSpokenProgressLabel?: string;
   genericProgressSaid: boolean;
-  /** When the heard-line was said for this turn (once). Progress lines then go on though muted. */
+  /** Progress lines that named an activity: after a heard-line, only these count to the cap. */
+  activityLines: number;
+  /**
+   * When the heard-line, or a generic line in its place, was said for this turn (once). Progress
+   * lines then go on though muted.
+   */
   heardLineAt?: number;
   /** "Still working on it." said since the heard-line: each waits longer than the one before. */
   heardGenerics: number;
@@ -1734,8 +1739,8 @@ export class ConversationController {
     const sinceLine = this.options.scheduler.now() - (turn.lastLineAt ?? 0);
     const saidEnough = lined
       ? turn.quietAsked || sinceLine < HEARD_GENERIC_GAPS_MS[0]
-      : turn.genericProgressSaid;
-    if (saidEnough || turn.progressLines >= MAX_PROGRESS_LINES) {
+      : turn.genericProgressSaid || turn.progressLines >= MAX_PROGRESS_LINES;
+    if (saidEnough) {
       this.playTone(turn);
       return;
     }
@@ -1987,6 +1992,7 @@ export class ConversationController {
       opening: source === 'opening',
       lastTextAt: this.options.scheduler.now(),
       progressLines: 0,
+      activityLines: 0,
       genericProgressSaid: false,
       heardGenerics: 0,
       lastHeardAt: this.options.scheduler.now(),
@@ -3130,11 +3136,14 @@ export class ConversationController {
     this.options.speech.playTone?.();
   }
 
-  /** Arms the turn's next progress line: after the silence, the repeat gap, and the cap. */
+  /**
+   * Arms the turn's next progress line: after the silence, the repeat gap, and the cap. After a
+   * heard-line the cap ends only the lines that name an activity (progressDue).
+   */
   private scheduleProgress(turn: Turn): void {
     if (turn.approval !== undefined) return;
     if (this.options.presenceCues !== true || turn.agentDone) return;
-    if (turn.progressLines >= MAX_PROGRESS_LINES) return;
+    if (turn.heardLineAt === undefined && turn.progressLines >= MAX_PROGRESS_LINES) return;
     let due = this.silentSince(turn) + PROGRESS_LINE_AFTER_MS;
     if (turn.lastLineAt !== undefined)
       due = Math.max(due, turn.lastLineAt + PROGRESS_LINE_REPEAT_MS);
@@ -3177,7 +3186,6 @@ export class ConversationController {
     if (heardAt > armedAt) {
       const answered = turn.heardSinceQueued || lastLineAt > armedAt;
       const due = heardAt + (answered ? HEARD_GENERIC_GAPS_MS[0] : HEARD_LINE_AFTER_MS);
-      turn.heardSinceQueued = false;
       const wait = Math.max(0, due - now);
       this.presenceTimer(turn, 'heard', wait, () => this.heardDue(turn, heardAt));
       return;
@@ -3236,10 +3244,10 @@ export class ConversationController {
   private progressDue(turn: Turn): void {
     if (turn.approval !== undefined) return;
     if (this.closed || this.turn !== turn || turn.agentDone) return;
-    // Answering a "hello?" may have used the last one up after this was armed.
-    if (turn.progressLines >= MAX_PROGRESS_LINES) return;
     const heardAt = turn.heardLineAt;
     if (heardAt === undefined) {
+      // Answering a "hello?" may have used the last one up after this was armed.
+      if (turn.progressLines >= MAX_PROGRESS_LINES) return;
       if (turn.muted || turn.yielded) return;
     } else if (turn.quietAsked || (turn.muted && this.queued === undefined)) return;
     if (this.lineMustWait(turn) || (heardAt !== undefined && this.callerBusyOrAway())) {
@@ -3255,9 +3263,11 @@ export class ConversationController {
     let label = spokenActivityLabel(turn.activity);
     let genericDue = silentSince + GENERIC_PROGRESS_LINE_AFTER_MS;
     if (heardAt !== undefined) {
-      // Nothing new to name (or a language that never names it): the wait may be minutes long, so
-      // the generic line still comes, at growing gaps.
-      if (label === turn.lastSpokenProgressLabel || this.language !== 'en') label = undefined;
+      // Nothing new to name (or enough was named, or a language that never names it): the wait may
+      // be minutes long, so the generic line still comes, at growing gaps.
+      const named =
+        label === turn.lastSpokenProgressLabel || turn.activityLines >= MAX_PROGRESS_LINES;
+      if (named || this.language !== 'en') label = undefined;
       const last = HEARD_GENERIC_GAPS_MS.length - 1;
       const gap = HEARD_GENERIC_GAPS_MS[Math.min(turn.heardGenerics, last)] ?? 0;
       genericDue = Math.max(genericDue, (turn.lastLineAt ?? heardAt) + gap);
@@ -3285,11 +3295,20 @@ export class ConversationController {
   /** Speaks one progress line, counts it, and arms the next. */
   private sayProgress(turn: Turn, activity: string | undefined, labelKind: string): void {
     turn.progressLines += 1;
+    turn.lastLineAt = this.options.scheduler.now();
     if (labelKind === 'generic') {
       turn.genericProgressSaid = true;
       if (turn.heardLineAt !== undefined) turn.heardGenerics += 1;
+    } else turn.activityLines += 1;
+    // The heard-line, still to come, would say these words again: this line takes its place. (Its
+    // timer runs only with the feature on.)
+    const sameWords = labelKind === 'generic' || this.language !== 'en';
+    const pending = turn.timers.has('heard') && this.queued !== undefined && !turn.quietAsked;
+    if (sameWords && pending) {
+      turn.heardLineAt = turn.lastLineAt;
+      turn.timers.get('heard')?.();
+      turn.timers.delete('heard');
     }
-    turn.lastLineAt = this.options.scheduler.now();
     this.log('progress_line', {
       turn_id: turn.id,
       label_kind: labelKind,
