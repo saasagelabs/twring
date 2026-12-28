@@ -77,6 +77,16 @@ export function fileCheck(
   return undefined;
 }
 
+/** The words for a picked document `fileCheck` refused; undefined when the general ones fit. */
+export function refusedFileNote(
+  file: { mimeType: string; sizeBytes: number },
+  privateChat: boolean,
+): string | undefined {
+  if (privateChat && isOfficeMime(file.mimeType))
+    return "Word and Excel files can't be sent in a private chat yet.";
+  return file.sizeBytes < 1 ? 'This file is empty.' : undefined;
+}
+
 export function filesPreview(files: readonly Attachment[]): string {
   if (files.length === 1)
     return files[0].mime_type.startsWith('image/') ? 'Photo' : `File: ${files[0].name}`;

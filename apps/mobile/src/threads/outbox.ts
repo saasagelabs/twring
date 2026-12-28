@@ -828,12 +828,20 @@ export class Outbox {
                 (error.status !== undefined && error.status >= 500))));
         if (!retryable || attempt === delays.length) {
           // A private chat's refusal has its own plain copy, so it shows before any restart too.
-          const privateRefusal = error instanceof ApiError && error.code === PRIVATE_THREAD;
+          const privateRefusal =
+            error instanceof ApiError
+              ? error.code === PRIVATE_THREAD
+                ? PRIVATE_THREAD
+                : // Only a Word or Excel file gets this: the chat became private meanwhile.
+                  error.code === 'seal_required'
+                  ? 'private_office_file'
+                  : undefined
+              : undefined;
           this.items.set(clientId, {
             ...item,
             state: 'failed',
             error,
-            ...(privateRefusal && { errorCode: PRIVATE_THREAD }),
+            ...(privateRefusal !== undefined && { errorCode: privateRefusal }),
           });
           this.notify();
           return;

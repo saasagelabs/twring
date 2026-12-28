@@ -1,4 +1,3 @@
-import { isOfficeMime } from '@twring/contracts';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -14,6 +13,7 @@ import {
   DOCUMENT_TYPES,
   fileCheck,
   pickedType,
+  refusedFileNote,
   PRIVATE_DOCUMENT_TYPES,
   type PreparedFile,
 } from '@/threads/files';
@@ -132,9 +132,8 @@ export function AttachSheet({
             onNote(
               issue === 'too_many_files'
                 ? 'You can attach up to 5 files.'
-                : issue === 'unsupported_file_type' && isOfficeMime(file.mimeType)
-                  ? "Word and Excel files can't be sent in a private chat yet."
-                  : apiErrorCopy(new ApiError('http', issue)).message,
+                : (refusedFileNote(file, privateChat) ??
+                    apiErrorCopy(new ApiError('http', issue)).message),
             );
             continue;
           }

@@ -968,7 +968,6 @@ async function messageCommand(
           token: config.token,
           sessionScope: envSessionScope(),
           signal: stop.signal,
-          strict: true,
         });
         const outcome = await post(
           JSON.stringify({

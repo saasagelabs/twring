@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 
@@ -50,12 +51,18 @@ export class UploadError extends Error {
   }
 }
 
-export interface UploadFileOptions {
+/** Whose chat an upload is for, and how to reach the gateway. */
+interface UploadTarget {
   server: string | URL;
   token: string;
   localAgent: string;
   /** The person's session on a shared server agent, so the file reaches them, not the owner. */
   sessionScope?: string | undefined;
+  signal?: AbortSignal;
+  fetch?: typeof fetch;
+}
+
+export interface UploadFileOptions extends UploadTarget {
   path?: string;
   bytes?: Uint8Array;
   name: string;
@@ -71,8 +78,6 @@ export interface UploadFileOptions {
    */
   canSeal?: true;
   clientId: string;
-  signal?: AbortSignal;
-  fetch?: typeof fetch;
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -119,26 +124,72 @@ export async function uploadFile(options: UploadFileOptions): Promise<string> {
   if (bytes.byteLength <= (options.sealed === true ? SEALED_FILE_OVERHEAD : 0))
     throw new UploadError('empty_file', 'The file is empty.');
 
+  const response = await postBytes(
+    options,
+    {
+      client_id: options.clientId,
+      ...(options.sealed === true ? { sealed: '1' } : { name: options.name }),
+    },
+    {
+      ...(options.canSeal === true && options.sealed !== true && { [CAN_SEAL_HEADER]: '1' }),
+      'content-type':
+        parsedType.success && options.sealed !== true
+          ? parsedType.data
+          : 'application/octet-stream',
+    },
+    bytes,
+  );
+  const json: unknown = await response.json().catch(() => undefined);
+  if (options.sealed === true) {
+    const sealed = sealedUploadResponseSchema.safeParse(json);
+    if (!sealed.success)
+      throw new UploadError('invalid_response', 'The server returned an invalid file response.');
+    return sealed.data.file.id;
+  }
+  const body = fileUploadResponseSchema.safeParse(json);
+  if (!body.success)
+    throw new UploadError('invalid_response', 'The server returned an invalid file response.');
+  return body.data.file.id;
+}
+
+/**
+ * Whether the chat is private, which only the server knows. An empty upload asks: a private chat
+ * wants it sealed, any other finds it empty. Nothing is stored or counted either way.
+ */
+export async function isPrivateChat(target: UploadTarget): Promise<boolean> {
+  try {
+    await postBytes(
+      target,
+      { client_id: randomUUID(), name: 'empty' },
+      { [CAN_SEAL_HEADER]: '1', 'content-type': 'application/octet-stream' },
+      new Uint8Array(0),
+    );
+  } catch (error) {
+    if (error instanceof UploadError && error.code === 'seal_required') return true;
+    if (error instanceof UploadError && error.code === 'bad_request') return false;
+    throw error;
+  }
+  throw new UploadError('invalid_response', 'The server returned an invalid file response.');
+}
+
+/** One upload request; a refusal throws `UploadError` with the server's code. */
+async function postBytes(
+  options: UploadTarget,
+  query: Record<string, string>,
+  headers: Record<string, string>,
+  bytes: Uint8Array,
+): Promise<Response> {
   const server = checkServerUrl(options.server.toString());
   const url = new URL(apiUrl(server, '/v1/connectors/files'));
   url.searchParams.set('local_agent', options.localAgent);
-  url.searchParams.set('client_id', options.clientId);
-  if (options.sealed === true) url.searchParams.set('sealed', '1');
-  else url.searchParams.set('name', options.name);
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
   if (options.sessionScope !== undefined)
     url.searchParams.set('session_scope', options.sessionScope);
   let response: Response;
   try {
     response = await (options.fetch ?? fetch)(url.toString(), {
       method: 'POST',
-      headers: {
-        authorization: `Bearer ${options.token}`,
-        ...(options.canSeal === true && options.sealed !== true && { [CAN_SEAL_HEADER]: '1' }),
-        'content-type':
-          parsedType.success && options.sealed !== true
-            ? parsedType.data
-            : 'application/octet-stream',
-      },
+      headers: { authorization: `Bearer ${options.token}`, ...headers },
       body: Buffer.from(bytes),
       redirect: 'error',
       signal:
@@ -158,15 +209,5 @@ export async function uploadFile(options: UploadFileOptions): Promise<string> {
     const words = parsed.success ? refusedText(code, parsed.data.error.message) : undefined;
     throw new UploadError(code, words ?? ERROR_MESSAGES[code] ?? 'Could not send the file.');
   }
-  const json: unknown = await response.json().catch(() => undefined);
-  if (options.sealed === true) {
-    const sealed = sealedUploadResponseSchema.safeParse(json);
-    if (!sealed.success)
-      throw new UploadError('invalid_response', 'The server returned an invalid file response.');
-    return sealed.data.file.id;
-  }
-  const body = fileUploadResponseSchema.safeParse(json);
-  if (!body.success)
-    throw new UploadError('invalid_response', 'The server returned an invalid file response.');
-  return body.data.file.id;
+  return response;
 }

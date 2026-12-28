@@ -90,8 +90,8 @@ const officeFiles: Downgrade = {
 /** One entry per feature: a new kind of message needs its line here, or older apps break on it. */
 const DOWNGRADES: readonly Downgrade[] = [longApproval, officeFiles];
 
-/** The features Twring notes about the app a person used last (`store.appHas`). */
-export const NOTED_APP_FEATURES: readonly string[] = DOWNGRADES.map(({ feature }) => feature);
+/** What Twring notes about the app a person used last: only what `store.appHas` is asked for. */
+export const NOTED_APP_FEATURES: readonly string[] = [APPROVAL_DETAIL_FEATURE];
 
 /** A message as this app may see it. */
 export function messageForApp<T extends ThreadMessage | null>(

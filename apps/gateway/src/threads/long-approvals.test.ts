@@ -306,6 +306,17 @@ describe('long approvals from a computer', () => {
     expect((await app.detail(idOf(made))).json()).toEqual({ detail: longest });
   });
 
+  it('notes about the app only what is read again', async () => {
+    const g = await gateway();
+    const c = await computer(g);
+    const app = phone(g, c.agentId, {
+      [CLIENT_FEATURES_HEADER]: `${APPROVAL_DETAIL_FEATURE},office_files`,
+    });
+    await app.open();
+    expect(g.threads!.store.appHas('alice', APPROVAL_DETAIL_FEATURE)).toBe(true);
+    expect(g.threads!.store.appHas('alice', 'office_files')).toBe(false);
+  });
+
   it('an old phone that is only signed in does not take long requests away', async () => {
     const g = await gateway();
     const c = await computer(g);

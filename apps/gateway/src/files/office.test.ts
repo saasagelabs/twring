@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 
 import { MAX_FILE_BYTES, OFFICE_MIME_TYPES } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
@@ -61,8 +61,42 @@ function zip(parts: Part[], tail: { comment?: Buffer; count?: number } = {}): Bu
   end.writeUInt16LE(tail.comment?.length ?? 0, 20);
   return Buffer.concat([...bodies, central, end, tail.comment ?? Buffer.alloc(0)]);
 }
+/** The parts of a real file, to build one that differs in a single thing. */
+function partsOf(bytes: Buffer): Part[] {
+  const parts: Part[] = [];
+  let at = bytes.readUInt32LE(bytes.length - 6);
+  while (bytes.readUInt32LE(at) === 0x02014b50) {
+    const [nameLength, extra] = [bytes.readUInt16LE(at + 28), bytes.readUInt16LE(at + 30)];
+    const local = bytes.readUInt32LE(at + 42);
+    const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const packed = bytes.subarray(start, start + bytes.readUInt32LE(at + 20));
+    parts.push({
+      name: bytes.toString('utf8', at + 46, at + 46 + nameLength),
+      data: bytes.readUInt16LE(at + 10) === 0 ? packed : inflateRawSync(packed),
+    });
+    at += 46 + nameLength + extra + bytes.readUInt16LE(at + 32);
+  }
+  return parts;
+}
+/** A real file with parts put in, replaced, or (given a function) rewritten. */
+function edited(
+  file: string,
+  changes: Record<string, string | Buffer | ((was: string) => string)>,
+) {
+  const parts = partsOf(sample(file));
+  for (const [name, change] of Object.entries(changes)) {
+    const part = parts.find((each) => each.name === name);
+    if (typeof change === 'function') {
+      const was = part!.data!.toString();
+      part!.data = change(was);
+      expect(part!.data, `${name} did not change`).not.toBe(was);
+    } else if (part) part.data = change;
+    else parts.push({ name, data: change });
+  }
+  return zip(parts);
+}
 const types = (part: string, type: string, more = '') =>
-  `<?xml version="1.0"?><Types xmlns="x"><Default Extension="xml" ContentType="application/xml"/>` +
+  `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/>` +
   `<Override PartName="/${part}" ContentType="${type}"/>${more}</Types>`;
 const word = (extra: Part[] = [], more = ''): Part[] => [
   { name: '[Content_Types].xml', data: types('word/document.xml', `${DOCX}.main+xml`, more) },
@@ -93,6 +127,8 @@ describe('real Word and Excel files', () => {
     ['java-streamed.xlsx', XLSX],
     ['xlsxwriter-zip64.xlsx', XLSX],
     ['sheetjs-comp.xlsx', XLSX],
+    ['excel-links.xlsx', XLSX],
+    ['word-template.docx', DOCX],
   ])('takes %s', (name, mimeType) => {
     expect(checkOffice(sample(name), name)).toEqual({ mimeType });
     // A name with no ending, and one in capitals, are fine too.
@@ -208,13 +244,248 @@ describe('what is inside', () => {
       'a repeated part',
       types('word/document.xml', 'a', '<Override PartName="/WORD/document.xml" ContentType="b"/>'),
     ],
-    ['many attributes left open', `<Types ${'a="b" '.repeat(50_000)}`],
-    ['many spaces', `<Types${' '.repeat(500_000)}`],
+    ['many attributes left open', `<Types ${'a="b" '.repeat(40_000)}`],
+    ['many spaces', `<Types${' '.repeat(250_000)}`],
   ])('refuses content types with %s, quickly', (_what, data) => {
     const started = performance.now();
     const bytes = zip([{ name: '[Content_Types].xml', data }, { name: 'word/document.xml' }]);
     expect(refusal(bytes, 'a.docx')).toMatch(DAMAGED);
     expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const rels = (type: string, target: string, mode = ' TargetMode="External"') =>
+  `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+  `<Relationship Id="rId1" Type="${type.includes('://') ? type : `${REL}/${type}`}" Target="${target}"${mode}/></Relationships>`;
+const BOOK = 'word/embeddings/Microsoft_Excel_Worksheet.xlsx';
+const INSIDE = /has another file inside it/;
+const LINKED = /brings in things from outside it/;
+
+describe("the workbook behind a chart in Word's own file", () => {
+  it('may be any workbook that could be sent', () => {
+    for (const file of ['openpyxl.xlsx', 'excel-chart.xlsx', 'excel-links.xlsx'])
+      expect(checkOffice(edited('word-chart.docx', { [BOOK]: sample(file) }), 'a.docx')).toEqual({
+        mimeType: DOCX,
+      });
+  });
+  it.each<[string, () => Buffer]>([
+    ['a program', () => Buffer.concat([Buffer.from('MZ'), Buffer.alloc(500)])],
+    ['a workbook with macros', () => sample('excel-xlm.xlsm')],
+    ['a document', () => sample('word.docx')],
+    ['a document with charts of its own', () => sample('word-chart.docx')],
+    ['a workbook with a document in it', () => sample('excel-word-object.xlsx')],
+    ['a cut workbook', () => sample('openpyxl.xlsx').subarray(0, 4000)],
+    ['nothing', () => Buffer.alloc(0)],
+  ])('may not be %s', (_what, book) => {
+    expect(refusal(edited('word-chart.docx', { [BOOK]: book() }), 'a.docx')).toMatch(INSIDE);
+  });
+  it('is bounded: many workbooks, or ones that open large, stop quickly', () => {
+    const many = (count: number, book: Buffer) => {
+      const changes: Record<string, Buffer | string> = {};
+      for (let i = 0; i < count; i++) {
+        changes[`word/charts/chart9${i}.xml`] = '<c/>';
+        changes[`word/embeddings/b${i}.xlsx`] = book;
+      }
+      return edited('word-chart.docx', changes);
+    };
+    const small = sample('openpyxl.xlsx');
+    expect(checkOffice(many(100, small), 'a.docx')).toEqual({ mimeType: DOCX });
+    const wide = zip(
+      excel(Array.from({ length: 1900 }, (_, i) => ({ name: `xl/${i}.xml`, stored: true }))),
+    );
+    for (const bytes of [many(250, small), many(3, Buffer.alloc(8e6)), many(20, wide)]) {
+      const started = performance.now();
+      expect(refusal(bytes, 'a.docx')).toMatch(/too large once|another file inside/);
+      expect(performance.now() - started).toBeLessThan(250);
+    }
+  });
+});
+
+describe('content types Office would read another way', () => {
+  const TYPES = '[Content_Types].xml';
+  it.each<[string, (was: string) => string]>([
+    [
+      'a prefixed element',
+      (was) => was.replace('</Types>', '<x:Default Extension="q" ContentType="a/b"/></Types>'),
+    ],
+    [
+      'a prefixed root',
+      (was) => was.replace('<Types xmlns=', '<x:Types xmlns:x=').replace('</Types>', '</x:Types>'),
+    ],
+    [
+      'an element of another namespace',
+      (was) => was.replace('<Override ', '<Override xmlns="urn:x" '),
+    ],
+    ['another namespace on the root', (was) => was.replace('2006/content-types', '2006/other')],
+    ['a part name with no slash', (was) => was.replace('PartName="/', 'PartName="')],
+    ['an element inside another', (was) => was.replace(/(<Override [^>]*)\/>/, '<Foo>$1/></Foo>')],
+    ['another encoding', (was) => was.replace('UTF-8', 'UTF-7')],
+    [
+      'another encoding, far along',
+      (was) => was.replace('<?xml', `<?xml${' '.repeat(400)}`).replace('UTF-8', 'UTF-7'),
+    ],
+  ])('refuses %s', (_what, change) => {
+    expect(refusal(edited('word.docx', { [TYPES]: change }), 'a.docx')).toMatch(DAMAGED);
+  });
+  it('opens at most 256 KB of them, and more than any ordinary file has', () => {
+    const more = (count: number) => (was: string) =>
+      was.replace(
+        '</Types>',
+        `${Array.from({ length: count }, (_, i) => `<Override PartName="/xl/worksheets/sheet${i + 100}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`,
+      );
+    expect(checkOffice(edited('excel-chart.xlsx', { [TYPES]: more(1500) }), 'a.xlsx')).toEqual({
+      mimeType: XLSX,
+    });
+    expect(refusal(edited('excel-chart.xlsx', { [TYPES]: more(2500) }), 'a.xlsx')).toMatch(
+      /too large/,
+    );
+  });
+});
+
+describe('what a file brings in from outside', () => {
+  const SETTINGS = 'word/_rels/settings.xml.rels';
+  const DOCUMENT = 'word/_rels/document2.xml.rels';
+  it.each<[string, string, string]>([
+    [
+      'a template on this disk',
+      'attachedTemplate',
+      'file:///C:\\Users\\A%20B\\Templates\\Normal.dotm',
+    ],
+    ['a template with a percent sign', 'attachedTemplate', 'C:\\Letters 100%\\a.dotx'],
+    ['a template on a Mac', 'attachedTemplate', 'file:///Users/a/Library/Normal.dotm'],
+    ['a template on this Mac', 'attachedTemplate', 'file://localhost/Users/a/Normal.dotm'],
+    ['a template on an old Mac', 'attachedTemplate', 'file:///Macintosh%20HD:Users:a:Normal.dotm'],
+    ['a template by its name', 'attachedTemplate', 'Normal.dotm'],
+    ['a picture on the web', 'image', 'https://example.com/a.png'],
+    ['a web link', 'hyperlink', 'https://example.com/a?b=1&amp;c=2'],
+    ['a link to a shared folder', 'hyperlink', 'file:///\\\\server\\share\\a.pdf'],
+    ['a very long web link', 'hyperlink', `https://example.com/${'a'.repeat(9000)}`],
+    ['another workbook', 'externalLinkPath', '\\\\server\\share\\a.xlsx'],
+    [
+      'a missing workbook',
+      'http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing',
+      'a.xlsx',
+    ],
+  ])('allows %s', (_what, type, target) => {
+    const bytes = edited('word.docx', { [DOCUMENT]: rels(type, target) });
+    expect(checkOffice(bytes, 'a.docx')).toEqual({ mimeType: DOCX });
+  });
+
+  it.each<[string, string, string, string?]>([
+    ['a template on the web', 'attachedTemplate', 'https://evil.example/a.dotm'],
+    ['a template on a server', 'attachedTemplate', '\\\\evil\\a.dotm'],
+    ['a template on a server, as an address', 'attachedTemplate', 'file://evil/a.dotm'],
+    ['a template on a server, with more slashes', 'attachedTemplate', 'file://///evil/a.dotm'],
+    ['a template on a server, with backslashes', 'attachedTemplate', 'file:\\\\evil\\a.dotm'],
+    ['a template on a server, coded', 'attachedTemplate', 'file:///%5C%5Cevil%5Ca.dotm'],
+    ['a template on a server, coded in XML', 'attachedTemplate', '&#92;&#x5c;evil\\a.dotm'],
+    ['a template on a server, as a device', 'attachedTemplate', 'file:///\\??\\UNC\\evil\\a.dotm'],
+    ['a template on the web, with a break', 'attachedTemplate', 'ht&#9;tps://evil.example/a.dotm'],
+    ['a template on the web, said to be inside', 'attachedTemplate', 'https://evil.example/a', ''],
+    [
+      'a template on the web, in another case',
+      'attachedTemplate',
+      'https://evil.example/a',
+      ' TargetMode="external"',
+    ],
+    ['an object', 'oleObject', 'https://evil.example/a.doc'],
+    ['an object on this disk', 'oleObject', 'file:///C:\\a.exe'],
+    ['an MHTML object', 'oleObject', 'mhtml:https://evil.example/a!x-usc:https://evil.example/a'],
+    ['a frame', 'frame', 'https://evil.example/a'],
+    ['a part of a document', 'subDocument', 'https://evil.example/a'],
+    ['a chunk', 'aFChunk', 'https://evil.example/a'],
+    ['a picture on a server', 'image', 'file://evil/a.png'],
+    ['a new kind', 'somethingNew', 'https://evil.example/a'],
+  ])('refuses %s', (_what, type, target, mode) => {
+    for (const name of [SETTINGS, 'word/_rels/header9.xml.rels'])
+      expect(refusal(edited('word.docx', { [name]: rels(type, target, mode) }), 'a.docx')).toBe(
+        "This Word file brings in things from outside it when it is opened, so it can't be sent. Remove those links and try again.",
+      );
+  });
+
+  it('allows a chart linked to its workbook, and no other object there', () => {
+    const chart = 'word/charts/_rels/chart1.xml.rels';
+    const linked = (type: string, target: string) =>
+      edited('word-chart.docx', { [chart]: rels(type, target) });
+    expect(checkOffice(linked('oleObject', 'file:///C:\\Sales\\a.xlsx'), 'a.docx')).toEqual({
+      mimeType: DOCX,
+    });
+    expect(refusal(linked('oleObject', 'file://evil/a.xlsx'), 'a.docx')).toMatch(LINKED);
+    expect(refusal(linked('frame', 'https://evil.example/a'), 'a.docx')).toMatch(LINKED);
+  });
+
+  it('refuses rich text put inside, whatever it is called', () => {
+    const typed = (was: string) =>
+      was.replace(
+        '</Types>',
+        '<Override PartName="/word/a.dat" ContentType="application/rtf"/></Types>',
+      );
+    expect(
+      refusal(
+        edited('word.docx', { '[Content_Types].xml': typed, 'word/a.dat': '{\\rtf1}' }),
+        'a.docx',
+      ),
+    ).toMatch(INSIDE);
+  });
+
+  it('refuses a link to a program where a link to a workbook should be', () => {
+    const LINK = 'xl/externalLinks/externalLink1.xml';
+    const link = (change: (was: string) => string) =>
+      edited('excel-links.xlsx', { [LINK]: change });
+    const pad = 'x'.repeat(400_000);
+    for (const change of [
+      (was: string) =>
+        was.replace(
+          /<externalBook.*<\/externalBook>/s,
+          '<ddeLink ddeService="cmd" ddeTopic="/c calc"/>',
+        ),
+      (was: string) =>
+        was.replace(
+          /<externalBook.*<\/externalBook>/s,
+          '<x:oleLink xmlns:x="a" progId="Package"/>',
+        ),
+      (was: string) => was.replace('</externalBook>', '</externalBook><ddeLink ddeService="cmd"/>'),
+      (was: string) =>
+        was.replace(/<externalBook.*<\/externalBook>/s, `<!--${pad}--><ddeLink ddeService="cmd"/>`),
+    ])
+      expect(refusal(link(change), 'a.xlsx')).toMatch(/outside it|damaged/);
+    // A workbook with many saved cells is an ordinary one.
+    const cells = Array.from(
+      { length: 30_000 },
+      (_, i) => `<row r="${i + 2}"><cell r="A${i + 2}"><v>${i}</v></cell></row>`,
+    ).join('');
+    expect(
+      checkOffice(
+        link((was) => was.replace('</sheetData>', `${cells}</sheetData>`)),
+        'a.xlsx',
+      ),
+    ).toEqual({ mimeType: XLSX });
+  });
+
+  it('reads the links of a sheet full of them, and gives up quickly on more', () => {
+    const many = (count: number, link: (i: number) => string) =>
+      edited('excel-links.xlsx', {
+        'xl/worksheets/_rels/sheet1.xml.rels': `<Relationships>${Array.from({ length: count }, (_, i) => link(i)).join('')}</Relationships>`,
+      });
+    const web = (i: number) =>
+      `<Relationship Id="rId${i}" Type="${REL}/hyperlink" Target="https://shop.example.com/item/${i}" TargetMode="External"/>`;
+    const time = (bytes: Buffer) => {
+      const started = performance.now();
+      const found = checkOffice(bytes, 'a.xlsx');
+      expect(performance.now() - started).toBeLessThan(250);
+      return found;
+    };
+    expect(time(many(65_530, web))).toEqual({ mimeType: XLSX });
+    expect(time(many(200_000, web))?.refusal).toMatch(/too large/);
+    expect(time(many(300_000, () => '<a/>'))?.refusal).toBeDefined();
+    expect(
+      time(many(65_530, (i) => (i < 65_000 ? web(i) : web(i).replace('hyperlink', 'frame'))))
+        ?.refusal,
+    ).toMatch(LINKED);
+    expect(time(many(1, () => `<Relationship ${'a '.repeat(2_000_000)}`))?.refusal).toMatch(
+      DAMAGED,
+    );
   });
 });
 
@@ -243,6 +514,50 @@ describe('hostile zips', () => {
     ['a very long name', () => zip(excel([{ name: `xl/${'a'.repeat(300)}` }]))],
   ])('refuses %s', (_what, make) => {
     expect(refusal(make(), 'a.xlsx')).toMatch(DAMAGED);
+  });
+
+  it.each([
+    'exe',
+    'dll',
+    'js',
+    'vbs',
+    'ps1',
+    'bat',
+    'cmd',
+    'hta',
+    'lnk',
+    'scr',
+    'msi',
+    'JAR',
+    'exe.',
+  ])('refuses a .%s part', (extension) => {
+    const bytes = edited('word.docx', { [`word/media/setup.${extension}`]: 'MZ' });
+    expect(refusal(bytes, 'a.docx')).toMatch(INSIDE);
+    const picture = edited('word.docx', { 'word/media/setup.exe.png': 'x' });
+    expect(checkOffice(picture, 'a.docx')).toEqual({ mimeType: DOCX });
+  });
+
+  it('refuses a part that opens to another size than it states, and a second end in a gap', () => {
+    const parts = partsOf(sample('word.docx'));
+    for (const wrong of [-1, 1]) {
+      const lying = parts.map((part) =>
+        part.name === 'word/_rels/document.xml.rels'
+          ? { ...part, opened: part.data!.length + wrong }
+          : part,
+      );
+      expect(refusal(zip(lying), 'a.docx')).toMatch(DAMAGED);
+    }
+    const bytes = zip(parts);
+    const directory = bytes.readUInt32LE(bytes.length - 6);
+    const gap = Buffer.alloc(22);
+    const withGap = (fill: Buffer) => {
+      const made = Buffer.concat([bytes.subarray(0, directory), fill, bytes.subarray(directory)]);
+      made.writeUInt32LE(directory + 22, made.length - 6);
+      return made;
+    };
+    expect(checkOffice(withGap(gap), 'a.docx')).toEqual({ mimeType: DOCX });
+    gap.write('504b0506', 'hex');
+    expect(refusal(withGap(gap), 'a.docx')).toMatch(DAMAGED);
   });
 
   it('refuses entries that share their data, as a bomb does', () => {
