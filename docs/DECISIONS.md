@@ -2701,12 +2701,18 @@ Waiting for a second sentence would mean a first answer to nonsense.
   unfinished turn. When the English turn ends first while the listener already has 4 Tamil words, that end
   waits, at most 1.5 s, and goes out unchanged when the sentence is not Tamil after all. When the agent was
   already asked with the English words, the call switches and nothing is sent again.
-- **Asking for Tamil** (2026-12-28) switches it too: "can we switch back to Tamil?" as a clause of its own, in a
+- **A sentence the English model was lost on** (2026-12-28): when it heard at most 0.2 words for each word of the
+  turn, 5 words switch the call with 90% tagged `ta`, 60% in Tamil letters and a confidence of 0.80. On the
+  owner's call a 9 word Tamil sentence with an English word in it twice had 0.89 and 7 words in Tamil
+  letters; the English model heard nothing of it, so it reached nobody. Never over the agent either.
+- **Asking for Tamil** (2026-12-28) switches it too: "can we switch back to Tamil?" as the whole turn, with only
+  words like "okay", "no" or "please" around it (not "I can read, write, and speak Tamil"), in a
   turn the English session ends while it hears the call, with a mean word confidence of 0.8 or more, not
   begun over the agent and not the agent's own voice. The turn goes out in its English words, once. The
-  many-language session's turn over the same words does not: what it writes up to 300 ms later belongs to
-  the request, and only later words of that turn are new. The other session is not asked, as it wrote the
-  request in other letters.
+  many-language session's turn over the same words does not, as it may write them late or in other letters:
+  one that began before, or begins within 1.5 s when that session had heard nothing of the request, is
+  dropped whole when it ends within 1.5 s, and later only words beyond those it had by then go out. So
+  Tamil said in that same turn within 1.5 s of the request is lost.
 - **No switch** without a Cartesia key, or with a Grok voice: such a call is as with `off`.
 - **Approvals** asked in Tamil are answered on the phone only. One already asked in English becomes phone
   only at the switch, and both stay so after the call goes back to English (the question is then asked in
@@ -2776,7 +2782,7 @@ Waiting for a second sentence would mean a first answer to nonsense.
 ### Still open
 
 - Real voices, mixed Tamil and English, and other languages of India taken for Tamil.
-- A Tamil sentence begun less than a second after asking for Tamil may lose its first word.
+- Tamil begun at once after asking for Tamil may lose its first words, or all of a very short sentence.
 - The old voice is closed at the switch: if both voices are out at once, the call ends as for any lost voice.
 
 ### Rollback

@@ -316,7 +316,7 @@ Language detection (ADR-068, `LANGUAGE_DETECT=shadow`) logs codes and counts, ne
 
 | Event | Fields |
 | --- | --- |
-| `lang_decision` (`takeover`) | `first_turn`: `replaced` (the sentence ended the English model's turn, or was a turn of its own), `held_replaced` (that turn had ended and was waiting), `kept` (the agent was already asked with the English words). `asked: true`: the caller asked for Tamil in English (always `kept`). |
+| `lang_decision` (`takeover`) | `first_turn`: `replaced` (the sentence ended the English model's turn, or was a turn of its own), `held_replaced` (that turn had ended and was waiting), `kept` (the agent was already asked with the English words). `asked: true`: the caller asked for Tamil in English (always `kept`). A sentence the English model was lost on shows in the `lang_turn` before it: `conf_mean` under 0.9 or `english_words` near 0. |
 | `lang_hold` | An English turn's end that waited: `held_ms`, and `ended`: `replaced`, `kept`, `not_live_language`, `timeout`, `new_turn`, `english_ended`, `call_ended`, or a `lang_detect_off` reason. |
 | `lang_turn_after` | A finished turn after the switch, until an undo: `words`, `lang_words`, `own_letters` (share of words in Tamil letters); `english_words`, `english_conf_mean` and `english_conf_min` for the English session beside it over the same turn (the confidence is absent when it heard nothing, or gave none for every word), `heard_as_english`: the turn went out in that session's words. |
 | `lang_beside_lost` | The English session beside failed for the first time since the hearing opened (`reason_code`), and is opened once more if that can help; `cap` or `breaker`: no place for it after a drop. |
