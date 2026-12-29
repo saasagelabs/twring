@@ -64,7 +64,7 @@ it('with nobody online it shows who is offline, and a tap opens that agent, neve
     screen.fontScale = fontScale;
     const tree = show({ agents: [], offline: AGENTS, onOffline });
     expect(words(tree)).toContain('Your agents are offline');
-    expect(words(tree)).toContain('Tap one to see how to get it back.');
+    expect(words(tree)).toContain('Tap one to see what to do.');
     expect(tree.some((e) => e.type === 'Icon')).toBe(false);
     const faces = tree.filter((e) => e.type === 'Pressable' || e.type === 'ListRow');
     expect(faces.map((e) => e.props.accessibilityLabel)).toEqual([
@@ -72,6 +72,7 @@ it('with nobody online it shows who is offline, and a tap opens that agent, neve
       'Codex, offline',
       'Claude Code, offline',
     ]);
+    expect(faces[0]?.props.accessibilityHint).toBe('Opens this agent');
     (faces[0]?.props.onPress as () => void)();
     expect(onOffline).toHaveBeenCalledExactlyOnceWith(AGENTS[0]);
   }
