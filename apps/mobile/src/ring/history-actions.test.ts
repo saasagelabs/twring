@@ -75,6 +75,24 @@ describe('what an empty Recents offers', () => {
   });
 });
 
+describe('an empty Recents with no agent online', () => {
+  const away = (id: string) =>
+    ({ id, name: id, protocol: 'cord-connector', connector_online: false }) as Agent;
+  const offline = (data: Agent[], stale = false, ready = true) =>
+    recentsOffer({ data, stale }, ready, (list) => list).offline.map((item) => item.id);
+
+  it('shows the first three that are offline, never an AI app', () => {
+    expect(offline([away('a'), APP, away('b'), away('c'), away('d')])).toEqual(['a', 'b', 'c']);
+  });
+  it('shows none of them once one agent can be called', () => {
+    expect(offline([away('a'), { ...away('b'), connector_online: true }])).toEqual([]);
+  });
+  it('never says offline from a saved copy, or before the order is known', () => {
+    expect(offline([away('a')], true)).toEqual([]);
+    expect(offline([away('a')], false, false)).toEqual([]);
+  });
+});
+
 describe('missed-call notification Call back', () => {
   it('opens the chat, not a call', () => {
     expect(callBackRoute({ agentId: A.id }, true)).toEqual({

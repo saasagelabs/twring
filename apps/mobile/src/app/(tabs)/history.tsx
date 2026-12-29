@@ -223,6 +223,8 @@ export default function HistoryScreen() {
         <RecentsEmpty
           agents={offer.call}
           onCall={(agent) => startCall({ agentId: agent.id, name: agent.name })}
+          offline={offer.offline}
+          onOffline={({ id }) => router.push({ pathname: '/agents/[id]', params: { id } })}
           {...(offer.connect && { onConnect: () => router.push('/connect') })}
         />
       )}
