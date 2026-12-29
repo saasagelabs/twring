@@ -21,11 +21,13 @@ import { ApiError } from './client';
 
 /** What went wrong and what to do next (UX_UI_SPEC §19). `detail` is the optional technical line. */
 export interface ErrorCopy {
+  /** A few words above the message, for the notice box. The message also reads well alone. */
+  title?: string;
   message: string;
   detail?: string;
   /** True when trying the same thing again may work. */
   retryable: boolean;
-  /** Set only when the phone could not reach the server at all (no network). */
+  /** Set when the server was not reached or did not answer: the connection, not a fault. */
   network?: true;
 }
 
@@ -60,12 +62,18 @@ export function apiErrorCopy(
   switch (error.kind) {
     case 'network':
       return {
-        message: "Twring couldn't reach its server. Check your internet connection and try again.",
+        title: "Can't connect right now",
+        message: 'Check your internet and try again.',
         retryable: true,
         network: true,
       };
     case 'timeout':
-      return { message: 'The server took too long to answer. Try again.', retryable: true };
+      return {
+        title: 'Slow connection',
+        message: 'This is taking longer than usual. Check your internet and try again.',
+        retryable: true,
+        network: true,
+      };
     case 'cancelled':
       return { message: 'The request was cancelled.', retryable: true };
     case 'file_missing':

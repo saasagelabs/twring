@@ -29,4 +29,11 @@ describe('live call copy', () => {
     expect(lostCall(failed as never, undefined)).toBe(false);
     expect(lostCall({ status: 'ENDED' } as never, 1000)).toBe(false);
   });
+
+  it('a call that ended because the calling time ran out is not lost', () => {
+    for (const code of ['DAILY_LIMIT_REACHED', 'MINUTES_USED_UP']) {
+      const failed = { status: 'FAILED', error: { code, message: 'x', retryable: false } };
+      expect(lostCall(failed as never, 1000)).toBe(false);
+    }
+  });
 });

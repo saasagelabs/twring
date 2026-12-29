@@ -27,6 +27,17 @@ const NEVER_CONNECTED: ReadonlySet<CallErrorCode> = new Set<CallErrorCode>([
   'AUDIO_LIMIT_REACHED',
 ]);
 
+/** Calling time that ran out: the call ended as it should, so it is not shown as a fault. */
+const TIME_USED_UP: ReadonlySet<CallErrorCode> = new Set<CallErrorCode>([
+  'DAILY_LIMIT_REACHED',
+  'MINUTES_USED_UP',
+]);
+
+/** Whether the call stopped, or was refused, because the calling time is used up. */
+export function endedByLimit(state: CallState): boolean {
+  return state.status === 'FAILED' && TIME_USED_UP.has(state.error.code);
+}
+
 /**
  * User-facing status text (CALL_STATE_MACHINE §14). No protocol jargon. `connectedAt` is when the
  * call first reached a connected state, if it did: a failure before that "didn't connect".
@@ -53,6 +64,8 @@ export function statusLabel(state: CallState, connectedAt?: number): string {
     case 'ENDED':
       return 'Call ended';
     case 'FAILED':
+      if (endedByLimit(state))
+        return connectedAt === undefined ? 'No calling time left' : 'Call ended';
       return connectedAt === undefined || NEVER_CONNECTED.has(state.error.code)
         ? "Call didn't connect"
         : 'Call interrupted';

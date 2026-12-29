@@ -72,6 +72,7 @@ import { WorkSheet, type WorkView } from '@/components/chat/WorkSheet';
 import { CallButton } from '@/components/CallButton';
 import { OnCallChip } from '@/components/OnCallChip';
 import { useOnCall } from '@/call/on-call';
+import { savedAgents } from '@/agents/agent-cache';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { noticeAction } from '@/e2e/devices';
 import {
@@ -332,7 +333,8 @@ export default function ChatScreen() {
     unreadFixed.current = true;
     setUnreadSeq(firstUnreadSeq(messages, openedReadSeq));
   }, [messagePage.loading, messages, openedReadSeq]);
-  const name = agent.data?.name ?? 'Agent';
+  // Until the server answers, the name this phone last knew.
+  const name = agent.data?.name ?? savedAgents.peek?.()?.find((a) => a.id === id)?.name ?? 'Agent';
   const aiApp = isAiApp(agent.data);
   const autoListenId = autoListenTarget(messages, listen === '1' && !messagePage.loading);
   useEffect(() => {

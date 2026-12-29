@@ -104,6 +104,7 @@ vi.mock('expo-router', () => ({
   useLocalSearchParams: () => mocks.params,
   useFocusEffect: (run: () => unknown) => void mocks.focusEffects.push(run),
 }));
+vi.mock('@/agents/agent-cache', () => ({ savedAgents: {} }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
 vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(() => Promise.resolve()) }));
 vi.mock('expo-file-system', () => ({

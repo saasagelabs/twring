@@ -132,6 +132,10 @@ describe('call labels', () => {
         callId: 'c',
         error: { code, message: 'x', retryable: true },
       }) as const;
+    for (const code of ['DAILY_LIMIT_REACHED', 'MINUTES_USED_UP'] as const) {
+      expect(statusLabel(failed(code), 1_000)).toBe('Call ended');
+      expect(statusLabel(failed(code))).toBe('No calling time left');
+    }
     expect(statusLabel(failed('VOICE_UNAVAILABLE'))).toBe("Call didn't connect");
     expect(statusLabel(failed('NETWORK_LOST'))).toBe("Call didn't connect");
     expect(statusLabel(failed('VOICE_UNAVAILABLE'), 1_000)).toBe('Call interrupted');

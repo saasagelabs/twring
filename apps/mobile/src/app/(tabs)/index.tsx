@@ -13,6 +13,9 @@ import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
 import { CallButton } from '@/components/CallButton';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { OfflineLine } from '@/components/OfflineLine';
+import { useReloadWhenOnline } from '@/net/load-notices';
+import { usePhoneOnline } from '@/net/usePhoneOnline';
 import { HelpButton } from '@/components/HelpButton';
 import { Icon } from '@/components/Icon';
 import { IconButton } from '@/components/IconButton';
@@ -103,6 +106,7 @@ export default function AgentsScreen() {
     return list;
   }, []);
   const agents = useResource(load, { pollMs: STATUS_POLL_MS, cache: savedAgents });
+  useReloadWhenOnline(usePhoneOnline(), [agents]);
   const chats = useChatList();
   const { setFrame, ...pins } = usePinMenu((agents.data ?? []).map((agent) => agent.id));
   useMissedRefresh();
@@ -218,13 +222,8 @@ export default function AgentsScreen() {
           ))}
         </View>
       )}
-      {agents.error && agents.stale ? (
-        <Text
-          accessibilityRole="alert"
-          style={[type.caption, { color: palette.textSecondary, textAlign: 'center' }]}
-        >
-          {OFFLINE_SAVED_AGENTS}
-        </Text>
+      {agents.error && (agents.stale || (agents.error.network && agentCount !== 0)) ? (
+        <OfflineLine text={OFFLINE_SAVED_AGENTS} />
       ) : (
         agents.error && <ErrorNotice error={agents.error} onRetry={() => agents.reload()} />
       )}

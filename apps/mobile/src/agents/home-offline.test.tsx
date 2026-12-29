@@ -42,7 +42,7 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('@/agents/agent-cache', () => ({
   savedAgents: {},
-  OFFLINE_SAVED_AGENTS: 'No connection. Showing your agents from last time.',
+  OFFLINE_SAVED_AGENTS: "Can't connect right now. Showing your agents from last time.",
 }));
 vi.mock('@/auth', () => ({
   addBeforeSignOut: () => undefined,
@@ -88,6 +88,8 @@ vi.mock('@/platform/shortcuts', () => ({
   publishRecentShortcuts: vi.fn(),
   shortcutsGeneration: () => 0,
 }));
+vi.mock('@/net/usePhoneOnline', () => ({ usePhoneOnline: () => true }));
+vi.mock('@/net/load-notices', () => ({ useReloadWhenOnline: () => undefined }));
 vi.mock('@/hooks/foreground', () => ({ useFocusRefresh: () => undefined }));
 vi.mock('@/hooks/useResource', () => ({
   STATUS_POLL_MS: 1,
@@ -137,6 +139,7 @@ for (const name of [
   'CallButton',
   'HelpButton',
   'ErrorNotice',
+  'OfflineLine',
   'Icon',
   'IconButton',
   'ListRow',
@@ -158,6 +161,7 @@ type Props = {
   right?: ReactNode;
   online?: boolean;
   title?: string;
+  text?: string;
   line?: string;
   accessibilityLabel?: string;
   accessibilityHint?: string;
@@ -215,12 +219,23 @@ describe('agents home offline', () => {
     const tree = await render();
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(tree.some((e) => e.type === 'ErrorNotice')).toBe(false);
-    expect(JSON.stringify(tree.map((e) => e.props.children))).toContain(
-      'No connection. Showing your agents from last time.',
+    expect(tree.find((e) => e.type === 'OfflineLine')?.props.text).toBe(
+      "Can't connect right now. Showing your agents from last time.",
     );
     expect(tree.find((e) => e.type === 'ListRow')?.props.title).toBe('Home agent');
     const avatar = tree.find((e) => e.type === 'Avatar');
     expect(avatar?.props.online).toBeUndefined();
+  });
+
+  it('a lost connection over a loaded list is the quiet line; any other fault is the card', async () => {
+    const shown = async (error: unknown, data: unknown[] | undefined = [agent]) => {
+      mocks.resource = { data, stale: false, error, loading: false };
+      const tree = await render();
+      return ['OfflineLine', 'ErrorNotice'].filter((name) => tree.some((e) => e.type === name));
+    };
+    expect(await shown({ message: 'x', network: true })).toEqual(['OfflineLine']);
+    expect(await shown({ message: 'x' })).toEqual(['ErrorNotice']);
+    expect(await shown({ message: 'x', network: true }, [])).toEqual(['ErrorNotice']);
   });
 
   it('a fresh empty list stays on Agents: first run is decided at the root', async () => {

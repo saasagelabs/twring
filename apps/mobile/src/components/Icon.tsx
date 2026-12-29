@@ -36,6 +36,7 @@ export const iconNames = [
   'search',
   'trash',
   'warning',
+  'offline',
   'refresh',
   'more',
   'bell',
@@ -200,6 +201,14 @@ export function Icon({
         <>
           <Path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
           <Path d="M12 9v4M12 17h.01" />
+        </>
+      )}
+      {name === 'offline' && (
+        <>
+          <Path d="M5 12.6a10 10 0 0 1 4.2-2.4M14.6 10.1A10 10 0 0 1 19 12.6" />
+          <Path d="M2 8.8a15 15 0 0 1 4.6-2.9M11 4.8a15 15 0 0 1 11 4" />
+          <Path d="M8.5 16.1a5 5 0 0 1 7 0M12 20h.01" />
+          <Path d="M3.5 3.5l17 17" />
         </>
       )}
       {name === 'refresh' && (
