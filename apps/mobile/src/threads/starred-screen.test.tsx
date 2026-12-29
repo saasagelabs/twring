@@ -85,15 +85,15 @@ describe('the Starred page', () => {
     });
   });
 
-  it('unstars from the star, a long press and a screen reader', () => {
+  it('unstars from the star and a screen reader, never by a long press', () => {
     const row = labelled('Home agent, Yesterday: The plan')!;
-    (row.props.onLongPress as () => void)();
+    expect(row.props.onLongPress).toBeUndefined();
     (row.props.onAccessibilityAction as (e: object) => void)({
       nativeEvent: { actionName: 'unstar' },
     });
     const star = labelled('Unstar message from Home agent, Yesterday')!;
     (star.props.onPress as () => void)();
-    expect(unstar.mock.calls).toEqual([['m9'], ['m9'], ['m9']]);
+    expect(unstar.mock.calls).toEqual([['m9'], ['m9']]);
   });
 
   it('says plainly when a star could not be removed', async () => {

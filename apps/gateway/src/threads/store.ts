@@ -200,6 +200,9 @@ function cutText(text: string): { text: string; cut: boolean } {
   return { text: text.slice(0, end), cut: true };
 }
 
+/** Starred messages kept past the per-thread message cap. */
+const KEPT_STARS = 500;
+
 export class SqliteThreadStore {
   private readonly db: DatabaseSync;
   private readonly tasks: TaskTable;
@@ -760,11 +763,14 @@ export class SqliteThreadStore {
     if (data.attachmentIds?.length)
       this.attachFiles(userId, thread.agent_id, id, data.attachmentIds, data.attachmentDirection);
     if (kind === 'choice' || data.attachmentIds?.length) this.keepReadable(id);
+    // Starred messages outlive the cap: the newest KEPT_STARS of them, so a thread stays bounded.
     this.db
       .prepare(
-        `DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=? AND (status IS NULL OR status!='queued') ORDER BY seq DESC LIMIT -1 OFFSET ?)`,
+        `DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=? AND (status IS NULL OR status!='queued')
+          AND id NOT IN (SELECT message_id FROM message_stars WHERE thread_id=? ORDER BY created_at DESC LIMIT ?)
+          ORDER BY seq DESC LIMIT -1 OFFSET ?)`,
       )
-      .run(thread.id, userId, MAX_MESSAGES_PER_THREAD);
+      .run(thread.id, userId, thread.id, KEPT_STARS, MAX_MESSAGES_PER_THREAD);
     const row = this.db
       .prepare('SELECT * FROM messages WHERE id=? AND user_id=?')
       .get(id, userId) as Row;

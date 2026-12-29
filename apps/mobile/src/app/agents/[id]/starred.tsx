@@ -68,7 +68,6 @@ export default function StarredScreen() {
               params: { agentId: id, messageId: message.id, seq: String(message.seq) },
             })
           }
-          onLongPress={() => unstar(message.id)}
           style={({ pressed }) => [styles.message, { opacity: pressed ? 0.7 : 1 }]}
         >
           <View style={styles.head}>

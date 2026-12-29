@@ -3189,7 +3189,8 @@ message: "Listen" stood under each agent reply. All three belong in the menu a l
 ### Decision
 
 - A star is one row in its own table, `message_stars`, in `threads.db`. Its key is the message and it is deleted with
-  the message, so clearing a chat, deleting an agent, Delete my data and the 2,000 message limit take stars along.
+  the message, so clearing a chat, deleting an agent and Delete my data take stars along. The 2,000 message limit passes
+  over the 500 newest starred messages of a chat.
   Older gateway code never reads the table, so going back needs no step.
 - Only typed or written messages (`user_text`, `agent_text`) can be starred, and none in a private chat. Making a chat
   private deletes its stars: a list on the server of what matters in it would say more than a private chat should.
@@ -3205,5 +3206,5 @@ message: "Listen" stood under each agent reply. All three belong in the menu a l
 
 ### Consequences
 
-A star is lost with a message that falls out of the 2,000 kept per agent. Stars are not encrypted: the server knows
+Only the 500 newest starred messages of a chat are safe from the 2,000 message limit. Stars are not encrypted: the server knows
 which message was starred and when, never more than it knows of the message itself.

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
+  MAX_MESSAGES_PER_THREAD,
   starredPageResponseSchema,
   threadListResponseSchema,
   threadMessageSchema,
@@ -254,6 +255,19 @@ describe('stars', () => {
     await t.service.deleteAllForUser('alice');
     expect(t.rows()).toBe(1);
   });
+
+  it('a starred message outlives the message limit; an unstarred one does not', async () => {
+    const t = await setup();
+    const kept = await t.agentSays('keep');
+    const lost = await t.agentSays('let go');
+    await t.star(kept.id);
+    for (let i = 0; i < MAX_MESSAGES_PER_THREAD; i++) await t.agentSays('later');
+    expect((await t.starred()).items.map((item) => item.message.id)).toEqual([kept.id]);
+    expect(await t.store.findMessageById('alice', AGENT, lost.id)).toBeUndefined();
+    await t.star(kept.id, 'DELETE');
+    await t.agentSays('one more');
+    expect(await t.store.findMessageById('alice', AGENT, kept.id)).toBeUndefined();
+  }, 30_000);
 
   it('the thread list says this server keeps stars', async () => {
     const t = await setup();
