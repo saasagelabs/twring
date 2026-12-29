@@ -834,6 +834,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
             links,
           );
         }
+        await threads?.service.endMessageRings(personId);
         await ring?.stores.devices.deleteAllForUser(personId);
         // Like Delete my data: their live calls end and their phone socket closes now.
         await liveCalls?.endCallsForUser(personId);

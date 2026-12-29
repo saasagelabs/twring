@@ -158,6 +158,8 @@ def wait_for_approval(
 DELIVERY_WHY_HEADER = "twring-delivery-why"
 #: The owner is on a call with Hermes, or has the Hermes chat on screen: the message is in the chat.
 DELIVERY_WHYS = ("on_call", "chat_open")
+#: How soon the owner needs a message: `normal`, `soon` (rings later if unread) or `urgent` (rings now).
+URGENCY_HEADER = "twring-urgency"
 
 
 MESSAGE_ID_PATTERN = re.compile(r"^msg_[a-z2-7]{20}$")
@@ -171,6 +173,8 @@ class Posted:
     message_id: str | None
     delivery: str = "none"
     why: str | None = None
+    #: `now`, `later` or `no`, for a message with an urgency on a server that knows them.
+    ring: str | None = None
 
 
 async def post_message(
@@ -195,10 +199,13 @@ async def post_message_delivery(
     *,
     origin: str = "agent",
     turn_id: str | None = None,
-) -> tuple[str, str | None]:
-    """`post_chat_message`, returning only how Twring delivered it and why."""
-    posted = await post_chat_message(client, server, token, text, origin=origin, turn_id=turn_id)
-    return posted.delivery, posted.why
+    urgency: str | None = None,
+) -> tuple[str, str | None, str | None]:
+    """`post_chat_message`, returning only how Twring delivered it, why, and what the ring does."""
+    posted = await post_chat_message(
+        client, server, token, text, origin=origin, turn_id=turn_id, urgency=urgency
+    )
+    return posted.delivery, posted.why, posted.ring
 
 
 async def post_chat_message(
@@ -212,6 +219,7 @@ async def post_chat_message(
     file_ids: list[str] | None = None,
     idempotency_key: str | None = None,
     exact: bool = False,
+    urgency: str | None = None,
 ) -> Posted:
     """Posts Hermes's text to the owner's Twring chat with Hermes; returns the message's id, how
     Twring delivered it (`ring`, `push` or `none`) and, for `none`, why when Twring says (`on_call`
@@ -219,7 +227,8 @@ async def post_chat_message(
     `origin` `call_turn` with the call's `turn_id` is a reply that finished after the owner hung up:
     Twring rings with its first sentence when the owner's ring settings allow. `file_ids` are one to
     five uploaded files; `text` may then be empty. A post sent again with the same
-    `idempotency_key` is never shown twice. `exact` keeps em dashes (see `ReplyStream.final`)."""
+    `idempotency_key` is never shown twice. `exact` keeps em dashes (see `ReplyStream.final`).
+    `urgency` (`normal`, `soon` or `urgent`) goes in a header: older servers ignore it."""
     body: dict[str, Any] = {"local_agent": AGENT_ID, "text": text if exact else no_em_dashes(text), "origin": origin}
     if turn_id is not None:
         body["turn_id"] = turn_id
@@ -232,6 +241,7 @@ async def post_chat_message(
                 "authorization": f"Bearer {token}",
                 "idempotency-key": idempotency_key or uuid.uuid4().hex,
                 DELIVERY_WHY_HEADER: "1",
+                **({URGENCY_HEADER: urgency} if urgency is not None else {}),
             },
             json=body,
         )
@@ -254,7 +264,13 @@ async def post_chat_message(
     if delivery not in ("ring", "push", "none"):
         return Posted(message_id)
     why = answer.get("delivery_why")
-    return Posted(message_id, delivery, why if delivery == "none" and why in DELIVERY_WHYS else None)
+    ring = answer.get("ring")
+    return Posted(
+        message_id,
+        delivery,
+        why if delivery == "none" and why in DELIVERY_WHYS else None,
+        ring if ring in ("now", "later", "no") else None,
+    )
 
 
 INVITE_ID_PATTERN = re.compile(r"^inv_[a-z2-7]{26}$")

@@ -208,6 +208,8 @@ twring-connect message "The build is green. Here is the report: https://example.
 This puts the text in their Twring chat and notifies them, without a call. For long text, pipe it on stdin: `cat report.txt | twring-connect message`. Prefer a message for results, reports, links and anything they can read later. Ring only when they must talk or decide now, or asked you to ring. If it says the server can't take messages yet, ring instead.
 
 To send a photo, chart, PDF, Word, Excel or text file, use `twring-connect message --file <path> "optional caption"`. Repeat `--file` for up to five files, each at most 10 MB. Twring accepts photos, PDFs, Word, Excel and text files. Send a file when your owner asks for one, or when a result is clearer as an image or document.
+
+You can say how soon they need it with `--urgency` (`urgency` in the `message_owner` and `message_me` tools):
 <!-- /not -->
 <!-- only:hermes -->
 Use the `twring_message_owner` tool with the text. It puts the text in their Twring chat and notifies them, without a call, wherever this conversation started. Prefer a message for results, reports, links and anything they can read later. Ring only when they must talk or decide now, or asked you to ring.
@@ -222,7 +224,18 @@ When it is on, send a file when your owner asks for one, or when a result is cle
 - **From anywhere else**, use `twring_message_owner` with `file` set to the absolute path. It sends one file with your message.
 - **On a call the file goes to their Twring chat**, not into the call. Say so in plain words, and never read the path aloud.
 - **If a file can't be sent, your owner sees why in the chat.** When the tool answers with `file: not_sent`, sending files is off: the words went, the file did not. When it answers with `say`, nothing was sent, not even the text: fix the file or send the message without it. Never say a file was sent when it wasn't.
+
+### How soon they need it
+
+You can say how soon they need a message with `urgency`:
 <!-- /only -->
+
+- Leave it out for an ordinary notification.
+- `normal` makes no sound: use it for news that can wait.
+- `soon`: a notification, and their phone rings once later if they still haven't seen it (after 2 minutes, unless they chose another time). Only when waiting would cost them something.
+- `urgent`: their phone rings now. Only when it can't wait at all.
+
+`soon` and `urgent` share the limit of six rings an hour, and neither rings through Do Not Disturb or quiet hours. In a private chat they are ordinary messages. Never ring again for a message you marked.
 
 ## Ringing your owner
 
@@ -274,7 +287,7 @@ Details, good and bad ring messages, and how to treat a decline: [references/rin
 If your owner connected you to Twring online (as Claude, ChatGPT, Cursor or another app), you don't take calls, but you can reach them and they can reply to you in your own Twring chat. Your tools:
 
 - `ring_me`: rings their phone with your reason (at most 140 characters), read aloud when they answer. Answering opens your chat; they reply there. Ring only when they must know or decide now.
-- `message_me`: sends an update, with up to five files by HTTPS link, without ringing. Use it for results, reports and anything that can wait.
+- `message_me`: sends an update, with up to five files by HTTPS link. Use it for results, reports and anything that can wait. It rings only if you mark it `soon` or `urgent` (see above).
 - `check_replies`: reads what they wrote back. Check after you ring or message, and before you ask again.
 - `twring_status`: says whether a ring can get through now (Do Not Disturb, quiet hours) and how many replies are unread. Check it before you ring.
 - `add_words`: teaches Twring names it mishears in their voice notes to you (see above).

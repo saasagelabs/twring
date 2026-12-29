@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CAN_SEAL_HEADER, MAX_STORED_AGENT_MESSAGE_CHARS } from '@twring/contracts';
+import { CAN_SEAL_HEADER, MAX_STORED_AGENT_MESSAGE_CHARS, URGENCY_HEADER } from '@twring/contracts';
 import type { SealedEnvelopeV1, SealedPayload } from '@twring/contracts';
 import { WebSocketServer } from 'ws';
 
@@ -1430,6 +1430,42 @@ describe("the computer's own messages into a private chat", () => {
     return { calls, fetch };
   }
   const isSealed = (init: RequestInit) => (init.body as string).includes('"sealed"');
+
+  it.each([
+    ['urgent', { ring: 'now' }, 'The phone is ringing.'],
+    ['soon', { ring: 'later' }, 'The phone rings once later'],
+    ['urgent', { ring: 'no' }, 'The phone did not ring.'],
+    // An older server ignores the header and answers without `ring`.
+    ['urgent', {}, 'it was sent as an ordinary one'],
+    ['normal', { ring: 'no' }, ''],
+  ] as const)('a %s message sends its urgency in a header: %j', async (urgency, answer, said) => {
+    const fixture = pairedFixture();
+    const t = scripted([notPrivate(), json(201, answer)]);
+    const lines: string[] = [];
+    await sendMessage(
+      fixture.config,
+      { text: 'Done.', urgency },
+      { fetch: t.fetch, print: (line) => lines.push(line), store: fixture.store, retryMs: [0] },
+    );
+    // On the sealed try and on the plain one, and never in the strict body.
+    expect(t.calls.map((call) => headers(call).get(URGENCY_HEADER))).toEqual([urgency, urgency]);
+    expect(t.calls.map((call) => call.body as string).join()).not.toContain('urgency');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('Sent to your Twring chat.');
+    expect(lines[0]).toContain(said);
+    if (urgency === 'normal') expect(lines[0]).toBe('Sent to your Twring chat.');
+  });
+
+  it('a message without an urgency sends no such header', async () => {
+    const fixture = pairedFixture();
+    const t = scripted([json(201, {})]);
+    await sendMessage(
+      fixture.config,
+      { text: 'Done.' },
+      { fetch: t.fetch, print: () => undefined, store: fixture.store, retryMs: [0] },
+    );
+    expect(headers(t.calls[0]!).has(URGENCY_HEADER)).toBe(false);
+  });
 
   it('message into a private chat from a paired computer is sealed first; no plain request is made', async () => {
     const fixture = pairedFixture();

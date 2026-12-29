@@ -114,6 +114,8 @@ export interface CallRegistryOptions {
    * its LiveKit room, for the monthly LiveKit minutes alert. Never blocks or fails the hang-up.
    */
   onRoomUsage?: (gatewayConnectedS: number) => Promise<void>;
+  /** Told when a person's call with a saved agent has started. Must return at once. */
+  onCallStarted?: (call: { ownerId: string; agentId: string }) => void;
   /**
    * Told once when a call with an owner no longer holds their line, however it ended (one that
    * never started included). `agentId` only when the owner was on the call. Must return at once.
@@ -473,6 +475,8 @@ export class CallRegistry {
       ).toISOString(),
     };
     if (record.callerJoined !== true) record.answer = answer;
+    if (agent !== undefined)
+      this.options.onCallStarted?.({ ownerId: agent.userId, agentId: agent.agentId });
     return answer;
   }
 

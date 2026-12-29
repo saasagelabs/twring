@@ -20,7 +20,7 @@ import { z } from 'zod';
 
 import { deviceSealAad } from '../selfhost/people';
 import { sealedSecretSchema, type CredentialCipher } from '../store/cipher';
-import type { Collection } from '../store/collection';
+import { MemoryCollection, type Collection } from '../store/collection';
 
 import { sealMessageFor } from './sealed-push';
 
@@ -164,30 +164,51 @@ export class DeviceRepository {
   }
 }
 
-export const ringSettingsRecordSchema = ringSettingsSchema.safeExtend({
-  user_id: z.string().min(1),
-});
+/**
+ * A row of `ring-settings.json`. Never add a field here: an older server sets aside every row with
+ * one it does not know, and the person loses Do Not Disturb and quiet hours. A new setting gets its
+ * own file, as `soon_ring_after_s` did.
+ */
+export const ringSettingsRecordSchema = ringSettingsSchema
+  .omit({ soon_ring_after_s: true })
+  .safeExtend({ user_id: z.string().min(1) });
 export type RingSettingsRecord = z.infer<typeof ringSettingsRecordSchema>;
 
+/** A row of `ring-soon-wait.json`: only for someone who chose another time than the usual one. */
+export const soonWaitRecordSchema = z.object({
+  user_id: z.string().min(1),
+  soon_ring_after_s: ringSettingsSchema.shape.soon_ring_after_s.unwrap(),
+});
+export type SoonWaitRecord = z.infer<typeof soonWaitRecordSchema>;
+
 export class RingSettingsRepository {
-  constructor(private readonly rows: Collection<RingSettingsRecord>) {}
+  constructor(
+    private readonly rows: Collection<RingSettingsRecord>,
+    private readonly soonWaits: Collection<SoonWaitRecord> = new MemoryCollection(),
+  ) {}
 
   async get(userId: string): Promise<RingSettings> {
     const row = (await this.rows.read()).find((r) => r.user_id === userId);
-    if (row === undefined) return DEFAULT_RING_SETTINGS;
+    // Unreadable, it costs a chosen time, never Do Not Disturb or quiet hours.
+    const waits = await this.soonWaits.read().catch((): SoonWaitRecord[] => []);
+    const soon = waits.find((r) => r.user_id === userId);
+    const soon_ring_after_s = soon?.soon_ring_after_s ?? DEFAULT_RING_SETTINGS.soon_ring_after_s;
+    if (row === undefined) return { ...DEFAULT_RING_SETTINGS, soon_ring_after_s };
     return {
       dnd: row.dnd,
       quiet_hours: row.quiet_hours,
       after_call_result: row.after_call_result ?? 'ring',
       call_transcripts: row.call_transcripts ?? false,
+      soon_ring_after_s,
     };
   }
 
-  put(userId: string, settings: RingSettings): Promise<RingSettings> {
-    return this.rows.update((items) => {
+  async put(userId: string, settings: RingSettings): Promise<RingSettings> {
+    const { soon_ring_after_s: soon, ...others } = settings;
+    const saved = await this.rows.update((items) => {
       const previous = items.find((r) => r.user_id === userId);
       const merged = {
-        ...settings,
+        ...others,
         after_call_result: settings.after_call_result ?? previous?.after_call_result ?? 'ring',
         // An older app never sends it: changing Do Not Disturb must not turn transcripts off.
         call_transcripts: settings.call_transcripts ?? previous?.call_transcripts ?? false,
@@ -197,9 +218,21 @@ export class RingSettingsRepository {
         result: merged,
       };
     });
+    // An older app never sends it: the stored one stays.
+    if (soon !== undefined)
+      await this.soonWaits.update((items) => {
+        const rest = items.filter((r) => r.user_id !== userId);
+        const usual = soon === DEFAULT_RING_SETTINGS.soon_ring_after_s;
+        return {
+          items: usual ? rest : [...rest, { user_id: userId, soon_ring_after_s: soon }],
+          result: undefined,
+        };
+      });
+    return { ...saved, soon_ring_after_s: soon ?? (await this.get(userId)).soon_ring_after_s };
   }
 
-  deleteAllForUser(userId: string): Promise<number> {
+  async deleteAllForUser(userId: string): Promise<number> {
+    await deleteOwned(this.soonWaits, userId);
     return deleteOwned(this.rows, userId);
   }
 }
@@ -234,6 +267,10 @@ export const inviteRecordSchema = z.object({
    * a rolled-back gateway included, then sees a ring that is over, never one that is ringing.
    */
   held: z.literal(true).optional(),
+  /** The ring is about a message, and is over once the owner has seen that message (ADR-073). */
+  until_seen: z.literal(true).optional(),
+  /** Its message was already notified: a ring nobody takes sends no second notification. */
+  notified: z.literal(true).optional(),
   /** When a held ring started ringing. */
   released_at: z.iso.datetime().optional(),
 });

@@ -112,6 +112,7 @@ import {
   neverRang,
   RingSettingsRepository,
   ringSettingsRecordSchema,
+  soonWaitRecordSchema,
   type RingStores,
 } from './ring/store';
 import { flushSentry, initSentry } from './sentry';
@@ -626,6 +627,8 @@ const calls: LiveKitCalls | undefined =
     onCallFinished: ({ ownerId, startedAt, durationS }) =>
       dailyLimits.addCallSeconds(ownerId, utcDay(startedAt), durationS),
     onRoomUsage: (gatewayConnectedS) => livekitMonth.addCall(gatewayConnectedS),
+    // Whoever calls an agent needs no ring about its messages (ADR-073).
+    onCallStarted: ({ ownerId, agentId }) => threadService?.callStarted(ownerId, agentId),
     // A ring held for after this call (ADR-063).
     onCallOver: ({ ownerId, agentId }) => ringService.callEnded(ownerId, agentId),
   });
@@ -674,6 +677,7 @@ const ringStores: RingStores = {
   ),
   settings: new RingSettingsRepository(
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-settings.json'), ringSettingsRecordSchema),
+    new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-soon-wait.json'), soonWaitRecordSchema),
   ),
   invites: new InviteRepository(
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-invites.json'), inviteRecordSchema),
@@ -755,6 +759,9 @@ const ringService = new RingService({
   // Private chats (ADR-044): rings carry fixed words. The store is created below.
   privateChat: (userId, agentId) =>
     threadStore ? threadStore.isPrivate(userId, agentId) : Promise.resolve(false),
+  // A message's ring is over once it is seen (ADR-073). The store is created below.
+  messageWaits: (userId, agentId, messageId) =>
+    threadStore?.awaitsOwner(userId, agentId, messageId) ?? true,
   onSettled: async (invite) => {
     if (threadService && invite.status !== 'pending') {
       const cardId = await threadService.recordRing({ ...invite, status: invite.status });

@@ -104,7 +104,8 @@ Rings held during another call (ADR-063), never with the agent's words:
 - `ring_held` (`invite_id`, `agent_id`): a ring waits for the owner's call to end.
 - `ring_released` (`held_ms`, `others`: how many more were waiting): it rings now.
 - `ring_held_missed` (`held_ms`, `why`: `stale` after 10 minutes, `superseded` by a newer one, or the refusal code): a missed call without ringing.
-- `ring_held_dropped` (`why`): `called_agent` (the owner was on a call with that agent in the meantime) or `replaced` (the same agent rang again).
+- `ring_held_dropped` (`why`): `called_agent` (the owner was on a call with that agent in the meantime) `replaced` (the same agent rang again) or `seen` (the owner read or answered the message it was about).
+- `result_delivered` carries `urgency` and `ring` (`now`, `later`, `no`) for a message with an urgency (ADR-073).
 - `ring_release_failed`, `ring_held_expiry_failed`: a store error; the ring still becomes a missed call when its time runs out, tried again each minute.
 
 Watch the ratio of `ring_released` to `ring_held`, and `held_ms`.

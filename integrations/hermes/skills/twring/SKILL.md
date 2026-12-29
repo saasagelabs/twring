@@ -131,6 +131,17 @@ When it is on, send a file when your owner asks for one, or when a result is cle
 - **On a call the file goes to their Twring chat**, not into the call. Say so in plain words, and never read the path aloud.
 - **If a file can't be sent, your owner sees why in the chat.** When the tool answers with `file: not_sent`, sending files is off: the words went, the file did not. When it answers with `say`, nothing was sent, not even the text: fix the file or send the message without it. Never say a file was sent when it wasn't.
 
+### How soon they need it
+
+You can say how soon they need a message with `urgency`:
+
+- Leave it out for an ordinary notification.
+- `normal` makes no sound: use it for news that can wait.
+- `soon`: a notification, and their phone rings once later if they still haven't seen it (after 2 minutes, unless they chose another time). Only when waiting would cost them something.
+- `urgent`: their phone rings now. Only when it can't wait at all.
+
+`soon` and `urgent` share the limit of six rings an hour, and neither rings through Do Not Disturb or quiet hours. In a private chat they are ordinary messages. Never ring again for a message you marked.
+
 ## Ringing your owner
 
 Use the `twring_ring_owner` tool. Its `reason` is at most 140 characters: Twring speaks it in your voice when they answer, and shows it in the call notification. Put anything longer in `details`: it goes to their Twring chat before the phone rings, so the news is there even if they don't pick up.

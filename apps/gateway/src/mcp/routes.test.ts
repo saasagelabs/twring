@@ -57,9 +57,19 @@ function setup(options: { deleted?: readonly string[] } = {}) {
     if (url.includes('blocked')) throw new Error('blocked');
     return { bytes: Buffer.from('hello'), contentType: 'text/plain' };
   });
+  const urgencies: unknown[] = [];
+  /** What the next messages with an urgency do to the phone. */
+  const rings: ('now' | 'later' | 'no')[] = [];
   threads.deliverResult.mockImplementation(async (user, agent, input) => {
     delivered.push({ user, agent, text: input.text, key: input.idempotencyKey });
-    return { messageId: 'msg_test', delivery: 'push' as const, created: true };
+    const { urgency } = input as { urgency?: string };
+    if (urgency !== undefined) urgencies.push(urgency);
+    return {
+      messageId: 'msg_test',
+      delivery: 'push' as const,
+      created: true,
+      ...(urgency !== undefined && { ring: rings.shift() }),
+    };
   });
   registerMcpRoutes(app, {
     publicUrl: 'https://api.twring.com',
@@ -103,6 +113,8 @@ function setup(options: { deleted?: readonly string[] } = {}) {
     threads,
     threadStore,
     delivered,
+    urgencies,
+    rings,
     fileUploads,
     fetchFile,
     post,
@@ -348,6 +360,21 @@ describe('MCP transport and contacts', () => {
     expect(blocked.body).toContain('This app was removed from Twring');
     await contacts.allow(USER, 'app-a');
     expect((await post('ping')).statusCode).toBe(200);
+  });
+
+  it('hands on how soon a message is needed and says what the phone does', async () => {
+    const { post, urgencies, rings } = setup();
+    const send = async (urgency: string) =>
+      (
+        await post('tools/call', { name: 'message_me', arguments: { text: 'Hello', urgency } })
+      ).json();
+    rings.push('no', 'later', 'now', 'no');
+    expect((await send('normal')).result.content[0].text).toBe('Sent.');
+    expect((await send('soon')).result.content[0].text).toContain('rings once later');
+    expect((await send('urgent')).result.content[0].text).toContain('Their phone is ringing.');
+    expect((await send('urgent')).result.content[0].text).toContain('did not ring');
+    expect((await send('now')).error.code).toBe(-32602);
+    expect(urgencies).toEqual(['normal', 'soon', 'urgent', 'urgent']);
   });
 
   it('refuses a message that is only a hang-up marker', async () => {

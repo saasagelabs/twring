@@ -28,6 +28,9 @@ import { isHeld, neverRang, type InviteRecord, type RingStores } from './store';
  *
  * A ring that comes while the owner is on another call can be held (ADR-063): nothing is sent, and
  * after that call it rings once, or becomes a missed call.
+ *
+ * A ring about a message (`untilSeen`, ADR-073) is over as soon as the owner has seen it: it is not
+ * started, not released, and stops on every phone.
  */
 
 export interface RingLogger {
@@ -93,6 +96,11 @@ export interface RingServiceOptions {
    * while billing is off. A check that fails lets the ring through.
    */
   noMinutes?: (userId: string) => Promise<boolean>;
+  /**
+   * Whether this message still waits for the owner: there, unread and unanswered (ADR-073). Asked
+   * under the invite lock, so it must answer at once. Default: it does.
+   */
+  messageWaits?: (userId: string, agentId: string, messageId: string) => boolean;
 }
 
 export interface RingTarget {
@@ -108,10 +116,21 @@ export interface RingTarget {
   testRing?: true;
   /** While the owner is on a call with another agent, keep the ring and ring after that call. */
   hold?: true;
+  /** The ring is about `messageId` and is over once the owner has seen it (ADR-073). */
+  untilSeen?: true;
+  /** That message was already notified. */
+  notified?: true;
+  /**
+   * The agent waits for the owner's answer to it (an approval): rings about messages do not use up
+   * its hourly limit.
+   */
+  needsAnswer?: true;
 }
 
 /** `held`: refused now, but it rings once after the owner's call (ADR-063). */
 export type RingResult = { invite: InviteRecord } | { refused: RingRefusal; held?: InviteRecord };
+/** With `untilSeen` also `already_seen`: the owner saw the message before the phone could ring. */
+export type MessageRingResult = RingResult | { refused: 'already_seen'; held?: undefined };
 
 /** A held ring older than this is a missed call: its reason is out of date. */
 export const HELD_RING_MAX_AGE_MS = 10 * 60_000;
@@ -256,6 +275,19 @@ export class RingService {
     return pending ? 'ring_pending' : undefined;
   }
 
+  /**
+   * Whether a ring by this agent at `at` could reach the owner, as far as is known now. A call or
+   * another ring does not count against it: both only put a ring off.
+   */
+  async couldRingAt(userId: string, agentId: string, at: Date): Promise<boolean> {
+    const { settings, invites } = this.options.stores;
+    return (
+      !ownerUnavailable(await settings.get(userId), at) &&
+      (await this.cannotRing(userId, false)) === undefined &&
+      this.overRate(await invites.list(userId), { agentId }, at) === undefined
+    );
+  }
+
   /** Shared by `ring()` and `preflight()` so they cannot drift. */
   private async unavailability(
     userId: string,
@@ -291,7 +323,9 @@ export class RingService {
   }
 
   /** Places a ring, or says why not. Owner availability comes first, then limits. */
-  async ring(target: RingTarget): Promise<RingResult> {
+  ring(target: RingTarget & { untilSeen: true }): Promise<MessageRingResult>;
+  ring(target: RingTarget): Promise<RingResult>;
+  async ring(target: RingTarget): Promise<MessageRingResult> {
     const { stores } = this.options;
     const now = this.now();
     // The demo line is not a saved agent: only the test-ring route may ring as it.
@@ -313,21 +347,77 @@ export class RingService {
       return cannot === undefined ? this.hold(target, now) : { refused: cannot };
     }
     if (unavailable !== undefined) return { refused: unavailable };
+    const over = this.messageRingOver(target);
+    if (over !== undefined) return { refused: over };
     const invite: InviteRecord = {
       ...(await this.newInvite(target, now)),
       status: 'pending',
       expires_at: new Date(now.getTime() + RING_INVITE_TTL_MS).toISOString(),
     };
-    const refused = await stores.invites.create<RingRefusal>(invite, now, (mine) =>
-      this.anotherRings(mine) ? 'ring_pending' : this.overRate(mine, target.agentId, now),
+    const refused = await stores.invites.create<RingRefusal | 'already_seen'>(
+      invite,
+      now,
+      (mine) =>
+        this.anotherRings(mine)
+          ? 'ring_pending'
+          : (this.messageRingOver(target) ?? this.overRate(mine, target, now)),
     );
     if (refused !== undefined) return { refused };
+    // Seen while the invite was being saved: whoever read it may have looked for a ring too early.
+    const late = this.messageRingOver(target);
+    if (late !== undefined) {
+      await this.finish(invite.id, 'cancelled');
+      return { refused: late };
+    }
     this.options.logger.info(
       { event: 'ring_created', invite_id: invite.id, agent_id: invite.agent_id },
       'agent rang its owner',
     );
     this.startRinging(invite, now);
     return { invite };
+  }
+
+  /** Why a ring about a message must not start (or go on waiting) at this very moment. */
+  private messageRingOver(target: RingTarget): 'already_seen' | 'owner_busy' | undefined {
+    if (target.untilSeen !== true) return undefined;
+    if (!this.messageWaits(target.userId, target.agentId, target.messageId)) return 'already_seen';
+    // A call still connecting, or whose caller is rejoining: never ring over it.
+    return this.onLiveCall(target.userId) ? 'owner_busy' : undefined;
+  }
+
+  private messageWaits(userId: string, agentId: string, messageId: string | undefined): boolean {
+    return (
+      messageId === undefined || this.options.messageWaits?.(userId, agentId, messageId) !== false
+    );
+  }
+
+  /** The ring is about a message the owner has seen by now. */
+  private seen(invite: InviteRecord): boolean {
+    return (
+      invite.until_seen === true &&
+      !this.messageWaits(invite.user_id, invite.agent_id, invite.message_id)
+    );
+  }
+
+  /**
+   * Ends this person's rings about messages, ringing or held, that they have seen by now; `all`:
+   * whether they have or not (they wrote back, called the agent, or the chat is going away).
+   */
+  async endMessageRings(userId: string, agentId?: string, all = false): Promise<void> {
+    for (const invite of await this.options.stores.invites.list(userId)) {
+      if (invite.until_seen !== true || (invite.status !== 'pending' && !isHeld(invite))) continue;
+      if (agentId !== undefined && invite.agent_id !== agentId) continue;
+      if (all || this.seen(invite)) await this.cancel(userId, invite.id);
+    }
+  }
+
+  /** What the ring about this message is doing now, for a request that came twice. */
+  async messageRing(userId: string, messageId: string): Promise<'now' | 'later' | 'no'> {
+    const invite = (await this.options.stores.invites.list(userId)).find(
+      (row) => row.message_id === messageId,
+    );
+    if (invite === undefined) return 'no';
+    return isHeld(invite) ? 'later' : invite.status === 'pending' ? 'now' : 'no';
   }
 
   private async newInvite(
@@ -344,6 +434,8 @@ export class RingService {
       reason: await this.ringReason(target.userId, target.agentId, target.reason),
       ...(target.sessionRef !== undefined && { session_ref: target.sessionRef }),
       ...(target.messageId !== undefined && { message_id: target.messageId }),
+      ...(target.untilSeen && { until_seen: true }),
+      ...(target.notified && { notified: true }),
       created_at: now.toISOString(),
     };
   }
@@ -355,12 +447,15 @@ export class RingService {
 
   private overRate(
     mine: readonly InviteRecord[],
-    agentId: string,
+    { agentId, needsAnswer }: Pick<RingTarget, 'agentId' | 'needsAnswer'>,
     now: Date,
   ): 'ring_rate_limited' | undefined {
     const hourAgo = now.getTime() - 60 * 60_000;
     const recent = mine.filter(
-      (row) => row.agent_id === agentId && Date.parse(row.created_at) > hourAgo,
+      (row) =>
+        row.agent_id === agentId &&
+        Date.parse(row.created_at) > hourAgo &&
+        !(needsAnswer && row.until_seen),
     );
     return recent.length >= RING_RATE_PER_AGENT_PER_HOUR ? 'ring_rate_limited' : undefined;
   }
@@ -383,17 +478,23 @@ export class RingService {
   }
 
   /** Keeps a ring for after the owner's call. Only the hourly limit can still refuse it. */
-  private async hold(target: RingTarget, now: Date): Promise<RingResult> {
+  private async hold(target: RingTarget, now: Date): Promise<MessageRingResult> {
     const held: InviteRecord = {
       ...(await this.newInvite(target, now)),
       status: 'missed',
       held: true,
+      // Its message is notified at once, and the ring only follows.
+      ...(target.untilSeen && { notified: true }),
       expires_at: new Date(now.getTime() + HELD_RING_MAX_AGE_MS).toISOString(),
     };
     const refused = await this.options.stores.invites.create<RingRefusal>(held, now, (mine) =>
-      this.overRate(mine, target.agentId, now),
+      this.overRate(mine, target, now),
     );
     if (refused !== undefined) return { refused };
+    if (this.seen(held)) {
+      await this.dropHeld(held, 'seen');
+      return { refused: 'already_seen' };
+    }
     this.armHeld(held, HELD_RING_MAX_AGE_MS);
     this.options.logger.info(
       { event: 'ring_held', invite_id: held.id, agent_id: held.agent_id },
@@ -491,21 +592,28 @@ export class RingService {
     invite: InviteRecord,
     others: number,
   ): Promise<'rang' | 'gone' | 'stale' | RingRefusal> {
+    if (this.seen(invite)) return this.dropSeen(invite);
     if (Date.parse(invite.expires_at) <= this.now().getTime()) return 'stale';
     const unavailable = await this.unavailability(invite.user_id, this.now(), false);
     if (unavailable !== undefined) return unavailable;
     const reason = await this.ringReason(invite.user_id, invite.agent_id, invite.reason);
     const now = this.now();
-    const released = await this.options.stores.invites.release<RingRefusal>(
+    const released = await this.options.stores.invites.release<RingRefusal | 'already_seen'>(
       invite.id,
       { now, expiresAt: new Date(now.getTime() + RING_INVITE_TTL_MS), reason },
       (mine) => {
         if (this.draining || this.onLiveCall(invite.user_id)) return 'owner_busy';
+        if (this.seen(invite)) return 'already_seen';
         return this.anotherRings(mine) ? 'ring_pending' : undefined;
       },
     );
     if (released === undefined) return 'gone';
-    if ('refused' in released) return released.refused;
+    if ('refused' in released)
+      return released.refused === 'already_seen' ? this.dropSeen(invite) : released.refused;
+    if (this.seen(invite)) {
+      await this.finish(invite.id, 'cancelled');
+      return 'gone';
+    }
     this.options.logger.info(
       {
         event: 'ring_released',
@@ -520,6 +628,11 @@ export class RingService {
     return 'rang';
   }
 
+  private async dropSeen(invite: InviteRecord): Promise<'gone'> {
+    await this.dropHeld(invite, 'seen');
+    return 'gone';
+  }
+
   private async dropCalled(userId: string, agentId: string): Promise<void> {
     for (const invite of await this.options.stores.invites.listHeld(userId)) {
       if (invite.agent_id === agentId) await this.dropHeld(invite, 'called_agent');
@@ -527,7 +640,10 @@ export class RingService {
   }
 
   /** Ends a held ring that is no longer news: a quiet card, no missed call. */
-  private async dropHeld(invite: InviteRecord, why: 'called_agent' | 'replaced'): Promise<void> {
+  private async dropHeld(
+    invite: InviteRecord,
+    why: 'called_agent' | 'replaced' | 'seen',
+  ): Promise<void> {
     if ((await this.settleHeld(invite, 'cancelled')) === undefined) return;
     this.options.logger.info(
       { event: 'ring_held_dropped', invite_id: invite.id, why },
@@ -576,7 +692,8 @@ export class RingService {
         await this.dropHeld(invite, 'called_agent');
         return;
       }
-      await this.settleHeld(invite, 'missed', 'stale');
+      if (this.seen(invite)) await this.dropHeld(invite, 'seen');
+      else await this.settleHeld(invite, 'missed', 'stale');
     } catch (error) {
       this.options.logger.warn(
         { event: 'ring_held_expiry_failed', invite_id: invite.id, err: toSafeError(error) },
