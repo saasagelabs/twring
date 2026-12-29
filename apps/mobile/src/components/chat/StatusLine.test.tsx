@@ -47,6 +47,21 @@ it('the working line still keeps to one line', () => {
   expect(working.props.numberOfLines).toBe(1);
 });
 
+it('the globe turns only while the agent works, not while it waits for the person', () => {
+  const globes = (spoken?: string) =>
+    JSON.stringify(
+      StatusLine({
+        name: 'Hermes',
+        content: { kind: 'working', text: 'x', spoken },
+        onStop: vi.fn(),
+        onRetry: vi.fn(),
+        onDelete: vi.fn(),
+      }),
+    ).includes('WorkingOrb');
+  expect(globes()).toBe(true);
+  expect(globes('Hermes is waiting for your answer')).toBe(false);
+});
+
 it('Stop sits right after the working words, with a full touch target', () => {
   const onStop = vi.fn();
   const line = StatusLine({

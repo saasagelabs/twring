@@ -47,7 +47,8 @@ export function StatusLine({
       />
       {content.kind === 'working' && (
         <>
-          <WorkingOrb size={30} color={palette.accent} />
+          {/* Still agent: `spoken` is set only while it waits for the person. */}
+          {content.spoken === undefined && <WorkingOrb size={30} color={palette.accent} />}
           <Text numberOfLines={1} style={[styles.working, { color: palette.accent }]}>
             {content.text}
           </Text>

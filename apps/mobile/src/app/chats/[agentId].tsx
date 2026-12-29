@@ -360,6 +360,14 @@ export default function ChatScreen() {
   const working = !!chat.state.progress || lastUser?.working === true;
   const asking = messages.some((m) => m.kind === 'approval' && m.status === 'pending');
   const questioning = messages.some((m) => m.kind === 'choice' && m.status === 'pending');
+  const nothingTyped = useRef(true);
+  useEffect(() => {
+    nothingTyped.current = draft.trim() === '';
+  }, [draft]);
+  // With the keyboard up, a card's own words are above the screen and only its buttons show.
+  useEffect(() => {
+    if ((asking || questioning) && nothingTyped.current) Keyboard.dismiss();
+  }, [asking, questioning]);
   // Only from the live chat, which signing out, clearing or another chat empties: the text goes too.
   const fullRequest = chat.state.messages.find(
     (m): m is Extract<ThreadMessage, { kind: 'approval' }> =>

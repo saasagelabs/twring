@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => {
     commands: [{ name: 'help', description: 'Show help' }],
     draft: '',
     setDraft: vi.fn(),
+    dismissKeyboard: vi.fn(),
     effects: [] as (() => unknown)[],
     focusEffects: [] as (() => unknown)[],
     call,
@@ -78,7 +79,7 @@ vi.mock('react-native', () => ({
   BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   Alert: { alert: vi.fn() },
   FlatList: 'FlatList',
-  Keyboard: { dismiss: vi.fn() },
+  Keyboard: { dismiss: mocks.dismissKeyboard },
   Share: { share: vi.fn() },
   Pressable: 'Pressable',
   Text: 'Text',
@@ -1040,6 +1041,19 @@ describe('a question and the commands (ADR-074)', () => {
     expect(of(all, 'StatusLine')[0].props.content).toMatchObject({ questioning: true });
     setChat({ private: false, messages: [question('answered')] });
     expect(of(render().all, 'StatusLine')[0].props.content).toMatchObject({ questioning: false });
+  });
+
+  it.each([
+    ['', 'pending', 1],
+    ['half a thought', 'pending', 0],
+    ['', 'answered', 0],
+  ])('typed %j, question %s: the keyboard closes %i times', (draft, status, times) => {
+    mocks.draft = draft;
+    setChat({ private: false, messages: [question(status)] });
+    render();
+    mocks.dismissKeyboard.mockClear();
+    for (const run of mocks.effects) run();
+    expect(mocks.dismissKeyboard).toHaveBeenCalledTimes(times);
   });
 
   it('a command fills the message box and sends nothing; a private chat has no menu', () => {
