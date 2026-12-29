@@ -27,6 +27,7 @@ export function Bubble({
   pendingFiles,
   quote,
   copied,
+  starred = false,
   actions,
   onAction,
   onLongPress,
@@ -50,6 +51,8 @@ export function Bubble({
   quote?: { from: string; text: string };
   /** Shows a short "Copied" note under the bubble. */
   copied?: boolean;
+  /** A small star beside the time (ADR-076). */
+  starred?: boolean;
   /** The long-press choices, offered to screen readers as actions too. */
   actions?: { name: string; label: string }[];
   onAction?: (name: string) => void;
@@ -74,7 +77,7 @@ export function Bubble({
     <View style={[styles.wrap, { alignItems: own ? 'flex-end' : 'flex-start' }]}>
       <Pressable
         accessible={!attachments?.length && !pendingFiles?.length && !children}
-        accessibilityLabel={`${sender}, ${time}: ${quote ? `replying to ${quote.from}, ` : ''}${text}`}
+        accessibilityLabel={`${sender}, ${time}${starred ? ', Starred' : ''}: ${quote ? `replying to ${quote.from}, ` : ''}${text}`}
         accessibilityActions={actions}
         onAccessibilityAction={(event) => onAction?.(event.nativeEvent.actionName)}
         onLongPress={onLongPress}
@@ -158,7 +161,17 @@ export function Bubble({
             <Text style={{ color: tone.action, fontFamily: font.bodyEmphasis }}>Show all</Text>
           </Pressable>
         )}
-        <Text style={[styles.time, { color: tone.secondary }]}>{time}</Text>
+        <View style={styles.meta}>
+          {starred && (
+            <Icon name="starFilled" size={11} color={own ? tone.secondary : palette.accent} />
+          )}
+          <Text
+            accessibilityLabel={starred ? `${time}, Starred` : undefined}
+            style={[styles.time, { color: tone.secondary }]}
+          >
+            {time}
+          </Text>
+        </View>
       </Pressable>
       {caption && <Text style={[styles.caption, { color: palette.textTertiary }]}>{caption}</Text>}
       {copied && (
@@ -191,7 +204,12 @@ const styles = StyleSheet.create({
   time: {
     fontFamily: font.body,
     fontSize: type.caption.fontSize - 1,
+  },
+  meta: {
+    flexDirection: 'row',
+    alignItems: 'center',
     alignSelf: 'flex-end',
+    gap: 4,
     marginTop: 5,
   },
   caption: { fontFamily: font.mono, fontSize: type.microLabel.fontSize, marginTop: 3 },

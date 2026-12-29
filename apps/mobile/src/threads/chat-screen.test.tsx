@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => {
     chat,
     consent,
     phoneOnline: true,
+    platform: { OS: 'android' },
     tasks: [] as unknown[],
     commands: [{ name: 'help', description: 'Show help' }],
     draft: '',
@@ -80,6 +81,7 @@ vi.mock('react-native', () => ({
   Alert: { alert: vi.fn() },
   FlatList: 'FlatList',
   Keyboard: { dismiss: mocks.dismissKeyboard },
+  Platform: mocks.platform,
   Share: { share: vi.fn() },
   Pressable: 'Pressable',
   Text: 'Text',
@@ -106,7 +108,11 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('@/agents/agent-cache', () => ({ savedAgents: {} }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
-vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(() => Promise.resolve()) }));
+vi.mock('expo-haptics', () => ({
+  selectionAsync: vi.fn(() => Promise.resolve()),
+  notificationAsync: vi.fn(() => Promise.resolve()),
+  NotificationFeedbackType: { Error: 'error' },
+}));
 vi.mock('expo-file-system', () => ({
   File: class {
     constructor(private uri: string) {}
@@ -186,7 +192,9 @@ vi.mock('@/components/chat/StatusLine', () => ({
   StatusLine: 'StatusLine',
   STATUS_LINE_ROOM: 48,
 }));
-vi.mock('@/components/ReportSheet', () => ({ ReportSheet: () => null }));
+vi.mock('@/components/ReportSheet', () => ({ ReportSheet: 'ReportSheet' }));
+vi.mock('@/components/chat/SelectTextScreen', () => ({ SelectTextScreen: 'SelectTextScreen' }));
+vi.mock('@/components/chat/after-sheet', () => import('../components/chat/after-sheet'));
 vi.mock('@/components/chat/MessageActions', () => ({
   MessageActionSheet: 'MessageActionSheet',
   ReplyBar: 'ReplyBar',
@@ -288,6 +296,8 @@ function setChat(input: { private: boolean; messages: ThreadMessage[]; opened?: 
     privateRemoved: false,
     undelivered: new Set<string>(),
     filesAvailable: true,
+    starsAvailable: !input.private,
+    setStar: vi.fn(() => Promise.resolve()),
     send: vi.fn(),
     sendFiles: vi.fn(),
     sendVoice: vi.fn(),
@@ -391,13 +401,85 @@ describe('an ordinary chat (flag on or off) is unchanged', () => {
     expect(JSON.stringify(all)).not.toContain('Private');
   });
 
-  it('renders the messages as before, with Listen on the agent reply', () => {
+  it('renders the messages as before, with the player ready under the agent reply', () => {
     const { items } = render();
     expect(of(items, 'Bubble').map((b) => [b.props.text, b.props.sender, b.props.muted])).toEqual([
       ['hi there', 'Hermes', undefined],
       ['hello', 'You', undefined],
     ]);
     expect(of(items, 'ListenButton').map((b) => b.props.messageId)).toEqual(['m2']);
+  });
+
+  const act = (id: string, action: string) => {
+    const bubble = of(render().items, 'Bubble').find((b) => b.props.text === id)!;
+    (bubble.props.onAction as (name: string) => void)(action);
+  };
+  const choose = (action: string) => {
+    const bubble = of(render().items, 'Bubble').find((b) => b.props.text === 'hi there')!;
+    (bubble.props.onLongPress as () => void)();
+    const sheet = of(render().all, 'MessageActionSheet')[0];
+    (sheet.props.onChoose as (name: string) => void)(action);
+    return sheet.props.onDismiss as () => void;
+  };
+  const player = () => of(render().items, 'ListenButton')[0].props.playRequest;
+
+  it('Listen in the menu starts the player under that message, each time it is chosen', () => {
+    expect(player()).toBeUndefined();
+    act('hi there', 'listen');
+    expect(player()).toBe(1);
+    act('hi there', 'listen');
+    expect(player()).toBe(2);
+    act('hello', 'listen');
+    expect(player()).toBe(2);
+  });
+
+  it('Select text and Report open at once on Android', () => {
+    choose('select');
+    expect(of(render().all, 'SelectTextScreen')[0].props.text).toBe('hi there');
+    choose('report');
+    expect(of(render().all, 'ReportSheet')[0].props.target).toMatchObject({ messageId: 'm2' });
+  });
+
+  it('on an iPhone they wait until the menu is gone; from a screen reader they do not', () => {
+    mocks.platform.OS = 'ios';
+    try {
+      const gone = choose('select');
+      const shown = () => of(render().all, 'SelectTextScreen')[0].props.text;
+      expect(of(render().all, 'MessageActionSheet')[0].props.target).toBeUndefined();
+      expect(shown()).toBeUndefined();
+      gone();
+      expect(shown()).toBe('hi there');
+      act('hello', 'select');
+      expect(shown()).toBe('hello');
+      const reportGone = choose('report');
+      expect(of(render().all, 'ReportSheet')[0].props.target).toBeUndefined();
+      reportGone();
+      expect(of(render().all, 'ReportSheet')[0].props.target).toMatchObject({ messageId: 'm2' });
+    } finally {
+      mocks.platform.OS = 'android';
+    }
+  });
+
+  it('Star goes to the server and a refusal is said plainly', async () => {
+    const { Alert } = await import('react-native');
+    act('hi there', 'star');
+    expect(mocks.chat.setStar).toHaveBeenCalledWith('m2', true);
+    mocks.chat.setStar = vi.fn(() => Promise.reject(new Error('no')));
+    act('hi there', 'star');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(Alert.alert).toHaveBeenLastCalledWith("Couldn't star this message", expect.any(String));
+  });
+
+  it('shows a star only where the server keeps them', () => {
+    const starred = { ...agentText('m2', 2, 'hi there'), starred: true } as ThreadMessage;
+    setChat({ private: false, messages: [starred] });
+    const bubble = () => of(render().items, 'Bubble')[0].props;
+    expect(bubble().starred).toBe(true);
+    expect(bubble().actions).toContainEqual({ name: 'unstar', label: 'Unstar' });
+    mocks.chat.starsAvailable = false;
+    expect(bubble().starred).toBe(false);
+    expect(JSON.stringify(bubble().actions)).not.toContain('star');
   });
 
   it('sends a voice note at once, with no warning', () => {
@@ -930,7 +1012,7 @@ describe('the work list', () => {
       await runEffects();
       render();
       await runEffects();
-      expect(announce).toHaveBeenLastCalledWith('Showing the message you searched for');
+      expect(announce).toHaveBeenLastCalledWith('Showing the message you chose');
       sheet(render().all).onOpen(task({ source: { kind: 'message', message_id: 'm1' } }));
       await vi.advanceTimersByTimeAsync(0);
       render();

@@ -1,23 +1,38 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Icon } from '@/components/Icon';
+import { Icon, type IconName } from '@/components/Icon';
 import { Sheet } from '@/components/Sheet';
 import { font } from '@/theme/fonts';
 import { usePalette, type } from '@/theme/tokens';
 import { ACTION_LABELS, quoteLine, type MessageAction } from '@/threads/message-actions';
+
+const ACTION_ICONS: Record<MessageAction, IconName> = {
+  reply: 'reply',
+  copy: 'copy',
+  select: 'selectText',
+  listen: 'volume',
+  star: 'star',
+  unstar: 'starFilled',
+  share: 'share',
+  delete: 'trash',
+  report: 'warning',
+};
 
 /** The long-press choices for one message. */
 export function MessageActionSheet({
   target,
   onChoose,
   onClose,
+  onDismiss,
 }: {
   target?: { text: string; actions: MessageAction[] };
   onChoose: (action: MessageAction) => void;
   onClose: () => void;
+  /** The sheet is gone (iOS): only then may another screen come up. */
+  onDismiss?: () => void;
 }) {
   const palette = usePalette();
   return (
-    <Sheet visible={!!target} onClose={onClose}>
+    <Sheet visible={!!target} onClose={onClose} onDismiss={onDismiss}>
       {target && (
         <View style={styles.list}>
           {!!target.text && (
@@ -31,8 +46,13 @@ export function MessageActionSheet({
               accessibilityRole="button"
               accessibilityLabel={ACTION_LABELS[action]}
               onPress={() => onChoose(action)}
-              style={styles.row}
+              style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
             >
+              <Icon
+                name={ACTION_ICONS[action]}
+                size={20}
+                color={action === 'delete' ? palette.danger : palette.textSecondary}
+              />
               <Text
                 style={[
                   styles.label,
@@ -90,10 +110,10 @@ export function ReplyBar({
 }
 
 const styles = StyleSheet.create({
-  list: { gap: 4 },
+  list: {},
   preview: { fontFamily: font.body, fontSize: type.caption.fontSize, marginBottom: 8 },
-  row: { minHeight: 52, justifyContent: 'center' },
-  label: { fontFamily: font.bodyEmphasis, fontSize: type.body.fontSize },
+  row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 4 },
+  label: { flex: 1, fontFamily: font.bodyEmphasis, fontSize: type.body.fontSize },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',

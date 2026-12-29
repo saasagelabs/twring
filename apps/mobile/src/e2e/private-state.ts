@@ -127,7 +127,7 @@ export interface SealedBubble {
   quote?: { from: string; text: string };
   /** The message's photos and files, opened by `SealedAttachments`. */
   files?: SealedFileEntry[];
-  actions: ('reply' | 'copy' | 'share' | 'report')[];
+  actions: ('reply' | 'copy' | 'select' | 'share' | 'report')[];
 }
 
 /**
@@ -200,7 +200,7 @@ export function sealedBubble(
       quote: { from: found.quote.from === 'agent' ? agentName : 'You', text: found.quote.text },
     }),
     actions: [
-      ...(found.text ? (['reply', 'copy', 'share'] as const) : (['reply'] as const)),
+      ...(found.text ? (['reply', 'copy', 'select', 'share'] as const) : (['reply'] as const)),
       ...(own ? [] : (['report'] as const)),
     ],
   };

@@ -45,6 +45,8 @@ import {
   messagePageResponseSchema,
   mediaPageResponseSchema,
   type MediaPageResponse,
+  starredPageResponseSchema,
+  type StarredPageResponse,
   threadMessageSchema,
   newConversationResponseSchema,
   fileUploadResponseSchema,
@@ -168,7 +170,12 @@ export interface TwringApi {
     file: { clientId: string; bytes: Uint8Array },
     signal?: AbortSignal,
   ): Promise<{ id: string }>;
-  listThreads(signal?: AbortSignal): Promise<{ threads: ThreadSummary[]; files: boolean }>;
+  listThreads(signal?: AbortSignal): Promise<{
+    threads: ThreadSummary[];
+    files: boolean;
+    /** Only from a server that keeps stars (ADR-076). */
+    stars?: true;
+  }>;
   listMessages(
     agentId: string,
     options?: { beforeSeq?: number; afterRev?: number; limit?: number },
@@ -213,6 +220,15 @@ export interface TwringApi {
   ): Promise<ThreadMessage>;
   /** Deletes one message from Twring (the agent may still remember it). Idempotent. */
   deleteMessage?(agentId: string, messageId: string, signal?: AbortSignal): Promise<void>;
+  /** Stars (ADR-076): both are safe to repeat, and answer with the message as it then is. */
+  starMessage?(agentId: string, messageId: string, signal?: AbortSignal): Promise<ThreadMessage>;
+  unstarMessage?(agentId: string, messageId: string, signal?: AbortSignal): Promise<ThreadMessage>;
+  /** Starred messages with this agent, the newest star first. */
+  listStarred?(
+    agentId: string,
+    options?: { cursor?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<StarredPageResponse>;
   /** The agent's work list (ADR-064), newest update first; 404 on a server from before it. */
   listTasks?(agentId: string, signal?: AbortSignal): Promise<Task[]>;
   /** Takes one task off the list; one already gone is a success too. */
@@ -639,6 +655,19 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
   const invitePath = (id: string) => `/v1/invites/${encodeURIComponent(id)}`;
   const connectedAppPath = (id: string) => `/v1/me/connected-apps/${encodeURIComponent(id)}`;
 
+  async function star(
+    method: 'PUT' | 'DELETE',
+    agentId: string,
+    messageId: string,
+    signal?: AbortSignal,
+  ): Promise<ThreadMessage> {
+    const path = `${agentPath(agentId)}/messages/${encodeURIComponent(messageId)}/star`;
+    return parse(
+      z.object({ message: threadMessageSchema }),
+      await request(method, path, { signal, features: true }),
+    ).message;
+  }
+
   async function history(signal?: AbortSignal): Promise<HistoryEntry[]> {
     const body = await request('GET', '/v1/calls/history', { signal });
     return parse(historyResponseSchema, withoutUnknownEndReasons(body)).calls;
@@ -801,7 +830,11 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         threadListResponseSchema,
         await request('GET', '/v1/threads', { signal, features: true }),
       );
-      return { threads: result.threads, files: result.files === true };
+      return {
+        threads: result.threads,
+        files: result.files === true,
+        ...(result.stars && { stars: true }),
+      };
     },
     async listMessages(agentId, options = {}, signal) {
       const query = new URLSearchParams();
@@ -927,6 +960,20 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
       await request('DELETE', `${agentPath(agentId)}/tasks/${encodeURIComponent(taskId)}`, {
         signal,
       });
+    },
+    starMessage: (agentId, messageId, signal) => star('PUT', agentId, messageId, signal),
+    unstarMessage: (agentId, messageId, signal) => star('DELETE', agentId, messageId, signal),
+    async listStarred(agentId, options = {}, signal) {
+      const query = new URLSearchParams();
+      if (options.cursor !== undefined) query.set('cursor', options.cursor);
+      if (options.limit !== undefined) query.set('limit', String(options.limit));
+      return parse(
+        starredPageResponseSchema,
+        await request('GET', `${agentPath(agentId)}/starred${queryString(query)}`, {
+          signal,
+          features: true,
+        }),
+      );
     },
     async listMedia(agentId, options = {}, signal) {
       const query = new URLSearchParams();

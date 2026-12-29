@@ -199,7 +199,12 @@ export function renderChatMarkdown(messages: ThreadMessage[], options: MarkdownO
     return lines.join('\n');
   }
   for (const message of messages) {
-    lines.push(`**${speaker(message, name)}** (${stamp(message.created_at)}):`, '');
+    const starred =
+      (message.kind === 'user_text' || message.kind === 'agent_text') && message.starred === true;
+    lines.push(
+      `**${speaker(message, name)}** (${stamp(message.created_at)}${starred ? ', Starred' : ''}):`,
+      '',
+    );
     const text = body(message, options.opened);
     if (text) lines.push(text, '');
     const files = attachmentLine(message);

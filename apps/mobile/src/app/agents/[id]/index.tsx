@@ -151,6 +151,19 @@ export default function AgentDetailScreen() {
     </>
   );
 
+  const starredRow = chats.stars(agent.id) && (
+    <SettingsRow
+      label="Starred"
+      accessibilityHint="Shows the messages you starred in this chat"
+      onPress={() =>
+        router.push({
+          pathname: '/agents/[id]/starred',
+          params: { id: agent.id, name: agent.name },
+        })
+      }
+    />
+  );
+
   return (
     <Screen back refreshing={detail.refreshing} onRefresh={() => detail.reload({ refresh: true })}>
       {failedLoad !== undefined && (
@@ -274,6 +287,8 @@ export default function AgentDetailScreen() {
         </SettingsGroup>
       )}
 
+      {/* An AI app's messages can be starred too; the rest of the group is not for it. */}
+      {aiApp && starredRow && <SettingsGroup title="Chat">{starredRow}</SettingsGroup>}
       {!aiApp && (chats.available || canStartNew) && (
         <SettingsGroup title="Chat">
           {chats.available && (
@@ -288,6 +303,7 @@ export default function AgentDetailScreen() {
               }
             />
           )}
+          {starredRow}
           {chats.available &&
             (exporter.progress === undefined ? (
               <SettingsRow

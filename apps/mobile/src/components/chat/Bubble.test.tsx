@@ -200,3 +200,21 @@ it('marks a message the server could read with its caption', () => {
   );
   expect(textsOf(all)).toContain('Sent through Twring');
 });
+
+it('draws a small star beside the time and says it, in the ink of its bubble', () => {
+  const draw = (own: boolean, starred: boolean) =>
+    elements(
+      Bubble({ text: 'hello', time: '10:00', sender: 'Hermes', own, starred, onLink: vi.fn() }),
+    );
+  const star = (all: ReactElement<Props>[]) =>
+    all.find((item) => item.type === 'Icon' && item.props.name === 'starFilled');
+  expect(star(draw(false, false))).toBeUndefined();
+  expect(star(draw(false, true))?.props.color).toBe('#0ff');
+  expect(star(draw(true, true))?.props.color).toBe('#0B4452');
+  const said = (starred: boolean) =>
+    draw(false, starred).some((item) =>
+      String(item.props.accessibilityLabel).startsWith('Hermes, 10:00, Starred: '),
+    );
+  expect(said(true)).toBe(true);
+  expect(said(false)).toBe(false);
+});

@@ -58,6 +58,7 @@ const callPalette: Palette = {
   glassStrong: 'glassStrong',
   accentFade: 'accentFade',
   accentRing: 'accentRing',
+  selection: 'selection',
   warningRing: 'warningRing',
   dangerTint: 'dangerTint',
   surfaceSunken: 'surfaceSunken',

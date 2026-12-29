@@ -45,9 +45,15 @@ export const iconNames = [
   'moon',
   'words',
   'wordsOff',
+  'reply',
+  'star',
+  'starFilled',
+  'selectText',
 ] as const;
 
 export type IconName = (typeof iconNames)[number];
+
+const STAR = 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9L7.5 14 3 9.6l6.2-.9L12 3Z';
 
 interface Props {
   name: IconName;
@@ -242,6 +248,12 @@ export function Icon({
           <Rect x="4" y="11" width="16" height="10" rx="2" />
           <Path d="M8 11V7a4 4 0 0 1 8 0v4" />
         </>
+      )}
+      {name === 'reply' && <Path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6v1" />}
+      {name === 'star' && <Path d={STAR} />}
+      {name === 'starFilled' && <Path d={STAR} fill={color} />}
+      {name === 'selectText' && (
+        <Path d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2m-8 0H6a2 2 0 0 1-2-2v-2M8.5 9h7M12 9v7" />
       )}
       {name === 'moon' && <Path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />}
     </Svg>

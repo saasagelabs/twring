@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => {
     phoneOnline: true,
     exporter: {},
     chatsAvailable: true,
+    stars: false,
+    aiApp: false,
     api: undefined as Record<string, unknown> | undefined,
     forgetAgent: vi.fn(),
     forgetChat: vi.fn(),
@@ -87,7 +89,7 @@ vi.mock('@/agents/keyterms', () => ({
 vi.mock('@/agents/ai-app', () => ({
   aiAppReachability: () => '',
   canCall: () => true,
-  isAiApp: () => false,
+  isAiApp: () => mocks.aiApp,
   removeAiAppCopy: () => '',
   showComputerCallHint: () => false,
 }));
@@ -135,7 +137,12 @@ vi.mock('@/platform/voice-preview', () => ({
 }));
 vi.mock('@/threads/chats', () => ({
   chatController: () => ({ forgetAgent: mocks.forgetAgent, forgetChat: mocks.forgetChat }),
-  useChatList: () => ({ available: mocks.chatsAvailable, threads: [], refresh: () => undefined }),
+  useChatList: () => ({
+    available: mocks.chatsAvailable,
+    threads: [],
+    stars: () => mocks.stars,
+    refresh: () => undefined,
+  }),
 }));
 vi.mock('@/threads/useChatExport', () => ({
   useChatExport: () => ({ start: () => undefined, cancel: () => undefined, ...mocks.exporter }),
@@ -248,6 +255,8 @@ function groupTitles(tree: ReactElement): string[] {
 beforeEach(() => {
   mocks.exporter = {};
   mocks.chatsAvailable = true;
+  mocks.stars = false;
+  mocks.aiApp = false;
   mocks.api = undefined;
   mocks.forgetAgent.mockClear();
   mocks.forgetChat.mockClear();
@@ -276,6 +285,26 @@ describe('agent detail screen', () => {
       ]),
     );
     expect(everything((await screen('index'))())).not.toContain(SHARED_AGENT_NOTE);
+  });
+
+  it('shows Starred only where stars can be used, an AI app too', async () => {
+    detail({});
+    expect(names((await screen('index'))())).not.toContain('Starred');
+    mocks.stars = true;
+    const tree = (await screen('index'))();
+    const all = names(tree);
+    expect(all.indexOf('Starred')).toBe(all.indexOf('Photos and files') + 1);
+    elements(tree)
+      .find((e) => e.props.label === 'Starred')!
+      .props.onPress?.();
+    expect(router.push).toHaveBeenLastCalledWith({
+      pathname: '/agents/[id]/starred',
+      params: { id: 'a1', name: 'Home agent' },
+    });
+    mocks.aiApp = true;
+    const app = names((await screen('index'))());
+    expect(app).toContain('Starred');
+    expect(app).not.toContain('Photos and files');
   });
 
   it('opens connection details on their own page, not in place', async () => {

@@ -40,6 +40,7 @@ import {
   openLatest,
   replaceLatest,
   upsert,
+  upsertLive,
   type ChatState,
 } from './chat-store';
 import { DraftStore } from './drafts';
@@ -117,6 +118,7 @@ export class ChatController {
   /** Bumped when opened previews are dropped, so an open still running cannot put one back. */
   private previewGeneration = 0;
   private filesAvailable = false;
+  private starsAvailable = false;
   private socket?: ReturnType<typeof connectThreadSocket>;
   private appSubscription?: { remove(): void };
   private stopNetInfo?: () => void;
@@ -130,6 +132,8 @@ export class ChatController {
   private readonly tasks: TaskStore;
   /** Allows of long requests on their way, by message id. */
   private readonly allowing = new Map<string, Promise<ThreadMessage>>();
+  /** Stars on their way, by message id; `known` is what the server last said. */
+  private readonly starring = new Map<string, { known: boolean; last: Promise<unknown> }>();
   /** Opened private messages per chat, in memory only, for the messages list they came from. */
   private readonly opened = new Map<
     string,
@@ -478,6 +482,8 @@ export class ChatController {
   };
   getAvailability = (): boolean | undefined => this.availability;
   getFilesAvailable = (): boolean => this.filesAvailable;
+  /** The server keeps stars, and this chat is one that can have them. */
+  getStarsAvailable = (agentId: string): boolean => this.starsAvailable && !this.isPrivate(agentId);
   getRevision = (): number => this.revision;
   getSummaries = (): ThreadSummary[] => this.summaries;
   /** The list on screen is worth showing: loaded, saved from last time, off, or failed to load. */
@@ -639,10 +645,11 @@ export class ChatController {
     const epoch = this.epoch;
     this.listPromise = this.api
       .listThreads()
-      .then(({ threads, files }) => {
+      .then(({ threads, files, stars }) => {
         if (epoch !== this.epoch) return;
         this.summaries = threads;
         this.filesAvailable = files;
+        this.starsAvailable = stars === true;
         this.availability = true;
         this.offBackoffMs = OFF_RETRY_MIN_MS;
         this.listLoaded = true;
@@ -744,13 +751,7 @@ export class ChatController {
         const next = Math.max(cursor, ...page.messages.map((message) => message.rev));
         // Changed rows come by rev, whatever their age. Keep only those within the loaded
         // window: an old one placed alone above a gap would make "older" pages skip the gap.
-        const state = this.getChat(agentId);
-        const floor = state.hasOlder && state.messages.length ? state.messages[0].seq : -Infinity;
-        const merged = upsert(
-          state,
-          page.messages.filter((message) => message.seq >= floor),
-        );
-        this.put(agentId, { ...merged, maxRev: Math.max(merged.maxRev, next) });
+        this.put(agentId, upsertLive(this.getChat(agentId), page.messages));
         for (const message of page.messages) this.outbox.reconcile(message);
         if (!page.hasMore || next === cursor) break;
         cursor = next;
@@ -858,6 +859,64 @@ export class ChatController {
         message_id: messageId,
       }),
     );
+  }
+
+  /**
+   * Stars a message, or takes the star off (ADR-076). The chat shows it at once; a refusal puts
+   * back what the server last said and is thrown. Taps on one message go out in their order.
+   */
+  async setStar(agentId: string, messageId: string, on: boolean): Promise<void> {
+    const { api } = this;
+    if (!api.starMessage || !api.unstarMessage) throw new Error('Stars are unavailable');
+    const epoch = this.epoch;
+    const held = this.getChat(agentId).messages.find((m) => m.id === messageId);
+    const entry = this.starring.get(messageId) ?? {
+      known: held ? isStarred(held) : !on,
+      last: Promise.resolve(),
+    };
+    this.starring.set(messageId, entry);
+    this.showStar(agentId, messageId, on);
+    const sending = entry.last
+      .catch(() => undefined)
+      .then(async () => {
+        // Signed out or switched meanwhile: nothing of the old account is sent.
+        if (epoch !== this.epoch) return undefined;
+        const message = await (on
+          ? api.starMessage!(agentId, messageId)
+          : api.unstarMessage!(agentId, messageId));
+        entry.known = on;
+        return message;
+      });
+    entry.last = sending;
+    try {
+      const message = await sending;
+      // A later tap already shows something else: its own answer comes.
+      if (message === undefined || epoch !== this.epoch || entry.last !== sending) return;
+      // Starred from its own page, the chat may not hold the message: then there is nothing to show.
+      if (this.getChat(agentId).messages.some((m) => m.id === messageId))
+        this.put(agentId, upsert(this.getChat(agentId), [message]));
+    } catch (error) {
+      // With a newer rev the chat already holds the server's own copy.
+      const now = this.getChat(agentId).messages.find((m) => m.id === messageId);
+      if (epoch === this.epoch && entry.last === sending && now?.rev === held?.rev)
+        this.showStar(agentId, messageId, entry.known);
+      throw error;
+    } finally {
+      if (entry.last === sending && this.starring.get(messageId) === entry)
+        this.starring.delete(messageId);
+    }
+  }
+  /** Draws a star before the server has it: same rev, so the server's own answer replaces it. */
+  private showStar(agentId: string, messageId: string, on: boolean): void {
+    const state = this.getChat(agentId);
+    const message = state.messages.find((m) => m.id === messageId);
+    if (message?.kind !== 'user_text' && message?.kind !== 'agent_text') return;
+    if (isStarred(message) === on) return;
+    const next = { ...message, starred: on ? (true as const) : undefined };
+    this.put(agentId, {
+      ...state,
+      messages: state.messages.map((m) => (m === message ? next : m)),
+    });
   }
 
   /**
@@ -1077,9 +1136,20 @@ export class ChatController {
       if (clearedHere === undefined || Date.now() - clearedHere > OWN_CLEAR_ECHO_MS)
         this.dropChatData(agentId);
     }
-    this.put(agentId, applyFrame(this.getChat(agentId), agentId, frame));
+    if (!this.leavesOut(agentId, frame))
+      this.put(agentId, applyFrame(this.getChat(agentId), agentId, frame));
     // Progress arrives every 250 ms while a reply streams; only real changes refresh the list.
     if (frame.type !== 'turn.progress') void this.refreshList();
+  }
+
+  /**
+   * A change to an old message (a star from another phone) of a chat that holds none yet: alone it
+   * would look like the whole chat. Opening the chat loads it as it then is.
+   */
+  private leavesOut(agentId: string, frame: ThreadSocketFrame): boolean {
+    if (frame.type !== 'message.upserted' || this.getChat(agentId).messages.length) return false;
+    const last = this.summaries.find((summary) => summary.agent_id === agentId)?.last_message;
+    return last != null && last.seq > frame.message.seq;
   }
 
   private scheduleRead(agentId: string): void {
@@ -1140,6 +1210,8 @@ export class ChatController {
     this.offRetryAt = 0;
     this.offBackoffMs = OFF_RETRY_MIN_MS;
     this.filesAvailable = false;
+    this.starsAvailable = false;
+    this.starring.clear();
     this.emit();
     await Promise.all([outbox, drafts, search, privacy, summaries?.catch(() => undefined)]);
   }
@@ -1340,6 +1412,8 @@ export function useChat(agentId: string) {
     ) => active?.sendVoice(agentId, uri, durationMs, replyTo, options),
     deleteMessage: (messageId: string) =>
       active ? active.deleteMessage(agentId, messageId) : Promise.resolve(),
+    setStar: (messageId: string, on: boolean) =>
+      active ? active.setStar(agentId, messageId, on) : Promise.reject(new Error('Not configured')),
     retry: (clientId: string) => active?.retry(clientId),
     discard: (clientId: string) => active?.discard(clientId),
     stop: (messageId: string) => active?.stop(agentId, messageId),
@@ -1372,6 +1446,8 @@ export function useChat(agentId: string) {
     undelivered: active?.getUndelivered(agentId) ?? NONE_UNDELIVERED,
     available: active?.getAvailability() ?? false,
     filesAvailable: active?.getFilesAvailable() ?? false,
+    /** Stars can be used here: the server keeps them, and the chat is not private. */
+    starsAvailable: active?.getStarsAvailable(agentId) ?? false,
   };
 }
 
@@ -1398,6 +1474,9 @@ export function useAgentCommands(agentId: string, slash: boolean): readonly Agen
   return active?.getCommands(agentId) ?? NO_COMMANDS;
 }
 
+const isStarred = (message: ThreadMessage): boolean =>
+  (message.kind === 'user_text' || message.kind === 'agent_text') && message.starred === true;
+
 const NO_COMMANDS: readonly AgentCommand[] = [];
 const EMPTY_CHAT = emptyChat();
 const NONE_UNDELIVERED: ReadonlySet<string> = new Set();
@@ -1413,6 +1492,8 @@ export function useChatList(): {
   ready: boolean;
   /** A private chat's opened last-message preview, when this phone has one. */
   preview(agentId: string): string | undefined;
+  /** The server keeps stars, and this chat is not private. */
+  stars(agentId: string): boolean;
   refresh(): void;
 } {
   // Reads a mutable controller after subscribing: the React Compiler must not cache those reads.
@@ -1436,6 +1517,7 @@ export function useChatList(): {
     off: active?.getAvailability() === false,
     ready: active?.isListReady() ?? true,
     preview: (agentId) => active?.getPreview(agentId),
+    stars: (agentId) => active?.getStarsAvailable(agentId) ?? false,
     refresh: () => {
       void active?.refreshList();
     },

@@ -361,6 +361,7 @@ function RootLayout() {
                 <Stack.Screen name="agents/[id]/voice" />
                 <Stack.Screen name="agents/[id]/words" />
                 <Stack.Screen name="agents/[id]/media" />
+                <Stack.Screen name="agents/[id]/starred" />
                 <Stack.Screen name="chats/search" />
                 <Stack.Screen name="private/pair" />
                 <Stack.Screen name="private/devices" />

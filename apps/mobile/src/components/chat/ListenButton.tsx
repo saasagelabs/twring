@@ -117,15 +117,23 @@ interface Props {
   messageId: string;
   name: string;
   autoPlay?: boolean;
+  /** Changes each time Listen is chosen in the message's menu. */
+  playRequest?: number;
 }
 
-export function ListenButton({ agentId, messageId, name, autoPlay = false }: Props) {
+/**
+ * The small player under a message: nothing until Listen is chosen in the message's menu (or the
+ * reply is read out by itself), then its progress, and why it could not play.
+ */
+export function ListenButton({ agentId, messageId, name, autoPlay = false, playRequest }: Props) {
   const palette = usePalette();
   const [state, dispatch] = useReducer(listenReducer, 'idle');
   const owned = useRef<AudioPlayer | undefined>(undefined);
   const generation = useRef(0);
   const owner = useRef(Symbol('listen'));
   const playedAutomatically = useRef(false);
+  /** The last choice acted on; one from before this row was drawn is old. */
+  const requested = useRef(playRequest);
   const preflight = useRef<AbortController | undefined>(undefined);
   const [failure, setFailure] = useState(LISTEN_FAILED);
   const [progress, setProgress] = useState<ListenProgress | undefined>(undefined);
@@ -290,24 +298,37 @@ export function ListenButton({ agentId, messageId, name, autoPlay = false }: Pro
       void press();
     }
   }, [autoPlay, press]);
+  // Chosen again while it plays: it plays on, with Stop beside it.
+  const busy = state === 'loading' || state === 'playing';
+  useEffect(() => {
+    if (playRequest !== undefined && requested.current !== playRequest) {
+      requested.current = playRequest;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the choice starts the player
+      if (!busy) void press();
+    }
+  }, [busy, playRequest, press]);
 
+  if (state === 'idle') return null;
   return (
     <View style={styles.wrap}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={state === 'playing' ? 'Stop' : `Listen to ${name}'s reply`}
-        onPress={() => void press()}
-        style={styles.button}
-      >
-        {state === 'loading' ? (
-          <ActivityIndicator size="small" color={palette.accent} />
-        ) : (
-          <Icon name="volume" size={16} color={palette.accent} />
-        )}
-        <Text style={[styles.label, { color: palette.accent }]}>
-          {state === 'loading' ? 'Loading…' : state === 'playing' ? 'Stop' : 'Listen'}
-        </Text>
-      </Pressable>
+      {state !== 'error' && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Stop reading ${name}'s reply`}
+          accessibilityState={{ busy: state === 'loading' }}
+          onPress={() => void press()}
+          style={styles.button}
+        >
+          {state === 'loading' ? (
+            <ActivityIndicator size="small" color={palette.accent} />
+          ) : (
+            <Icon name="volume" size={16} color={palette.accent} />
+          )}
+          <Text style={[styles.label, { color: palette.accent }]}>
+            {state === 'loading' ? 'Loading…' : 'Stop'}
+          </Text>
+        </Pressable>
+      )}
       {state === 'playing' &&
         progress &&
         (() => {
@@ -368,6 +389,16 @@ export function ListenButton({ agentId, messageId, name, autoPlay = false }: Pro
           {failure}
         </Text>
       )}
+      {state === 'error' && (
+        <View style={styles.choices}>
+          <Pressable accessibilityRole="button" onPress={() => void press()} style={styles.button}>
+            <Text style={[styles.label, { color: palette.accent }]}>Try again</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={stop} style={styles.button}>
+            <Text style={[styles.label, { color: palette.textSecondary }]}>Close</Text>
+          </Pressable>
+        </View>
+      )}
     </View>
   );
 }
@@ -400,5 +431,11 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   speed: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
-  error: { fontFamily: font.caption, fontSize: type.caption.fontSize, paddingBottom: 8 },
+  error: {
+    fontFamily: font.caption,
+    fontSize: type.caption.fontSize,
+    paddingTop: 8,
+    paddingHorizontal: 8,
+  },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

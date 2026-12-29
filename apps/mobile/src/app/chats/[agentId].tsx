@@ -10,6 +10,7 @@ import {
   BackHandler,
   FlatList,
   Keyboard,
+  Platform,
   Share,
   Pressable,
   StyleSheet,
@@ -58,6 +59,8 @@ import { DateSeparator } from '@/components/chat/DateSeparator';
 import { NewReplyPill, UnreadDivider } from '@/components/chat/NewReplyPill';
 import { LinkSheet } from '@/components/chat/LinkSheet';
 import { MessageActionSheet, ReplyBar } from '@/components/chat/MessageActions';
+import { afterSheet } from '@/components/chat/after-sheet';
+import { SelectTextScreen } from '@/components/chat/SelectTextScreen';
 import { ReportSheet } from '@/components/ReportSheet';
 import type { ReportTarget } from '@/report/note';
 import { ListenButton, stopMessageSpeech } from '@/components/chat/ListenButton';
@@ -120,8 +123,11 @@ import {
   ACTION_LABELS,
   DELETE_CONFIRM,
   DISCARD_CONFIRM,
+  STAR_FAILED,
+  UNSTAR_FAILED,
   deleteFailureCopy,
   messageActions,
+  starFailureCopy,
   type MessageAction,
 } from '@/threads/message-actions';
 
@@ -248,6 +254,12 @@ export default function ChatScreen() {
   const [url, setUrl] = useState<string>();
   const [actionTarget, setActionTarget] = useState<ActionTarget>();
   const [reportTarget, setReportTarget] = useState<ReportTarget>();
+  const [selectText, setSelectText] = useState<string>();
+  /** The last Listen chosen from a menu; the number tells one choice from the next. */
+  const [listenChoice, setListenChoice] = useState<{ id: string; count: number }>();
+  /** Holds what a menu choice opens until the menu itself is gone. */
+  const [menuGone] = useState(() => afterSheet(Platform.OS));
+  useEffect(() => () => menuGone.cancel(), [menuGone]);
   const [replyTo, setReplyTo] = useState<{ id: string; from: string; text: string }>();
   const [copiedKey, setCopiedKey] = useState<string>();
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -522,7 +534,7 @@ export default function ChatScreen() {
       AccessibilityInfo.announceForAccessibility(
         jumpFor.current === 'task'
           ? 'Showing where you asked for this'
-          : 'Showing the message you searched for',
+          : 'Showing the message you chose',
       );
       list.current?.scrollToIndex({ index: highlightIndex, viewPosition: 0.5, animated: false });
     }, 0);
@@ -673,7 +685,22 @@ export default function ChatScreen() {
     void Haptics.selectionAsync().catch(() => undefined);
     setActionTarget(target);
   };
+  const setStar = (messageId: string, on: boolean) => {
+    chat.setStar(messageId, on).then(
+      () => {
+        void Haptics.selectionAsync().catch(() => undefined);
+        AccessibilityInfo.announceForAccessibility(on ? 'Starred' : 'Star removed');
+      },
+      (error: unknown) => {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+          () => undefined,
+        );
+        Alert.alert(on ? STAR_FAILED : UNSTAR_FAILED, starFailureCopy(error));
+      },
+    );
+  };
   const runAction = (target: ActionTarget, action: MessageAction, key: string) => {
+    const menuOpen = actionTarget !== undefined;
     setActionTarget(undefined);
     switch (action) {
       case 'reply':
@@ -684,6 +711,19 @@ export default function ChatScreen() {
         setCopiedKey(key);
         clearTimeout(copiedTimer.current);
         copiedTimer.current = setTimeout(() => setCopiedKey(undefined), 2000);
+        return;
+      case 'select':
+        menuGone.open(() => setSelectText(target.text), menuOpen);
+        return;
+      case 'listen': {
+        const messageId = target.id;
+        if (messageId)
+          setListenChoice((last) => ({ id: messageId, count: (last?.count ?? 0) + 1 }));
+        return;
+      }
+      case 'star':
+      case 'unstar':
+        if (target.id) setStar(target.id, action === 'star');
         return;
       case 'share':
         void Share.share({ message: target.text }).catch(() => undefined);
@@ -714,16 +754,18 @@ export default function ChatScreen() {
         ]);
         return;
       }
-      case 'report':
-        if (target.id)
-          setReportTarget({
-            kind: 'reply',
-            messageId: target.id,
-            agentId: id,
-            text: target.text,
-            private: !!chat.private,
-          });
+      case 'report': {
+        if (!target.id) return;
+        const report: ReportTarget = {
+          kind: 'reply',
+          messageId: target.id,
+          agentId: id,
+          text: target.text,
+          private: !!chat.private,
+        };
+        menuGone.open(() => setReportTarget(report), menuOpen);
         return;
+      }
     }
   };
   const actionProps = (target: ActionTarget, key: string) => ({
@@ -953,7 +995,7 @@ export default function ChatScreen() {
       id: message.id,
       text: message.text,
       from: own ? 'yourself' : name,
-      actions: messageActions({ kind: 'message', message }),
+      actions: messageActions({ kind: 'message', message, stars: chat.starsAvailable }),
     };
     const quote = message.kind === 'user_text' ? message.quote : undefined;
     return (
@@ -961,6 +1003,7 @@ export default function ChatScreen() {
         <Bubble
           {...actionProps(target, message.id)}
           highlighted={message.id === highlightId}
+          starred={chat.starsAvailable && message.starred === true}
           quote={quote && { from: quote.from === 'owner' ? 'You' : name, text: quote.text }}
           text={message.text}
           reveal={message.id === streamedId ? stream?.reveal : undefined}
@@ -988,6 +1031,7 @@ export default function ChatScreen() {
             messageId={message.id}
             name={name}
             autoPlay={message.id === autoListenId}
+            playRequest={listenChoice?.id === message.id ? listenChoice.count : undefined}
           />
         )}
         {own && message.status === 'interrupted' && (
@@ -1299,10 +1343,12 @@ export default function ChatScreen() {
       <MessageActionSheet
         target={actionTarget}
         onClose={() => setActionTarget(undefined)}
+        onDismiss={() => menuGone.dismissed()}
         onChoose={(action) => {
           if (actionTarget) runAction(actionTarget, action, actionKey.current);
         }}
       />
+      <SelectTextScreen text={selectText} onClose={() => setSelectText(undefined)} />
       <ReportSheet target={reportTarget} onClose={() => setReportTarget(undefined)} />
     </View>
   );

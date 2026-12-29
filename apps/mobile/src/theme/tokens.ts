@@ -148,6 +148,8 @@ export interface Palette {
   glassStrong: string;
   accentFade: string;
   accentRing: string;
+  /** Behind text a finger has selected. */
+  selection: string;
   warningRing: string;
   dangerTint: string;
   surfaceSunken: string;
@@ -212,6 +214,7 @@ const dark: Palette = {
   glassStrong: 'rgba(18,24,30,0.92)',
   accentFade: 'rgba(25,214,242,0.01)',
   accentRing: 'rgba(25,214,242,0.2)',
+  selection: 'rgba(25,214,242,0.35)',
   warningRing: 'rgba(255,181,71,0.2)',
   dangerTint: 'rgba(255,92,108,0.14)',
   surfaceSunken: '#141B22',
