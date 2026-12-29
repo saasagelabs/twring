@@ -169,6 +169,8 @@ export class ThreadServiceError extends Error {
       | 'approval_not_found'
       | 'reply_to_not_found'
       | 'message_in_progress'
+      | 'message_not_found'
+      | 'not_starrable'
       | 'private_chats_off'
       | 'private_unsupported'
       | 'private_thread'
@@ -2270,6 +2272,20 @@ export class ThreadService {
       },
       'thread_message_deleted',
     );
+  }
+
+  /**
+   * Stars a message, or takes the star off (ADR-076). The person's other phones hear of it on the
+   * socket and nowhere else: no push, no ring, nothing unread. A repeat changes and sends nothing.
+   */
+  star(userId: string, agentId: string, messageId: string, on: boolean): ThreadMessage {
+    const saved = this.options.store.setStar(userId, agentId, messageId, on);
+    if (!('message' in saved))
+      throw new ThreadServiceError(
+        saved.result === 'missing' ? 'message_not_found' : 'not_starrable',
+      );
+    if (saved.result === 'changed') this.upsert(userId, saved.message);
+    return saved.message;
   }
 
   async clear(userId: string, agentId: string): Promise<number> {

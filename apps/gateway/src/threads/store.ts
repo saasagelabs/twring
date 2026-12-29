@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/require-await -- Keep the repository API async for a future database implementation. */
 import { randomBytes } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import {
   MAX_MESSAGES_PER_THREAD,
@@ -203,6 +203,8 @@ function cutText(text: string): { text: string; cut: boolean } {
 export class SqliteThreadStore {
   private readonly db: DatabaseSync;
   private readonly tasks: TaskTable;
+  /** Prepared once: it runs for every message of a page. */
+  private readonly starOf: StatementSync;
 
   constructor(
     path: string,
@@ -257,6 +259,14 @@ export class SqliteThreadStore {
       CREATE INDEX IF NOT EXISTS e2e_rewraps_for ON e2e_sealed_rewraps(user_id, agent_id, for_device);
       CREATE INDEX IF NOT EXISTS e2e_rewraps_by ON e2e_sealed_rewraps(user_id, by_device);
     `);
+    // Stars (ADR-076). They go with their message through the foreign key, also when an older
+    // server, which does not know the table, deletes it.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS message_stars(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL, thread_id TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS message_stars_list ON message_stars(thread_id, created_at, message_id);
+    `);
+    this.starOf = this.db.prepare('SELECT 1 FROM message_stars WHERE message_id=?');
     this.tasks = new TaskTable(this.db, cipher, now, () => newId('tsk'));
   }
 
@@ -443,6 +453,8 @@ export class SqliteThreadStore {
         ...(row.turn_id === null ? {} : { turn_id: row.turn_id }),
         ...meta,
         ...(attachments.length && { attachments }),
+        ...((row.kind === 'user_text' || row.kind === 'agent_text') &&
+          this.starOf.get(row.id) !== undefined && { starred: true }),
         ...(quote !== undefined && { quote }),
         ...sealedFields,
       });
@@ -821,7 +833,7 @@ export class SqliteThreadStore {
 
   /**
    * Makes the chat private. One way: nothing turns a private chat back. Its work list goes, as the
-   * server can read it (ADR-064).
+   * server can read it (ADR-064). Its earlier messages stay, without their stars (ADR-076).
    */
   async setPrivate(userId: string, agentId: string): Promise<{ tasksGone: boolean }> {
     return this.transaction(() => {
@@ -829,6 +841,7 @@ export class SqliteThreadStore {
       this.db
         .prepare('UPDATE threads SET private=1 WHERE id=? AND user_id=?')
         .run(thread.id, userId);
+      this.db.prepare('DELETE FROM message_stars WHERE thread_id=?').run(thread.id);
       return { tasksGone: this.tasks.clear(thread.id) };
     });
   }
@@ -1728,6 +1741,87 @@ export class SqliteThreadStore {
         };
       }),
       hasMore: rows.length > options.limit,
+    };
+  }
+
+  /**
+   * Puts a star on a message or takes it off (ADR-076). Only a real change is written, and it gives
+   * the message a new rev so the person's other phones catch up. Nothing else moves: not when the
+   * message was updated, not the chat's place in the list, not what is read.
+   */
+  setStar(
+    userId: string,
+    agentId: string,
+    messageId: string,
+    on: boolean,
+  ):
+    | { result: 'missing' | 'not_starrable' }
+    | { result: 'changed' | 'same'; message: ThreadMessage } {
+    return this.transaction(() => {
+      const thread = this.thread(userId, agentId);
+      const find = () =>
+        this.db
+          .prepare('SELECT * FROM messages WHERE id=? AND thread_id=? AND user_id=?')
+          .get(messageId, thread!.id, userId) as Row | undefined;
+      const row = thread && find();
+      if (!row) return { result: 'missing' as const };
+      const kind = wholeRow(row).kind;
+      if (thread.private === 1 || (kind !== 'user_text' && kind !== 'agent_text'))
+        return { result: 'not_starrable' as const };
+      const { changes } = on
+        ? this.db
+            .prepare(
+              'INSERT INTO message_stars(message_id,user_id,thread_id,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id) DO NOTHING',
+            )
+            .run(messageId, userId, thread.id, this.now().toISOString())
+        : this.db.prepare('DELETE FROM message_stars WHERE message_id=?').run(messageId);
+      if (Number(changes) === 0)
+        return { result: 'same' as const, message: this.decode(row, agentId) };
+      this.db
+        .prepare('UPDATE messages SET rev=? WHERE id=? AND user_id=?')
+        .run(thread.next_rev, messageId, userId);
+      this.db
+        .prepare('UPDATE threads SET next_rev=next_rev+1 WHERE id=? AND user_id=?')
+        .run(thread.id, userId);
+      return { result: 'changed' as const, message: this.decode(find()!, agentId) };
+    });
+  }
+
+  /** Starred messages with this agent, the newest star first, after `before` (exclusive). */
+  async listStarred(
+    userId: string,
+    agentId: string,
+    options: { before?: { createdAt: string; id: string }; limit: number },
+  ): Promise<{
+    items: { message: ThreadMessage; starredAt: string }[];
+    /** Where the next page starts; absent at the end. */
+    next?: { createdAt: string; id: string };
+  }> {
+    const thread = this.thread(userId, agentId);
+    if (!thread || thread.private === 1) return { items: [] };
+    const before = options.before;
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, s.created_at AS starred_at FROM message_stars s JOIN messages m ON m.id=s.message_id
+          WHERE s.thread_id=? AND m.user_id=?${before ? ' AND (s.created_at<? OR (s.created_at=? AND s.message_id<?))' : ''}
+          ORDER BY s.created_at DESC, s.message_id DESC LIMIT ?`,
+      )
+      .all(
+        thread.id,
+        userId,
+        ...(before ? [before.createdAt, before.createdAt, before.id] : []),
+        options.limit + 1,
+      ) as (Row & { starred_at: string })[];
+    const page = rows.slice(0, options.limit);
+    const last = page.at(-1);
+    return {
+      // One that can no longer be read is left out; it never hides the others.
+      items: page.flatMap((row) => {
+        const message = this.tryDecode(row, agentId);
+        return message ? [{ message, starredAt: row.starred_at }] : [];
+      }),
+      ...(rows.length > options.limit &&
+        last && { next: { createdAt: last.starred_at, id: last.id } }),
     };
   }
 

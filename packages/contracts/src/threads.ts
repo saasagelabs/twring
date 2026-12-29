@@ -21,6 +21,7 @@ export const APPROVAL_HOLD_MS = 10 * 60_000;
 /** A reply's quote of the message it answers, cut to this many characters (plus an ellipsis). */
 export const MAX_QUOTE_CHARS = 280;
 export const MAX_MEDIA_PAGE = 50;
+export const MAX_STARRED_PAGE = 50;
 
 export const threadMessageIdSchema = z.string().regex(/^msg_[a-z2-7]{20}$/);
 export const userMessageStatusSchema = z.enum([
@@ -43,6 +44,8 @@ const common = {
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
 };
+/** The person starred it (ADR-076). Never on another kind, and never in a private chat. */
+const starred = z.literal(true).optional();
 const attachments = z.array(attachmentSchema).min(1).max(MAX_ATTACHMENTS_PER_MESSAGE).optional();
 /** Text may be empty only on a message that carries files (a photo without a caption). */
 const textOrFiles = (message: { text: string; attachments?: unknown[] | undefined }) =>
@@ -109,6 +112,7 @@ export const threadMessageSchema = z.discriminatedUnion('kind', [
           from: z.enum(['owner', 'agent']),
         })
         .optional(),
+      starred,
     })
     .refine(textOrFiles, textOrFilesError),
   z
@@ -121,6 +125,7 @@ export const threadMessageSchema = z.discriminatedUnion('kind', [
       turn_id: z.string().max(128).optional(),
       cut: z.boolean(),
       partial: z.boolean(),
+      starred,
     })
     .refine(textOrFiles, textOrFilesError),
   z.object({
@@ -258,6 +263,8 @@ export const threadListResponseSchema = z.object({
   threads: z.array(threadSummarySchema),
   /** True when this server stores files in chats (`FILES_ENABLED`); the app shows the paperclip. */
   files: z.boolean().optional(),
+  /** This server keeps stars (ADR-076); older servers leave it out, and the app then offers none. */
+  stars: z.literal(true).optional(),
 });
 export type ThreadListResponse = z.infer<typeof threadListResponseSchema>;
 
@@ -375,3 +382,31 @@ export const mediaPageResponseSchema = z.object({
   next_cursor: z.string().nullable(),
 });
 export type MediaPageResponse = z.infer<typeof mediaPageResponseSchema>;
+
+/** `GET /v1/agents/:agentId/starred?cursor=&limit=`: the newest star first. */
+export const starredQuerySchema = z
+  .object({
+    cursor: z
+      .string()
+      .max(200)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .optional(),
+    limit: z
+      .string()
+      .regex(/^\d+$/)
+      .transform(Number)
+      .pipe(z.number().int().min(1).max(MAX_STARRED_PAGE))
+      .default(30),
+  })
+  .strict();
+export const starredItemSchema = z.object({
+  message: threadMessageSchema,
+  starred_at: z.iso.datetime(),
+});
+export type StarredItem = z.infer<typeof starredItemSchema>;
+export const starredPageResponseSchema = z.object({
+  items: z.array(starredItemSchema),
+  /** Pass back as `cursor` for older stars; null at the end. */
+  next_cursor: z.string().nullable(),
+});
+export type StarredPageResponse = z.infer<typeof starredPageResponseSchema>;

@@ -18,6 +18,8 @@ import {
   sendSealedMessageRequestSchema,
   setPrivateRequestSchema,
   SEALED_CHAT_FEATURE,
+  starredPageResponseSchema,
+  starredQuerySchema,
   taskIdSchema,
   taskListResponseSchema,
   threadListResponseSchema,
@@ -109,19 +111,21 @@ export interface ThreadRoutesOptions {
   planErrorMins?: PlanErrorsMinBuild;
 }
 
-/** Media list cursor: the oldest item seen, as opaque base64url of `created_at|file id`. */
-const mediaCursor = {
+/** A list's cursor: the oldest item seen, as opaque base64url of `created_at|id`. */
+const listCursor = (idSchema: z.ZodType<string>) => ({
   encode: (createdAt: string, id: string) =>
     Buffer.from(`${createdAt}|${id}`, 'utf8').toString('base64url'),
   decode: (cursor: string): { createdAt: string; id: string } | undefined => {
     const [createdAt, id, ...rest] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
     return rest.length === 0 &&
       z.iso.datetime().safeParse(createdAt).success &&
-      fileIdSchema.safeParse(id).success
+      idSchema.safeParse(id).success
       ? { createdAt: createdAt!, id: id! }
       : undefined;
   },
-};
+});
+const mediaCursor = listCursor(fileIdSchema);
+const starredCursor = listCursor(threadMessageIdSchema);
 
 const queryInteger = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().safe());
 const pageQuery = z
@@ -355,6 +359,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         .filter((v) => v !== undefined)
         .map((v) => ({ ...v, last_message: messageForApp(v.last_message, features) })),
       files: options.filesEnabled === true,
+      stars: true,
     });
   });
 
@@ -840,6 +845,64 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         throw cause;
       }
       return reply.code(204).send();
+    },
+  );
+
+  // Stars (ADR-076): both are idempotent, and answer with the message as it now is.
+  for (const [method, on] of [
+    ['PUT', true],
+    ['DELETE', false],
+  ] as const)
+    app.route<{ Params: { agentId: string; messageId: string } }>({
+      method,
+      url: '/v1/agents/:agentId/messages/:messageId/star',
+      bodyLimit: 1024,
+      handler: async (request, reply) => {
+        const userId = userFor(request);
+        const { agentId, messageId } = request.params;
+        if (!(await agentFor(userId, agentId)))
+          return error(reply, 404, 'not_found', 'No such agent.');
+        if (!threadMessageIdSchema.safeParse(messageId).success)
+          return error(reply, 404, 'not_found', 'No such message.');
+        if (!writes.tryAcquire(userId)) return limited(reply);
+        try {
+          return messageBody(request, options.service.star(userId, agentId, messageId, on));
+        } catch (cause) {
+          if (cause instanceof ThreadServiceError && cause.code === 'message_not_found')
+            return error(reply, 404, 'not_found', 'No such message.');
+          if (cause instanceof ThreadServiceError && cause.code === 'not_starrable')
+            return error(reply, 409, 'not_starrable', "This message can't be starred.");
+          throw cause;
+        }
+      },
+    });
+
+  app.get<{ Params: { agentId: string }; Querystring: Record<string, unknown> }>(
+    '/v1/agents/:agentId/starred',
+    async (request, reply) => {
+      const userId = userFor(request);
+      if (!(await agentFor(userId, request.params.agentId)))
+        return error(reply, 404, 'not_found', 'No such agent.');
+      const query = starredQuerySchema.safeParse(request.query);
+      const before =
+        query.success && query.data.cursor !== undefined
+          ? starredCursor.decode(query.data.cursor)
+          : undefined;
+      if (!query.success || (query.data.cursor !== undefined && !before))
+        return error(reply, 400, 'bad_request', 'Invalid starred query.');
+      if (!reads.tryAcquire(userId)) return limited(reply);
+      const page = await options.store.listStarred(userId, request.params.agentId, {
+        limit: query.data.limit,
+        ...(before && { before }),
+      });
+      const features = clientFeatures(request.headers);
+      return starredPageResponseSchema.parse({
+        items: page.items.map((item) => ({
+          message: messageForApp(item.message, features),
+          starred_at: item.starredAt,
+        })),
+        next_cursor: page.next ? starredCursor.encode(page.next.createdAt, page.next.id) : null,
+      });
     },
   );
 

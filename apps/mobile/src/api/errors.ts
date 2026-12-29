@@ -100,6 +100,8 @@ export function apiErrorCopy(
         message: 'The message you replied to is gone. Send yours without the reply.',
         retryable: false,
       });
+    case 'not_starrable':
+      return withDetail({ message: "This message can't be starred.", retryable: false });
     case 'message_in_progress':
       return withDetail({
         message: 'Your agent is still answering this message. Stop it first, then delete it.',

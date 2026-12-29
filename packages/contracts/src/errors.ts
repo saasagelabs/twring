@@ -115,6 +115,8 @@ export const errorCodeSchema = z.enum([
   'reply_to_not_found',
   /** A message cannot be deleted while its agent is still answering it; stop it first (409). */
   'message_in_progress',
+  /** Only a typed or written message of a chat that is not private takes a star (409, ADR-076). */
+  'not_starrable',
   /** The invite stopped ringing before it was answered (410). */
   'invite_expired',
   /** The invite was already answered, declined, missed, or cancelled (409). */
