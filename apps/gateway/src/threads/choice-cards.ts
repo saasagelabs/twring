@@ -50,6 +50,9 @@ interface Waiting {
    * one who may tell the agent anything about this question.
    */
   over?: Promise<{ card?: ChoiceCard; reached: boolean }>;
+  /** Resolves when `over` is set. */
+  ended: Promise<void>;
+  tellEnded: () => void;
   /** How it ended, until the store has it. */
   unsaved?: Outcome;
 }
@@ -132,9 +135,13 @@ export class ChoiceCards {
       status: 'pending',
       expires_at: new Date(Date.now() + holdMs).toISOString(),
     })) as ChoiceCard;
+    let tellEnded = () => {};
+    const ended = new Promise<void>((resolve) => (tellEnded = resolve));
     const waiting: Waiting = {
       card,
       agentId,
+      ended,
+      tellEnded,
       timer: setTimeout(
         () =>
           void this.settle(turn, waiting, { status: 'expired' }, 'cancel').catch(() => undefined),
@@ -176,6 +183,11 @@ export class ChoiceCards {
   waiting(turn: ChoiceTurn | undefined): ChoiceCard | undefined {
     const waiting = turn && this.turns.get(turn)?.waiting;
     return waiting && waiting.over === undefined ? waiting.card : undefined;
+  }
+
+  /** Resolves when the question this turn waits for is over; undefined when none waits. */
+  whenOver(turn: ChoiceTurn): Promise<void> | undefined {
+    return this.waiting(turn) && this.turns.get(turn)?.waiting?.ended;
   }
 
   /**
@@ -284,6 +296,7 @@ export class ChoiceCards {
       return waiting.over.then(({ card }) => ({ ...(card && { card }), reached: false }));
     // Nothing is awaited before this line: two answers can never both get past it.
     waiting.over = this.finish(turn, waiting, outcome, tell);
+    waiting.tellEnded();
     return waiting.over;
   }
 

@@ -1,4 +1,4 @@
-import { choiceAnswerRequestSchema } from '@twring/contracts';
+import { choiceAnswerRequestSchema, MAX_USER_MESSAGE_CHARS } from '@twring/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { frameForApp, messageForApp } from './approval-details';
@@ -132,6 +132,18 @@ describe('a question with fixed answers', () => {
     expect((await t.messages()).at(-1)).toMatchObject({ text: 'I went on without.' });
   });
 
+  it('after the answer the usual silence counts again, from that moment', async () => {
+    const t = setup();
+    const { card } = await asked(t, { expires_in_s: 1500 });
+    await wait(5 * MIN);
+    await answer(t, card.id, { option_ids: ['c1'] });
+    await wait(2 * MIN - 1_000);
+    const own = async () => (await t.messages()).find((m) => m.kind === 'user_text');
+    expect(await own()).toMatchObject({ status: 'working' });
+    await wait(1_000);
+    expect(await own()).toMatchObject({ status: 'failed' });
+  });
+
   it.each([
     ['stopped', 'cancelled'],
     ['finished', 'expired'],
@@ -172,6 +184,18 @@ describe('a question with fixed answers', () => {
     expect((await t.cards())[0]!.status).toBe('expired');
     again.service.stop();
     again.ring.close();
+  });
+
+  it('answered somewhere else: the card does not know with what', async () => {
+    const t = setup();
+    const { agent } = await asked(t);
+    agent.push('choice.resolved', { choice_id: 'q1', outcome: 'answered' });
+    await wait(0);
+    const [card] = await t.cards();
+    expect(card).toMatchObject({ status: 'answered' });
+    expect(messageForApp(card!, new Set())).toMatchObject({
+      text: 'Which city?\n\n1. Chennai\n2. Pune\n\nAnswered.',
+    });
   });
 
   it('the agent stops waiting by itself, or says an answer was too late', async () => {
@@ -271,6 +295,18 @@ describe('writing while a question waits', () => {
     expect(t.adapters).toHaveLength(1);
   });
 
+  it('a long reply in own words is the answer; the card itself takes 500 characters', async () => {
+    const t = setup();
+    const { agent } = await asked(t, { other: true });
+    const long = 'x'.repeat(MAX_USER_MESSAGE_CHARS);
+    await t.send(long);
+    expect(agent.answers).toEqual([{ id: 'q1', answer: { option_ids: [], other: long } }]);
+    expect((await t.cards())[0]).toMatchObject({ status: 'answered', answer: { other: long } });
+    const own = (length: number) => ({ option_ids: [], other: 'x'.repeat(length) });
+    expect(choiceAnswerRequestSchema.safeParse(own(500)).success).toBe(true);
+    expect(choiceAnswerRequestSchema.safeParse(own(501)).success).toBe(false);
+  });
+
   it('a retried send answers once', async () => {
     const t = setup();
     const { agent } = await asked(t);
@@ -284,7 +320,6 @@ describe('writing while a question waits', () => {
   it.each([
     ['words the question does not take', 'forget it, book a train', {}],
     ['a command', '/new', { other: true }],
-    ['a very long text', 'x'.repeat(501), { other: true }],
   ])('%s: the question is withdrawn and the message follows', async (_name, text, fields) => {
     const t = setup();
     const { agent } = await asked(t, fields);
@@ -308,16 +343,25 @@ describe('writing while a question waits', () => {
     expect(t.adapters).toHaveLength(2);
   });
 
-  it('a tap was first: the typed message goes on as an ordinary one', async () => {
+  it.each([
+    ['2', 'answered'],
+    ['pune', 'answered'],
+    ['somewhere warm', 'queued'],
+  ])('a tap was first: "%s" is then %s', async (text, status) => {
     const t = setup();
-    const { agent, card } = await asked(t);
+    const { agent, card } = await asked(t, { other: true });
     const [tap, typed] = await Promise.all([
       answer(t, card.id, { option_ids: ['c1'] }),
-      t.send('2'),
+      t.send(text),
     ]);
-    expect(tap).toMatchObject({ status: 'answered' });
+    expect(tap).toMatchObject({ status: 'answered', answer: { option_ids: ['c1'] } });
     expect(agent.answers).toHaveLength(1);
-    expect(typed.message).toMatchObject({ status: 'queued' });
+    expect(typed.message).toMatchObject({ status });
+    agent.push('done', { status: 'completed' });
+    await wait(6_000);
+    expect(t.adapters.slice(1).map((a) => a.turns[0]!.text)).toEqual(
+      status === 'queued' ? [text] : [],
+    );
   });
 });
 

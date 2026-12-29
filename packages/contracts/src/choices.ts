@@ -10,8 +10,10 @@ export const MAX_CHOICE_QUESTION_CHARS = 500;
 export const MIN_CHOICE_OPTIONS = 2;
 export const MAX_CHOICE_OPTIONS = 10;
 export const MAX_CHOICE_LABEL_CHARS = 80;
-/** Longest answer in the person's own words. */
+/** Longest answer in the person's own words, typed on the card. */
 export const MAX_CHOICE_OTHER_CHARS = 500;
+/** The same, typed in the message box: as long as any message (`MAX_USER_MESSAGE_CHARS`). */
+export const MAX_CHOICE_TYPED_CHARS = 4_000;
 /** Shortest and longest wait an agent may state for a question, in seconds. */
 export const MIN_CHOICE_EXPIRES_IN_S = 10;
 export const MAX_CHOICE_EXPIRES_IN_S = 1_800;
@@ -51,7 +53,7 @@ const choiceOtherSchema = z
   .string()
   .trim()
   .min(1)
-  .refine((text) => text.length <= MAX_CHOICE_OTHER_CHARS, { message: 'too long' })
+  .refine((text) => text.length <= MAX_CHOICE_TYPED_CHARS, { message: 'too long' })
   // eslint-disable-next-line no-control-regex -- reject control characters except newline and tab
   .refine((text) => !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text), { message: 'control characters' });
 
@@ -69,6 +71,11 @@ export const choiceAnswerSchema = z
     message: 'exactly one of option_ids or other',
   });
 export type ChoiceAnswer = z.infer<typeof choiceAnswerSchema>;
+/** `POST /v1/agents/:agentId/choices/:messageId`: an answer given on the card. */
+export const choiceAnswerRequestSchema = choiceAnswerSchema.refine(
+  (answer) => (answer.other?.length ?? 0) <= MAX_CHOICE_OTHER_CHARS,
+  { message: 'too long' },
+);
 
 /** What an answer is checked against. */
 export interface ChoiceQuestion {

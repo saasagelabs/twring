@@ -56,13 +56,13 @@ MAX_KEPT_REPLY = 20_000
 #: Commands Twring may deliver while another turn runs (`delivery: "control"` on `user.turn`).
 CONTROL_COMMANDS = ("stop", "approve", "deny", "status")
 #: Twring's limits for the commands its chat offers after "/" (`commands` in `connector.hello`).
-MAX_COMMANDS, MAX_COMMAND_DESCRIPTION = 50, 80
-_COMMAND_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
-#: Offered first, in this order; the rest follow in Hermes's own.
-_COMMANDS_FIRST = ("help", "new", "stop", "status", "model", "resume", "usage")
-#: Not offered: other apps' own, one that would silence this chat, and one that ends all approvals.
-#: Typed in full they work as before.
-_COMMANDS_LEFT_OUT = frozenset({"start", "topic", "mute", "yolo"})
+MAX_COMMAND_DESCRIPTION = 80
+#: The only commands offered, in this order, each if this Hermes has it. Any other, such as one that
+#: restarts Hermes or changes its approvals, works as before when typed.
+_COMMANDS_OFFERED = (
+    "new", "stop", "status", "help", "model", "resume", "sessions", "retry", "compress", "usage", "reasoning",
+    "title", "queue",
+)
 #: How long an approval card may say it waits (`expires_in_s` in packages/contracts/src/agent.ts).
 APPROVAL_EXPIRES_MIN_S, APPROVAL_EXPIRES_MAX_S = 10, 600
 
@@ -93,21 +93,18 @@ def connector_hello(version: str, commands: list[dict[str, str]] | None = None) 
 
 
 def command_list(registry: Any) -> list[dict[str, str]]:
-    """Hermes's commands that work in a chat, as Twring offers them."""
+    """The commands of this Hermes that Twring offers in its chat."""
     found: dict[str, str] = {}
     for command in registry:
         name = getattr(command, "name", None)
-        if not isinstance(name, str) or getattr(command, "cli_only", False) or name in _COMMANDS_LEFT_OUT:
+        if name not in _COMMANDS_OFFERED or getattr(command, "cli_only", False):
             continue
-        if _COMMAND_NAME.fullmatch(name):
-            words = no_em_dashes(" ".join(str(getattr(command, "description", "") or "").split()))
-            limit = MAX_COMMAND_DESCRIPTION
-            while _js_len(_cut(words, limit)) > MAX_COMMAND_DESCRIPTION:
-                limit -= 1
-            found.setdefault(name, _cut(words, limit))
-    order = [name for name in _COMMANDS_FIRST if name in found]
-    order += [name for name in found if name not in order]
-    return [{"name": name, "description": found[name]} for name in order[:MAX_COMMANDS]]
+        words = no_em_dashes(" ".join(str(getattr(command, "description", "") or "").split()))
+        limit = MAX_COMMAND_DESCRIPTION
+        while _js_len(_cut(words, limit)) > MAX_COMMAND_DESCRIPTION:
+            limit -= 1
+        found.setdefault(name, _cut(words, limit))
+    return [{"name": name, "description": found[name]} for name in _COMMANDS_OFFERED if name in found]
 
 
 def says(features: Any, feature: str) -> bool:

@@ -46,7 +46,7 @@ import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { ownerUnavailable, type RingService } from '../ring/service';
 import { ApprovalDetails, detailDigest } from './approval-details';
 import { ApprovalRings, approvalLine } from './approval-rings';
-import { ChoiceCards, choiceLine } from './choice-cards';
+import { ChoiceCards, choiceLine, type ChoiceCard } from './choice-cards';
 import { FOLLOW_UP_RECHECK_MS, FollowUpRings, type FollowUp } from './follow-up-rings';
 import { FileStoreError, ThreadStoreError, type SqliteThreadStore } from './store';
 import type { FileService } from '../files/service';
@@ -1487,6 +1487,9 @@ export class ThreadService {
     },
   ): Promise<{ message: ThreadMessage; created: boolean }> {
     const key = keyOf(userId, agentId);
+    // Written while this question waited, even if a tap ends it before the message is stored.
+    const run = this.running.get(key);
+    const question = this.choices.waiting(run);
     const prior = this.sendLocks.get(key);
     let release!: () => void;
     const current = new Promise<void>((resolve) => {
@@ -1495,7 +1498,8 @@ export class ThreadService {
     this.sendLocks.set(key, current);
     await prior;
     try {
-      return await this.sendUnlocked(userId, agentId, input);
+      const seen = run && question && { run, question };
+      return await this.sendUnlocked(userId, agentId, input, seen);
     } finally {
       if (this.sendLocks.get(key) === current) this.sendLocks.delete(key);
       release();
@@ -1513,6 +1517,7 @@ export class ThreadService {
       replyTo?: string;
       serverReadable?: true;
     },
+    seen?: { run: Running; question: ChoiceCard },
   ): Promise<{ message: ThreadMessage; created: boolean }> {
     const record = await this.options.agents.get(userId, agentId);
     if (!record) throw new ThreadServiceError('agent_not_found');
@@ -1559,15 +1564,18 @@ export class ThreadService {
       this.controlSlot(userId, agentId) &&
       this.takesCommand(joined, agentId, record, input.text);
     // What is written while a question waits is its answer when it can be one (ADR-074).
-    const question = control ? undefined : this.choices.waiting(joined);
-    const answer =
-      question !== undefined &&
+    const answerTo = (asked: ChoiceCard | undefined) =>
+      asked !== undefined &&
       input.attachmentIds === undefined &&
       // A quoted message is about that message.
       input.replyTo === undefined &&
       commandOf(input.text) === undefined
-        ? typedChoiceAnswer(question, input.text)
+        ? typedChoiceAnswer(asked, input.text)
         : undefined;
+    const waiting = control ? undefined : this.choices.waiting(joined);
+    const answerToSeen = control ? undefined : answerTo(seen?.question);
+    const answer = answerToSeen ?? answerTo(waiting);
+    const asked = answerToSeen ? seen : waiting && joined && { run: joined, question: waiting };
     let result: { message: ThreadMessage; created: boolean };
     try {
       result = await this.options.store.appendUserMessage(userId, agentId, {
@@ -1588,7 +1596,7 @@ export class ThreadService {
     if (!result.created) return result;
     // The owner answered in the chat (ADR-073).
     void this.settleMessageRings(userId, agentId);
-    if (question && joined) return this.sendDuringQuestion(joined, question.id, answer, result);
+    if (asked) return this.sendDuringQuestion(asked.run, asked.question.id, answer, result);
     if (control) {
       // Nothing may run between this check and the launch: it is a control turn or a queued
       // message, never both.
@@ -1637,18 +1645,20 @@ export class ThreadService {
       await this.choices.withdraw(joined, questionId).catch(() => undefined);
       return result;
     }
-    const { reached } = await this.choices
+    const { reached, card } = await this.choices
       .answer(joined, questionId, answer)
-      .catch(() => ({ reached: false }));
-    // Another phone was first, or the question was over: an ordinary message after all.
+      .catch(() => ({ reached: false, card: undefined }));
+    // Another answer was first: a number or a label meant only that question, so it goes nowhere else.
+    // Other words, or a question that ended without an answer: an ordinary message after all.
+    const done = reached || (card?.status === 'answered' && answer.option_ids.length > 0);
     const message =
       (await this.options.store.updateUserMessage(userId, id, {
-        status: reached ? 'answered' : 'queued',
+        status: done ? 'answered' : 'queued',
         from: ['sent'],
       })) ?? result.message;
-    if (reached) joined.commanded = true;
+    if (done) joined.commanded = true;
     this.upsert(userId, message);
-    if (reached) this.resendProgress(joined);
+    if (done) this.resendProgress(joined);
     else void this.sweep();
     return { message, created: true };
   }
@@ -2612,10 +2622,13 @@ export class ThreadService {
       const events = stream[Symbol.asyncIterator]();
       const deadline = started + (run.control ? this.timeouts.controlMs : this.timeouts.totalMs);
       let first = true;
+      let coming: Promise<IteratorResult<AgentEvent>> | undefined;
       while (true) {
         const question = this.choices.waiting(run);
+        const over = this.choices.whenOver(run)?.then(() => undefined);
+        coming ??= events.next();
         const next = await timed(
-          events.next(),
+          over ? Promise.race([coming, over]) : coming,
           Math.min(
             first
               ? this.timeouts.firstEventMs
@@ -2627,6 +2640,9 @@ export class ThreadService {
             Math.max(0, deadline - Date.now()),
           ),
         );
+        // The question is over: the same event is waited for, with the usual silence from now.
+        if (next === undefined) continue;
+        coming = undefined;
         if (next.done) break;
         first = false;
         const event = next.value;

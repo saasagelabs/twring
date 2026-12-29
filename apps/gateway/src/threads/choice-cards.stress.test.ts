@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { A, choiceSetup, type AskingAgent, type ChoiceSetup } from './choice-testing';
 
-const RUNS = 80;
+/** `CHOICE_RUNS=400` tries more lives. */
+const RUNS = Number(process.env.CHOICE_RUNS ?? 80);
 const STEPS = 60;
 
 /** A small seeded generator, so a failing run can be run again. */
@@ -103,7 +104,7 @@ it.each(Array.from({ length: RUNS }, (_, seed) => seed + 1))('random life %i', a
     repeat: () => live()?.up && live() === asker && asker!.ask(`q${question}`),
     tap,
     twoTaps: () => Promise.all([tap(), tap()]),
-    typed: () => write(pick(['1', 'pune', 'something else', '/status', 'x'.repeat(600)])),
+    typed: () => write(pick(['1', 'pune', 'something else', '/status', 'x'.repeat(600), '/new'])),
     tapAndType: () => Promise.all([tap(), write('2')]),
     resolved: () =>
       live()?.up &&
@@ -167,6 +168,6 @@ it.each(Array.from({ length: RUNS }, (_, seed) => seed + 1))('random life %i', a
   }
   if (seed === RUNS) {
     expect(totals.answered).toBeGreaterThan(RUNS);
-    expect(totals.rings).toBeGreaterThan(10);
+    expect(totals.rings).toBeGreaterThan(RUNS / 20);
   }
 });

@@ -3000,6 +3000,13 @@ new type in it would make the whole chat fail to load, and an older computer dro
 
 `OFFICE_FILES_ENABLED=false` refuses new ones. Those already in chats stay, and still open.
 
+An older server build works too. The type of such a file is in a column of its own (`files.newer_type`), and
+the older columns say sealed, opaque bytes, which every server leaves out of its lists. The message's own
+columns hold what an older app gets (the line of text), and the message itself is beside it in `meta.newer`,
+which an older server ignores and keeps. On that build the file shows as that line, and is not in the media
+list. It is not deleted, and is whole again on the newer build. A message still waiting to be sent goes to
+the agent with the line instead of the file, and a file uploaded but not yet sent is refused.
+
 ## ADR-073: An agent says how soon a message is needed (2026-12-29)
 
 **Status:** Accepted for 1.2.0 (owner, 2026-12-29)
@@ -3088,8 +3095,9 @@ And nobody knew which commands an agent has.
 - One tap sends a single choice. With `multiple`, Send does. "Something else" is a field in the card, so
   the words can never be taken for a new message.
 - **Words typed in the message box while a question waits** are its answer when they are a label, a number, or
-  anything where the agent takes own words. The server decides, so every app version behaves the same. What
+  anything where the agent takes own words, as long as any message may be. The server decides, so every app version behaves the same. What
   cannot be an answer (a file, a quoted reply, a slash command) ends the question and follows as a message.
+  A number or a label that comes just after another answer was given goes nowhere: it meant only that question.
   Before this, such a message waited behind a turn that only its own timeout ended.
 - **The agent is always told.** `choice.cancel` says that no answer will come, so an agent that would wait an
   hour goes on. A question ends at the latest 1 minute before the turn's 30 minutes, which leaves the agent
@@ -3102,7 +3110,8 @@ And nobody knew which commands an agent has.
   whatever does not fit. The model and session pickers stay text for now.
 - **Commands:** a computer lists them in `connector.hello` (`commands`), for display only. A bad list counts as
   none. The app offers them after "/", and a tap fills the message box and never sends. They are held in memory
-  while the computer is connected.
+  while the computer is connected. Hermes offers a fixed list of 13 everyday ones, so that nothing which
+  restarts it, changes its approvals or spends money is one tap away. Any other works when typed.
 - `CHAT_CHOICES_ENABLED` (on by default) switches both off.
 
 ### Known limits
@@ -3113,5 +3122,10 @@ And nobody knew which commands an agent has.
 
 ### Rollback
 
-Set `CHAT_CHOICES_ENABLED=false`: computers go back to asking in text, and old cards stay readable. An older
-server build cannot read `choice` messages, so use the switch rather than the older build once one was asked.
+Set `CHAT_CHOICES_ENABLED=false`: computers go back to asking in text, and old cards stay readable.
+
+An older server build works too. A question is stored as the text an older app gets, an ordinary `agent_text`,
+with the card beside it in `meta.newer` (its words sealed), which an older server ignores and keeps. Whatever
+settles a card writes both. On that build an old question is text, and one that still waited can no longer be
+answered. The newer build shows the cards again, and closes any that still waited. A later kind of message
+gets the same from its entry in `DOWNGRADES`; one that needs its own column or table must do as much.

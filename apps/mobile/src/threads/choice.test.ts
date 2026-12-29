@@ -60,6 +60,7 @@ describe('a question with fixed answers as text', () => {
     expect(text(answered)).toContain('1. Chennai');
     expect(text(answered)).toContain('_You answered: Pune_');
     expect(text(card({ status: 'expired' }))).toContain('_Not answered_');
+    expect(text(card({ status: 'answered' }))).toContain('_Answered._');
   });
 
   it('has its own words while the agent waits for it', () => {

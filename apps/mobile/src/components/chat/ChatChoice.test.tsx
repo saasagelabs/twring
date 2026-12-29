@@ -119,6 +119,12 @@ it('own words are typed on the card and never go with a pick', async () => {
   expect(draw({ other: undefined }).labelled('Something else')).toBeUndefined();
 });
 
+it('says that the message box works too, only where own words are taken', () => {
+  const line = 'Or type your answer below.';
+  expect(draw().text()).toContain(line);
+  expect(draw({ other: undefined }).text()).not.toContain(line);
+});
+
 it('a failed send says so and can be tried again', async () => {
   onAnswer.mockRejectedValueOnce(new Error('offline'));
   draw().labelled('Pune').props.onPress();
@@ -134,6 +140,7 @@ it('a failed send says so and can be tried again', async () => {
 
 it.each<[Partial<ChoiceMessage>, string]>([
   [{ status: 'answered', answer: { option_ids: ['b'] } }, 'You answered: Pune'],
+  [{ status: 'answered' }, 'Answered.'],
   [{ status: 'expired' }, 'This question has ended. You can still type your answer.'],
   [{ status: 'cancelled' }, 'This question was closed without an answer.'],
   [

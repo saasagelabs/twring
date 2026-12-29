@@ -6,6 +6,7 @@ import {
   MAX_MESSAGES_PER_THREAD,
   FILE_QUOTA_BYTES,
   FILES_PER_DAY,
+  isOfficeMime,
   type Attachment,
   MAX_QUEUED_PER_THREAD,
   MAX_SEALED_REPLY_CHUNKS,
@@ -25,6 +26,7 @@ import {
 
 import { messageAad, sealedSecretSchema, type CredentialCipher } from '../store/cipher';
 import { fileAad } from '../files/cipher';
+import { messageForOlderServer } from './approval-details';
 import { quoteOf, type Quote } from './quote';
 import { TaskTable, type TaskInput, type TaskSaved } from './tasks';
 
@@ -36,6 +38,32 @@ function envelopeList(text: string): unknown[] {
   const parsed = JSON.parse(text) as unknown;
   return Array.isArray(parsed) ? parsed : [parsed];
 }
+
+/**
+ * What a row holds beside its columns when a server from before some feature could not read the
+ * message: the columns then hold a form it can (ADR-072, ADR-074), and this holds the message. That
+ * server ignores the field and keeps it. The status is the same in both, in its column.
+ */
+interface NewerForm {
+  /** Only when the columns say another kind; `meta` is then all of the message's own. */
+  kind?: ThreadMessage['kind'];
+  /** Sealed like the body it stands in for. */
+  body: unknown;
+  /** Over the row's own meta when the kind is the same: an error code may have come since. */
+  meta: Record<string, unknown>;
+}
+/** The message of a row in full, as if every server could read it. */
+function wholeRow(row: Row): Row {
+  const { newer, ...meta } = JSON.parse(row.meta) as { newer?: NewerForm };
+  if (newer === undefined) return row;
+  return {
+    ...row,
+    kind: newer.kind ?? row.kind,
+    body: newer.body === null ? null : JSON.stringify(newer.body),
+    meta: JSON.stringify(newer.kind === undefined ? { ...meta, ...newer.meta } : newer.meta),
+  };
+}
+const IS_CHOICE = "json_extract(meta,'$.newer.kind')='choice'";
 
 const quoteAad = (userId: string, threadId: string, messageId: string) =>
   `${messageAad(userId, threadId, messageId)}:quote`;
@@ -66,7 +94,10 @@ type StoredFile = {
   direction: 'owner' | 'agent';
   client_id: string | null;
   mime_type: FileRow['mime_type'];
+  /** 1 for a sealed file, and for one with a `newer_type`: an older server then lists neither. */
   sealed: number;
+  /** A type that older servers cannot read (ADR-072); `mime_type` is then only opaque bytes. */
+  newer_type: Attachment['mime_type'] | null;
   size_bytes: number;
   width: number | null;
   height: number | null;
@@ -215,6 +246,8 @@ export class SqliteThreadStore {
     const fileColumns = this.db.prepare('PRAGMA table_info(files)').all() as { name: string }[];
     if (!fileColumns.some((column) => column.name === 'sealed'))
       this.db.exec('ALTER TABLE files ADD COLUMN sealed INTEGER NOT NULL DEFAULT 0');
+    if (!fileColumns.some((column) => column.name === 'newer_type'))
+      this.db.exec('ALTER TABLE files ADD COLUMN newer_type TEXT');
     // Re-wrapped message keys for a phone approved later (C3 #11 Task 28). They go with their
     // message (and so with the thread and with delete my data) through the foreign key.
     this.db.exec(`
@@ -326,7 +359,13 @@ export class SqliteThreadStore {
     return this.thread(userId, agentId)!;
   }
 
-  private decode(row: Row, agentId?: string): ThreadMessage {
+  private decode(stored: Row, agentId?: string): ThreadMessage {
+    let row: Row;
+    try {
+      row = wholeRow(stored);
+    } catch {
+      throw new ThreadStoreError('message_unreadable');
+    }
     let text: string | undefined;
     if (row.body !== null) {
       try {
@@ -420,8 +459,8 @@ export class SqliteThreadStore {
       messageId: row.message_id,
       direction: row.direction,
       clientId: row.client_id,
-      mime_type: row.mime_type,
-      sealed: row.sealed === 1,
+      mime_type: row.newer_type ?? row.mime_type,
+      sealed: row.sealed === 1 && row.newer_type === null,
       size_bytes: row.size_bytes,
       ...(row.width && { width: row.width }),
       ...(row.height && { height: row.height }),
@@ -482,10 +521,11 @@ export class SqliteThreadStore {
         throw new FileStoreError('files_daily_limit');
       const at = this.now().toISOString();
       const name = JSON.stringify(this.cipher.seal(input.name, fileAad(input.userId, input.id)));
+      const newer = isOfficeMime(input.mime_type);
       this.db
         .prepare(
-          `INSERT INTO files(id,user_id,agent_id,message_id,direction,client_id,mime_type,size_bytes,width,height,name,sha256,created_at,sealed)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO files(id,user_id,agent_id,message_id,direction,client_id,mime_type,size_bytes,width,height,name,sha256,created_at,sealed,newer_type)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           input.id,
@@ -494,14 +534,15 @@ export class SqliteThreadStore {
           null,
           input.direction,
           input.clientId,
-          input.mime_type,
+          newer ? 'application/octet-stream' : input.mime_type,
           input.size_bytes,
           input.width ?? null,
           input.height ?? null,
           name,
           input.sha256,
           at,
-          input.sealed ? 1 : 0,
+          input.sealed || newer ? 1 : 0,
+          newer ? input.mime_type : null,
         );
       this.db
         .prepare(
@@ -548,7 +589,7 @@ export class SqliteThreadStore {
     for (const id of fileIds) {
       const file = this.db
         .prepare(
-          'SELECT direction,message_id,sealed FROM files WHERE id=? AND user_id=? AND agent_id=?',
+          'SELECT direction,message_id,(sealed=1 AND newer_type IS NULL) AS sealed FROM files WHERE id=? AND user_id=? AND agent_id=?',
         )
         .get(id, userId, agentId) as
         { direction: string; message_id: string | null; sealed: number } | undefined;
@@ -579,7 +620,7 @@ export class SqliteThreadStore {
       .prepare(
         `SELECT f.* FROM files f JOIN messages m ON m.id=f.message_id AND m.user_id=f.user_id
           JOIN threads t ON t.id=m.thread_id AND t.user_id=f.user_id AND t.agent_id=f.agent_id
-          WHERE f.id=? AND f.user_id=? AND f.agent_id=? AND f.sealed=1 AND m.kind='sealed' AND t.private=1${direction ? ' AND f.direction=?' : ''}`,
+          WHERE f.id=? AND f.user_id=? AND f.agent_id=? AND f.sealed=1 AND f.newer_type IS NULL AND m.kind='sealed' AND t.private=1${direction ? ' AND f.direction=?' : ''}`,
       )
       .get(fileId, userId, agentId, ...(direction ? [direction] : [])) as StoredFile | undefined;
     return row && this.file(row);
@@ -617,6 +658,38 @@ export class SqliteThreadStore {
       if (error instanceof ThreadStoreError) return null;
       throw error;
     }
+  }
+
+  /**
+   * Keeps in the row's columns what an older server can read of this message, and the message itself
+   * beside it. Leaves a row alone that every server can read. Call it after any change to a row that
+   * may hold both; the caller has a transaction.
+   */
+  private keepReadable(id: string): void {
+    const row = wholeRow(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id) as Row);
+    const message = this.decode(row);
+    const older = messageForOlderServer(message);
+    if (older === message || (older.kind !== 'user_text' && older.kind !== 'agent_text')) return;
+    const own = JSON.parse(row.meta) as Record<string, unknown>;
+    const same = older.kind === message.kind;
+    const newer: NewerForm = {
+      ...(!same && { kind: message.kind }),
+      body: row.body === null ? null : (JSON.parse(row.body) as unknown),
+      meta: same ? { attachment_ids: own.attachment_ids } : own,
+    };
+    const meta = same
+      ? { ...own, attachment_ids: older.attachments?.map((file) => file.id) }
+      : { cut: false, partial: false };
+    this.db
+      .prepare('UPDATE messages SET kind=?,body=?,meta=? WHERE id=?')
+      .run(
+        older.kind,
+        JSON.stringify(
+          this.cipher.seal(older.text, messageAad(row.user_id, row.thread_id, row.id)),
+        ),
+        JSON.stringify({ ...meta, newer }),
+        id,
+      );
   }
 
   private insert(
@@ -674,6 +747,7 @@ export class SqliteThreadStore {
       .run(at, thread.id, userId);
     if (data.attachmentIds?.length)
       this.attachFiles(userId, thread.agent_id, id, data.attachmentIds, data.attachmentDirection);
+    if (kind === 'choice' || data.attachmentIds?.length) this.keepReadable(id);
     this.db
       .prepare(
         `DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=? AND (status IS NULL OR status!='queued') ORDER BY seq DESC LIMIT -1 OFFSET ?)`,
@@ -935,7 +1009,9 @@ export class SqliteThreadStore {
   hasSealedFiles(userId: string, messageId: string): boolean {
     return (
       this.db
-        .prepare('SELECT 1 AS yes FROM files WHERE message_id=? AND user_id=? AND sealed=1 LIMIT 1')
+        .prepare(
+          'SELECT 1 AS yes FROM files WHERE message_id=? AND user_id=? AND sealed=1 AND newer_type IS NULL LIMIT 1',
+        )
         .get(messageId, userId) !== undefined
     );
   }
@@ -1290,12 +1366,13 @@ export class SqliteThreadStore {
     return this.transaction(() => {
       const thread = this.thread(userId, agentId);
       if (!thread) return undefined;
-      const row = this.db
+      const stored = this.db
         .prepare(
-          "SELECT * FROM messages WHERE id=? AND thread_id=? AND user_id=? AND kind='choice' AND status=?",
+          `SELECT * FROM messages WHERE id=? AND thread_id=? AND user_id=? AND status=? AND ${IS_CHOICE}`,
         )
         .get(messageId, thread.id, userId, from) as Row | undefined;
-      if (!row) return undefined;
+      if (!stored) return undefined;
+      const row = wholeRow(stored);
       const aad = messageAad(userId, thread.id, row.id);
       const { question, options } = JSON.parse(
         this.cipher.open(sealedSecretSchema.parse(JSON.parse(row.body!)), aad),
@@ -1309,10 +1386,14 @@ export class SqliteThreadStore {
         aad,
       );
       this.db
-        .prepare('UPDATE messages SET status=?,body=?,rev=?,updated_at=? WHERE id=? AND user_id=?')
+        .prepare(
+          'UPDATE messages SET kind=?,status=?,body=?,meta=?,rev=?,updated_at=? WHERE id=? AND user_id=?',
+        )
         .run(
+          row.kind,
           outcome.status,
           JSON.stringify(body),
+          row.meta,
           thread.next_rev,
           this.now().toISOString(),
           messageId,
@@ -1321,6 +1402,7 @@ export class SqliteThreadStore {
       this.db
         .prepare('UPDATE threads SET next_rev=next_rev+1 WHERE id=? AND user_id=?')
         .run(thread.id, userId);
+      this.keepReadable(messageId);
       const settled = this.decode(
         this.db
           .prepare('SELECT * FROM messages WHERE id=? AND user_id=?')
@@ -1414,7 +1496,7 @@ export class SqliteThreadStore {
   /** Approvals and questions whose turn did not survive a restart. */
   async expirePendingCards(): Promise<number> {
     return this.changeStatuses(
-      "m.kind IN ('approval','choice') AND m.status='pending'",
+      `m.status='pending' AND (m.kind='approval' OR ${IS_CHOICE})`,
       [],
       'expired',
     ).count;
@@ -1625,7 +1707,7 @@ export class SqliteThreadStore {
       .prepare(
         `SELECT f.* FROM files f JOIN messages m ON m.id=f.message_id AND m.user_id=f.user_id
           JOIN threads t ON t.id=m.thread_id AND t.user_id=f.user_id AND t.agent_id=f.agent_id
-          WHERE f.user_id=? AND f.agent_id=? AND f.sealed=0${before ? ' AND (f.created_at<? OR (f.created_at=? AND f.id<?))' : ''}${without.length ? ` AND f.mime_type NOT IN (${without.map(() => '?').join(',')})` : ''}
+          WHERE f.user_id=? AND f.agent_id=? AND (f.sealed=0 OR f.newer_type IS NOT NULL)${before ? ' AND (f.created_at<? OR (f.created_at=? AND f.id<?))' : ''}${without.length ? ` AND COALESCE(f.newer_type,f.mime_type) NOT IN (${without.map(() => '?').join(',')})` : ''}
           ORDER BY f.created_at DESC, f.id DESC LIMIT ?`,
       )
       .all(
@@ -1828,6 +1910,8 @@ export class SqliteThreadStore {
         this.db
           .prepare('UPDATE threads SET next_rev=next_rev+1 WHERE id=? AND user_id=?')
           .run(thread.id, row.user_id);
+        // What an older server reads of a question says whether it still waits.
+        if (row.kind === 'agent_text') this.keepReadable(row.id);
       }
       const messages: ThreadMessage[] = [];
       for (const row of rows) {

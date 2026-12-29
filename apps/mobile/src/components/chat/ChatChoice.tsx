@@ -11,8 +11,8 @@ import { approvalCountdown } from '../../threads/presentation';
 
 /**
  * A question with fixed answers (ADR-074). With one answer to give, a tap sends it; with several,
- * the person picks and presses Send. Their own words are typed here, apart from the message box, so
- * they can never be taken for a new message.
+ * the person picks and presses Send. Where the agent takes their own words, they can be typed here or
+ * in the message box: the server gives either one to the question.
  */
 export function ChatChoice({
   message,
@@ -179,6 +179,11 @@ export function ChatChoice({
           placeholderTextColor={palette.textTertiary}
           style={[styles.input, { color: palette.textPrimary, borderColor: palette.borderStrong }]}
         />
+      )}
+      {message.other === true && (
+        <Text style={[styles.words, { color: palette.textSecondary }]}>
+          Or type your answer below.
+        </Text>
       )}
       {(multiple || typing) && (
         <Pressable

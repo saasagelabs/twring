@@ -7,6 +7,7 @@ import {
 
 import { fileMarker } from '../e2e/sealed-files';
 import type { OpenedMessage } from '../e2e/sealed-thread';
+import { CHOICE_ANSWERED } from './choice';
 import { STATE_LABELS, taskGroups } from './tasks';
 
 /** The most messages one export holds; the server keeps fewer per thread today. */
@@ -132,7 +133,9 @@ function body(message: ThreadMessage, opened?: ReadonlyMap<string, OpenedMessage
     case 'choice': {
       const answer = message.answer
         ? `You answered: ${escapeInline(choiceAnswerText(message, message.answer))}`
-        : 'Not answered';
+        : message.status === 'answered'
+          ? CHOICE_ANSWERED
+          : 'Not answered';
       return [quote(choiceQuestionText(message)), `_${answer}_`].join(LINE + LINE);
     }
     case 'notice':

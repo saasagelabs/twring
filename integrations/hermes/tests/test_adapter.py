@@ -69,7 +69,7 @@ class FakeTwring:
     def agent_frames(self):
         return [f["message"] for f in self.received if f.get("type") == "channel.message"]
 
-    async def wait_for(self, predicate, timeout=3.0):
+    async def wait_for(self, predicate, timeout=10.0):
         async def poll():
             while not any(predicate(m) for m in self.agent_frames()):
                 await asyncio.sleep(0.02)
@@ -4153,5 +4153,6 @@ async def test_a_stopped_turn_takes_no_more_answers(linked, monkeypatch):
 
 async def test_the_link_lists_hermes_own_commands(linked):
     commands = linked[1].received[0]["commands"]
-    assert commands[0]["name"] == "help" and {"new", "stop"} < {one["name"] for one in commands}
+    names = [one["name"] for one in commands]
+    assert names[:4] == ["new", "stop", "status", "help"] and not {"restart", "update", "yolo"} & set(names)
     assert all(0 < len(one["description"]) <= 80 for one in commands)

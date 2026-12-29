@@ -292,9 +292,11 @@ V1 should favor explicit tap approval over loosely interpreted voice approval fo
 A card in the chat with the question, its answers and the time left, in the approval card's style.
 
 - One tap on an answer sends it. When several may be picked, a tap marks one and Send sends them.
-- "Something else", where the agent allows it, opens a field in the card. The message box works too.
+- "Something else", where the agent allows it, opens a field in the card. The message box works too, and
+  the card says so: "Or type your answer below."
 - When it is over the card keeps the question and says how it ended: "You answered: Pune", "This question has
-  ended. You can still type your answer.", or "This question was closed without an answer." Nothing is left to tap.
+  ended. You can still type your answer.", "This question was closed without an answer.", or "Answered." when the agent
+  got it elsewhere and does not say what it was. Nothing is left to tap.
 - No connection: "Couldn't send. Try again." An answer is never sent later by itself.
 
 ### Commands after "/"

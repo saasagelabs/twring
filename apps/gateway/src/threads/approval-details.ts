@@ -104,7 +104,9 @@ const choices: Downgrade = {
         ? CHOICE_NOTE
         : answer
           ? `You answered: ${choiceAnswerText(message, answer)}`
-          : undefined;
+          : status === 'answered'
+            ? 'Answered.'
+            : undefined;
     return {
       id,
       agent_id,
@@ -120,7 +122,10 @@ const choices: Downgrade = {
   },
 };
 
-/** One entry per feature: a new kind of message needs its line here, or older apps break on it. */
+/**
+ * One entry per feature: a new kind of message needs its line here, or older apps break on it. The
+ * store keeps the same form for an older server (`messageForOlderServer`).
+ */
 const DOWNGRADES: readonly Downgrade[] = [longApproval, officeFiles, choices];
 
 /** What Twring notes about the app a person used last: only what `store.appHas` is asked for. */
@@ -141,6 +146,13 @@ export function messageForApp(
     message,
   );
 }
+
+/**
+ * A message as a server from before the newer kinds can read it back from the store. Long approvals
+ * are left as they are: such a server reads those, and only leaves their length out.
+ */
+export const messageForOlderServer = (message: ThreadMessage): ThreadMessage =>
+  messageForApp(message, new Set([APPROVAL_DETAIL_FEATURE]));
 
 export function frameForApp(
   frame: ThreadSocketFrame,

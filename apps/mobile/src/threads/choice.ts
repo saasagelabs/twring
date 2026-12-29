@@ -9,13 +9,17 @@ import {
 export type ChoiceMessage = Extract<ThreadMessage, { kind: 'choice' }>;
 
 export const CHOICE_EXPIRED = 'This question has ended. You can still type your answer.';
+/** Answered somewhere else: the agent says so, not with what. */
+export const CHOICE_ANSWERED = 'Answered.';
 export const CHOICE_CLOSED = 'This question was closed without an answer.';
 
 /** How the question ended; undefined while it can be answered. A card is never open past its time. */
 export function choiceOutcome(message: ChoiceMessage, now = Date.now()): string | undefined {
   switch (message.status) {
     case 'answered':
-      return `You answered: ${message.answer ? choiceAnswerText(message, message.answer) : ''}`;
+      return message.answer
+        ? `You answered: ${choiceAnswerText(message, message.answer)}`
+        : CHOICE_ANSWERED;
     case 'expired':
       return CHOICE_EXPIRED;
     case 'cancelled':

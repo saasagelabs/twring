@@ -365,7 +365,7 @@ agent hears as `choices` in `user.turn.app_features`. Otherwise ask in the text 
 
 **Limits** (in UTF-16 units): `question` 1 to 500; 2 to 10 `options`; `id` `^[a-z0-9_]{1,32}$`; `label` 1
 to 80 on one line. Ids and labels must differ. `multiple` lets the owner pick several, `other` lets them
-answer in up to 500 characters of their own. `expires_in_s` is 10 to 1800 seconds, 600 when absent or out
+answer in their own words (up to 500 characters on the card, 4,000 in the message box). `expires_in_s` is 10 to 1800 seconds, 600 when absent or out
 of range. Never cut a label to make it fit: ask in text instead.
 
 **What comes back**, on the same turn, exactly one of:

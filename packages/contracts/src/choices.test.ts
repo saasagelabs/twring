@@ -6,10 +6,12 @@ import {
   choiceAnswerText,
   choiceQuestionText,
   choiceTakes,
+  MAX_CHOICE_TYPED_CHARS,
   typedChoiceAnswer,
   type ChoiceQuestion,
 } from './choices';
 import { nativeClientMessageSchema } from './native-protocol';
+import { MAX_USER_MESSAGE_CHARS } from './threads';
 
 const city: ChoiceQuestion = {
   question: 'Which city?',
@@ -71,7 +73,7 @@ describe('an answer', () => {
       { option_ids: ['c1'], other: 'Goa' },
       { option_ids: ['c1', 'c1'] },
       { option_ids: [], other: ' ' },
-      { option_ids: [], other: 'x'.repeat(501) },
+      { option_ids: [], other: 'x'.repeat(4001) },
       { option_ids: ['c1'], more: 1 },
     ])
       expect(choiceAnswerSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
@@ -102,6 +104,10 @@ describe('an answer', () => {
 });
 
 describe('a typed answer', () => {
+  it('may be as long as a message', () => {
+    expect(MAX_CHOICE_TYPED_CHARS).toBe(MAX_USER_MESSAGE_CHARS);
+  });
+
   const several = { ...city, multiple: true };
   const free = { ...city, other: true };
   it.each<[ChoiceQuestion, string, unknown]>([
@@ -113,7 +119,8 @@ describe('a typed answer', () => {
     [city, '1 2', undefined],
     [city, 'neither', undefined],
     [free, 'neither', { option_ids: [], other: 'neither' }],
-    [free, 'x'.repeat(501), undefined],
+    [free, 'x'.repeat(4000), { option_ids: [], other: 'x'.repeat(4000) }],
+    [free, 'x'.repeat(4001), undefined],
     [several, '1, paris', { option_ids: ['c1', 'c3'] }],
     [several, '3 1 3', { option_ids: ['c3', 'c1'] }],
     [several, 'pune, goa', undefined],

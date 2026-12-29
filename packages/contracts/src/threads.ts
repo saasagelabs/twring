@@ -316,8 +316,6 @@ export const voiceNoteQuerySchema = z
     server_readable: z.literal('1').optional(),
   })
   .strict();
-/** `POST /v1/agents/:agentId/choices/:messageId`: the answer to a question that waits. */
-export const choiceAnswerRequestSchema = choiceAnswerSchema;
 export const approvalDecisionRequestSchema = z
   .object({
     decision: z.enum(['approve', 'deny']),

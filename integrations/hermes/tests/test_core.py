@@ -474,14 +474,20 @@ class Command:
         self.name, self.description, self.cli_only = name, description, cli_only
 
 
-def test_the_commands_hermes_takes_in_a_chat_are_listed_with_the_common_ones_first():
+OFFERED = ["new", "stop", "status", "help", "model", "resume", "sessions", "retry", "compress", "usage",
+           "reasoning", "title", "queue"]
+RISKY = ["approvals", "debug", "update", "restart", "rollback", "login", "topup", "yolo", "mute", "save", "reload-mcp"]
+
+
+def test_only_the_known_safe_commands_of_hermes_are_offered_in_their_order():
+    everything = [Command(name) for name in [*RISKY, *reversed(OFFERED)]]
+    assert [one["name"] for one in command_list(everything)] == OFFERED
     listed = command_list(
-        [Command("save", "Save \u2014 now"), Command("quit", cli_only=True), Command("start"), Command("yolo"),
-         Command("reload-mcp"), Command("stop", "\U0001f600" * 80), Command("help", "Show help"), object()]
+        [Command("title", "Title \u2014 now"), Command("queue", cli_only=True), Command("stop", "\U0001f600" * 80),
+         Command(["new"]), object()]
     )
-    assert [one["name"] for one in listed] == ["help", "stop", "save"]
-    assert "\u2014" not in listed[2]["description"]
-    assert len(listed[1]["description"].encode("utf-16-le")) // 2 <= 80
-    assert len(command_list([Command(f"c{n}") for n in range(60)])) == 50
+    assert [one["name"] for one in listed] == ["stop", "title"]
+    assert "\u2014" not in listed[1]["description"]
+    assert len(listed[0]["description"].encode("utf-16-le")) // 2 <= 80
     assert connector_hello("1", listed)["commands"] == listed
     assert "commands" not in connector_hello("1", [])
