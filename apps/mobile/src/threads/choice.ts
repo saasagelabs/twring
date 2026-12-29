@@ -13,8 +13,11 @@ export const CHOICE_EXPIRED = 'This question has ended. You can still type your 
 export const CHOICE_ANSWERED = 'Answered.';
 export const CHOICE_CLOSED = 'This question was closed without an answer.';
 
-/** How the question ended; undefined while it can be answered. A card is never open past its time. */
-export function choiceOutcome(message: ChoiceMessage, now = Date.now()): string | undefined {
+/**
+ * How the question ended; undefined while it can be answered. Only the server ends it: a phone whose
+ * clock runs ahead must not close a question the agent still waits for.
+ */
+export function choiceOutcome(message: ChoiceMessage): string | undefined {
   switch (message.status) {
     case 'answered':
       return message.answer
@@ -25,7 +28,7 @@ export function choiceOutcome(message: ChoiceMessage, now = Date.now()): string 
     case 'cancelled':
       return CHOICE_CLOSED;
     case 'pending':
-      return Date.parse(message.expires_at) <= now ? CHOICE_EXPIRED : undefined;
+      return undefined;
   }
 }
 

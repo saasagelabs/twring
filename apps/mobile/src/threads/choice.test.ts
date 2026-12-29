@@ -36,14 +36,15 @@ const card = (fields: Partial<ChoiceMessage> = {}) =>
 const answered = card({ status: 'answered', answer: { option_ids: ['b'] } });
 
 describe('a question with fixed answers as text', () => {
-  it('says how it ended, and never stays open past its time', () => {
-    expect(choiceOutcome(card(), NOW)).toBeUndefined();
-    expect(choiceOutcome(card(), NOW + 300_000)).toBe(CHOICE_EXPIRED);
-    expect(choiceOutcome(card({ status: 'expired' }), NOW)).toBe(CHOICE_EXPIRED);
-    expect(choiceOutcome(card({ status: 'cancelled' }), NOW)).toBe(CHOICE_CLOSED);
-    expect(choiceOutcome(answered, NOW)).toBe('You answered: Pune');
+  it('says how it ended, and only the server ends it', () => {
+    expect(choiceOutcome(card())).toBeUndefined();
+    // This phone's clock is past its time: the agent may still be waiting.
+    expect(choiceOutcome(card({ expires_at: '2020-01-01T00:00:00.000Z' }))).toBeUndefined();
+    expect(choiceOutcome(card({ status: 'expired' }))).toBe(CHOICE_EXPIRED);
+    expect(choiceOutcome(card({ status: 'cancelled' }))).toBe(CHOICE_CLOSED);
+    expect(choiceOutcome(answered)).toBe('You answered: Pune');
     expect(
-      choiceOutcome(card({ status: 'answered', answer: { option_ids: [], other: 'Goa' } }), NOW),
+      choiceOutcome(card({ status: 'answered', answer: { option_ids: [], other: 'Goa' } })),
     ).toBe('You answered: Goa');
   });
 

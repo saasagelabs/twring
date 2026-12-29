@@ -37,7 +37,7 @@ export function ChatChoice({
   }, [message.status]);
 
   const question = visibleText(message.question);
-  const outcome = choiceOutcome(message, now);
+  const outcome = choiceOutcome(message);
   if (outcome !== undefined) {
     const line = visibleText(outcome);
     return (

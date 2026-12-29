@@ -138,9 +138,12 @@ describe('connector approvals', () => {
     );
   });
 
-  it('asks again, but for no held ring, while the owner is on another call, and pushes once', async () => {
+  it.each([
+    ['the owner is on another call', 'owner_busy'],
+    ['another ring rings', 'ring_pending'],
+  ] as const)('asks again, but for no held ring, while %s, and pushes once', async (_, refused) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const t = setup({ refused: 'owner_busy' });
+    const t = setup({ refused });
     await ask(t);
     await vi.advanceTimersByTimeAsync(APPROVAL_RING_DELAY_MS + 60_000);
     expect(t.pushes).toHaveLength(1);

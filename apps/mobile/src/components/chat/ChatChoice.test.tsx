@@ -143,10 +143,6 @@ it.each<[Partial<ChoiceMessage>, string]>([
   [{ status: 'answered' }, 'Answered.'],
   [{ status: 'expired' }, 'This question has ended. You can still type your answer.'],
   [{ status: 'cancelled' }, 'This question was closed without an answer.'],
-  [
-    { expires_at: '2026-01-01T00:00:00.000Z' },
-    'This question has ended. You can still type your answer.',
-  ],
 ])('an ended question has nothing to tap: %j', (fields, line) => {
   const { tree, text } = draw(fields);
   expect(tree.filter((e) => e.type === 'Pressable' || e.type === 'TextInput')).toEqual([]);

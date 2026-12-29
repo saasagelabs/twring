@@ -169,11 +169,9 @@ export class FollowUpRings {
             // From here the ring service stops it when the message is seen, after a restart too.
             if (untilSeen) this.forget(entry);
           }
-          // On a call with another agent. That refusal records and logs nothing.
-          else if (
-            result.refused === 'owner_busy' ||
-            (untilSeen && result.refused === 'ring_pending')
-          )
+          // On a call with another agent, or another ring rings now: look again soon. Neither refusal
+          // records or logs anything.
+          else if (result.refused === 'owner_busy' || result.refused === 'ring_pending')
             this.later(entry);
           else this.forget(entry);
         },

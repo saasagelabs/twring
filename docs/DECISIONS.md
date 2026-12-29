@@ -3045,7 +3045,7 @@ matters soon was either missed among notifications or rang at once.
 - **One wait per agent.** A newer `soon` message takes the older one's place and the time it was first to ring, so an agent that
   writes every minute neither rings for each nor puts the ring off for ever. An `urgent` ring ends that wait.
 - A call or the chat on screen puts a `soon` ring off (looked at again every 15 seconds), as does another
-  agent's ring. It is given up 30 minutes after the message, or 10 minutes after its time when the
+  agent's ring; the later ring of a permission request or a question waits for another ring in the same way. It is given up 30 minutes after the message, or 10 minutes after its time when the
   owner chose 30 minutes. Any other refusal ends it.
 - The urgency travels in the `twring-urgency` header, because older servers refuse an unknown body field:
   they ignore the header and the message is a plain one. The answer's `ring` (`now`, `later`, `no`) comes only
