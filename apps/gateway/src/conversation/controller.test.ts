@@ -7185,6 +7185,58 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     expect(speech.calls.at(-1)).toBe('resume');
   });
 
+  const SURE = { voiceMs: 100, detectMs: 100, speechProb: 0.97, sure: true as const };
+
+  it('a short piece of sure speech pauses, and STT turns it into the cut', async () => {
+    const { speech, conversation, logger, scheduler } = await pausing();
+    conversation.callerOnset({ peakDbfs: -13, floorDbfs: -56 });
+    conversation.callerVoiceSustained(SURE);
+    expect(speech.calls.slice(-2)).toEqual(['unduck', 'pause']);
+    expect(logger.events.find((e) => e.fields.event === 'voice_paused')?.fields).toMatchObject({
+      sure: true,
+      speech_prob: 0.97,
+    });
+    scheduler.advance(900);
+    conversation.userSpeechStarted();
+    conversation.userPartial('stop');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(resumed(logger)).toEqual([]);
+    expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields).toMatchObject({
+      source: 'voice',
+      sure: true,
+    });
+  });
+
+  it('sure pauses that came to nothing stop after 3, and never cost the ordinary ones', async () => {
+    const { speech, conversation, logger, scheduler } = await pausing();
+    const pauses = () => speech.calls.filter((c) => c === 'pause').length;
+    for (let i = 0; i < 4; i += 1) {
+      conversation.callerVoiceSustained(SURE);
+      conversation.callerVoiceEnded(ENDED);
+      scheduler.advance(300);
+    }
+    expect(pauses()).toBe(3);
+    expect(resumed(logger).at(-1)).toMatchObject({
+      sure: true,
+      false_sure_pauses: 3,
+      false_voice_pauses: 0,
+    });
+    expect(logger.names()).not.toContain('voice_pause_disabled');
+    conversation.callerVoiceSustained(VOICE);
+    expect(pauses()).toBe(4);
+  });
+
+  it('a sure pause whose voice went on to 200 ms counts as an ordinary one', async () => {
+    const { speech, conversation, logger, scheduler } = await pausing();
+    conversation.callerVoiceSustained(SURE);
+    conversation.callerVoiceSustained(VOICE);
+    expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(1);
+    conversation.callerVoiceEnded(ENDED);
+    scheduler.advance(300);
+    expect(resumed(logger)[0]).toMatchObject({ false_voice_pauses: 1 });
+    expect(resumed(logger)[0]).not.toHaveProperty('sure');
+  });
+
   it('an STT word that is not echo makes it the real barge-in; the turn goes on as usual', async () => {
     const { speech, adapter, conversation, logger, scheduler } = await pausing();
     conversation.callerVoiceSustained(VOICE);

@@ -49,6 +49,19 @@ export const VOICE_CUT_GAP_MS = 60;
  */
 export const VOICE_SPEECH_THRESHOLD = 0.5;
 /**
+ * Sure voice (ADR-015, 2026-12-30): the echo canceller of a phone on loudspeaker lets only pieces of
+ * the caller's voice through while the agent talks. With the VAD this sure, VOICE_SURE_MS of speech
+ * pauses the agent without waiting for VOICE_CUT_MS: silence ends the echo, so the caller's next
+ * words arrive whole. Of 16 such pieces (100 to 199 ms) on staging, STT heard 4.
+ */
+export const VOICE_SURE_THRESHOLD = 0.9;
+export const VOICE_SURE_MS = 100;
+/**
+ * Unconfirmed sure pauses per call; past this only VOICE_CUT_MS pauses. Kept apart from
+ * VOICE_PAUSE_FALSE_BUDGET, so short pieces never cost the call its ordinary pauses.
+ */
+export const VOICE_SURE_FALSE_BUDGET = 3;
+/**
  * A pause STT heard no turn start for resumes this long after the caller's voice ended (LiveKit
  * Agents' false_interruption_timeout, halved 2026-12-06: a "hmm" or a cough cost 2 s of silence;
  * STT's turn start came at most 772 ms after the voice ended in 18 staging episodes).
@@ -78,6 +91,12 @@ export const UNDUCK_RAMP_FRAMES = 3;
 
 /** Never below this, whatever the echo floor (the old onset level). */
 const MIN_ONSET_DBFS = -35;
+/**
+ * The same on the earpiece, where the caller arrives quieter and the echo is far lower: a voice whose
+ * loudest moments were -33 and -25 dBFS, over a floor of -60 to -70, was mostly under -35 (staging,
+ * 2026-12-30). -45 is a first value, to be judged on calls.
+ */
+const EARPIECE_MIN_ONSET_DBFS = -45;
 /** How far the caller must rise over the loudest recent echo. */
 const MARGIN_DB = 10;
 /** Consecutive loud caller frames that make an onset (60 ms). */
@@ -138,6 +157,7 @@ export class DuckDetector {
   private lastLoud = false;
   private quietRun = 0;
   private frozen = false;
+  private minOnsetDbfs = MIN_ONSET_DBFS;
   /** Last time a full WARM_FRAMES of agent audio had gone out within WARM_WINDOW_MS. */
   private warmAt: number | undefined;
 
@@ -155,6 +175,11 @@ export class DuckDetector {
     this.frozen = frozen;
   }
 
+  /** The phone's audio route changed: the earpiece takes a quieter voice as an onset. */
+  setEarpiece(earpiece: boolean): void {
+    this.minOnsetDbfs = earpiece ? EARPIECE_MIN_ONSET_DBFS : MIN_ONSET_DBFS;
+  }
+
   /** The caller is still loud since the last onset (not yet quiet for 300 ms). */
   callerActive(): boolean {
     return this.fired;
@@ -168,7 +193,7 @@ export class DuckDetector {
   /** One caller frame. Returns the onset when the caller's voice just rose over the echo. */
   callerFrame(now: number, peakDbfs: number): CallerOnset | undefined {
     const floorDbfs = this.floorDbfs();
-    const threshold = Math.max(MIN_ONSET_DBFS, floorDbfs + MARGIN_DB);
+    const threshold = Math.max(this.minOnsetDbfs, floorDbfs + MARGIN_DB);
     const loud = peakDbfs > threshold;
     this.lastLoud = loud;
     this.recent.push({ peak: peakDbfs, loud });
@@ -234,7 +259,7 @@ export class DuckDetector {
   }
 
   private floorDbfs(): number {
-    return this.floor.length === 0 ? MIN_ONSET_DBFS : Math.max(...this.floor);
+    return this.floor.length === 0 ? this.minOnsetDbfs : Math.max(...this.floor);
   }
 
   private remember(peakDbfs: number): void {

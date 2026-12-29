@@ -201,15 +201,90 @@ describe('VoiceEpisodeTracker speech gate (2026-12-06)', () => {
   it('voiceMs counts every loud frame, speech or not: a 300 ms cough is no click', () => {
     const { tracker, hits } = run([
       [10, true, 0.1],
-      [5, true, 0.9],
+      [5, true, 0.8],
     ]);
     expect(hits).toEqual([]);
     expect(tracker.voiceMs()).toBe(300);
   });
 
   it('loud speech pauses at 200 ms, with the probability', () => {
+    const { hits } = run([[20, true, 0.89]]);
+    expect(hits).toEqual([{ voiceMs: 200, detectMs: 180, speechProb: 0.89 }]);
+  });
+
+  it('speech the VAD is sure of reports at 100 ms, then once more at 200 ms', () => {
     const { hits } = run([[20, true, 0.9]]);
-    expect(hits).toEqual([{ voiceMs: 200, detectMs: 180, speechProb: 0.9 }]);
+    expect(hits).toEqual([
+      { voiceMs: 100, detectMs: 80, speechProb: 0.9, sure: true },
+      { voiceMs: 200, detectMs: 180, speechProb: 0.9 },
+    ]);
+  });
+
+  // The owner's staging call of 2026-12-30: pieces of voice the agent talked over.
+  it('the pieces of 120 and 180 ms the VAD was 0.99 and 0.97 sure of report', () => {
+    expect(
+      run([
+        [1, true, 0.2],
+        [6, true, 0.99],
+        [60, false, 0.3],
+      ]).hits,
+    ).toEqual([{ voiceMs: 100, detectMs: 100, speechProb: 0.99, sure: true }]);
+    expect(
+      run([
+        [9, true, 0.97],
+        [60, false, 0.2],
+      ]).hits,
+    ).toHaveLength(1);
+  });
+
+  it('the pieces of 60 ms at 0.65 and 20 ms at 0.66 still do not', () => {
+    expect(
+      run([
+        [1, true, 0.3],
+        [3, true, 0.65],
+        [60, false, 0.4],
+      ]).hits,
+    ).toEqual([]);
+    expect(
+      run([
+        [1, true, 0.66],
+        [60, false, 0.4],
+      ]).hits,
+    ).toEqual([]);
+  });
+
+  it('a VAD that is sure only just after the piece still reports it, within the gap', () => {
+    expect(
+      run([
+        [5, true, 0.6],
+        [2, false, 0.95],
+      ]).hits,
+    ).toEqual([{ voiceMs: 100, detectMs: 100, speechProb: 0.95, sure: true }]);
+    expect(
+      run([
+        [5, true, 0.6],
+        [4, false, 0.6],
+        [10, false, 0.95],
+      ]).hits,
+    ).toEqual([]);
+  });
+
+  it('one sure frame is enough, once 100 ms counted as speech', () => {
+    expect(
+      run([
+        [5, true, 0.55],
+        [1, true, 0.9],
+      ]).hits,
+    ).toEqual([{ voiceMs: 120, detectMs: 100, speechProb: 0.9, sure: true }]);
+  });
+
+  it('a loud click the VAD calls not speech never reports, however sure it gets later', () => {
+    expect(
+      run([
+        [8, true, 0.05],
+        [40, false, 0.95],
+      ]).hits,
+    ).toEqual([]);
   });
 
   it('VAD lag at the start is neutral: the candidate lives and reports after 200 ms of speech', () => {

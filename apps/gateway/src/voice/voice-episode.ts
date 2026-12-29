@@ -1,6 +1,12 @@
 import { FRAME_MS } from '../audio/pcm';
 import type { Scheduler } from '../calls/scheduler';
-import { VOICE_CUT_GAP_MS, VOICE_CUT_MS, VOICE_SPEECH_THRESHOLD } from './duck';
+import {
+  VOICE_CUT_GAP_MS,
+  VOICE_CUT_MS,
+  VOICE_SPEECH_THRESHOLD,
+  VOICE_SURE_MS,
+  VOICE_SURE_THRESHOLD,
+} from './duck';
 
 /**
  * Caller voice episodes (diagnostics only, 2026-12-05): one per stretch of the caller's voice the
@@ -39,6 +45,8 @@ export interface SustainedVoice {
   detectMs: number;
   /** The speech probability on the frame that reported it, when known. */
   speechProb?: number;
+  /** Reported early, at VOICE_SURE_MS, because the speech detector was sure. */
+  sure?: true;
 }
 
 /** Loud ms since the latest onset, and whether it can still become a voice pause. */
@@ -51,6 +59,7 @@ interface CutCandidate {
   quietMs: number;
   alive: boolean;
   reported: boolean;
+  sureReported: boolean;
 }
 
 interface OpenEpisode {
@@ -82,6 +91,7 @@ export class VoiceEpisodeTracker {
       quietMs: 0,
       alive: true,
       reported: false,
+      sureReported: false,
     };
     if (this.open !== undefined) return;
     this.open = {
@@ -141,7 +151,10 @@ export class VoiceEpisodeTracker {
     return this.candidate?.rawLoudMs;
   }
 
-  /** Set on the frame that held the voice over the bar for VOICE_CUT_MS, once per onset. */
+  /**
+   * Set on the frame that held the voice over the bar for VOICE_CUT_MS, once per onset; and before
+   * that, once, when VOICE_SURE_MS of it was speech the detector is sure of (`sure`).
+   */
   sustained(): SustainedVoice | undefined {
     return this.sustainedNow;
   }
@@ -157,6 +170,8 @@ export class VoiceEpisodeTracker {
     if (!loud) {
       c.quietMs += FRAME_MS;
       if (c.quietMs > VOICE_CUT_GAP_MS && !c.reported) c.alive = false;
+      // The detector runs a window behind the audio: it may be sure only just after a short piece.
+      this.reportSure(c, now, speechProb);
       return;
     }
     c.rawLoudMs += FRAME_MS;
@@ -172,7 +187,21 @@ export class VoiceEpisodeTracker {
         detectMs: now - c.onsetAt,
         ...(speechProb !== undefined && { speechProb: round2(speechProb) }),
       };
+      return;
     }
+    this.reportSure(c, now, speechProb);
+  }
+
+  private reportSure(c: CutCandidate, now: number, speechProb: number | undefined): void {
+    if (!c.alive || c.reported || c.sureReported || c.loudMs < VOICE_SURE_MS) return;
+    if (speechProb === undefined || speechProb < VOICE_SURE_THRESHOLD) return;
+    c.sureReported = true;
+    this.sustainedNow = {
+      voiceMs: c.loudMs,
+      detectMs: now - c.onsetAt,
+      speechProb: round2(speechProb),
+      sure: true,
+    };
   }
 
   /** Ends the open episode now (call end), if there is one. */

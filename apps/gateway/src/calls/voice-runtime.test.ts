@@ -1708,11 +1708,76 @@ describe('CallRuntime voice pause speech gate (ADR-015, 2026-12-06)', () => {
   });
 
   it('loud caller speech pauses as before, logging the probability', async () => {
-    const { logger } = await loudOverAnswer(0.9);
+    const { logger } = await loudOverAnswer(0.8);
+    const paused = logger.events.find((e) => e.fields.event === 'voice_paused')?.fields;
+    expect(paused).toMatchObject({ voice_ms: 200, speech_prob: 0.8 });
+    expect(paused).not.toHaveProperty('sure');
+  });
+
+  it('caller speech the detector is sure of pauses at 100 ms', async () => {
+    const { logger } = await loudOverAnswer(0.97);
     expect(logger.events.find((e) => e.fields.event === 'voice_paused')?.fields).toMatchObject({
-      voice_ms: 200,
-      speech_prob: 0.9,
+      voice_ms: 100,
+      speech_prob: 0.97,
+      sure: true,
     });
+  });
+
+  it('the same short piece after every resume pauses 3 times, then only ducks', async () => {
+    const { detector } = fakeDetector(0.97);
+    const { stt, tts, transport, scheduler, logger } = await started({
+      speechDetector: () => detector,
+    });
+    stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    const second = () => new Uint8Array(new Int16Array(50 * SAMPLES_PER_FRAME).fill(500).buffer);
+    const loud = new Int16Array(SAMPLES_PER_FRAME).fill(8_000);
+    const quiet = new Int16Array(SAMPLES_PER_FRAME);
+    for (let i = 0; i < 3; i += 1) {
+      tts.send({ type: 'audio', generationId: 'gen_1', bytes: second() });
+    }
+    await flushMicrotasks();
+    for (let round = 0; round < 5; round += 1) {
+      tts.send({ type: 'audio', generationId: 'gen_1', bytes: second() });
+      await flushMicrotasks();
+      for (let i = 0; i < 8; i += 1) transport.frame(loud);
+      for (let i = 0; i < 40; i += 1) transport.frame(quiet);
+      scheduler.advance(1_500);
+      await flushMicrotasks();
+    }
+    const named = (name: string) => logger.events.filter((e) => e.fields.event === name);
+    expect(named('voice_paused')).toHaveLength(3);
+    expect(named('voice_resumed').at(-1)?.fields).toMatchObject({
+      false_sure_pauses: 3,
+      false_voice_pauses: 0,
+    });
+    expect(named('barge_in_ducked').length).toBeGreaterThan(3);
+  });
+
+  it('a quiet voice lowers the agent on the earpiece, not on the loudspeaker', async () => {
+    const ducked = async (routes: ('earpiece' | 'speaker')[]) => {
+      const { stt, tts, transport, logger } = await started();
+      const [first, ...later] = routes;
+      const report = (route: 'earpiece' | 'speaker') =>
+        transport.emit({ type: 'device_info', info: { v: 1, type: 'device_info', route } });
+      if (first !== undefined) report(first);
+      stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+      await flushMicrotasks();
+      const answer = new Uint8Array(new Int16Array(120 * SAMPLES_PER_FRAME).fill(500).buffer);
+      tts.send({ type: 'audio', generationId: 'gen_1', bytes: answer });
+      await flushMicrotasks();
+      for (const route of later) report(route);
+      // The room's own level first, then a voice of about -40 dBFS.
+      for (let i = 0; i < 10; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
+      const soft = new Int16Array(SAMPLES_PER_FRAME).fill(330);
+      for (let i = 0; i < 3; i += 1) transport.frame(soft);
+      await flushMicrotasks();
+      return logger.names().includes('barge_in_ducked');
+    };
+    expect(await ducked(['earpiece'])).toBe(true);
+    expect(await ducked(['speaker'])).toBe(false);
+    expect(await ducked(['earpiece', 'speaker'])).toBe(false);
+    expect(await ducked(['speaker', 'earpiece'])).toBe(true);
   });
 
   it('a detector with no result yet keeps the level-only rule', async () => {
