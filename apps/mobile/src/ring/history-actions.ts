@@ -12,6 +12,8 @@ export const RECENTS_EMPTY = {
   noAgents: 'Connect an agent to make your first call.',
   connect: CONNECT_FIRST,
   call: 'Call an agent',
+  offline: 'Your agents are offline',
+  offlineHelp: 'Tap one to see how to get it back.',
 } as const;
 
 /** The faces an empty Recents offers to call. */
@@ -19,21 +21,20 @@ export const QUICK_CALLS = 3;
 
 /**
  * What an empty Recents offers: the first agents, as `order` puts them, that a call would reach
- * now, or a first agent to connect. Neither is guessed: the agents wait until the order is known
- * (`ready`), and Connect waits for the server's own empty list, never a saved copy.
+ * now; when there is none, the first of those that are offline; or a first agent to connect.
+ * Nothing is guessed: the agents wait until the order is known (`ready`), Connect waits for the
+ * server's own empty list, and Offline is never said from a saved copy.
  */
 export function recentsOffer(
   agents: { data: Agent[] | undefined; stale: boolean },
   ready: boolean,
   order: (agents: Agent[]) => Agent[],
-): { call: Agent[]; connect: boolean } {
-  const list = agents.data ?? [];
+): { call: Agent[]; offline: Agent[]; connect: boolean } {
+  const list = ready ? order(agents.data ?? []).filter((agent) => !isAiApp(agent)) : [];
+  const call = list.filter((agent) => !isOffline(agent)).slice(0, QUICK_CALLS);
   return {
-    call: ready
-      ? order(list)
-          .filter((agent) => !isAiApp(agent) && !isOffline(agent))
-          .slice(0, QUICK_CALLS)
-      : [],
+    call,
+    offline: call.length === 0 && !agents.stale ? list.slice(0, QUICK_CALLS) : [],
     connect: agents.data?.length === 0 && !agents.stale,
   };
 }
