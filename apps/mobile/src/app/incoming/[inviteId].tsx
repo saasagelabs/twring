@@ -29,7 +29,7 @@ import { isAiApp } from '@/agents/ai-app';
 import { agentCache } from '@/agents/agent-cache';
 import { twringApi } from '@/api';
 import type { MicrophonePermission } from '@/call/transport';
-import { aiCaption } from '@/call/ai-caption';
+import { AI_RING_CAPTION } from '@/call/ai-caption';
 import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
 import { CallScreenFrame } from '@/components/call/CallScreenFrame';
@@ -466,7 +466,7 @@ export default function IncomingCallScreen() {
             {invite.agentName}
           </Text>
         </View>
-        <Text style={styles.aiLine}>{aiCaption(false)}</Text>
+        <Text style={styles.aiLine}>{AI_RING_CAPTION}</Text>
         {invite.reason !== '' && (
           <Text
             accessibilityLabel={`Reason: ${invite.reason}`}

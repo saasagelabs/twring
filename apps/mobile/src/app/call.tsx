@@ -33,9 +33,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { aiCaption } from '@/call/ai-caption';
+import { AI_CALL_CAPTION } from '@/call/ai-caption';
 import { routeFailureText, routeLabel, type AudioOutput } from '@/call/audio-routes';
-import { callAgentLocation } from '@/agents/labels';
 import { twringApi } from '@/api';
 import { useAuth } from '@/auth';
 import {
@@ -48,7 +47,6 @@ import type { CallView } from '@/call/controller';
 import { CAPTION_TAIL_CHARS, captionTail, readableReply, REPLY_TAIL_CHARS } from '@/call/captions';
 import {
   INBOUND_STALE_MS,
-  SPEECH_FLOOR_DBFS,
   activityText,
   formatDuration,
   noticeText,
@@ -66,7 +64,7 @@ import { INTERRUPTION_NOTICE } from '@/call/call-interruption';
 import { callTitle, lostCall, RECONNECTING_DETAIL } from '@/call/live-copy';
 import { finishedActions, finishedCallExit, type FinishedAction } from '@/call/finished-actions';
 import { createFeedbackSender } from '@/call/feedback-draft';
-import { activeWave, hearingLabel, ringKey } from '@/call/portrait';
+import { activeWave, callWords, microphoneProblem, ringKey } from '@/call/portrait';
 import { callLook, waveIntensity } from '@/call/wave';
 import { ApprovalCard } from '@/components/ApprovalCard';
 import { statusLineCount, statusLineMinHeight } from '@/components/call/status-height';
@@ -85,7 +83,6 @@ import { CallWork } from '@/components/call/CallWork';
 import { RouteMenu } from '@/components/call/RouteMenu';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
 import { TranscriptToChat } from '@/components/call/TranscriptToChat';
-import { ConnectionPill } from '@/components/ConnectionPill';
 import { playCallFeedback } from '@/platform/haptics';
 import { GhostButton } from '@/components/GhostButton';
 import { NoticeLine } from '@/components/NoticeLine';
@@ -104,7 +101,7 @@ import {
 import { firstRunUser, rememberOnboardingSeen } from '@/onboarding/state';
 import { ringPlatform } from '@/platform/ring';
 import { publishRecentShortcuts, shortcutsGeneration } from '@/platform/shortcuts';
-import { connectionPill } from '@/theme/call-visuals';
+import { font } from '@/theme/fonts';
 import { callPalette as palette, space, type } from '@/theme/tokens';
 import { useTimeLeftNotice } from '@/usage/useTimeLeftNotice';
 
@@ -142,27 +139,34 @@ function minimize() {
   else router.replace('/');
 }
 
-function HearingLabel({ view }: { view: CallView }) {
+/** Says so when no sound from the phone reaches Twring. Quiet while all is well. */
+function MicrophoneLine({ view }: { view: CallView }) {
   const now = useNow(true);
   const fresh = view.inbound !== undefined && now - view.inbound.at < INBOUND_STALE_MS;
-  const hearing = fresh && view.inbound!.peakDbfs > SPEECH_FLOOR_DBFS;
-  const label = hearingLabel({ status: view.call.status, muted: view.muted, fresh, hearing });
+  const problem = microphoneProblem({ muted: view.muted, fresh });
   return (
     <Text
-      accessibilityLabel={`Microphone at Twring: ${label}`}
+      accessibilityLabel={problem === undefined ? undefined : `Microphone at Twring: ${problem}`}
       style={[type.caption, styles.hearing]}
     >
-      {label}
+      {problem ?? ' '}
     </Text>
   );
 }
 
-function CallClock({ connectedAt }: { connectedAt: number }) {
-  const now = useNow(true);
-  const text = formatDuration(now - connectedAt);
+/** Under the name: that this is an AI, and how long the call has run. */
+function CallMeta({ connectedAt }: { connectedAt: number | undefined }) {
+  const now = useNow(connectedAt !== undefined);
+  const time = connectedAt === undefined ? undefined : formatDuration(now - connectedAt);
   return (
-    <Text accessibilityLabel={`Call time ${text}`} style={[type.mono, styles.clock]}>
-      {text}
+    <Text
+      numberOfLines={1}
+      accessibilityLabel={
+        time === undefined ? AI_CALL_CAPTION : `${AI_CALL_CAPTION}. Call time ${time}`
+      }
+      style={[type.support, styles.meta]}
+    >
+      {time === undefined ? AI_CALL_CAPTION : `${AI_CALL_CAPTION}  ·  ${time}`}
     </Text>
   );
 }
@@ -211,17 +215,16 @@ function useRouteFailure(): string | undefined {
   return shown === undefined ? undefined : routeFailureText(shown.target);
 }
 /**
- * The reply and caption areas keep a fixed height (lines × line height, scaled with the phone's
- * text size): text growing or clearing must not re-center the panels and tilt the screen. Text is
- * bottom-anchored, so earlier lines roll up and off the top like captions. A short window (under
+ * The words keep a fixed height (lines × line height, scaled with the phone's text size): text
+ * growing or clearing must not re-center the panels and tilt the screen. They start at the top, and
+ * once the area is full the earlier lines roll up and off it like captions. A short window (under
  * 700 dp, the same cut as the smaller avatar) gets one reply line fewer to keep the controls on
  * screen at large text sizes.
  */
 const REPLY_LINES = 4;
 const REPLY_LINES_COMPACT = 3;
-const REPLY_LINE_HEIGHT = 22;
-const CAPTION_LINES = 2;
-const CAPTION_LINE_HEIGHT = 19;
+const WORDS_LINE_HEIGHT = type.callWords.lineHeight;
+const STATUS_SIZE = 17;
 
 /** The call behind the open audio menu: a screen reader must not wander into it. */
 const HIDDEN_FROM_READERS = {
@@ -232,21 +235,20 @@ const HIDDEN_FROM_READERS = {
 function ActiveCall({
   view,
   title,
-  location,
   agentId,
   avatarVersion,
 }: {
   view: CallView;
   title: string;
-  location?: string;
   agentId?: string;
   avatarVersion?: number;
 }) {
   const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
   const frame = useCallFramePadding(space.xl);
   const compact = windowHeight < 700;
-  const replyLines = compact ? REPLY_LINES_COMPACT : REPLY_LINES;
-  const avatarSize = compact ? 80 : 104;
+  const wordsHeight = (compact ? REPLY_LINES_COMPACT : REPLY_LINES) * WORDS_LINE_HEIGHT * fontScale;
+  const words = callWords(view);
+  const avatarSize = compact ? 80 : windowHeight < 780 ? 104 : 120;
   const waveHeight = compact ? 56 : 78;
   const connected = view.connectedAt !== undefined;
   const clockNow = useNow(connected);
@@ -338,15 +340,6 @@ function ActiveCall({
       <View {...behindMenu} style={styles.topBar}>
         <CallBackButton onPress={minimize} hint="The call keeps going" showLabel />
       </View>
-      {/* Its own row under Back, centred: in the top bar it sat up against the status bar. */}
-      <View {...behindMenu} style={styles.connectionRow}>
-        {connectionPill(status) ? (
-          <ConnectionPill {...connectionPill(status)!} />
-        ) : (
-          <View style={styles.connectionSlot} />
-        )}
-      </View>
-
       <View {...behindMenu} style={styles.body}>
         <View style={styles.portrait}>
           <View
@@ -372,25 +365,18 @@ function ActiveCall({
               size={avatarSize}
             />
           </View>
-          <Text numberOfLines={1} style={[type.title, styles.name]}>
+          <Text numberOfLines={1} style={[type.callName, styles.name]}>
             {title}
           </Text>
-          <Text numberOfLines={1} style={[type.caption, styles.serverLabel]}>
-            {aiCaption(agentId === DEMO_AGENT_ID)}
-          </Text>
-          <Text numberOfLines={1} style={[type.caption, styles.serverLabel]}>
-            {location ?? ' '}
-          </Text>
+          <CallMeta connectedAt={view.connectedAt} />
         </View>
 
         <View accessibilityLiveRegion="polite" style={styles.statusBlock}>
           <Text
             numberOfLines={statusLineCount(fontScale)}
             style={[
-              type.headline,
               styles.statusLabel,
-              { color: statusColor, minHeight: statusLineMinHeight(19, fontScale) },
-              status === 'AGENT_WORKING' && !showMuted && styles.italic,
+              { color: statusColor, minHeight: statusLineMinHeight(STATUS_SIZE, fontScale) },
             ]}
           >
             {statusText || ' '}
@@ -401,9 +387,6 @@ function ActiveCall({
           >
             {detail ?? ' '}
           </Text>
-          <View style={styles.clockRow}>
-            {view.connectedAt !== undefined && <CallClock connectedAt={view.connectedAt} />}
-          </View>
           {timeLeft !== undefined && <Text style={[type.caption, styles.detail]}>{timeLeft}</Text>}
         </View>
 
@@ -435,51 +418,25 @@ function ActiveCall({
           )}
         </View>
 
-        <View style={styles.captions}>
-          <Text
-            numberOfLines={1}
-            style={[
-              type.microLabel,
-              styles.speakerLabel,
-              { color: look.who === 'agent' ? palette.textPrimary : palette.textTertiary },
-            ]}
-          >
-            {title.toUpperCase()}
-          </Text>
-          <View
-            accessibilityLiveRegion="polite"
-            style={[styles.replyFrame, { height: replyLines * REPLY_LINE_HEIGHT * fontScale }]}
-          >
-            {/* Pinned to the bottom and free to grow upward: the newest line stays in view and the
-                frame clips the oldest. Inside the frame's flow, the text would be measured to the
-                frame's height and lose its newest lines instead. */}
-            <View testID="reply-roll" style={styles.rollUp}>
-              {view.reply !== undefined && (
-                <Text
-                  accessibilityLabel={replyLabel(view.reply, status === 'AGENT_SPEAKING')}
-                  style={styles.reply}
-                >
-                  {captionTail(view.reply.text, REPLY_TAIL_CHARS)}
-                  {status === 'AGENT_SPEAKING' && !reducedMotion && <Caret />}
-                </Text>
-              )}
-            </View>
-          </View>
-          <Text style={[type.microLabel, styles.speakerLabel, styles.youName]}>YOU</Text>
-          <View
-            accessibilityLiveRegion="polite"
-            style={[
-              styles.captionFrame,
-              { height: CAPTION_LINES * CAPTION_LINE_HEIGHT * fontScale },
-            ]}
-          >
-            <View testID="caption-roll" style={styles.rollUp}>
-              {view.caption !== undefined && (
-                <Text accessibilityLabel={`You: ${view.caption.text}`} style={styles.caption}>
-                  “{captionTail(view.caption.text, CAPTION_TAIL_CHARS)}”
-                </Text>
-              )}
-            </View>
+        {/* One place for words: the reply as it is heard, otherwise what the caller last said. */}
+        <View accessibilityLiveRegion="polite" style={[styles.words, { height: wordsHeight }]}>
+          {/* As tall as its frame at least, and pinned to the bottom: short words stay at the top,
+              and a long reply keeps its newest line in view while the frame clips the oldest. */}
+          <View testID="call-words" style={styles.rollUp}>
+            {words?.who === 'agent' && (
+              <Text
+                accessibilityLabel={replyLabel(words, status === 'AGENT_SPEAKING')}
+                style={styles.reply}
+              >
+                {captionTail(words.text, REPLY_TAIL_CHARS)}
+                {status === 'AGENT_SPEAKING' && !reducedMotion && <Caret />}
+              </Text>
+            )}
+            {words?.who === 'you' && (
+              <Text accessibilityLabel={`You: ${words.text}`} style={[styles.reply, styles.own]}>
+                “{captionTail(words.text, CAPTION_TAIL_CHARS)}”
+              </Text>
+            )}
           </View>
         </View>
       </View>
@@ -569,7 +526,7 @@ function ActiveCall({
         {routeFailure !== undefined ? (
           <Text style={[type.caption, styles.routeFailure]}>{routeFailure}</Text>
         ) : connected ? (
-          <HearingLabel view={view} />
+          <MicrophoneLine view={view} />
         ) : (
           <Text style={styles.hearing}> </Text>
         )}
@@ -932,7 +889,6 @@ export default function CallScreen() {
         <ActiveCall
           view={view}
           title={title}
-          location={callAgentLocation(agent?.id === agentId ? agent : undefined)}
           agentId={agentId}
           avatarVersion={agent?.id === agentId ? agent?.avatar_version : undefined}
         />
@@ -969,44 +925,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  connectionRow: { alignItems: 'center', paddingTop: 4, paddingBottom: 2 },
-  connectionSlot: { height: 32 },
   body: { flex: 1, minHeight: 0, justifyContent: 'space-evenly' },
   portrait: { alignItems: 'center', gap: 6 },
   ring: { borderWidth: 2, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
   name: { color: palette.textPrimary, textAlign: 'center' },
-  serverLabel: { color: palette.textTertiary, textAlign: 'center' },
-  statusBlock: { alignItems: 'center', gap: 2 },
-  statusLabel: { textAlign: 'center' },
-  italic: { fontStyle: 'italic' },
+  meta: { color: palette.textTertiary, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  statusBlock: { alignItems: 'center', gap: 2, paddingTop: space.sm },
+  statusLabel: { fontFamily: font.body, fontSize: STATUS_SIZE, textAlign: 'center' },
   detail: { color: palette.textSecondary, textAlign: 'center' },
-  clockRow: { minHeight: 18, alignItems: 'center' },
-  clock: { color: palette.textTertiary, textAlign: 'center', fontVariant: ['tabular-nums'] },
   waveFrame: { width: '100%', justifyContent: 'center' },
-  captions: { alignItems: 'stretch' },
-  speakerLabel: { letterSpacing: 1.6, textAlign: 'center' },
-  youName: { color: palette.accent, marginTop: 4 },
-  replyFrame: {
-    paddingHorizontal: 4,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
+  // Gives way first where a short phone or very large text leaves too little room.
+  words: { flexShrink: 1, minHeight: WORDS_LINE_HEIGHT, overflow: 'hidden' },
   reply: {
-    ...type.body,
+    ...type.callWords,
     color: palette.textPrimary,
-    fontSize: type.body.fontSize,
-    lineHeight: REPLY_LINE_HEIGHT,
     textAlign: 'center',
   },
-  rollUp: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center' },
-  captionFrame: { alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden' },
-  caption: {
-    color: palette.textTertiary,
-    fontSize: type.caption.fontSize,
-    lineHeight: CAPTION_LINE_HEIGHT,
-    fontStyle: 'italic',
-    textAlign: 'center',
+  own: { color: palette.textTertiary },
+  rollUp: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    minHeight: '100%',
+    alignItems: 'center',
   },
   controls: {
     flexDirection: 'row',

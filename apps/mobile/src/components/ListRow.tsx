@@ -12,7 +12,7 @@ import {
 import { font } from '@/theme/fonts';
 
 import { Icon, type IconName } from './Icon';
-import { MiniWave } from './MiniWave';
+import { WorkingOrb } from './WorkingOrb';
 import { glow, radius, space, type, usePalette } from '@/theme/tokens';
 
 interface Props {
@@ -114,8 +114,8 @@ export function ListRow({
         </View>
         {(line !== undefined || showBadge || (hero && pinned)) && (
           <View style={styles.line}>
-            {/* The wave moves only while the line says the agent is really working. */}
-            {hero && lineTone === 'working' && <MiniWave size={20} color={palette.accent} active />}
+            {/* The orb is there only while the line says the agent is really working. */}
+            {lineTone === 'working' && <WorkingOrb size={26} color={palette.accent} />}
             {lineIcon !== undefined && (
               <Icon
                 name={lineIcon}

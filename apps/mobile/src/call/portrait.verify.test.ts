@@ -1,7 +1,7 @@
 import type { CallState } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { activeWave, hearingLabel, ringKey } from './portrait';
+import { activeWave, ringKey } from './portrait';
 import { callLook } from './wave';
 
 const ALL: CallState['status'][] = [
@@ -25,9 +25,6 @@ describe('portrait: every call status', () => {
         const look = callLook(status, muted, false);
         expect(ringKey(look)).toBeTruthy();
         expect(['live', 'frozen', 'flat']).toContain(activeWave(look).mode);
-        for (const fresh of [false, true])
-          for (const hearing of [false, true])
-            expect(hearingLabel({ status, muted, fresh, hearing }).length).toBeGreaterThan(0);
       });
 
   it('reconnecting keeps the reconnecting ring even when muted', () => {

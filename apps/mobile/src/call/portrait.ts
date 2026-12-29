@@ -1,5 +1,4 @@
-import type { CallState } from '@twring/contracts';
-
+import type { CallView } from './controller';
 import type { CallLook, WaveMode } from './wave';
 
 /** The palette colour of the ring around the agent's portrait. */
@@ -35,20 +34,27 @@ export function activeWave(look: CallLook): { who: 'agent' | 'you' | 'none'; mod
   return { who: 'none', mode: look.agentWave === 'frozen' ? 'frozen' : 'flat' };
 }
 
-export function hearingLabel({
-  status,
+/**
+ * The words on the call screen, one speaker at a time: the reply, otherwise what the caller last
+ * said. A reply leaves the view when the caller speaks again or a new turn starts.
+ */
+export function callWords(
+  view: Pick<CallView, 'reply' | 'caption'>,
+): { who: 'agent' | 'you'; text: string; final: boolean } | undefined {
+  if (view.reply !== undefined && view.reply.text.trim() !== '')
+    return { who: 'agent', text: view.reply.text, final: view.reply.final };
+  if (view.caption !== undefined && view.caption.text.trim() !== '')
+    return { who: 'you', text: view.caption.text, final: view.caption.final };
+  return undefined;
+}
+
+/** Undefined while all is well. Muted is said by the status line. */
+export function microphoneProblem({
   muted,
   fresh,
-  hearing,
 }: {
-  status: CallState['status'];
   muted: boolean;
   fresh: boolean;
-  hearing: boolean;
-}): string {
-  if (muted) return 'You are muted';
-  if (!fresh) return 'Waiting for audio…';
-  if (hearing) return 'Twring hears you';
-  if (status === 'LISTENING' || status === 'USER_SPEAKING') return 'Say something';
-  return 'Mic is on';
+}): string | undefined {
+  return muted || fresh ? undefined : 'Waiting for audio…';
 }

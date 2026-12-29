@@ -195,30 +195,32 @@ A fake telephone ring sound is optional and should only be added after testing; 
 Keep the surface calm. Portrait, like a phone call; every band keeps its height:
 
 ```text
-   v        ● Connected
+   < Back
 
           ( agent picture )      ring = state: cyan listening, white speaking,
             Claude Code           grey working, amber reconnecting
-          On your computer
+          AI voice · 3:14
 
-            Working…             status, detail line (reserved), clock
+            Working…             status, detail line (reserved)
         Running the tests
-              03:14
 
-     [one visualizer: whoever has the floor]
+     [one waveform: whoever has the floor, in their colour]
 
-   CLAUDE CODE   last 4 lines of what you have heard
-   YOU           last 2 lines of what you said
+      “What did the tests say?”   one place for words, 4 lines
 
      Mute      ( End )      Audio
-            Mic is on
 ```
 
-End is bottom centre and larger than Mute and Audio. Mute and Audio appear once. "Say something"
-shows only while Twring is listening; otherwise the line says the mic is on (or muted, or waiting
-for audio). Transcript opens as a sheet rather than dominating by default.
+The name is there once, and nothing says that all is well: no "Connected", "Mic is on" or where the
+agent runs (owner, 29 December 2026). No small spaced capitals. "AI voice" stays: the person must be
+told they talk to an AI. The one place for words shows the reply while there is one, otherwise what
+the caller last said, in quotes and a quieter colour. The globe of section 11 is not used here.
 
-The reply band shows only what the caller has heard, in step with the voice (ADR-050): it rolls up
+End is bottom centre and larger than Mute and Audio. Mute and Audio appear once. A line under them
+appears only for a problem: "Waiting for audio…" when no sound from the phone arrives, or a sound
+output that could not be used. Muted and reconnecting are said by the status. Transcript opens as a sheet rather than dominating by default.
+
+The reply shows only what the caller has heard, in step with the voice (ADR-050): it rolls up
 as the agent speaks and shows the last 4 lines. When the caller talks over the reply, or the reply
 has played out, it shows the whole reply.
 
@@ -231,6 +233,10 @@ States must visually differ:
 - agent working → quiet progress state, not a fake waveform;
 - agent speaking → output-audio-driven waveform;
 - reconnecting → explicit reconnect state.
+
+Outside a call, a small turning globe of dots stands beside "Working": in the chat's status line and
+on an agent's row in Agents. It is there only while the agent is really working, and stands still
+with reduced motion.
 
 ## 12. Agent activity
 

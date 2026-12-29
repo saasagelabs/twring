@@ -138,8 +138,6 @@ export function formatDuration(ms: number): string {
     : `${minutes}:${seconds}`;
 }
 
-/** Below this peak level the gateway is effectively hearing silence. */
-export const SPEECH_FLOOR_DBFS = -50;
 /** Level stats older than this are stale (the gateway sends one per second). */
 export const INBOUND_STALE_MS = 2500;
 

@@ -110,7 +110,6 @@ vi.mock('expo-router', () => ({
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('@/call/ai-caption', () => import('./ai-caption'));
 vi.mock('@/call/audio-routes', () => ({}));
-vi.mock('@/agents/labels', () => ({ callAgentLocation: () => undefined }));
 vi.mock('@/api', () => ({
   twringApi: () => ({ listAgents: () => Promise.resolve(t.agents) }),
 }));
@@ -147,7 +146,6 @@ vi.mock('@/components/call/CallWork', () => ({ CallWork: 'CallWork' }));
 vi.mock('@/components/call/RouteMenu', () => ({ RouteMenu: 'RouteMenu' }));
 vi.mock('@/components/call/RingMeWhenDone', () => ({ RingMeWhenDone: 'RingMeWhenDone' }));
 vi.mock('@/components/call/TranscriptToChat', () => ({ TranscriptToChat: 'TranscriptToChat' }));
-vi.mock('@/components/ConnectionPill', () => ({ ConnectionPill: 'ConnectionPill' }));
 vi.mock('@/platform/haptics', () => ({ playCallFeedback: () => undefined }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/NoticeLine', () => ({ NoticeLine: 'NoticeLine' }));
@@ -165,7 +163,7 @@ vi.mock('@/onboarding/state', () => ({
 }));
 vi.mock('@/platform/ring', () => ({ ringPlatform: { setShowWhenLocked: () => undefined } }));
 vi.mock('@/platform/shortcuts', () => ({}));
-vi.mock('@/theme/call-visuals', () => ({}));
+vi.mock('@/theme/fonts', () => ({ font: {} }));
 vi.mock('@/theme/tokens', () => {
   const of = (value: unknown) =>
     new Proxy({}, { get: (_, key) => (typeof key === 'symbol' ? undefined : value) });

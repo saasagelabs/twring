@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   agentStatusFor,
-  callAgentLocation,
   computerOffline,
   connectionSummary,
   agentStatusLabel,
@@ -28,21 +27,6 @@ describe('agent status labels', () => {
     expect(agentStatusLabel('ready')).toEqual({ label: 'Ready', tone: 'success' });
     expect(agentStatusLabel('failing')).toEqual({ label: 'Needs attention', tone: 'warning' });
     expect(agentStatusLabel('untested')).toEqual({ label: 'Not tested', tone: 'neutral' });
-  });
-});
-
-describe('call agent location', () => {
-  it('labels an agent on a computer', () => {
-    expect(callAgentLocation({ protocol: 'cord-connector' })).toBe('On your computer');
-  });
-
-  it('labels a web agent', () => {
-    expect(callAgentLocation({ protocol: 'cord-rest' })).toBe('Online');
-    expect(callAgentLocation({ protocol: 'cord-native' })).toBe('Online');
-  });
-
-  it('omits a location for the development test line', () => {
-    expect(callAgentLocation(undefined)).toBeUndefined();
   });
 });
 

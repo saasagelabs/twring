@@ -47,6 +47,9 @@ function licenceFromFile(dir) {
   return undefined;
 }
 
+/** Code taken into our own source, not installed as a package. Its full notice is in that file. */
+const COPIED = [{ name: 'thinking-orbs', version: '1.1.0', license: 'MIT' }]; // src/theme/orb.ts
+
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 export function collect(appDir = root) {
@@ -73,7 +76,7 @@ export function collect(appDir = root) {
     }
   }
   return (
-    [...found.values()]
+    [...found.values(), ...COPIED]
       // Our own workspace packages are not third-party software.
       .filter((entry) => !entry.name.startsWith('@twring/'))
       .sort((a, b) => compare(a.name, b.name) || compare(a.version, b.version))

@@ -37,6 +37,10 @@ export const type = {
   tabLabel: { fontFamily: font.bodyEmphasis, fontSize: 12 },
   body: { fontFamily: font.body, fontSize: 16, lineHeight: 22 },
   bodyEmphasis: { fontFamily: font.bodyEmphasis, fontSize: 16, lineHeight: 22 },
+  /** Who the call is with. */
+  callName: { fontFamily: font.title, fontSize: 28, letterSpacing: -0.6 },
+  /** What is being said on a call. */
+  callWords: { fontFamily: font.body, fontSize: 18, lineHeight: 26 },
   caption: { fontFamily: font.caption, fontSize: 13 },
   mono: { fontFamily: font.mono, fontSize: 13, letterSpacing: 0.5 },
   microLabel: { fontFamily: font.microLabel, fontSize: 11, letterSpacing: 1.4 },
