@@ -52,30 +52,6 @@ describe('VoiceEpisodeTracker', () => {
     expect(quiet.t - t).toBe(700);
   });
 
-  it('calls a sound a voice once 100 ms of it is speech, once per onset', () => {
-    const tracker = new VoiceEpisodeTracker();
-    let t = 0;
-    const frames = (count: number, loud: boolean, speech?: number) => {
-      let spoken = 0;
-      for (let i = 0; i < count; i += 1, t += 20) {
-        tracker.frame(t, -20, loud, speech);
-        if (tracker.spoken()) spoken += 1;
-      }
-      return spoken;
-    };
-    tracker.onset(t, -18, -40);
-    expect(frames(20, true, 0.1)).toBe(0); // noise is neutral
-    expect(frames(3, true, 0.9)).toBe(0);
-    expect(frames(4, false, 0.1)).toBe(0); // a gap too long for the voice pause
-    expect(frames(1, true, 0.9)).toBe(0);
-    expect(frames(1, true, 0.9)).toBe(1);
-    expect(frames(30, true, 0.9)).toBe(0);
-    tracker.onset(t, -18, -40);
-    // With no word from the speech detector every loud frame counts.
-    expect(frames(4, true)).toBe(0);
-    expect(frames(1, true)).toBe(1);
-  });
-
   it('a new onset while open extends the episode', () => {
     const tracker = new VoiceEpisodeTracker();
     tracker.onset(0, -18, -40);

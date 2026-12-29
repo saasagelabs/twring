@@ -850,11 +850,6 @@ export class ConversationController {
     this.updateFloor();
   }
 
-  /** A sound rose over the agent's echo; it may be the caller's voice. A pause waits to find out. */
-  callerSound(): void {
-    if (!this.closed) this.holdVoicePause();
-  }
-
   /**
    * The caller's voice rose clearly over the agent's echo (the runtime's duck detector), well
    * before STT can name a word. Speech playing now ducks at once; it is cut only by the first

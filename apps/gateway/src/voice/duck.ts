@@ -11,11 +11,6 @@ import { FRAME_MS } from '../audio/pcm';
 /** Gain while ducked: about -24 dB, under the caller's own voice. */
 export const DUCK_GAIN = 10 ** (-24 / 20);
 /**
- * The caller's voice this long over the echo ducks the agent (ADR-015, 2026-12-29). Only frames the
- * speech gate calls speech count: a tap, a click or a breath no longer dips the agent's voice.
- */
-export const DUCK_SPEECH_MS = 100;
-/**
  * An unconfirmed duck lifts after this long: STT heard no turn start, so it was not the caller
  * talking. Real barge-ins were confirmed 544 to 829 ms after their duck, STT hearing the turn start
  * up to 827 ms in (staging, 2026-12-05); a turn STT heard start holds the duck past it. A click

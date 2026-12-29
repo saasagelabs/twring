@@ -25,15 +25,8 @@ import { SttAudioCapture } from '../audio/capture';
 import { ConversationController } from '../conversation/controller';
 import type { LineLanguage } from '../conversation/lines';
 import { toSafeError } from '../redact';
-import {
-  DUCK_GAIN,
-  DuckDetector,
-  UNDUCK_RAMP_FRAMES,
-  VOICE_CUT_MS,
-  applyGain,
-  type CallerOnset,
-} from '../voice/duck';
-import { VoiceEpisodeTracker, type VoiceEpisodeStats } from '../voice/voice-episode';
+import { DUCK_GAIN, DuckDetector, UNDUCK_RAMP_FRAMES, applyGain } from '../voice/duck';
+import { VoiceEpisodeTracker } from '../voice/voice-episode';
 import { VoicePipeline } from '../voice/pipeline';
 import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice/types';
 
@@ -289,8 +282,6 @@ export class CallRuntime {
   private inFlight: Int16Array | undefined;
   /** Bumped by every duck and reset: a frame in flight across one is not recorded afterwards. */
   private duckEpoch = 0;
-  /** The latest onset, until enough of it is speech to be the caller's voice. */
-  private soundOnset: CallerOnset | undefined;
   /** Level of the onset behind the current duck, learned as echo if it comes to nothing. */
   private duckOnsetPeak: number | undefined;
   private voice: VoicePipeline | undefined;
@@ -475,10 +466,7 @@ export class CallRuntime {
     this.echo.clear();
     this.speechDetector?.close();
     const episode = this.voiceEpisode.close();
-    if (episode !== undefined) {
-      this.soundWasNoise(episode);
-      this.conversation?.callerVoiceEnded(episode);
-    }
+    if (episode !== undefined) this.conversation?.callerVoiceEnded(episode);
     this.conversation?.close();
     await this.voice?.close();
     this.capture?.close();
@@ -737,9 +725,9 @@ export class CallRuntime {
     const wasActive = this.duckDetector?.callerActive() === true;
     const onset = this.duckDetector?.callerFrame(now, peak);
     if (onset !== undefined) {
-      this.soundOnset = onset;
+      this.duckOnsetPeak = onset.peakDbfs;
       this.voiceEpisode.onset(now, onset.peakDbfs, onset.floorDbfs);
-      this.conversation?.callerSound();
+      this.conversation?.callerOnset(onset);
     }
     if (this.duckDetector !== undefined) {
       const ended = this.voiceEpisode.frame(
@@ -748,15 +736,7 @@ export class CallRuntime {
         this.duckDetector.lastFrameLoud(),
         this.speechDetector?.probability(),
       );
-      if (this.voiceEpisode.spoken() && this.soundOnset !== undefined) {
-        this.duckOnsetPeak = this.soundOnset.peakDbfs;
-        this.conversation?.callerOnset(this.soundOnset);
-        this.soundOnset = undefined;
-      }
-      if (ended !== undefined) {
-        this.soundWasNoise(ended);
-        this.conversation?.callerVoiceEnded(ended);
-      }
+      if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
       const sustained = this.voiceEpisode.sustained();
       if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
       if (wasActive && !this.duckDetector.callerActive()) this.conversation?.callerQuiet();
@@ -1161,22 +1141,6 @@ export class CallRuntime {
         : this.gainTarget;
     this.gain = to;
     return applyGain(frame, from, to);
-  }
-
-  /** A sound that never became a voice: the agent was left alone. Learned as echo, but for a click. */
-  private soundWasNoise(sound: VoiceEpisodeStats): void {
-    const onset = this.soundOnset;
-    if (onset === undefined) return;
-    this.soundOnset = undefined;
-    if ((this.voiceEpisode.voiceMs() ?? 0) >= VOICE_CUT_MS)
-      this.duckDetector?.learnEcho(onset.peakDbfs);
-    this.log('caller_noise_ignored', {
-      peak_dbfs: Math.round(sound.peakDbfs * 10) / 10,
-      floor_dbfs: Math.round(sound.floorDbfs * 10) / 10,
-      loud_ms: sound.loudMs,
-      speech_ms: sound.speechMs ?? 0,
-      ...(sound.speechMax !== undefined && { speech_max: sound.speechMax }),
-    });
   }
 
   private agentFramePublished(frame: Int16Array): void {

@@ -1339,8 +1339,6 @@ describe('CallRuntime failure reason for a shared agent (ADR-032, 2026-12-29)', 
 });
 
 describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
-  /** Frames that make a voice: 60 ms to notice it, 100 ms of speech from the last of them on. */
-  const VOICE = 7;
   const loud = () => new Int16Array(SAMPLES_PER_FRAME).fill(8_000); // about -12 dBFS
   const level = (frames: Int16Array[]) =>
     Math.max(0, ...frames.map((f) => Math.max(...Array.from(f, (s) => Math.abs(s)))));
@@ -1360,7 +1358,7 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     const { transport, logger } = await answering();
     const before = transport.published.length;
     const clears = transport.clearCount;
-    for (let i = 0; i < VOICE; i += 1) transport.frame(loud());
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
     await flushMicrotasks();
     expect(logger.names()).toContain('barge_in_ducked');
     expect(transport.clearCount).toBe(clears + 1);
@@ -1372,23 +1370,9 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     expect(level(replay.slice(1))).toBeLessThanOrEqual(ducked);
   });
 
-  it('a sound too short to be a voice leaves the answer at full volume', async () => {
-    const { transport, logger, scheduler } = await answering();
-    const before = transport.published.length;
-    for (let i = 0; i < VOICE - 1; i += 1) transport.frame(loud());
-    for (let i = 0; i < 50; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
-    scheduler.advance(5_000);
-    await flushMicrotasks();
-    expect(logger.names()).not.toContain('barge_in_ducked');
-    expect(transport.published).toHaveLength(before); // nothing sent again either
-    expect(
-      logger.events.find((e) => e.fields.event === 'caller_noise_ignored')?.fields,
-    ).toMatchObject({ loud_ms: 80 });
-  });
-
   it('no word follows: the volume comes back, ramped, for the rest of the answer', async () => {
     const { transport, tts, scheduler, logger } = await answering();
-    for (let i = 0; i < VOICE; i += 1) transport.frame(loud());
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
     const released = () => logger.events.filter((e) => e.fields.event === 'duck_released');
     const quiet = (frames: number) => {
       for (let i = 0; i < frames; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
@@ -1406,8 +1390,8 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     const after = transport.published.slice(before);
     expect(level(after.slice(0, 1))).toBeLessThan(10_000);
     expect(level(after.slice(3))).toBe(10_000);
-    // The next voice ducks again within 140 ms; so soon after, quiet does not lift it (no pumping).
-    for (let i = 0; i < VOICE; i += 1) transport.frame(loud());
+    // The next voice ducks again within 60 ms; so soon after, quiet does not lift it (no pumping).
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
     quiet(15);
     await flushMicrotasks();
     expect(logger.names().filter((n) => n === 'barge_in_ducked')).toHaveLength(2);
@@ -1444,7 +1428,7 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(55, 25) });
     await flushMicrotasks();
     expect(transport.published).toHaveLength(60);
-    for (let i = 0; i < VOICE; i += 1) transport.frame(loud());
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
     await flushMicrotasks();
     transport.publishFrame = publish;
     release();
@@ -1458,7 +1442,7 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     const { transport, tts, scheduler, logger } = await answering();
     const quiet = new Int16Array(SAMPLES_PER_FRAME);
     // Over 200 ms of sound in all (no click), broken by a gap so it never pauses the answer.
-    for (let i = 0; i < VOICE; i += 1) transport.frame(loud());
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
     for (let i = 0; i < 4; i += 1) transport.frame(quiet);
     for (let i = 0; i < 10; i += 1) transport.frame(loud());
     for (let i = 0; i < 15; i += 1) transport.frame(quiet);
@@ -1469,7 +1453,7 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     );
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
     await flushMicrotasks();
-    for (let i = 0; i < VOICE; i += 1) transport.frame(loud());
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
     await flushMicrotasks();
     expect(logger.names().filter((n) => n === 'barge_in_ducked')).toHaveLength(1);
   });
@@ -1502,7 +1486,7 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     tts.send({ type: 'audio', generationId: 'gen_2', bytes: numbered(0, 50) });
     tts.send({ type: 'audio', generationId: 'gen_2', bytes: numbered(90, 5) });
     await flushMicrotasks();
-    for (let i = 0; i < VOICE; i += 1) transport.frame(loud());
+    for (let i = 0; i < 3; i += 1) transport.frame(loud());
     await flushMicrotasks();
     expect(logger.names()).toContain('barge_in_ducked');
     // The last 200 ms the phone had, all of the new answer: never frame 59 of the cut one.
@@ -1670,13 +1654,13 @@ describe('CallRuntime voice pause (ADR-015, 2026-12-05)', () => {
 
 describe('CallRuntime voice pause speech gate (ADR-015, 2026-12-06)', () => {
   /** A detector that always reports `probability`, counting the frames pushed to it. */
-  function fakeDetector(probability: number | undefined | (() => number)) {
+  function fakeDetector(probability: number | undefined) {
     const seen = { pushed: 0, closed: false };
     const detector: SpeechDetector = {
       push: () => {
         seen.pushed += 1;
       },
-      probability: () => (typeof probability === 'function' ? probability() : probability),
+      probability: () => probability,
       close: () => {
         seen.closed = true;
       },
@@ -1684,7 +1668,7 @@ describe('CallRuntime voice pause speech gate (ADR-015, 2026-12-06)', () => {
     return { detector, seen };
   }
 
-  async function loudOverAnswer(probability: number | undefined | (() => number)) {
+  async function loudOverAnswer(probability: number | undefined) {
     const { detector, seen } = fakeDetector(probability);
     const ctx = await started({ speechDetector: () => detector });
     ctx.stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
@@ -1706,46 +1690,21 @@ describe('CallRuntime voice pause speech gate (ADR-015, 2026-12-06)', () => {
     expect(seen.closed).toBe(true);
   });
 
-  it('a second of noise that is not speech never lowers the agent', async () => {
-    const { logger, transport } = await loudOverAnswer(0.1);
-    for (let i = 0; i < 50; i += 1) transport.frame(new Int16Array(SAMPLES_PER_FRAME));
+  it('a noise duck still counts false (no click) and is learned: the same noise ducks no more', async () => {
+    const { logger, transport, scheduler } = await loudOverAnswer(0.1);
+    const quiet = new Int16Array(SAMPLES_PER_FRAME);
+    const released = () => logger.events.filter((e) => e.fields.event === 'duck_released');
+    for (let i = 0; i < 100; i += 1) transport.frame(quiet);
+    scheduler.advance(5_000);
     await flushMicrotasks();
-    expect(logger.names()).not.toContain('barge_in_ducked');
-    expect(
-      logger.events.find((e) => e.fields.event === 'caller_noise_ignored')?.fields,
-    ).toMatchObject({ speech_ms: 0, speech_max: 0.1 });
-  });
-
-  it('a caller who talks over steady noise still lowers the agent', async () => {
-    let probability = 0.1;
-    const { logger, transport, tts, scheduler } = await loudOverAnswer(() => probability);
-    const noise = new Int16Array(SAMPLES_PER_FRAME).fill(8_000);
-    const more = async () => {
-      const bytes = new Uint8Array(new Int16Array(100 * SAMPLES_PER_FRAME).fill(500).buffer);
-      tts.send({ type: 'audio', generationId: 'gen_1', bytes });
-      await flushMicrotasks();
-    };
-    // Ten seconds of it: learned once the sound counts as over (8 s), so the detector arms again.
-    for (let i = 0; i < 500; i += 1) {
-      transport.frame(noise);
-      scheduler.advance(20);
-      if (i % 50 === 0) await more();
-    }
+    expect(released()[0]?.fields).toMatchObject({ reason: 'timeout' });
+    expect(released()[0]?.fields).not.toHaveProperty('click');
+    const loud = new Int16Array(SAMPLES_PER_FRAME).fill(8_000);
+    for (let i = 0; i < 50; i += 1) transport.frame(loud);
+    for (let i = 0; i < 100; i += 1) transport.frame(quiet);
+    scheduler.advance(5_000);
     await flushMicrotasks();
-    expect(logger.names()).not.toContain('barge_in_ducked');
-    probability = 0.9;
-    const voice = new Int16Array(SAMPLES_PER_FRAME).fill(30_000);
-    await more();
-    for (let i = 0; i < 7; i += 1) transport.frame(voice);
-    await flushMicrotasks();
-    expect(logger.names()).toContain('barge_in_ducked');
-  });
-
-  it('speech lowers the agent before it pauses it', async () => {
-    const { logger } = await loudOverAnswer(0.9);
-    const names = logger.names();
-    expect(names).toContain('barge_in_ducked');
-    expect(names.indexOf('barge_in_ducked')).toBeLessThan(names.indexOf('voice_paused'));
+    expect(logger.names().filter((n) => n === 'barge_in_ducked')).toHaveLength(1);
   });
 
   it('loud caller speech pauses as before, logging the probability', async () => {
