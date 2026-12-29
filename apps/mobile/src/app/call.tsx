@@ -446,7 +446,8 @@ function ActiveCall({
               >
                 {words?.who === 'agent' && (
                   <ReplyWords
-                    key={view.reply?.turnId}
+                    // Another width or text size breaks the lines anew.
+                    key={`${view.reply?.turnId}:${windowWidth}:${fontScale}`}
                     text={words.text}
                     label={replyLabel(words, status === 'AGENT_SPEAKING')}
                     onTextLayout={measured ? undefined : measureLine}

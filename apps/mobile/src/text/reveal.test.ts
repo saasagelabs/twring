@@ -61,10 +61,10 @@ describe('Reveal', () => {
     let frame = reveal.step(0);
     for (let now = 16; frame.shown < 3; now += 16) frame = reveal.step(now);
     expect(frame.held).toBe(9);
-    expect(stretches(frame, 0, 13).at(-1)).toEqual({
-      text: 'wonderful'.slice(frame.shown),
-      unseen: true,
-    });
+    // A piece for each letter, as they will be drawn: the word is as wide now as it will ever be.
+    expect(stretches(frame, 0, 13).filter((part) => part.unseen)).toEqual(
+      [...'wonderful'.slice(frame.shown)].map((text) => ({ text, unseen: true })),
+    );
   });
 
   it.each(['வணக்கம் நண்பரே', 'नमस्ते दोस्त', '👩‍👩‍👧 ok'])('never cuts joined letters: %s', (text) => {

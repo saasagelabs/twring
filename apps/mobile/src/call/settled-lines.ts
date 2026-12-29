@@ -2,8 +2,6 @@
 const LIVE_LINES = 6;
 /** Settled lines wait until there are this many: a move costs a new layout. */
 const MOVED_LINES = 8;
-/** Shorter than this, there is nothing to move yet, and its lines need not be read. */
-export const SETTLE_CHARS = 400;
 
 /**
  * A long reply is drawn as blocks of whole lines that never change again, and the text that is
@@ -34,4 +32,41 @@ export function keptBlocks(blocks: readonly string[], text: string): readonly st
     return !same;
   });
   return lost === -1 ? blocks : blocks.slice(0, lost);
+}
+
+/**
+ * The text with the line ends it was drawn with, as far as they are known: `placed` is every
+ * finished line, its last space turned into a line end.
+ */
+export function laidOut(placed: string, text: string): string {
+  return placed + text.slice(placed.length);
+}
+
+/**
+ * Keeps the line ends of all but the line being written. A word still turning to its last colour is
+ * drawn a little wider than a finished one, so at the edge of a line it would go to the next line
+ * and come back up a moment later. `lines` are those drawn of `laid` from `start` on.
+ */
+export function placeLines(
+  placed: string,
+  laid: string,
+  start: number,
+  lines: readonly string[],
+): string {
+  const done = lines.slice(0, -1);
+  // Drawn from an older text: the next drawing tells.
+  if (!laid.startsWith(done.join(''), start)) return placed;
+  const next = laid.slice(0, start) + done.map((line) => line.replace(/[^\S\n]$/, '\n')).join('');
+  return next.length > placed.length ? next : placed;
+}
+
+/** The finished lines that are still the start of `text`: an answer cut short may lose some. */
+export function keptLines(placed: string, text: string): string {
+  for (let at = 0; at < placed.length; at += 1) {
+    const now = text[at];
+    if (now === placed[at] || (placed[at] === '\n' && now !== undefined && /\s/.test(now)))
+      continue;
+    return at === 0 ? '' : placed.slice(0, placed.lastIndexOf('\n', at - 1) + 1);
+  }
+  return placed;
 }

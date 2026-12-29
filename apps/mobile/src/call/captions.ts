@@ -48,6 +48,14 @@ export function continued(before: string, next: string): string {
 const SENTENCE_END = /[.!?…]/;
 
 /**
+ * A reply as lines on the call screen: a new paragraph starts on the next line, without an empty
+ * one between. With it the words would move up two lines at once, and the first word come late.
+ */
+export function withoutEmptyLines(text: string): string {
+  return text.replace(/\s*\n\s*/g, '\n').trim();
+}
+
+/**
  * What a screen reader is given for the agent's reply. It changes only when a sentence ends, or
  * when the reply is final, so streaming words are not read again one by one: while the agent
  * speaks it is the last finished sentence ('' before the first one ends).

@@ -167,7 +167,13 @@ export function stretches(frame: RevealFrame, from: number, to: number): Stretch
   };
   add(0, settled);
   for (const run of frame.runs) add(run.from, run.to, { age: run.age });
-  add(frame.shown, frame.held, { unseen: true });
+  // Letter by letter, as they will be drawn: parts take a little more room than a whole word, and a
+  // word at the edge of a line must not find out halfway that it does not fit.
+  for (let at = frame.shown; at < frame.held;) {
+    const end = Math.min(frame.held, nextEnd(frame.text, at));
+    add(at, end, { unseen: true });
+    at = end;
+  }
   return out;
 }
 

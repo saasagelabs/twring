@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { captionTail, continued, readableReply } from './captions';
+import { captionTail, continued, readableReply, withoutEmptyLines } from './captions';
 
 describe('captionTail', () => {
   it('keeps short text as is', () => {
@@ -103,5 +103,20 @@ describe('readableReply', () => {
 
   it('gives the whole reply once it is final', () => {
     expect(readableReply(' All done, nothing failed ', true)).toBe('All done, nothing failed');
+  });
+});
+
+describe('withoutEmptyLines', () => {
+  it('starts a new paragraph on the next line, and grows without changing what was there', () => {
+    const reply = '\n\nLess mysterious.\n\nSteam changed everything. \n \n- One\n- Two\n';
+    expect(withoutEmptyLines(reply)).toBe(
+      'Less mysterious.\nSteam changed everything.\n- One\n- Two',
+    );
+    let before = '';
+    for (let end = 1; end <= reply.length; end += 1) {
+      const now = withoutEmptyLines(reply.slice(0, end));
+      expect(now.startsWith(before)).toBe(true);
+      before = now;
+    }
   });
 });

@@ -2,8 +2,8 @@ import { memo, useState } from 'react';
 import { StyleSheet, Text, View, type TextLayoutEvent, type TextStyle } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { continued } from '@/call/captions';
-import { keptBlocks, SETTLE_CHARS, settleLines } from '@/call/settled-lines';
+import { continued, withoutEmptyLines } from '@/call/captions';
+import { keptBlocks, keptLines, laidOut, placeLines, settleLines } from '@/call/settled-lines';
 import {
   CALL_LAG_MS,
   CALL_MAX_PER_MS,
@@ -40,27 +40,33 @@ export function ReplyWords({
   style: TextStyle;
 }) {
   const still = useReducedMotion();
+  const heard = withoutEmptyLines(text);
   const [reveal] = useState(() => {
     const started = new Reveal(CALL_LAG_MS, CALL_MAX_PER_MS);
     // Opened in the middle of an answer: what was already said is simply there.
-    if (text.length > ALREADY_SAID_CHARS) started.finish(text);
+    if (heard.length > ALREADY_SAID_CHARS) started.finish(heard);
     return started;
   });
-  const [said, setSaid] = useState(text);
-  const whole = continued(said, text);
+  const [said, setSaid] = useState(heard);
+  const whole = continued(said, heard);
   if (whole !== said) setSaid(whole);
   const { frame } = useReveal(reveal, whole, still);
-  // Up to the end of the word being shown.
-  const seen = frame.text.slice(0, frame.held);
+  // Up to the end of the word being shown. A line end waits for the word after it.
+  const shown = frame.text.slice(0, frame.held).replace(/\n$/, '');
+  const [placed, setPlaced] = useState('');
+  const lines = keptLines(placed, shown);
+  if (lines !== placed) setPlaced(lines);
+  const seen = laidOut(lines, shown);
   const [settled, setSettled] = useState<readonly string[]>([]);
   const blocks = keptBlocks(settled, seen);
   if (blocks !== settled) setSettled(blocks);
   const start = blocks.join('').length;
   const readLines = (event: TextLayoutEvent) => {
     onTextLayout?.(event);
-    const lines = event.nativeEvent.lines.map((line) => line.text);
+    const drawn = event.nativeEvent.lines.map((line) => line.text);
     const done = frame.runs[0]?.from ?? frame.shown;
-    setSettled((before) => settleLines(before, seen, done, lines));
+    setPlaced((before) => placeLines(before, seen, start, drawn));
+    setSettled((before) => settleLines(before, seen, done, drawn));
   };
   return (
     // The label is on the outside: a screen reader hears whole sentences, never the letters.
@@ -73,12 +79,10 @@ export function ReplyWords({
           // Line by line from the top: Android otherwise weighs the whole text again at each new
           // word, and words already read change lines.
           textBreakStrategy="simple"
-          onTextLayout={
-            onTextLayout !== undefined || seen.length - start > SETTLE_CHARS ? readLines : undefined
-          }
+          onTextLayout={readLines}
           style={style}
         >
-          {stretches(frame, start, seen.length).map((stretch, index) => (
+          {stretches({ ...frame, text: seen }, start, seen.length).map((stretch, index) => (
             <Text
               key={index}
               style={
