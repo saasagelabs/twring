@@ -1,6 +1,6 @@
 import { FRAME_MS } from '../audio/pcm';
 import type { Scheduler } from '../calls/scheduler';
-import { VOICE_CUT_GAP_MS, VOICE_CUT_MS, VOICE_SPEECH_THRESHOLD } from './duck';
+import { DUCK_SPEECH_MS, VOICE_CUT_GAP_MS, VOICE_CUT_MS, VOICE_SPEECH_THRESHOLD } from './duck';
 
 /**
  * Caller voice episodes (diagnostics only, 2026-12-05): one per stretch of the caller's voice the
@@ -50,6 +50,8 @@ interface CutCandidate {
   rawLoudMs: number;
   quietMs: number;
   alive: boolean;
+  /** Reached DUCK_SPEECH_MS. */
+  spoken: boolean;
   reported: boolean;
 }
 
@@ -72,6 +74,7 @@ export class VoiceEpisodeTracker {
   /** Kept after the episode ends: a duck released later asks how loud its onset got. */
   private candidate: CutCandidate | undefined;
   private sustainedNow: SustainedVoice | undefined;
+  private spokenNow = false;
 
   /** The detector fired. A new onset while one is open extends it (and starts a new candidate). */
   onset(now: number, peakDbfs: number, floorDbfs: number): void {
@@ -81,6 +84,7 @@ export class VoiceEpisodeTracker {
       rawLoudMs: 0,
       quietMs: 0,
       alive: true,
+      spoken: false,
       reported: false,
     };
     if (this.open !== undefined) return;
@@ -110,6 +114,7 @@ export class VoiceEpisodeTracker {
     speechProb?: number,
   ): VoiceEpisodeStats | undefined {
     this.sustainedNow = undefined;
+    this.spokenNow = false;
     const open = this.open;
     if (open === undefined) return undefined;
     const speech = speechProb === undefined ? undefined : speechProb >= VOICE_SPEECH_THRESHOLD;
@@ -141,6 +146,11 @@ export class VoiceEpisodeTracker {
     return this.candidate?.rawLoudMs;
   }
 
+  /** True on the frame that made the onset a voice (DUCK_SPEECH_MS of speech), once per onset. */
+  spoken(): boolean {
+    return this.spokenNow;
+  }
+
   /** Set on the frame that held the voice over the bar for VOICE_CUT_MS, once per onset. */
   sustained(): SustainedVoice | undefined {
     return this.sustainedNow;
@@ -165,6 +175,11 @@ export class VoiceEpisodeTracker {
     if (speech === false) return;
     c.quietMs = 0;
     c.loudMs += FRAME_MS;
+    // Also after a gap that rules out the voice pause: "s-top" is still a voice.
+    if (!c.spoken && c.loudMs >= DUCK_SPEECH_MS) {
+      c.spoken = true;
+      this.spokenNow = true;
+    }
     if (c.alive && !c.reported && c.loudMs >= VOICE_CUT_MS) {
       c.reported = true;
       this.sustainedNow = {
