@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -312,6 +312,13 @@ describe('ringing', () => {
       // The usual time is not stored at all.
       await settings.put('bob', { dnd: true, quiet_hours: null, soon_ring_after_s: 120 });
       expect(await waits.read()).toEqual([]);
+      // A broken file for the wait costs only the wait, never Do Not Disturb.
+      await writeFile(join(dir, 'ring-soon-wait.json'), '[{"user_id":');
+      const broken = new RingSettingsRepository(
+        new JsonFileCollection(file, ringSettingsRecordSchema),
+        new JsonFileCollection(join(dir, 'ring-soon-wait.json'), soonWaitRecordSchema),
+      );
+      expect(await broken.get('bob')).toMatchObject({ dnd: true, soon_ring_after_s: 120 });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

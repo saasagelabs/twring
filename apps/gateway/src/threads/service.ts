@@ -526,6 +526,7 @@ export class ThreadService {
       // This agent's ring is this one: an older message of its does not ring as well.
       if (urgency !== undefined && ring !== 'no') await this.soonRings.endAll(userId, agentId);
     }
+    let later: FollowUp | undefined;
     // An urgent message in a chat on screen rings only if the owner leaves it unread.
     if ((urgency === 'soon' && mayRing) || chatOpen) {
       const delayMs = chatOpen ? FOLLOW_UP_RECHECK_MS : (settings.soon_ring_after_s ?? 120) * 1000;
@@ -546,7 +547,7 @@ export class ThreadService {
       // Never promise a ring that could not come.
       const due = new Date(Math.max(Date.now(), this.soonRings.dueAt(wait)));
       if (await this.options.ring.couldRingAt(userId, agentId, due)) {
-        this.soonRings.start(wait);
+        later = wait;
         ring = 'later';
       }
     }
@@ -557,7 +558,10 @@ export class ThreadService {
         !this.options.store.awaitsOwner(userId, agentId, input.messageId)
       )
         return { delivery, ring: 'no' };
-      if (await this.focused(userId, agentId)) return { delivery, why: 'chat_open', ring };
+      if (await this.focused(userId, agentId)) {
+        if (later) this.soonRings.start(later);
+        return { delivery, why: 'chat_open', ring };
+      }
       const attempted = await this.options.ring.pushMessage(userId, {
         type: 'cord.message',
         user_ref: userRef(userId),
@@ -577,6 +581,8 @@ export class ThreadService {
         pushed = true;
       }
     }
+    // Only now: the ring must know whether the message was notified.
+    if (later) this.soonRings.start(later);
     return { delivery, ring };
   }
 

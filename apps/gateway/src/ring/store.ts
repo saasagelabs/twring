@@ -189,7 +189,9 @@ export class RingSettingsRepository {
 
   async get(userId: string): Promise<RingSettings> {
     const row = (await this.rows.read()).find((r) => r.user_id === userId);
-    const soon = (await this.soonWaits.read()).find((r) => r.user_id === userId);
+    // Unreadable, it costs a chosen time, never Do Not Disturb or quiet hours.
+    const waits = await this.soonWaits.read().catch((): SoonWaitRecord[] => []);
+    const soon = waits.find((r) => r.user_id === userId);
     const soon_ring_after_s = soon?.soon_ring_after_s ?? DEFAULT_RING_SETTINGS.soon_ring_after_s;
     if (row === undefined) return { ...DEFAULT_RING_SETTINGS, soon_ring_after_s };
     return {
