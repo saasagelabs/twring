@@ -15,6 +15,18 @@ describe('captionTail', () => {
     expect(tail.length).toBeLessThanOrEqual(51);
   });
 
+  it('with a step, keeps the same start while the text grows', () => {
+    const text = 'alpha '.repeat(300);
+    const starts = new Set<number>();
+    for (let end = 700; end < 900; end += 1) {
+      const tail = captionTail(text.slice(0, end), 600, 200);
+      expect(tail.length).toBeLessThanOrEqual(601);
+      expect(tail.length).toBeGreaterThan(390);
+      starts.add(end - tail.length);
+    }
+    expect(starts.size).toBe(2);
+  });
+
   it('does not double an ellipsis the server already put on', () => {
     expect(captionTail(`…${'x'.repeat(20)} …tail`, 8)).toBe('…tail');
   });

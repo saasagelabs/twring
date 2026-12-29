@@ -1,7 +1,7 @@
 import { Text, View } from 'react-native';
 import { font } from '@/theme/fonts';
 import { usePalette, radius, type } from '@/theme/tokens';
-import { segmentText, type TextSegment } from '@/threads/presentation';
+import { messageBlocks, shownText } from '@/threads/presentation';
 
 import { CopyCodeButton } from './CopyCodeButton';
 import type { BubbleTone } from './bubble-tone';
@@ -23,12 +23,7 @@ export function MessageText({
   const ink = tone?.text ?? palette.textPrimary;
   const link = tone?.link ?? palette.accent;
   const regular = strong ? font.bodyEmphasis : font.body;
-  const blocks: TextSegment[][] = [];
-  for (const part of segmentText(text.trimEnd())) {
-    if (part.kind === 'code' || blocks.length === 0 || blocks.at(-1)?.[0]?.kind === 'code')
-      blocks.push([part]);
-    else blocks[blocks.length - 1].push(part);
-  }
+  const blocks = messageBlocks(text);
   return (
     <View>
       {blocks.map((parts, index) =>
@@ -54,7 +49,7 @@ export function MessageText({
                 padding: 10,
               }}
             >
-              {parts[0].value}
+              {shownText(parts[0])}
             </Text>
           </View>
         ) : (
@@ -78,7 +73,7 @@ export function MessageText({
                   fontFamily: part.kind === 'bold' ? font.bodyEmphasis : regular,
                 }}
               >
-                {part.kind === 'link' ? (part.label ?? part.value) : part.value}
+                {shownText(part)}
               </Text>
             ))}
           </Text>

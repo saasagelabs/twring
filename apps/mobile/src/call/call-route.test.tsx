@@ -92,6 +92,8 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-reanimated', () => ({
   default: { View: 'Animated.View', Text: 'Animated.Text' },
   cancelAnimation: () => undefined,
+  Easing: { bezier: () => undefined },
+  LinearTransition: { duration: () => ({ easing: () => undefined }) },
   FadeIn: { duration: () => undefined },
   FadeInUp: { duration: () => undefined },
   useAnimatedStyle: () => ({}),
@@ -134,6 +136,9 @@ vi.mock('@/call/feedback-draft', () => ({
 vi.mock('@/call/portrait', () => ({}));
 vi.mock('@/call/wave', () => ({}));
 vi.mock('@/components/ApprovalCard', () => ({ ApprovalCard: 'ApprovalCard' }));
+vi.mock('@/components/call/WordsSwitch', () => ({ WordsSwitch: 'WordsSwitch' }));
+vi.mock('@/call/live-words', () => ({ useLiveWords: () => ({ on: true }) }));
+vi.mock('@/components/call/ReplyWords', () => ({ ReplyWords: 'ReplyWords' }));
 vi.mock('@/components/call/status-height', () => ({}));
 vi.mock('@/components/Avatar', () => ({ Avatar: 'Avatar' }));
 vi.mock('@/components/CallControl', () => ({ CallControl: 'CallControl' }));

@@ -1,15 +1,18 @@
 /** Most of the agent's reply the call screen lays out; earlier words have rolled off the top. */
 export const REPLY_TAIL_CHARS = 600;
+/** How far the start of a long reply moves at once. */
+export const REPLY_TAIL_STEP = 200;
 /** Most of what the caller said that the call screen lays out. */
 export const CAPTION_TAIL_CHARS = 300;
 
 /**
  * The last `max` characters of `text`, starting on a word, with a leading `…` when cut. Bounds
- * layout work on a long answer; the band only shows its last lines anyway.
+ * layout work on a long answer; the band only shows its last lines anyway. With a `step` the start
+ * moves that many characters at a time, so the lines on screen don't wrap anew at every word.
  */
-export function captionTail(text: string, max: number): string {
+export function captionTail(text: string, max: number, step = 1): string {
   if (text.length <= max) return text;
-  const from = text.length - max;
+  const from = Math.ceil((text.length - max) / step) * step;
   const space = text.indexOf(' ', from);
   const rest = space === -1 || space + 1 >= text.length ? text.slice(from) : text.slice(space + 1);
   return rest.startsWith('…') ? rest : `…${rest}`;

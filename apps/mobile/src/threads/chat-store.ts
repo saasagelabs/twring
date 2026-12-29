@@ -44,6 +44,19 @@ export function upsert(state: ChatState, incoming: readonly ThreadMessage[]): Ch
   };
 }
 
+/** The finished reply to a message whose answer was streamed: the newest one of that turn. */
+export function streamedReply(
+  messages: readonly ThreadMessage[],
+  userMessageId: string | undefined,
+): string | undefined {
+  if (userMessageId === undefined) return undefined;
+  const user = messages.find((message) => message.id === userMessageId);
+  if (user?.kind !== 'user_text' || !user.turn_id) return undefined;
+  return messages.findLast(
+    (message) => message.kind === 'agent_text' && message.turn_id === user.turn_id && message.text,
+  )?.id;
+}
+
 export function applyFrame(state: ChatState, agentId: string, frame: ThreadSocketFrame): ChatState {
   if (frame.type === 'message.upserted')
     return frame.message.agent_id === agentId ? upsert(state, [frame.message]) : state;

@@ -259,6 +259,39 @@ export function segmentText(input: string): TextSegment[] {
   return result;
 }
 
+/** What a part shows. The line break before a closing fence is no line of the code. */
+export function shownText(part: TextSegment): string {
+  if (part.kind === 'code') return part.value.replace(/\n$/, '');
+  return part.kind === 'link' ? (part.label ?? part.value) : part.value;
+}
+
+/**
+ * A message as blocks to draw one under the other: runs of text, and code blocks alone. The line
+ * break on either side of a code block is the block's own edge, not an empty line.
+ */
+export function messageBlocks(input: string): TextSegment[][] {
+  const blocks: TextSegment[][] = [];
+  const parts = segmentText(input.replace(/\r\n/g, '\n').trimEnd());
+  parts.forEach((part, index) => {
+    if (part.kind === 'code') {
+      blocks.push([part]);
+      return;
+    }
+    let shown = part;
+    if (part.kind === 'text') {
+      let { value } = part;
+      if (parts[index - 1]?.kind === 'code') value = value.replace(/^\n/, '');
+      if (parts[index + 1]?.kind === 'code') value = value.replace(/\n$/, '');
+      if (value === '') return;
+      shown = { ...part, value };
+    }
+    const block = blocks.at(-1);
+    if (block === undefined || parts[index - 1]?.kind === 'code') blocks.push([shown]);
+    else block.push(shown);
+  });
+  return blocks;
+}
+
 const OPENERS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
 /**

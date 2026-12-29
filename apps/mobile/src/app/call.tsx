@@ -24,14 +24,12 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Animated, {
-  cancelAnimation,
+  Easing,
   FadeIn,
   FadeInUp,
-  useAnimatedStyle,
+  LinearTransition,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
-  withTiming,
 } from 'react-native-reanimated';
 
 import { AI_CALL_CAPTION } from '@/call/ai-caption';
@@ -45,7 +43,7 @@ import {
   leavesIdleCallScreen,
 } from '@/call/call-screen';
 import type { CallView } from '@/call/controller';
-import { CAPTION_TAIL_CHARS, captionTail, readableReply, REPLY_TAIL_CHARS } from '@/call/captions';
+import { CAPTION_TAIL_CHARS, captionTail, readableReply } from '@/call/captions';
 import {
   INBOUND_STALE_MS,
   activityText,
@@ -68,6 +66,8 @@ import { createFeedbackSender } from '@/call/feedback-draft';
 import { activeWave, callWords, microphoneProblem, ringKey, wholeLines } from '@/call/portrait';
 import { callLook, waveIntensity } from '@/call/wave';
 import { ApprovalCard } from '@/components/ApprovalCard';
+import { useLiveWords } from '@/call/live-words';
+import { ReplyWords } from '@/components/call/ReplyWords';
 import { statusLineCount, statusLineMinHeight } from '@/components/call/status-height';
 import { Avatar } from '@/components/Avatar';
 import { CallControl } from '@/components/CallControl';
@@ -83,6 +83,7 @@ import { CallFeedback } from '@/components/call/CallFeedback';
 import { CallWork } from '@/components/call/CallWork';
 import { RouteMenu } from '@/components/call/RouteMenu';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
+import { WordsSwitch } from '@/components/call/WordsSwitch';
 import { TranscriptToChat } from '@/components/call/TranscriptToChat';
 import { playCallFeedback } from '@/platform/haptics';
 import { GhostButton } from '@/components/GhostButton';
@@ -175,18 +176,7 @@ function CallMeta({ connectedAt }: { connectedAt: number | undefined }) {
   );
 }
 
-function Caret() {
-  const reducedMotion = useReducedMotion();
-  const opacity = useSharedValue(1);
-  useEffect(() => {
-    if (reducedMotion) return;
-    opacity.value = withRepeat(withTiming(0, { duration: 500 }), -1, true);
-    return () => cancelAnimation(opacity);
-  }, [opacity, reducedMotion]);
-  const motion = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  if (reducedMotion) return null;
-  return <Animated.Text style={[styles.reply, motion]}>▍</Animated.Text>;
-}
+const LINE_GLIDE = LinearTransition.duration(220).easing(Easing.bezier(0.23, 1, 0.32, 1));
 
 const ROUTE_POLL_MS = 2000;
 const ROUTE_FAILURE_MS = 4000;
@@ -252,16 +242,16 @@ function ActiveCall({
   const compact = windowHeight < 700;
   // Android makes larger text grow less than the setting says, so a line is measured once drawn.
   const [drawnLine, setDrawnLine] = useState<{ height: number; fontScale: number }>();
-  const lineHeight =
-    drawnLine?.fontScale === fontScale ? drawnLine.height : WORDS_LINE_HEIGHT * fontScale;
+  const measured = drawnLine?.fontScale === fontScale;
+  const lineHeight = measured ? drawnLine.height : WORDS_LINE_HEIGHT * fontScale;
   const wordsHeight = (compact ? REPLY_LINES_COMPACT : REPLY_LINES) * lineHeight;
   const [wordsRoom, setWordsRoom] = useState<number>();
   const measureLine = (event: TextLayoutEvent) => {
     const height = event.nativeEvent.lines[0]?.height;
-    if (height !== undefined && height > 0 && height !== lineHeight)
-      setDrawnLine({ height, fontScale });
+    if (height !== undefined && height > 0 && !measured) setDrawnLine({ height, fontScale });
   };
   const words = callWords(view);
+  const liveWords = useLiveWords();
   const avatarSize = compact ? 80 : windowHeight < 780 ? 104 : 120;
   const waveHeight = compact ? 56 : 78;
   const connected = view.connectedAt !== undefined;
@@ -353,6 +343,7 @@ function ActiveCall({
     <>
       <View {...behindMenu} style={styles.topBar}>
         <CallBackButton onPress={minimize} hint="The call keeps going" showLabel />
+        <WordsSwitch on={liveWords.on} onToggle={liveWords.toggle} />
       </View>
       <View {...behindMenu} style={styles.body}>
         <View style={styles.portrait}>
@@ -433,42 +424,48 @@ function ActiveCall({
         </View>
 
         {/* One place for words: the reply as it is heard, otherwise what the caller last said. */}
-        <View
-          accessibilityLiveRegion="polite"
-          onLayout={(event) => setWordsRoom(event.nativeEvent.layout.height)}
-          style={[styles.words, { height: wordsHeight, minHeight: lineHeight }]}
-        >
+        {liveWords.on && (
           <View
-            style={[
-              styles.wholeLines,
-              { height: wholeLines(wordsRoom ?? wordsHeight, lineHeight) },
-            ]}
+            accessibilityLiveRegion="polite"
+            onLayout={(event) => setWordsRoom(event.nativeEvent.layout.height)}
+            style={[styles.words, { height: wordsHeight, minHeight: lineHeight }]}
           >
-            {/* As tall as its frame at least, and pinned to the bottom: short words stay at the top,
+            <View
+              style={[
+                styles.wholeLines,
+                { height: wholeLines(wordsRoom ?? wordsHeight, lineHeight) },
+              ]}
+            >
+              {/* As tall as its frame at least, and pinned to the bottom: short words stay at the top,
               and a long reply keeps its newest line in view while the frame clips the oldest. */}
-            <View testID="call-words" style={styles.rollUp}>
-              {words?.who === 'agent' && (
-                <Text
-                  onTextLayout={measureLine}
-                  accessibilityLabel={replyLabel(words, status === 'AGENT_SPEAKING')}
-                  style={styles.reply}
-                >
-                  {captionTail(words.text, REPLY_TAIL_CHARS)}
-                  {status === 'AGENT_SPEAKING' && !reducedMotion && <Caret />}
-                </Text>
-              )}
-              {words?.who === 'you' && (
-                <Text
-                  onTextLayout={measureLine}
-                  accessibilityLabel={`You: ${words.text}`}
-                  style={[styles.reply, styles.own]}
-                >
-                  “{captionTail(words.text, CAPTION_TAIL_CHARS)}”
-                </Text>
-              )}
+              <Animated.View
+                testID="call-words"
+                // A new line glides the others up instead of making them jump.
+                layout={reducedMotion ? undefined : LINE_GLIDE}
+                style={styles.rollUp}
+              >
+                {words?.who === 'agent' && (
+                  <ReplyWords
+                    key={view.reply?.turnId}
+                    text={words.text}
+                    label={replyLabel(words, status === 'AGENT_SPEAKING')}
+                    onTextLayout={measured ? undefined : measureLine}
+                    style={styles.reply}
+                  />
+                )}
+                {words?.who === 'you' && (
+                  <Text
+                    onTextLayout={measured ? undefined : measureLine}
+                    accessibilityLabel={`You: ${words.text}`}
+                    style={[styles.reply, styles.own]}
+                  >
+                    “{captionTail(words.text, CAPTION_TAIL_CHARS)}”
+                  </Text>
+                )}
+              </Animated.View>
             </View>
           </View>
-        </View>
+        )}
       </View>
 
       <View

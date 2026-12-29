@@ -5,6 +5,8 @@ import { font } from '@/theme/fonts';
 import { usePalette, radius, type } from '@/theme/tokens';
 import { FOLD_HEIGHT, shouldFold } from '@/threads/presentation';
 import { MessageText } from './MessageText';
+import { LiveMessageText } from './LiveMessageText';
+import type { Reveal } from '@/text/reveal';
 import { Icon } from '@/components/Icon';
 import { callDuration } from '@/threads/presentation';
 import type { Attachment } from '@twring/contracts';
@@ -30,6 +32,8 @@ export function Bubble({
   onLongPress,
   muted,
   highlighted,
+  reveal,
+  live = false,
   children,
 }: {
   text: string;
@@ -54,6 +58,10 @@ export function Bubble({
   muted?: boolean;
   /** A search hit the chat just jumped to: tinted for a moment. */
   highlighted?: boolean;
+  /** Lets the text out letter by letter: a reply being written, or one whose last letters are due. */
+  reveal?: Reveal;
+  /** The reply is still being written. */
+  live?: boolean;
   /** A private message's photos and files, drawn above the text (`SealedAttachments`). */
   children?: ReactNode;
 }) {
@@ -116,8 +124,25 @@ export function Bubble({
           // clips like `hidden`, but `hidden` also passes the max height down: one long text
           // was then measured as exactly the fold, never folded, and its end was unreadable.
           <View style={all ? undefined : styles.fold}>
-            <View onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-              <MessageText text={text} onLink={onLink} tone={tone} strong={own} />
+            <View
+              onLayout={(event) => {
+                const measured = event.nativeEvent.layout.height;
+                // Only a height past the fold matters: a reply being written grows every frame.
+                setHeight(shouldFold(measured) ? measured : 0);
+              }}
+            >
+              {reveal ? (
+                <LiveMessageText
+                  text={text}
+                  reveal={reveal}
+                  live={live}
+                  folded={folded}
+                  onLink={onLink}
+                  tone={tone}
+                />
+              ) : (
+                <MessageText text={text} onLink={onLink} tone={tone} strong={own} />
+              )}
             </View>
             {folded && (
               <LinearGradient

@@ -120,6 +120,8 @@ vi.mock('@/agents/labels', () => ({
 }));
 vi.mock('@/net/load-notices', () => import('../net/load-notices'));
 vi.mock('@/hooks/useTopInset', () => ({ useTopInset: () => 0 }));
+vi.mock('@/threads/chat-store', () => import('./chat-store'));
+vi.mock('@/text/reveal', () => import('../text/reveal'));
 vi.mock('@/threads/chat-nav', () => import('./chat-nav'));
 vi.mock('@/threads/notices', () => import('./notices'));
 vi.mock('@/net/usePhoneOnline', () => ({

@@ -66,6 +66,8 @@ import { STATUS_LINE_ROOM, StatusLine } from '@/components/chat/StatusLine';
 import { latestOwn, statusLineContent } from '@/components/chat/status-line';
 import { WorkBar } from '@/components/chat/WorkBar';
 import { StreamingReply } from '@/components/chat/WorkingRow';
+import { streamedReply } from '@/threads/chat-store';
+import { CHAT_LAG_MS, Reveal } from '@/text/reveal';
 import { WorkSheet, type WorkView } from '@/components/chat/WorkSheet';
 import { CallButton } from '@/components/CallButton';
 import { OnCallChip } from '@/components/OnCallChip';
@@ -382,6 +384,13 @@ export default function ChatScreen() {
     }
   };
   const streaming = working && !!chat.state.progress?.text;
+  // One flow of letters per reply. The finished message takes it over, so its last words still
+  // come in softly instead of all at once.
+  const streamOf = streaming ? chat.state.progress?.messageId : undefined;
+  const [stream, setStream] = useState<{ messageId: string; reveal: Reveal }>();
+  if (streamOf !== undefined && stream?.messageId !== streamOf)
+    setStream({ messageId: streamOf, reveal: new Reveal(CHAT_LAG_MS) });
+  const streamedId = streaming ? undefined : streamedReply(messages, stream?.messageId);
   const rows = useMemo(() => {
     const ordered: Row[] = [];
     let previous = '';
@@ -732,7 +741,14 @@ export default function ChatScreen() {
     if (item.kind === 'date') return <DateSeparator label={item.label} />;
     if (item.kind === 'unread') return <UnreadDivider />;
     if (item.kind === 'working')
-      return <StreamingReply name={name} text={chat.state.progress?.text} onLink={setUrl} />;
+      return (
+        <StreamingReply
+          name={name}
+          text={chat.state.progress?.text}
+          reveal={stream?.reveal}
+          onLink={setUrl}
+        />
+      );
     if (item.kind === 'pending') {
       const pendingTarget: ActionTarget = {
         clientId: item.clientId,
@@ -945,6 +961,7 @@ export default function ChatScreen() {
           highlighted={message.id === highlightId}
           quote={quote && { from: quote.from === 'owner' ? 'You' : name, text: quote.text }}
           text={message.text}
+          reveal={message.id === streamedId ? stream?.reveal : undefined}
           voiceDuration={message.kind === 'user_text' ? message.voice?.duration_s : undefined}
           time={timeOf(message.created_at)}
           sender={own ? 'You' : name}

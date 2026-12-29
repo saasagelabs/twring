@@ -195,7 +195,7 @@ A fake telephone ring sound is optional and should only be added after testing; 
 Keep the surface calm. Portrait, like a phone call; every band keeps its height:
 
 ```text
-   < Back
+   < Back                    [words]
 
           ( agent picture )      ring = state: cyan listening, white speaking,
             Claude Code           grey working, amber reconnecting
@@ -223,6 +223,11 @@ output that could not be used. Muted and reconnecting are said by the status. Tr
 The reply shows only what the caller has heard, in step with the voice (ADR-050): it rolls up
 as the agent speaks and shows the last 4 lines. When the caller talks over the reply, or the reply
 has played out, it shows the whole reply.
+
+New letters fade in from Twring blue and settle in the colour of the text, at an even pace, here and
+in the chat. With reduced motion they are simply there. The icon opposite Back turns the words of
+the call off and on: off means no words at all, the agent's or the caller's. They are on by default,
+the phone keeps the choice, and the chat is not affected (owner, 29 December 2026).
 
 ## 11. Voice visualization
 

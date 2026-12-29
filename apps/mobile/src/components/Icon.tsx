@@ -42,6 +42,8 @@ export const iconNames = [
   'battery',
   'lock',
   'moon',
+  'words',
+  'wordsOff',
 ] as const;
 
 export type IconName = (typeof iconNames)[number];
@@ -71,6 +73,10 @@ export function Icon({
       strokeLinejoin="round"
       accessible={false}
     >
+      {(name === 'words' || name === 'wordsOff') && (
+        <Path d="M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3ZM7 11h4m3 0h3M7 15h7m3 0h0" />
+      )}
+      {name === 'wordsOff' && <Path d="M3 3l18 18" />}
       {name === 'back' && <Path d="M19 12H5m7 7-7-7 7-7" />}
       {name === 'chev' && <Path d="m9 18 6-6-6-6" />}
       {name === 'chevDown' && <Path d="m6 9 6 6 6-6" />}

@@ -1,7 +1,7 @@
 import type { ThreadMessage } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { applyFrame, emptyChat, upsert } from './chat-store';
+import { applyFrame, emptyChat, streamedReply, upsert } from './chat-store';
 
 const agent = 'agt_abcdefghij0123456789';
 const other = 'agt_abcdefghij0123456780';
@@ -60,4 +60,21 @@ describe('chat store', () => {
     });
     expect(upsert(progress, [answer]).progress).toBeUndefined();
   });
+});
+
+it('finds the finished reply that takes over from the streamed one', () => {
+  const user = message(1, 1, { turn_id: 'turn-1' });
+  const reply = (seq: number, turn: string, text: string) =>
+    message(seq, seq, { kind: 'agent_text', turn_id: turn, text });
+  const all = [
+    reply(0, 'turn-0', 'Old'),
+    user,
+    reply(2, 'turn-1', 'First part'),
+    reply(3, 'turn-1', 'The answer'),
+    reply(4, 'turn-1', ''),
+  ];
+  expect(streamedReply(all, user.id)).toBe(id('d'));
+  expect(streamedReply([user], user.id)).toBeUndefined();
+  expect(streamedReply(all, undefined)).toBeUndefined();
+  expect(streamedReply([message(1), ...all.slice(2)], user.id)).toBeUndefined();
 });

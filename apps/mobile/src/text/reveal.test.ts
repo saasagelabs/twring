@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+
+import { segmentText } from '../threads/presentation';
+import {
+  CHAT_LAG_MS,
+  closeMarkdown,
+  letterColor,
+  LETTER_FADE_MS,
+  Reveal,
+  stretches,
+} from './reveal';
+
+const TEXT = 'I checked the three flights for Friday and the early one is the cheapest by far.';
+
+/** Runs at 60 frames a second; `arrive` gives the text that is there at a time. */
+function run(reveal: Reveal, arrive: (ms: number) => string, ms: number) {
+  const shown: number[] = [];
+  for (let now = 0; now <= ms; now += 16) {
+    reveal.to(arrive(now));
+    shown.push(reveal.step(now).shown);
+  }
+  return shown;
+}
+
+describe('Reveal', () => {
+  it('lets blocks out as an even flow, never backwards', () => {
+    // 20 letters every 250 ms, as the server sends them.
+    const shown = run(
+      new Reveal(CHAT_LAG_MS),
+      (ms) => TEXT.slice(0, 20 * (1 + Math.floor(ms / 250))),
+      2000,
+    );
+    const steps = shown.slice(1).map((value, at) => value - (shown[at] ?? 0));
+    expect(Math.min(...steps)).toBe(0);
+    expect(Math.max(...steps)).toBeLessThanOrEqual(3);
+    expect(shown.at(-1)).toBe(TEXT.length);
+  });
+
+  it('stays close behind, and rests once every letter has settled', () => {
+    const reveal = new Reveal(CHAT_LAG_MS);
+    run(reveal, () => TEXT, 1500 + LETTER_FADE_MS);
+    expect(reveal.moving).toBe(false);
+    expect(stretches(reveal.frame(3000), 0, TEXT.length)).toEqual([{ text: TEXT }]);
+  });
+
+  it('draws few stretches even when a whole page arrives at once', () => {
+    const reveal = new Reveal(CHAT_LAG_MS);
+    reveal.to(TEXT.repeat(60));
+    let most = 0;
+    for (let now = 0; now < 2500; now += 16) most = Math.max(most, reveal.step(now).runs.length);
+    expect(most).toBeLessThan(30);
+    expect(reveal.moving).toBe(false);
+  });
+
+  it('holds the place of the rest of a started word', () => {
+    const reveal = new Reveal(CHAT_LAG_MS);
+    reveal.to('wonderful day');
+    let frame = reveal.step(0);
+    for (let now = 16; frame.shown < 3; now += 16) frame = reveal.step(now);
+    expect(frame.held).toBe(9);
+    expect(stretches(frame, 0, 13).at(-1)).toEqual({
+      text: 'wonderful'.slice(frame.shown),
+      unseen: true,
+    });
+  });
+
+  it.each(['வணக்கம் நண்பரே', 'नमस्ते दोस्त', '👩‍👩‍👧 ok'])('never cuts joined letters: %s', (text) => {
+    const reveal = new Reveal(CHAT_LAG_MS);
+    reveal.to(text);
+    const ends = new Set<number>();
+    for (let now = 0; now < 2000; now += 16) ends.add(reveal.step(now).shown);
+    const first = text.indexOf(' ');
+    expect([...ends].filter((end) => end > 0 && end < first)).toEqual([]);
+    expect(reveal.moving).toBe(false);
+  });
+
+  it('keeps what is shown when the text changes later on, and starts again for a new answer', () => {
+    const reveal = new Reveal(CHAT_LAG_MS);
+    run(reveal, () => 'The first answer', 2000);
+    reveal.to('The first question');
+    expect(reveal.frame(2000).shown).toBe('The first '.length);
+    reveal.to('Another');
+    expect(reveal.frame(2000).shown).toBe(0);
+  });
+
+  it('shows everything at once with reduced motion', () => {
+    const reveal = new Reveal(CHAT_LAG_MS);
+    expect(reveal.finish(TEXT)).toMatchObject({ shown: TEXT.length, runs: [] });
+    expect(reveal.moving).toBe(false);
+  });
+});
+
+it('a letter starts unseen in Twring blue and ends as the text', () => {
+  expect(letterColor(0, '#19D6F2', '#FFFFFF')).toBe('rgba(25, 214, 242, 0.000)');
+  expect(letterColor(LETTER_FADE_MS, '#19D6F2', '#FFFFFF')).toBe('rgba(255, 255, 255, 1.000)');
+});
+
+describe('closeMarkdown', () => {
+  const drawn = (text: string) =>
+    segmentText(closeMarkdown(text))
+      .map((part) => (part.kind === 'link' ? (part.label ?? part.value) : part.value))
+      .join('');
+
+  it.each([
+    'Take the **09:40 flight** on Friday.',
+    'See [the booking page](https://example.com/a) for it.\n\n- **one**\n- two',
+    'Run this:\n```bash\nls -la\n```\nThen tell me.',
+  ])('letters once shown never change: %s', (text) => {
+    let before = '';
+    for (let end = 1; end <= text.length; end += 1) {
+      const now = drawn(text.slice(0, end));
+      expect(now.startsWith(before.trimEnd())).toBe(true);
+      before = now;
+    }
+    expect(before).toBe(drawn(text));
+  });
+
+  it('leaves finished text alone', () => {
+    const text = 'Two * three, a list [1] and **bold**.';
+    expect(closeMarkdown(text)).toBe(text);
+  });
+});

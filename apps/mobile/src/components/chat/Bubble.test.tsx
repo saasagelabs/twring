@@ -45,6 +45,7 @@ vi.mock('@/theme/tokens', () => ({
 vi.mock('@/threads/presentation', () => import('../../threads/presentation'));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('./MessageText', () => ({ MessageText: 'MessageText' }));
+vi.mock('./LiveMessageText', () => ({ LiveMessageText: 'LiveMessageText' }));
 vi.mock('./Attachments', () => ({ Attachments: 'Attachments' }));
 
 import { Bubble } from './Bubble';
