@@ -60,7 +60,7 @@ const DELETE_ACTION = 'delete';
 const DELETE_ACTIONS = [{ name: DELETE_ACTION, label: 'Delete from Recents' }] as const;
 
 /** The quiet line shown instead of the error while the calls on screen are from before. */
-const OFFLINE_SAVED_CALLS = "Can't connect right now. Showing your calls from last time.";
+const OFFLINE_SAVED_CALLS = "Can't connect. Showing saved calls.";
 
 /** What a failed clear says; an older self-hosted server has no clear endpoint (404/405). */
 function clearErrorCopy(error: unknown): ErrorCopy {

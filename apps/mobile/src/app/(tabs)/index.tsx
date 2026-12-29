@@ -222,7 +222,8 @@ export default function AgentsScreen() {
           ))}
         </View>
       )}
-      {agents.error && (agents.stale || (agents.error.network && agentCount !== 0)) ? (
+      {agents.error &&
+      (agents.stale || (agents.error.network && (agents.data?.length ?? 0) > 0)) ? (
         <OfflineLine text={OFFLINE_SAVED_AGENTS} />
       ) : (
         agents.error && <ErrorNotice error={agents.error} onRetry={() => agents.reload()} />

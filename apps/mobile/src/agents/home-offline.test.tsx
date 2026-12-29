@@ -42,7 +42,7 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('@/agents/agent-cache', () => ({
   savedAgents: {},
-  OFFLINE_SAVED_AGENTS: "Can't connect right now. Showing your agents from last time.",
+  OFFLINE_SAVED_AGENTS: "Can't connect. Showing saved agents.",
 }));
 vi.mock('@/auth', () => ({
   addBeforeSignOut: () => undefined,
@@ -220,7 +220,7 @@ describe('agents home offline', () => {
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(tree.some((e) => e.type === 'ErrorNotice')).toBe(false);
     expect(tree.find((e) => e.type === 'OfflineLine')?.props.text).toBe(
-      "Can't connect right now. Showing your agents from last time.",
+      "Can't connect. Showing saved agents.",
     );
     expect(tree.find((e) => e.type === 'ListRow')?.props.title).toBe('Home agent');
     const avatar = tree.find((e) => e.type === 'Avatar');
@@ -228,14 +228,15 @@ describe('agents home offline', () => {
   });
 
   it('a lost connection over a loaded list is the quiet line; any other fault is the card', async () => {
-    const shown = async (error: unknown, data: unknown[] | undefined = [agent]) => {
-      mocks.resource = { data, stale: false, error, loading: false };
+    const shown = async (error: unknown, data: unknown[] | null = [agent]) => {
+      mocks.resource = { data: data ?? undefined, stale: false, error, loading: false };
       const tree = await render();
       return ['OfflineLine', 'ErrorNotice'].filter((name) => tree.some((e) => e.type === name));
     };
     expect(await shown({ message: 'x', network: true })).toEqual(['OfflineLine']);
     expect(await shown({ message: 'x' })).toEqual(['ErrorNotice']);
     expect(await shown({ message: 'x', network: true }, [])).toEqual(['ErrorNotice']);
+    expect(await shown({ message: 'x', network: true }, null)).toEqual(['ErrorNotice']);
   });
 
   it('a fresh empty list stays on Agents: first run is decided at the root', async () => {

@@ -6,7 +6,7 @@ import { currentScope } from '../threads/chats';
 import { fileStore, type JsonStore } from '../threads/outbox-storage';
 
 /** The quiet line shown instead of the error while the list on screen is from before. */
-export const OFFLINE_SAVED_AGENTS = "Can't connect right now. Showing your agents from last time.";
+export const OFFLINE_SAVED_AGENTS = "Can't connect. Showing saved agents.";
 
 /** A saved agent list, read the way the server's reply is; undefined when it does not parse. */
 export function parseSavedAgents(saved: unknown): Agent[] | undefined {
