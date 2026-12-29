@@ -25,6 +25,8 @@ export interface FollowUp {
    * of an older one, at the older one's time, and it waits for another agent's ring to end.
    */
   untilSeen?: true;
+  /** With `untilSeen`: whether the message was notified. Absent means it was. */
+  notified?(): boolean;
 }
 
 export interface FollowUpRingOptions {
@@ -36,7 +38,7 @@ export interface FollowUpRingOptions {
 interface Waiting {
   item: FollowUp;
   timer?: ReturnType<typeof setTimeout>;
-  /** When the timer fires. */
+  /** When it was first to ring; looking again later does not move it. */
   dueAt: number;
   /** Settles, never rejects, once the ring being placed has an answer. */
   placing?: Promise<void>;
@@ -57,20 +59,28 @@ export class FollowUpRings {
 
   start(item: FollowUp): void {
     if (this.options.ring === undefined || this.waiting.has(item.id)) return;
-    const now = Date.now();
-    let dueAt = now + item.delayMs;
-    if (item.untilSeen === true) {
-      for (const older of this.of(item.userId, item.agentId)) {
-        // One already ringing is not waiting any more.
-        if (older.item.untilSeen !== true || older.placing !== undefined) continue;
-        // Its time is kept, so an agent that writes every minute does not put the ring off for ever.
-        dueAt = Math.min(dueAt, older.dueAt);
-        this.forget(older);
-      }
-    }
+    const dueAt = this.dueAt(item);
+    if (item.untilSeen) for (const older of this.replaceable(item)) this.forget(older);
     const entry: Waiting = { item, dueAt, over: false };
     this.waiting.set(item.id, entry);
-    this.arm(entry, Math.max(0, dueAt - now));
+    this.arm(entry, Math.max(0, dueAt - Date.now()));
+  }
+
+  /** When this one would ring if it started now (epoch ms). */
+  dueAt(item: Pick<FollowUp, 'userId' | 'agentId' | 'delayMs' | 'untilSeen'>): number {
+    const own = Date.now() + item.delayMs;
+    // An older one's time is kept, so an agent that writes every minute does not put the ring off
+    // for ever.
+    return item.untilSeen
+      ? Math.min(own, ...this.replaceable(item).map((older) => older.dueAt))
+      : own;
+  }
+
+  /** This agent's messages that wait. One already ringing is not waiting any more. */
+  private replaceable({ userId, agentId }: Pick<FollowUp, 'userId' | 'agentId'>): Waiting[] {
+    return this.of(userId, agentId).filter(
+      (older) => older.item.untilSeen === true && older.placing === undefined,
+    );
   }
 
   has(id: string): boolean {
@@ -119,7 +129,6 @@ export class FollowUpRings {
   }
 
   private arm(entry: Waiting, ms: number): void {
-    entry.dueAt = Date.now() + ms;
     entry.timer = setTimeout(() => void this.check(entry).catch(() => this.forget(entry)), ms);
     entry.timer.unref();
   }
@@ -149,7 +158,9 @@ export class FollowUpRings {
         agentName,
         reason: line,
         messageId: id,
-        ...(untilSeen && { untilSeen, notified: true }),
+        ...(untilSeen
+          ? { untilSeen, ...(entry.item.notified?.() !== false && { notified: true }) }
+          : { needsAnswer: true }),
       })
       .then(
         (result) => {

@@ -230,11 +230,12 @@ When it is on, send a file when your owner asks for one, or when a result is cle
 You can say how soon they need a message with `urgency`:
 <!-- /only -->
 
-- `normal`: a silent notification. Most messages are normal.
+- Leave it out for an ordinary notification.
+- `normal` makes no sound: use it for news that can wait.
 - `soon`: a notification, and their phone rings once later if they still haven't seen it (after 2 minutes, unless they chose another time). Only when waiting would cost them something.
 - `urgent`: their phone rings now. Only when it can't wait at all.
 
-Without one they get an ordinary notification. `soon` and `urgent` share the limit of six rings an hour, and neither rings through Do Not Disturb or quiet hours. In a private chat they are ordinary messages. Never ring again for a message you marked.
+`soon` and `urgent` share the limit of six rings an hour, and neither rings through Do Not Disturb or quiet hours. In a private chat they are ordinary messages. Never ring again for a message you marked.
 
 ## Ringing your owner
 

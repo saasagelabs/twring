@@ -285,7 +285,7 @@ export function RingSettings({
   }
 
   const resultLabel = 'When work finishes';
-  const soonLabel = 'Ring me if I have not answered after';
+  const soonLabel = 'Ring me about an unread message after';
   const notice = testRingNotice(testRing.state);
   const sendingTest = testRing.state.kind === 'sending';
 

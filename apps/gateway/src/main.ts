@@ -112,6 +112,7 @@ import {
   neverRang,
   RingSettingsRepository,
   ringSettingsRecordSchema,
+  soonWaitRecordSchema,
   type RingStores,
 } from './ring/store';
 import { flushSentry, initSentry } from './sentry';
@@ -676,6 +677,7 @@ const ringStores: RingStores = {
   ),
   settings: new RingSettingsRepository(
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-settings.json'), ringSettingsRecordSchema),
+    new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-soon-wait.json'), soonWaitRecordSchema),
   ),
   invites: new InviteRepository(
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-invites.json'), inviteRecordSchema),

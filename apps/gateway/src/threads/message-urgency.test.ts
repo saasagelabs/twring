@@ -130,6 +130,7 @@ function setup(onPush: (sent: Sent) => void = () => undefined) {
           return Promise.resolve('sent');
         },
       },
+      requireRingPhone: true,
       inCall: () => state.call !== undefined,
       noMinutes: () => Promise.resolve(state.noMinutes),
       scheduler: systemScheduler,
@@ -183,13 +184,28 @@ function setup(onPush: (sent: Sent) => void = () => undefined) {
       running = start();
       await running.ring.recover();
     },
-    post: (text: string, urgency?: MessageUrgency, agentId = A, key: string = randomUUID()) =>
+    post: (
+      text: string,
+      urgency?: MessageUrgency,
+      agentId = A,
+      key: string = randomUUID(),
+      origin: 'agent' | 'call_turn' = 'agent',
+    ) =>
       t.service.deliverResult('u1', agentId, {
         text,
-        origin: 'agent',
+        origin,
         idempotencyKey: key,
         ...(urgency !== undefined && { urgency }),
         target: { connectorId: 'con_1', localAgent: 'hermes', agentName: record(agentId).name },
+      }),
+    ask: (agentId = A) =>
+      t.service.createConnectorApproval('u1', agentId, {
+        connectorId: 'con_1',
+        agentName: record(agentId).name,
+        requestId: randomUUID(),
+        title: 'Run the tests',
+        description: 'pnpm test',
+        expiresInS: 600,
       }),
     set: (change: Partial<RingSettings>) =>
       settings.put('u1', { dnd: false, quiet_hours: null, ...change }),
@@ -438,6 +454,54 @@ describe('a soon message', () => {
     expect(t.rings()).toHaveLength(1);
   });
 
+  it('a newer one joins at the time first asked, not at the next look 15 seconds on', async () => {
+    const t = setup();
+    await t.post('One.', 'soon');
+    t.state.focused.add(A);
+    await wait(SOON + 5_000);
+    t.state.focused.clear();
+    await t.post('Two.', 'soon');
+    await wait(0);
+    expect(t.rings()).toMatchObject([{ data: { reason: 'Two.' } }]);
+    await wait(40 * MIN);
+    expect(t.rings()).toHaveLength(1);
+  });
+
+  it('no ring can come: it says so, and nothing waits', async () => {
+    const hours = (start: string, end: string) => ({
+      quiet_hours: { enabled: true, start, end, tz: 'UTC' },
+    });
+    const refusals: ((t: ReturnType<typeof setup>) => unknown)[] = [
+      (t) => t.set({ dnd: true }),
+      (t) => t.set(hours('08:00', '10:00')),
+      // Not quiet yet, but it will be when the ring would go out.
+      (t) => t.set(hours('09:01', '10:00')),
+      (t) => (t.state.phones = []),
+      (t) => (t.state.noMinutes = true),
+    ];
+    for (const refuse of refusals) {
+      vi.setSystemTime(START);
+      const t = setup();
+      await refuse(t);
+      expect((await t.post('Look.', 'soon')).ring).toBe('no');
+      await t.set({});
+      t.state.phones = ['one'];
+      t.state.noMinutes = false;
+      await wait(40 * MIN);
+      expect(t.rings()).toEqual([]);
+      expect(await t.invites.list('u1')).toEqual([]);
+    }
+  });
+
+  it('quiet hours that end before the wait is over: it rings then', async () => {
+    const t = setup();
+    await t.set({ quiet_hours: { enabled: true, start: '08:00', end: '09:01', tz: 'UTC' } });
+    expect(await t.post('Look.', 'soon')).toMatchObject({ delivery: 'push', ring: 'later' });
+    expect(t.notes()).toMatchObject([{ data: { silent: '1' } }]);
+    await wait(SOON);
+    expect(t.rings()).toHaveLength(1);
+  });
+
   it('a call that goes on past 30 minutes: it is given up', async () => {
     const t = setup();
     await t.post('Look.', 'soon');
@@ -582,16 +646,84 @@ describe('an urgent message', () => {
     },
   );
 
-  it('on a call with this agent, or its chat on screen: no ring', async () => {
+  it('on a call with this agent, or read in its chat on screen: no ring', async () => {
     const t = setup();
     t.startCall(A);
     expect(await t.post('Down.', 'urgent')).toMatchObject({ why: 'on_call', ring: 'no' });
     expect(await t.post('Look.', 'soon')).toMatchObject({ why: 'on_call', ring: 'no' });
     await t.endCall();
     t.state.focused.add(A);
-    expect(await t.post('Down.', 'urgent')).toMatchObject({ why: 'chat_open', ring: 'no' });
+    expect(await t.post('Down.', 'urgent')).toMatchObject({ why: 'chat_open', ring: 'later' });
+    await t.readAll();
+    t.state.focused.clear();
     await wait(40 * MIN);
     expect(t.rings()).toEqual([]);
+  });
+
+  it('its chat was on screen and is left with it unread: one ring, then the notification', async () => {
+    const t = setup();
+    t.state.focused.add(A);
+    expect(await t.post('Down. Restart?', 'urgent')).toMatchObject({
+      delivery: 'none',
+      why: 'chat_open',
+      ring: 'later',
+    });
+    await wait(3 * MIN);
+    expect(t.rings()).toEqual([]);
+    t.state.focused.clear();
+    await wait(15_000);
+    expect(t.rings()).toMatchObject([{ data: { reason: 'Down.' } }]);
+    expect(t.notes()).toEqual([]);
+    await wait(40 * MIN);
+    expect(t.rings()).toHaveLength(1);
+    expect(t.notes()).toHaveLength(1);
+  });
+
+  it('its chat is on screen in Do Not Disturb: no ring, and it says so', async () => {
+    const t = setup();
+    await t.set({ dnd: true });
+    t.state.focused.add(A);
+    expect(await t.post('Down.', 'urgent')).toMatchObject({ why: 'chat_open', ring: 'no' });
+    await t.set({});
+    t.state.focused.clear();
+    await wait(40 * MIN);
+    expect(t.rings()).toEqual([]);
+  });
+
+  it.each(['urgent', 'soon'] as const)(
+    'finished work marked %s only notifies someone who chose a message for it',
+    async (urgency) => {
+      const t = setup();
+      await t.set({ after_call_result: 'message' });
+      const sent = await t.post('Done.', urgency, A, 'k-1', 'call_turn');
+      expect(sent).toMatchObject({ delivery: 'push', ring: 'no' });
+      await wait(40 * MIN);
+      expect(t.rings()).toEqual([]);
+      expect(t.notes()).toHaveLength(1);
+      // Only finished work: the agent's other messages ring as they say.
+      expect((await t.post('Down.', 'urgent')).ring).toBe('now');
+    },
+  );
+
+  it('leaves approval rings their own six an hour, and counts them in its own', async () => {
+    const t = setup();
+    for (let i = 0; i < RING_RATE_PER_AGENT_PER_HOUR; i++) {
+      await t.post(`Down ${i}.`, 'urgent');
+      await wait(MIN);
+    }
+    await t.ask();
+    await wait(SOON);
+    expect(t.rings()).toHaveLength(RING_RATE_PER_AGENT_PER_HOUR + 1);
+    expect(t.rings().at(-1)).toMatchObject({ data: { reason: 'Needs your OK: Run the tests' } });
+    const u = setup();
+    await u.ask();
+    await wait(SOON + MIN);
+    expect(u.rings()).toHaveLength(1);
+    for (let i = 1; i < RING_RATE_PER_AGENT_PER_HOUR; i++) {
+      expect((await u.post(`Down ${i}.`, 'urgent')).ring).toBe('now');
+      await wait(MIN);
+    }
+    expect((await u.post('Down again.', 'urgent')).ring).toBe('no');
   });
 
   it('takes the place of a soon message that was waiting', async () => {
@@ -667,7 +799,10 @@ describe('random messages, reads, replies, calls, quiet times and restarts', () 
       /** When each message was over: seen, answered or gone. */
       const over = new Map<string, number>();
       const alive = new Map<string, string>();
+      /** Messages the agent was told have no ring. */
+      const never = new Set<string>();
       let quiet = false;
+      let finishedWork: 'ring' | 'message' = 'ring';
       const first = new Map<string, InviteRecord>();
       const checks: Promise<void>[] = [];
       const t = setup(({ phone, data, at }) => {
@@ -680,11 +815,14 @@ describe('random messages, reads, replies, calls, quiet times and restarts', () 
             const id = invite.message_id!;
             if (first.has(id)) problems.push(`rang twice for ${id}`);
             first.set(id, invite);
+            if (never.has(id)) problems.push(`rang for ${id}, said not to ring`);
             const ended = over.get(id);
             if (ended !== undefined && ended < at) problems.push(`rang for ${id}, already over`);
             const hour = mine.filter(
               (row) =>
                 row.agent_id === invite.agent_id &&
+                // An approval's ring has its own allowance.
+                (invite.until_seen === true || row.until_seen !== true) &&
                 Date.parse(row.created_at) > Date.parse(invite.created_at) - 60 * MIN &&
                 Date.parse(row.created_at) <= Date.parse(invite.created_at),
             );
@@ -705,8 +843,10 @@ describe('random messages, reads, replies, calls, quiet times and restarts', () 
       const setQuiet = async (kind: 'off' | 'dnd' | 'hours') => {
         const clock = (ms: number) => new Date(Date.now() + ms).toISOString().slice(11, 16);
         if (kind !== 'off') quiet = true;
+        finishedWork = pick(['ring', 'message'] as const);
         await t.set({
           dnd: kind === 'dnd',
+          after_call_result: finishedWork,
           soon_ring_after_s: pick([60, 120, 300]),
           quiet_hours: {
             enabled: kind === 'hours',
@@ -717,19 +857,29 @@ describe('random messages, reads, replies, calls, quiet times and restarts', () 
         });
         if (kind === 'off') quiet = false;
       };
-      const keys: [string, MessageUrgency | undefined, string][] = [];
+      const keys: [string, MessageUrgency | undefined, string, 'agent' | 'call_turn'][] = [];
       const steps: (() => Promise<unknown>)[] = [];
       const post = async () => {
         const again = keys.length > 0 && next() < 0.2;
-        const [key, urgency, agent] = again
+        const [key, urgency, agent, origin] = again
           ? pick(keys)
           : ([
               randomUUID(),
               pick([undefined, 'normal', 'soon', 'soon', 'urgent'] as const),
               pick([A, B]),
+              next() < 0.3 ? 'call_turn' : 'agent',
             ] as const);
-        if (!again) keys.push([key, urgency, agent]);
-        const sent = await t.post('Something happened.', urgency, agent, key);
+        if (!again) keys.push([key, urgency, agent, origin]);
+        const phones = t.state.phones.length;
+        // Finished work with no word rings as it always did: these runs are about the words.
+        const from = urgency === undefined ? 'agent' : origin;
+        const sent = await t.post('Something happened.', urgency, agent, key, from);
+        if (sent.created && sent.ring === 'no') never.add(sent.messageId);
+        if (sent.created && sent.ring !== undefined && sent.ring !== 'no') {
+          if (phones === 0) problems.push('promised a ring without a phone');
+          if (origin === 'call_turn' && finishedWork === 'message')
+            problems.push('promised a ring for finished work that only notifies');
+        }
         if (sent.created && !over.has(sent.messageId)) {
           if (t.store.awaitsOwner('u1', agent, sent.messageId)) alive.set(sent.messageId, agent);
           else over.set(sent.messageId, Date.now());
@@ -778,12 +928,15 @@ describe('random messages, reads, replies, calls, quiet times and restarts', () 
         else t.state.focused.add(pick([A, B]));
         return Promise.resolve();
       };
-      steps.push(post, post, post, post, post, post, read, reply, call, remove, pickUp, look);
+      const ask = () => t.ask(pick([A, B])).catch(() => undefined);
+      steps.push(post, post, post, post, post, post, read, reply, call, remove, pickUp, look, ask);
       for (let i = 0; i < 90; i++) {
         const roll = next();
         if (quiet ? roll < 0.2 : roll < 0.02)
           await setQuiet(quiet ? 'off' : pick(['off', 'dnd', 'hours'] as const));
         else if (roll < 0.06) await t.restart();
+        else if (roll < (t.state.phones.length === 0 ? 0.3 : 0.08))
+          t.state.phones = t.state.phones.length === 0 ? ['one', 'two'] : [];
         else if (roll < 0.35) {
           // Two things at once, while timers fire.
           const both = Promise.all([pick(steps)(), pick(steps)()]);
@@ -794,7 +947,10 @@ describe('random messages, reads, replies, calls, quiet times and restarts', () 
         await Promise.all(checks);
         // Whatever still rings is about a message nobody has seen.
         for (const invite of await t.ring.listPending('u1'))
-          if (!t.store.awaitsOwner('u1', invite.agent_id, invite.message_id!))
+          if (
+            invite.until_seen === true &&
+            !t.store.awaitsOwner('u1', invite.agent_id, invite.message_id!)
+          )
             problems.push(`${invite.message_id!} goes on ringing after it was over`);
       }
       await Promise.all(checks);
@@ -807,7 +963,7 @@ describe('random messages, reads, replies, calls, quiet times and restarts', () 
     expect(rang).toBeGreaterThan(SEEDS * 5);
   }, 240_000);
 
-  it(`rings once for every soon message nothing stops (${SEEDS} runs)`, async () => {
+  it(`rings once for every soon message, and every urgent one left unread, nothing stops (${SEEDS} runs)`, async () => {
     let expected = 0;
     for (let seed = 1; seed <= SEEDS; seed++) {
       vi.setSystemTime(START);
@@ -831,7 +987,16 @@ describe('random messages, reads, replies, calls, quiet times and restarts', () 
         await settle();
         const agent = pick([A, B]);
         const roll = next();
-        if (roll < 0.35 && soon < RING_RATE_PER_AGENT_PER_HOUR) {
+        if (roll < 0.1 && soon < RING_RATE_PER_AGENT_PER_HOUR && t.state.call === undefined) {
+          // Urgent with its chat on screen: it rings once the chat is left.
+          soon++;
+          t.state.focused.add(agent);
+          const { messageId, ring } = await t.post('Down.', 'urgent', agent);
+          expect(ring).toBe('later');
+          waiting.set(agent, { id: messageId, due: Date.now() });
+          await wait(Math.floor(next() * 40_000));
+          t.state.focused.clear();
+        } else if (roll < 0.35 && soon < RING_RATE_PER_AGENT_PER_HOUR) {
           if (t.state.call !== agent) {
             soon++;
             const { messageId } = await t.post('Look.', 'soon', agent);

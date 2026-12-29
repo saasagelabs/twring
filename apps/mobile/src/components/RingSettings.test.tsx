@@ -308,7 +308,7 @@ describe('settings from last time', () => {
 });
 
 describe('ringing for messages nobody has seen', () => {
-  const LABEL = 'Ring me if I have not answered after';
+  const LABEL = 'Ring me about an unread message after';
   const chats = () => {
     mocks.cursor = 0;
     return elements(RingSettings({ chatsAvailable: true }));

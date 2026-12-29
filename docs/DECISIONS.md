@@ -3011,15 +3011,23 @@ matters soon was either missed among notifications or rang at once.
   - `urgent`: a ring now, with the message's first sentence. Answering calls the agent. Where a ring is
     refused, the message is notified instead.
 - **`urgent` overrides nothing.** Do Not Disturb, quiet hours, voice minutes, one ring at a time and six
-  rings an hour per agent hold for both, and `soon` shares that same limit. A chat on screen gets no
-  `urgent` ring. During a call with another agent an `urgent` ring is held (ADR-063); its message is
+  rings an hour per agent hold for both, and `soon` shares that same limit. A message's ring counts every
+  ring of its agent, so messages never take an agent past six; an approval's ring does not count the rings about
+  messages, so an agent that writes a lot cannot silence its own approvals. With its chat on screen an
+  `urgent` message does not ring; if the chat is left with it unread, it rings once (looked at every 15
+  seconds, for 30 minutes), and that ring opens the chat. During a call with another agent an `urgent` ring is held (ADR-063); its message is
   notified at once, so the ring sends no second notification.
+- **The owner's setting comes first.** Someone who chose "Send a message" for finished work gets no ring
+  for a call's result, whatever word the agent gives it.
+- **No promise that cannot be kept.** Before a message waits, the server looks at the time its ring would go
+  out: in Do Not Disturb, in quiet hours at that time, with no phone to ring, no voice minutes or no ring
+  left in the hour, nothing waits and the answer is `no`. Quiet hours that end before then do not matter.
 - **The ring is about the message, so it ends with it:** read on any phone, a message sent in that chat, a
   call started with that agent, the message, chat, agent or account deleted, or the last phone signed out
   or its notifications switched off. A wait ends, a held ring is dropped without a missed call, and a ring
   in progress stops on every phone. The ring service asks the store again while it saves the invite and once
   more before any push, so a message read in that same instant does not go on ringing.
-- **One wait per agent.** A newer `soon` message takes the older one's place and its time, so an agent that
+- **One wait per agent.** A newer `soon` message takes the older one's place and the time it was first to ring, so an agent that
   writes every minute neither rings for each nor puts the ring off for ever. An `urgent` ring ends that wait.
 - A call or the chat on screen puts a `soon` ring off (looked at again every 15 seconds), as does another
   agent's ring. It is given up 30 minutes after the message, or 10 minutes after its time when the
@@ -3038,10 +3046,12 @@ matters soon was either missed among notifications or rang at once.
 
 - "Read" is the chat's read marker, which the app moves when the message was on screen. A notification seen
   but not opened is not read, so `soon` still rings.
-- `soon_ring_after_s` is stored only when it is not 2 minutes. A server from before this cannot read a
-  settings row with it, and would fall back to no quiet hours for that person.
+- What can change while a message waits (quiet hours switched on, the last phone signed out) still ends the
+  wait after the agent was told `later`.
 
 ### Rollback
 
-Deploy the older server: it ignores the header. First take `soon_ring_after_s` out of the stored ring
-settings, or the people who chose another time lose Do Not Disturb and quiet hours until they set them again.
+Deploy the older server: it ignores the header. The owner's wait is in its own file
+(`ring-soon-wait.json`), because an older server sets aside a `ring-settings.json` row with a field it does
+not know, and Do Not Disturb and quiet hours with it. That file never changes shape. The older server does
+not read the wait, and Delete my data on it leaves that row (an account id and a number of seconds).

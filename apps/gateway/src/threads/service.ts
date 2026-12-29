@@ -41,7 +41,7 @@ import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { ownerUnavailable, type RingService } from '../ring/service';
 import { ApprovalDetails, detailDigest } from './approval-details';
 import { ApprovalRings, approvalLine } from './approval-rings';
-import { FollowUpRings } from './follow-up-rings';
+import { FOLLOW_UP_RECHECK_MS, FollowUpRings, type FollowUp } from './follow-up-rings';
 import { FileStoreError, ThreadStoreError, type SqliteThreadStore } from './store';
 import type { FileService } from '../files/service';
 import { fetchAgentFile, FetchAgentFileError } from '../files/fetch-agent-file';
@@ -491,6 +491,7 @@ export class ThreadService {
   }> {
     let ring: MessageRing = 'no';
     let delivery: 'ring' | 'push' | 'none' = 'none';
+    let pushed = false;
     if (this.options.hasLiveCallToAgent(userId, agentId)) return { delivery, why: 'on_call' };
     if (!this.options.ring) return { delivery };
     const sentAt = Date.now();
@@ -499,11 +500,11 @@ export class ThreadService {
       input.text === undefined || (await this.options.store.isPrivate(userId, agentId));
     // A private chat's message says nothing about itself, its urgency included.
     const urgency = sealedChat ? undefined : input.urgency;
-    const ringNow =
-      urgency === undefined
-        ? input.ring && (settings.after_call_result ?? 'ring') === 'ring'
-        : urgency === 'urgent' && !(await this.focused(userId, agentId));
-    if (ringNow) {
+    // For work finished after a call, what the owner chose comes before what the agent asks.
+    const mayRing = !input.ring || (settings.after_call_result ?? 'ring') === 'ring';
+    const urgent = urgency === 'urgent' && mayRing;
+    const chatOpen = urgent && (await this.focused(userId, agentId));
+    if (urgency === undefined ? input.ring && mayRing : urgent && !chatOpen) {
       const reason = sealedChat
         ? PRIVATE_RING_REASON
         : firstSentence(input.text ?? '') || (urgency === undefined ? '' : FILES_ONLY_LINE);
@@ -525,9 +526,10 @@ export class ThreadService {
       // This agent's ring is this one: an older message of its does not ring as well.
       if (urgency !== undefined && ring !== 'no') await this.soonRings.endAll(userId, agentId);
     }
-    if (urgency === 'soon') {
-      const delayMs = (settings.soon_ring_after_s ?? 120) * 1000;
-      this.soonRings.start({
+    // An urgent message in a chat on screen rings only if the owner leaves it unread.
+    if ((urgency === 'soon' && mayRing) || chatOpen) {
+      const delayMs = chatOpen ? FOLLOW_UP_RECHECK_MS : (settings.soon_ring_after_s ?? 120) * 1000;
+      const wait: FollowUp = {
         id: input.messageId,
         userId,
         agentId,
@@ -539,8 +541,14 @@ export class ThreadService {
           this.options.store.awaitsOwner(userId, agentId, input.messageId) &&
           (await this.options.agents.get(userId, agentId)) !== undefined,
         untilSeen: true,
-      });
-      ring = 'later';
+        notified: () => pushed,
+      };
+      // Never promise a ring that could not come.
+      const due = new Date(Math.max(Date.now(), this.soonRings.dueAt(wait)));
+      if (await this.options.ring.couldRingAt(userId, agentId, due)) {
+        this.soonRings.start(wait);
+        ring = 'later';
+      }
     }
     if (delivery === 'none') {
       // Read while the ring was being asked for.
@@ -548,7 +556,7 @@ export class ThreadService {
         urgency !== undefined &&
         !this.options.store.awaitsOwner(userId, agentId, input.messageId)
       )
-        return { delivery, ring };
+        return { delivery, ring: 'no' };
       if (await this.focused(userId, agentId)) return { delivery, why: 'chat_open', ring };
       const attempted = await this.options.ring.pushMessage(userId, {
         type: 'cord.message',
@@ -564,7 +572,10 @@ export class ThreadService {
             ? '1'
             : '0',
       });
-      if (attempted > 0) delivery = 'push';
+      if (attempted > 0) {
+        delivery = 'push';
+        pushed = true;
+      }
     }
     return { delivery, ring };
   }
