@@ -13,7 +13,7 @@ export const RECENTS_EMPTY = {
   connect: CONNECT_FIRST,
   call: 'Call an agent',
   offline: 'Your agents are offline',
-  offlineHelp: 'Tap one to see how to get it back.',
+  offlineHelp: 'Tap one to see what to do.',
 } as const;
 
 /** The faces an empty Recents offers to call. */

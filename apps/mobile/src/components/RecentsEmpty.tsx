@@ -22,6 +22,7 @@ interface Props {
 }
 
 const GAP = space.md;
+const HINT = 'Opens this agent';
 /** The page's own margins (Screen), both sides. */
 const PAGE = 44;
 
@@ -63,18 +64,21 @@ export function RecentsEmpty({ agents, onCall, offline = [], onOffline, onConnec
                 key={agent.id}
                 look="compact"
                 avatar={
-                  <Avatar
-                    id={agent.id}
-                    name={agent.name}
-                    avatarVersion={agent.avatar_version}
-                    size={44}
-                  />
+                  <View style={away && styles.away}>
+                    <Avatar
+                      id={agent.id}
+                      name={agent.name}
+                      avatarVersion={agent.avatar_version}
+                      size={44}
+                    />
+                  </View>
                 }
                 title={agent.name}
                 titleLines={2}
                 line={away ? 'Offline' : 'Call'}
                 {...(!away && { lineIcon: 'phone' as const })}
                 accessibilityLabel={label(agent.name)}
+                {...(away && { accessibilityHint: HINT })}
                 onPress={() => tap(agent)}
               />
             ))
@@ -85,6 +89,7 @@ export function RecentsEmpty({ agents, onCall, offline = [], onOffline, onConnec
                   key={agent.id}
                   accessibilityRole="button"
                   accessibilityLabel={label(agent.name)}
+                  {...(away && { accessibilityHint: HINT })}
                   {...(!away && { onPressIn: warmCall })}
                   onPress={() => tap(agent)}
                   style={({ pressed }) => [
@@ -137,7 +142,7 @@ const styles = StyleSheet.create({
   quick: { gap: space.lg },
   faces: { flexDirection: 'row', gap: GAP },
   agent: { alignItems: 'center', gap: space.md },
-  away: { opacity: 0.45 },
+  away: { opacity: 0.6 },
   /** The phone sits on the edge of the face, cut out of it by a ring in the page's black. */
   phone: {
     position: 'absolute',
