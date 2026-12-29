@@ -307,6 +307,28 @@ describe('writing while a question waits', () => {
     expect(choiceAnswerRequestSchema.safeParse(own(501)).success).toBe(false);
   });
 
+  it('words written during one question never answer the next one', async () => {
+    const t = setup();
+    const { agent } = await asked(t);
+    // The message before this one is still being stored.
+    const { sendLocks } = t.service as unknown as { sendLocks: Map<string, Promise<void>> };
+    let go!: () => void;
+    sendLocks.set(`u1\u0000${A}`, new Promise((resolve) => (go = resolve)));
+    const sent = t.send('Morning');
+    agent.ask('q2', {
+      options: [
+        { id: 'm', label: 'Morning' },
+        { id: 'e', label: 'Evening' },
+      ],
+    });
+    await wait(0);
+    go();
+    await sent;
+    expect(agent.answers).toEqual([]);
+    expect((await t.cards()).map((c) => c.status)).toEqual(['expired', 'pending']);
+    expect(await own(t)).toMatchObject({ text: 'Morning', status: 'queued' });
+  });
+
   it('a retried send answers once', async () => {
     const t = setup();
     const { agent } = await asked(t);

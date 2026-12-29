@@ -1572,7 +1572,9 @@ export class ThreadService {
       commandOf(input.text) === undefined
         ? typedChoiceAnswer(asked, input.text)
         : undefined;
-    const waiting = control ? undefined : this.choices.waiting(joined);
+    const open = control ? undefined : this.choices.waiting(joined);
+    // Words written during one question never go to a later one.
+    const waiting = seen && open?.id !== seen.question.id ? undefined : open;
     const answerToSeen = control ? undefined : answerTo(seen?.question);
     const answer = answerToSeen ?? answerTo(waiting);
     const asked = answerToSeen ? seen : waiting && joined && { run: joined, question: waiting };
