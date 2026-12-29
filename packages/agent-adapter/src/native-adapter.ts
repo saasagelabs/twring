@@ -8,6 +8,7 @@ import {
   nativeControlMessageSchema,
   type AdapterCapabilities,
   type AgentEvent,
+  type ChoiceAnswer,
   type NativeClientMessage,
   type NativeSessionReady,
   type TurnCancelReason,
@@ -272,6 +273,23 @@ export class NativeWsAdapter implements TwringAgentAdapter {
     return Promise.resolve();
   }
 
+  answerChoice(turnId: string, choiceId: string, answer: ChoiceAnswer): Promise<boolean> {
+    if (this.active?.turnId !== turnId || this.socket === null) return Promise.resolve(false);
+    this.send(this.socket, {
+      type: 'choice.answer',
+      turn_id: turnId,
+      choice_id: choiceId,
+      ...answer,
+    });
+    return Promise.resolve(true);
+  }
+
+  cancelChoice(turnId: string, choiceId: string): Promise<void> {
+    if (this.active?.turnId === turnId && this.socket !== null)
+      this.send(this.socket, { type: 'choice.cancel', turn_id: turnId, choice_id: choiceId });
+    return Promise.resolve();
+  }
+
   /**
    * Ends `turnId` locally (frees the slot, wakes its iterator) and sends `turn.cancel` once.
    * Only the active turn can be ended, so this is idempotent and a finished turn is never cancelled.
@@ -514,11 +532,23 @@ export class NativeWsAdapter implements TwringAgentAdapter {
     const active = this.active;
     if (active === null) return; // Late or stray frames between turns are dropped.
     if (!event.success) {
+      // A question this version cannot show must not fail the turn: the agent goes on without.
+      if (this.refuseChoice(active.turnId, parsed)) return;
       active.queue.push({ kind: 'violation' });
       return;
     }
     if (event.data.turn_id === active.turnId)
       active.queue.push({ kind: 'event', event: event.data });
+  }
+
+  /** Whether `frame` is a malformed choice event; the agent hears that no answer is coming. */
+  private refuseChoice(turnId: string, frame: unknown): boolean {
+    if (typeof frame !== 'object' || frame === null) return false;
+    const { type, turn_id: turn, choice_id: id } = frame as Record<string, unknown>;
+    if (type !== 'choice.required' && type !== 'choice.resolved') return false;
+    if (type === 'choice.required' && turn === turnId && typeof id === 'string')
+      if (id.length > 0 && id.length <= 128) void this.cancelChoice(turnId, id);
+    return true;
   }
 
   private scheduleHeartbeat(ws: WebSocket): void {

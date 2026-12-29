@@ -78,7 +78,7 @@ describe('long approvals', () => {
     await start();
     expect(sockets.at(-1)?.headers()).toEqual({
       authorization: 'Bearer t',
-      'x-twring-features': 'sealed_chat,approval_detail,office_files',
+      'x-twring-features': 'sealed_chat,approval_detail,office_files,choices',
     });
   });
 
@@ -154,5 +154,57 @@ describe('long approvals', () => {
       status: 'denied',
     });
     expect(status(controller)).toBe('denied');
+  });
+});
+
+describe('questions and commands (ADR-074)', () => {
+  const question = (status: string, rev: number) =>
+    ({
+      ...card(),
+      kind: 'choice',
+      question: 'Which?',
+      options: [],
+      status,
+      rev,
+    }) as unknown as ThreadMessage;
+
+  it('an answer that came too late shows how the question ended; a lost one is not kept', async () => {
+    const answerChoice = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('network'))
+      .mockRejectedValueOnce(conflict(question('expired', 3)));
+    const { controller } = await start({ answerChoice });
+    const answer = { option_ids: ['a'] };
+    await expect(controller.answerChoice(agent, ID, answer)).rejects.toMatchObject({
+      kind: 'network',
+    });
+    expect(controller.getPending(agent)).toEqual([]);
+    expect(answerChoice).toHaveBeenCalledTimes(1);
+    await expect(controller.answerChoice(agent, ID, answer)).resolves.toMatchObject({
+      status: 'expired',
+    });
+    expect(status(controller)).toBe('expired');
+  });
+
+  it('keeps the last commands on an error, and none after signing out or from an old server', async () => {
+    const help = [{ name: 'help', description: '' }];
+    const listCommands = vi
+      .fn()
+      .mockResolvedValueOnce(help)
+      .mockRejectedValueOnce(new ApiError('network'))
+      .mockRejectedValueOnce(new ApiError('http', 'not_found', undefined, undefined, 404))
+      .mockResolvedValueOnce(help);
+    const { controller } = await start({ listCommands });
+    await controller.loadCommands(agent);
+    await controller.loadCommands(agent);
+    expect(controller.getCommands(agent)).toEqual(help);
+    await controller.loadCommands(agent);
+    expect(controller.getCommands(agent)).toEqual([]);
+    await controller.loadCommands(agent);
+    await controller.clear({ forget: true });
+    expect(controller.getCommands(agent)).toEqual([]);
+    const old = await start();
+    await old.controller.loadCommands(agent);
+    expect(old.controller.getCommands(agent)).toEqual([]);
   });
 });

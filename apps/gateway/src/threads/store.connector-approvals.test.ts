@@ -86,7 +86,7 @@ describe('connector approvals in the store', () => {
   it('expires connector approvals at start-up like every other approval', async () => {
     const s = store();
     const { message } = await s.appendMessage('u1', A, card('req-1'));
-    await s.expirePendingApprovals();
+    await s.expirePendingCards();
     expect((await s.findConnectorApproval('u1', message.id))?.message.status).toBe('expired');
   });
 });

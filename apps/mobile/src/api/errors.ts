@@ -222,6 +222,8 @@ export function apiErrorCopy(
       return withDetail({ message: "You're already on a call. End it first.", retryable: true });
     case 'approval_already_decided':
       return withDetail({ message: 'This approval was already decided.', retryable: false });
+    case 'choice_settled':
+      return withDetail({ message: 'This question has ended.', retryable: false });
     case 'approval_unread':
       return withDetail({
         message: 'Read the full request before you allow it.',

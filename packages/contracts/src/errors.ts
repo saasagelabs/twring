@@ -66,6 +66,8 @@ export const errorCodeSchema = z.enum([
    * nothing was sent to the computer.
    */
   'approval_unread',
+  /** The question no longer waits: answered from another phone, ended or withdrawn (409, ADR-074). */
+  'choice_settled',
   /**
    * A computer sent the full text of a request, and the owner's app cannot show it (409): ask some
    * other way.

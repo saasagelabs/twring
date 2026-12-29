@@ -19,6 +19,8 @@ from twring_core import (
     RESTART_CLOSE_CODES,
     backoff_delays,
     channel_message,
+    choice_required,
+    command_list,
     connector_hello,
     control_command,
     pairing_revoked,
@@ -38,7 +40,7 @@ def test_hello_offers_one_hermes_agent_over_the_relay_protocol():
         "agent_protocol": "cord-agent/1",
         "agents": [{"id": AGENT_ID, "label": "Hermes", "kind": "acp"}],
         "version": "0.1.0",
-        "features": ["approval_detail", "office_files"],
+        "features": ["approval_detail", "office_files", "choices"],
         "control_commands": ["stop", "approve", "deny", "status"],
     }
 
@@ -425,3 +427,67 @@ def test_a_scheduled_job_is_shown_once_with_its_reason():
         assert approval_detail(job + end, f"{job}{end}\nAsked by a rule") == f"{job}{end}\n\nWhy: Asked by a rule"
     # Only the job itself, on lines of its own, is left out: a reason that starts alike stays whole.
     assert approval_detail("rm", "rm deletes files") == "rm\n\nWhy: rm deletes files"
+
+
+def choice(choices=("Red", "Blue"), question="Which colour?", expires=90, **more):
+    turn = TurnState("ch_1", "t1", "text")
+    return choice_required(turn, "abc123", question, list(choices), multiple=more.get("multiple", False), expires_in_s=expires)
+
+
+def test_a_question_with_fixed_answers_is_a_card():
+    assert choice() == {
+        "type": "choice.required",
+        "event_id": "t1-0",
+        "turn_id": "t1",
+        "seq": 0,
+        "choice_id": "abc123",
+        "question": "Which colour?",
+        "options": [{"id": "o0", "label": "Red"}, {"id": "o1", "label": "Blue"}],
+        "other": True,
+        "expires_in_s": 90,
+    }
+    assert choice(multiple=True)["multiple"] is True
+    assert len(choice([str(n) for n in range(10)])["options"]) == 10
+    assert [choice(expires=wait)["expires_in_s"] for wait in (10, 3600, 0, -1)] == [10, 1800, 1800, 1800]
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        {"choices": ["One"]},
+        {"choices": [str(n) for n in range(11)]},
+        {"choices": ["Same", " same "]},
+        {"choices": ["Two\nlines", "b"]},
+        {"choices": ["", "b"]},
+        {"choices": ["\U0001f600" * 41, "b"]},
+        {"question": " "},
+        {"question": "x" * 501},
+        {"expires": 9},
+    ],
+)
+def test_a_question_that_does_not_fit_makes_no_card(card):
+    assert choice(**card) is None
+
+
+class Command:
+    def __init__(self, name, description="", cli_only=False):
+        self.name, self.description, self.cli_only = name, description, cli_only
+
+
+OFFERED = ["new", "stop", "status", "help", "model", "resume", "sessions", "retry", "compress", "usage",
+           "reasoning", "title", "queue"]
+RISKY = ["approvals", "debug", "update", "restart", "rollback", "login", "topup", "yolo", "mute", "save", "reload-mcp"]
+
+
+def test_only_the_known_safe_commands_of_hermes_are_offered_in_their_order():
+    everything = [Command(name) for name in [*RISKY, *reversed(OFFERED)]]
+    assert [one["name"] for one in command_list(everything)] == OFFERED
+    listed = command_list(
+        [Command("title", "Title \u2014 now"), Command("queue", cli_only=True), Command("stop", "\U0001f600" * 80),
+         Command(["new"]), object()]
+    )
+    assert [one["name"] for one in listed] == ["stop", "title"]
+    assert "\u2014" not in listed[1]["description"]
+    assert len(listed[0]["description"].encode("utf-16-le")) // 2 <= 80
+    assert connector_hello("1", listed)["commands"] == listed
+    assert "commands" not in connector_hello("1", [])

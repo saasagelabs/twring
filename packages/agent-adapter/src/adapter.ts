@@ -1,6 +1,7 @@
 import type {
   AdapterCapabilities,
   AgentEvent,
+  ChoiceAnswer,
   TurnCancelReason,
   UserTurn,
 } from '@twring/contracts';
@@ -26,6 +27,10 @@ export interface TwringAgentAdapter {
   /** Asks the agent to stop working on `turnId`, when it supports that. */
   cancelTurn?(turnId: string, reason: TurnCancelReason): Promise<void>;
   decideApproval?(turnId: string, approvalId: string, decision: 'approve' | 'deny'): Promise<void>;
+  /** Answers a `choice.required` of the running turn (ADR-074). False when it was not sent. */
+  answerChoice?(turnId: string, choiceId: string, answer: ChoiceAnswer): Promise<boolean>;
+  /** Tells the agent that no answer to this question is coming. */
+  cancelChoice?(turnId: string, choiceId: string): Promise<void>;
   close(): Promise<void>;
 }
 

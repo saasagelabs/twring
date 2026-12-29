@@ -3000,6 +3000,13 @@ new type in it would make the whole chat fail to load, and an older computer dro
 
 `OFFICE_FILES_ENABLED=false` refuses new ones. Those already in chats stay, and still open.
 
+An older server build works too. The type of such a file is in a column of its own (`files.newer_type`), and
+the older columns say sealed, opaque bytes, which every server leaves out of its lists. The message's own
+columns hold what an older app gets (the line of text), and the message itself is beside it in `meta.newer`,
+which an older server ignores and keeps. On that build the file shows as that line, and is not in the media
+list. It is not deleted, and is whole again on the newer build. A message still waiting to be sent goes to
+the agent with the line instead of the file, and a file uploaded but not yet sent is refused.
+
 ## ADR-073: An agent says how soon a message is needed (2026-12-29)
 
 **Status:** Accepted for 1.2.0 (owner, 2026-12-29)
@@ -3063,3 +3070,62 @@ Deploy the older server: it ignores the header. The owner's wait is in its own f
 (`ring-soon-wait.json`), because an older server sets aside a `ring-settings.json` row with a field it does
 not know, and Do Not Disturb and quiet hours with it. That file never changes shape. The older server does
 not read the wait, and Delete my data on it leaves that row (an account id and a number of seconds).
+
+## ADR-074: Questions answered with a tap, and an agent's commands after "/" (2026-12-29)
+
+**Status:** Accepted for 1.2.0 (owner, 2026-12-29)
+**Amends:** ADR-065 (`app_features` also says `choices`), ADR-073 (`FollowUpRings` also rings for a question)
+
+### Context
+
+An agent that needed one of a few answers wrote a numbered list, and the owner typed a number. In the
+meantime the turn said nothing, so Twring ended it after 2 minutes of silence while the agent still waited.
+And nobody knew which commands an agent has.
+
+### Decision
+
+- **A question is an event of its turn:** `choice.required`, with 2 to 10 answers. It is a card in the chat
+  (message kind `choice`), modelled on the typed-turn approval. It gives no permission: an approval stays an
+  approval.
+- **An answer reaches the agent at most once, for the question it was given to, from whoever is first.**
+  Everything that can end a question (a tap, typed words, its time, a new question, the owner moving on, the
+  agent, the turn's end) goes through one claim taken before anything is awaited. A later tap gets 409
+  `choice_settled` with the card as it is. An answer that may not have reached the agent is not sent again:
+  the card says the question ended. The app keeps no answer for later.
+- One tap sends a single choice. With `multiple`, Send does. "Something else" is a field in the card, so
+  the words can never be taken for a new message.
+- **Words typed in the message box while a question waits** are its answer when they are a label, a number, or
+  anything where the agent takes own words, as long as any message may be. The server decides, so every app version behaves the same. What
+  cannot be an answer (a file, a quoted reply, a slash command) ends the question and follows as a message.
+  A number or a label that comes just after another answer was given goes nowhere: it meant only that question.
+  Before this, such a message waited behind a turn that only its own timeout ended.
+- **The agent is always told.** `choice.cancel` says that no answer will come, so an agent that would wait an
+  hour goes on. A question ends at the latest 1 minute before the turn's 30 minutes, which leaves the agent
+  time to finish. The usual 2 minutes of silence start only when the question is over.
+- It notifies like a message, with the first line of the question, and rings once with the approval's rules.
+- **Used only when server, computer and app all say `choices`.** Otherwise the agent asks in text. An older
+  app beside a newer one reads the card as text with the numbered answers. Calls and private chats never get
+  one: the agent asks in words there.
+- **Hermes:** the plugin shows only `send_clarify` this way, and falls back to Hermes's own numbered text for
+  whatever does not fit. The model and session pickers stay text for now.
+- **Commands:** a computer lists them in `connector.hello` (`commands`), for display only. A bad list counts as
+  none. The app offers them after "/", and a tap fills the message box and never sends. They are held in memory
+  while the computer is connected. Hermes offers a fixed list of 13 everyday ones, so that nothing which
+  restarts it, changes its approvals or spends money is one tap away. Any other works when typed.
+- `CHAT_CHOICES_ENABLED` (on by default) switches both off.
+
+### Known limits
+
+- A settled question does not take back a notification already on a phone, as for approvals. Its ring stops.
+- Waits are in memory. A restart ends the turn, and its question shows as ended.
+- A Hermes that waits less than 10 seconds, or a label over 80 characters, means a question in text.
+
+### Rollback
+
+Set `CHAT_CHOICES_ENABLED=false`: computers go back to asking in text, and old cards stay readable.
+
+An older server build works too. A question is stored as the text an older app gets, an ordinary `agent_text`,
+with the card beside it in `meta.newer` (its words sealed), which an older server ignores and keeps. Whatever
+settles a card writes both. On that build an old question is text, and one that still waited can no longer be
+answered. The newer build shows the cards again, and closes any that still waited. A later kind of message
+gets the same from its entry in `DOWNGRADES`; one that needs its own column or table must do as much.

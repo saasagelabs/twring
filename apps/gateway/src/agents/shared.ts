@@ -1,7 +1,11 @@
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 
 import type { CredentialKeys } from '@twring/config/gateway';
-import { parseConnectorEndpoint, SCOPED_SESSIONS_FEATURE } from '@twring/contracts';
+import {
+  parseConnectorEndpoint,
+  SCOPED_SESSIONS_FEATURE,
+  type AgentCommand,
+} from '@twring/contracts';
 
 import type { AgentFactory } from '../calls/agents';
 import type { ConnectorHub } from '../connectors/hub';
@@ -185,13 +189,14 @@ export function visibleAgents(
 export function threadAgentAccess(
   stores: Stores,
   policy: EndpointPolicy,
-  hub: Pick<ConnectorHub, 'agentStatus' | 'supports' | 'controlCommands'>,
+  hub: Pick<ConnectorHub, 'agentStatus' | 'supports' | 'controlCommands' | 'commands'>,
   shared: SharedAgents | undefined,
 ): {
   agents: Pick<AgentRepository, 'get'>;
   agentFactory(userId: string, record: AgentRecord, control?: boolean): AgentFactory;
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
   controlCommands(record: AgentRecord): ReadonlySet<string>;
+  commands(record: AgentRecord): readonly AgentCommand[];
   computerSupports(record: AgentRecord, feature: string): boolean;
 } {
   return {
@@ -206,6 +211,13 @@ export function threadAgentAccess(
           ? parseConnectorEndpoint(record.endpoint_url)
           : undefined;
       return endpoint === undefined ? new Set() : hub.controlCommands(endpoint.connectorId);
+    },
+    commands: (record) => {
+      const endpoint =
+        record.protocol === 'cord-connector'
+          ? parseConnectorEndpoint(record.endpoint_url)
+          : undefined;
+      return endpoint === undefined ? [] : hub.commands(endpoint.connectorId);
     },
     computerSupports: (record, feature) => {
       const endpoint =

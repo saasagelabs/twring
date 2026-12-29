@@ -1,4 +1,10 @@
-import type { Agent, ThreadMessage, ThreadSummary, UserMessageStatus } from '@twring/contracts';
+import {
+  choiceAnswerText,
+  type Agent,
+  type ThreadMessage,
+  type ThreadSummary,
+  type UserMessageStatus,
+} from '@twring/contracts';
 import { filesPreview } from './files';
 
 export function callDuration(seconds: number): string {
@@ -48,7 +54,10 @@ export function rowLine(
   }
   return {
     text: rowSecondLine(message, opened),
-    tone: message?.kind === 'approval' && message.status === 'pending' ? 'accent' : 'normal',
+    tone:
+      (message?.kind === 'approval' || message?.kind === 'choice') && message.status === 'pending'
+        ? 'accent'
+        : 'normal',
   };
 }
 
@@ -74,6 +83,10 @@ export function rowSecondLine(message: ThreadMessage | null | undefined, opened?
       denied: 'Denied',
       expired: 'Expired: denied',
     }[message.status];
+  if (message.kind === 'choice')
+    return message.answer
+      ? `You: ${choiceAnswerText(message, message.answer)}`
+      : message.question.replace(/\s+/g, ' ');
   if (message.kind === 'call' || message.kind === 'ring') return rowLine(message).text;
   if (message.kind === 'notice' && message.code === 'new_session') return 'New conversation';
   return 'Say hello, or call.';

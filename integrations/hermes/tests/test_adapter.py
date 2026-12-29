@@ -69,7 +69,7 @@ class FakeTwring:
     def agent_frames(self):
         return [f["message"] for f in self.received if f.get("type") == "channel.message"]
 
-    async def wait_for(self, predicate, timeout=3.0):
+    async def wait_for(self, predicate, timeout=10.0):
         async def poll():
             while not any(predicate(m) for m in self.agent_frames()):
                 await asyncio.sleep(0.02)
@@ -3966,3 +3966,193 @@ async def test_hermes_itself_answers_status_and_stop(linked, runner, monkeypatch
         await until(lambda: frames(fake, "done", turn_id), timeout=60)
         status, words = await answered(fake, turn_id)
         assert status == "completed" and words.strip()
+
+
+# Questions with fixed answers, against Hermes's own clarify queue.
+
+takes_choices = pytest.mark.parametrize("server_features", [["choices"]], indirect=True)
+CITY = ["Chennai (Recommended)", "Pune"]
+
+
+class Asked:
+    """One question as Hermes asks it: registered, sent, then waited for on the agent's thread."""
+
+    def __init__(self, linked, monkeypatch, choices=CITY, wait_s=20, **more):
+        from tools import clarify_gateway
+
+        self.adapter, self.fake, _ = linked
+        self.gateway, self.choices, self.wait_s = clarify_gateway, choices, wait_s
+        self.sent = []
+        monkeypatch.setattr(clarify_gateway, "get_clarify_timeout", lambda: wait_s)
+
+        async def send(chat_id, content, *args, **kwargs):
+            self.sent.append(content)
+            return twring.SendResult(success=True)
+
+        monkeypatch.setattr(self.adapter, "send", send)
+        self.multi = more.get("multi", False)
+
+    async def ask(self, clarify_id="q1", question="Which city?"):
+        self.entry = self.gateway.register(clarify_id, TWRING_SESSION, question, self.choices, self.multi)
+        result = await self.adapter.send_clarify("owner", question, self.choices, clarify_id, TWRING_SESSION, None)
+        assert result.success
+        self.answer = asyncio.get_running_loop().run_in_executor(
+            None, self.gateway.wait_for_response, clarify_id, float(self.wait_s)
+        )
+
+    async def reply(self, kind="choice.answer", turn_id="t50", choice_id="q1", **fields):
+        await self.fake.agent({"type": kind, "turn_id": turn_id, "choice_id": choice_id, **fields})
+
+    def outcomes(self):
+        return [m["outcome"] for m in frames(self.fake, "choice.resolved")]
+
+
+async def choice_turn(linked, turn_id="t50", app=("choices",), surface="text"):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "plan", surface=surface, turn_id=turn_id, app_features=list(app))
+    await adapter.on_processing_start(event)
+    return event
+
+
+@takes_choices
+@pytest.mark.parametrize(
+    "multi, reply, answer",
+    [
+        (False, {"option_ids": ["o0"]}, "Chennai (Recommended)"),
+        (True, {"option_ids": ["o0", "o1"]}, '["Chennai (Recommended)", "Pune"]'),
+        (False, {"option_ids": [], "other": "2"}, "2"),
+        (True, {"option_ids": [], "other": "Neither"}, "Neither"),
+    ],
+)
+async def test_a_question_is_a_card_and_its_answer_reaches_hermes_once(linked, monkeypatch, multi, reply, answer):
+    await choice_turn(linked)
+    asked = Asked(linked, monkeypatch, multi=multi)
+    await asked.ask()
+    await asked.fake.wait_for(lambda m: m["type"] == "choice.required")
+    assert asked.sent == []
+    # An answer to another question, or to an option it never had, is not taken.
+    await asked.reply(choice_id="q0", option_ids=["o1"])
+    await asked.reply(turn_id="t9", option_ids=["o1"])
+    await asked.reply(option_ids=["o7"])
+    await asked.reply(**reply)
+    await asked.reply(option_ids=["o1"])
+    assert await asyncio.wait_for(asked.answer, 5) == answer
+    await asked.fake.wait_for(lambda m: m["type"] == "choice.resolved")
+    await asyncio.sleep(0.05)
+    assert asked.outcomes() == ["answered"]
+
+
+@takes_choices
+async def test_skip_typed_on_the_card_is_what_hermes_calls_skipped(linked, monkeypatch):
+    await choice_turn(linked)
+    asked = Asked(linked, monkeypatch)
+    await asked.ask()
+    await asked.reply(option_ids=[], other="Skip")
+    assert await asyncio.wait_for(asked.answer, 5) == getattr(asked.gateway, "SKIPPED", "Skip")
+
+
+@takes_choices
+@pytest.mark.parametrize("why", ["app", "call", "many", "long", "short wait", "second", "no entry"])
+async def test_a_question_the_card_cannot_show_goes_as_hermes_own_text(linked, monkeypatch, why):
+    await choice_turn(
+        linked, app=() if why == "app" else ("choices",), surface="call" if why == "call" else "text"
+    )
+    choices = {"many": [str(n) for n in range(11)], "long": ["x" * 81, "b"]}.get(why, CITY)
+    asked = Asked(linked, monkeypatch, choices=choices, wait_s=5 if why == "short wait" else 20)
+    if why == "second":
+        await asked.ask("q0")
+    if why == "no entry":
+        assert (await asked.adapter.send_clarify("owner", "Which?", CITY, "gone", TWRING_SESSION)).success
+    else:
+        await asked.ask()
+    await asyncio.sleep(0.05)
+    assert len(asked.sent) == 1
+    assert len(frames(asked.fake, "choice.required")) == (1 if why == "second" else 0)
+    asked.gateway.clear_session(TWRING_SESSION)
+
+
+async def test_an_older_server_is_never_sent_a_question_card(linked, monkeypatch):
+    await choice_turn(linked)
+    asked = Asked(linked, monkeypatch)
+    await asked.ask()
+    assert len(asked.sent) == 1 and frames(asked.fake, "choice.required") == []
+    asked.gateway.clear_session(TWRING_SESSION)
+
+
+@takes_choices
+@pytest.mark.parametrize("how, outcome", [("timeout", "expired"), ("reset", "cancelled"), ("typed", "answered")])
+async def test_a_question_hermes_ends_itself_closes_its_card(linked, monkeypatch, how, outcome):
+    await choice_turn(linked)
+    asked = Asked(linked, monkeypatch, wait_s=20)
+    asked.wait_s = 0.2 if how == "timeout" else 20
+    await asked.ask()
+    if how == "reset":
+        asked.gateway.clear_session(TWRING_SESSION)
+    elif how == "typed":
+        asked.gateway.resolve_gateway_clarify("q1", "Pune")
+    await asyncio.wait_for(asked.answer, 5)
+    retire = getattr(type(asked.adapter), "retire_clarify_card")  # as Hermes looks for it
+    await retire(asked.adapter, "other", "Expired")
+    await retire(asked.adapter, "q1", "Expired")
+    await retire(asked.adapter, "q1", "Expired")
+    await asked.fake.wait_for(lambda m: m["type"] == "choice.resolved")
+    assert asked.outcomes() == [outcome]
+
+
+@takes_choices
+async def test_a_tap_that_comes_after_hermes_gave_up_says_so(linked, monkeypatch):
+    await choice_turn(linked)
+    asked = Asked(linked, monkeypatch)
+    asked.wait_s = 0.1
+    await asked.ask()
+    assert await asyncio.wait_for(asked.answer, 5) is None
+    await asked.reply(option_ids=["o0"])
+    await asked.fake.wait_for(lambda m: m["type"] == "choice.resolved")
+    assert asked.outcomes() == ["expired"]
+
+
+@takes_choices
+async def test_a_question_twring_withdraws_frees_hermes_and_the_next_one_can_follow(linked, monkeypatch):
+    await choice_turn(linked)
+    asked = Asked(linked, monkeypatch)
+    await asked.ask()
+    await asked.reply("choice.cancel")
+    assert await asyncio.wait_for(asked.answer, 5) == ""
+    await asked.adapter.retire_clarify_card("q1", "Expired")
+    assert asked.outcomes() == []
+    await asked.ask("q2")
+    await asked.reply(choice_id="q2", option_ids=["o1"])
+    assert await asyncio.wait_for(asked.answer, 5) == "Pune"
+
+
+@takes_choices
+async def test_a_dropped_link_leaves_hermes_waiting_for_a_typed_answer(linked, monkeypatch):
+    await choice_turn(linked)
+    asked = Asked(linked, monkeypatch)
+    await asked.ask()
+    asked.fake.connected.clear()
+    await asked.fake.socket.close(code=1012)
+    await until(lambda: asked.adapter._choice is None)
+    assert not asked.answer.done() and asked.entry.awaiting_text
+    asked.gateway.resolve_gateway_clarify("q1", "Pune")
+    assert await asyncio.wait_for(asked.answer, 5) == "Pune"
+
+
+@takes_choices
+async def test_a_stopped_turn_takes_no_more_answers(linked, monkeypatch):
+    await choice_turn(linked)
+    asked = Asked(linked, monkeypatch)
+    await asked.ask()
+    await asked.fake.agent({"type": "turn.cancel", "turn_id": "t50", "reason": "superseded"})
+    await until(lambda: asked.adapter._choice is None)
+    await asked.reply(option_ids=["o0"])
+    await asyncio.sleep(0.05)
+    assert asked.entry.response is None and asked.outcomes() == []
+    asked.gateway.clear_session(TWRING_SESSION)
+
+
+async def test_the_link_lists_hermes_own_commands(linked):
+    commands = linked[1].received[0]["commands"]
+    names = [one["name"] for one in commands]
+    assert names[:4] == ["new", "stop", "status", "help"] and not {"restart", "update", "yolo"} & set(names)
+    assert all(0 < len(one["description"]) <= 80 for one in commands)

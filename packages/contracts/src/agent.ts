@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
 import {
+  choiceOptionsSchema,
+  choiceQuestionSchema,
+  MAX_CHOICE_EXPIRES_IN_S,
+  MIN_CHOICE_EXPIRES_IN_S,
+} from './choices';
+import {
   fileIdSchema,
   fileMimeTypeSchema,
   MAX_FILE_NAME_CHARS,
@@ -132,6 +138,36 @@ export const agentEventSchema = z.discriminatedUnion('type', [
     decision: z.enum(['approve', 'deny']),
     by: z.enum(['owner', 'timeout', 'cancelled']),
   }),
+  /**
+   * A question with fixed answers (ADR-074). Only in a typed turn whose `user.turn` had `choices` in
+   * `app_features`; anywhere else Twring answers `choice.cancel`. The agent waits for the answer.
+   */
+  z.object({
+    type: z.literal('choice.required'),
+    ...base,
+    choice_id: id,
+    question: choiceQuestionSchema,
+    options: choiceOptionsSchema,
+    /** Several answers may be picked. */
+    multiple: z.boolean().optional(),
+    /** The person may answer in their own words. */
+    other: z.boolean().optional(),
+    /** How long the agent waits, in seconds. A value out of range counts as absent. */
+    expires_in_s: z
+      .number()
+      .int()
+      .min(MIN_CHOICE_EXPIRES_IN_S)
+      .max(MAX_CHOICE_EXPIRES_IN_S)
+      .optional()
+      .catch(undefined),
+  }),
+  /** The agent stopped waiting for this question, with or without an answer. */
+  z.object({
+    type: z.literal('choice.resolved'),
+    ...base,
+    choice_id: id,
+    outcome: z.enum(['answered', 'cancelled', 'expired']),
+  }),
   z.object({
     type: z.literal('error'),
     ...base,
@@ -221,7 +257,7 @@ export interface UserTurn {
   surface?: 'call' | 'text';
   /** A command sent while another turn of this chat runs (ADR-065); typed turns only. */
   delivery?: 'control';
-  /** What the owner's app can show, for an agent that knows it too (`approval_detail`). */
+  /** What the owner's app can show, for an agent that knows it too (`approval_detail`, `choices`). */
   appFeatures?: string[];
   /** Files the owner attached (typed turns only), as signed links. */
   attachments?: TurnAttachment[];

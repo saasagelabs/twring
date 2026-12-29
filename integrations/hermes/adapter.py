@@ -59,6 +59,8 @@ try:  # loaded by Hermes as a package
         approval_choice,
         approval_detail,
         approval_required,
+        choice_required,
+        command_list,
         RESTART_CLOSE_CODES,
         backoff_delays,
         pairing_revoked,
@@ -75,6 +77,7 @@ try:  # loaded by Hermes as a package
         tool_status,
         typed_approval_required,
         APPROVAL_DETAIL,
+        CHOICES,
         MAX_APPROVAL_DESCRIPTION,
         MAX_APPROVAL_DETAIL,
     )
@@ -120,6 +123,8 @@ except ImportError:  # loaded directly (tests)
         approval_choice,
         approval_detail,
         approval_required,
+        choice_required,
+        command_list,
         RESTART_CLOSE_CODES,
         backoff_delays,
         pairing_revoked,
@@ -136,6 +141,7 @@ except ImportError:  # loaded directly (tests)
         tool_status,
         typed_approval_required,
         APPROVAL_DETAIL,
+        CHOICES,
         MAX_APPROVAL_DESCRIPTION,
         MAX_APPROVAL_DETAIL,
     )
@@ -196,6 +202,16 @@ NOT_FRESH_NOTE = (
 NOT_FRESH_BUSY_NOTE = NOT_FRESH_NOTE.replace(
     "could not start.", "could not start because you are still working on something."
 )
+
+
+class Choice:
+    """The question a typed turn shows as a card, while Hermes waits for its answer."""
+
+    def __init__(self, turn: TurnState, choice_id: str, labels: dict[str, str], entry: Any) -> None:
+        self.turn = turn
+        self.choice_id = choice_id
+        self.labels = labels  # option id -> the choice exactly as Hermes gave it
+        self.entry = entry  # Hermes's own record of the wait: it keeps the answer
 
 
 class FreshBox:
@@ -396,6 +412,8 @@ class TwringAdapter(BasePlatformAdapter):
         self._stopping = False
         self._fatal: Optional[tuple[str, str]] = None
         self._server_takes_detail = False  # this link's server said `approval_detail`
+        self._server_takes_choices = False  # and `choices`
+        self._choice: Optional[Choice] = None  # Twring takes one question a turn, and Hermes asks one
         self._channels: dict[str, str] = {}  # channel -> agent session id (once hello'd)
         self._call_ids: dict[str, str] = {}  # channel -> the call or typed message it carries
         self._turns: dict[str, TurnState] = {}  # turn key -> turn still owed an answer
@@ -549,7 +567,7 @@ class TwringAdapter(BasePlatformAdapter):
                     open_timeout=15,
                 ) as ws:
                     self._ws = ws
-                    await self._send({**connector_hello(PLUGIN_VERSION)})
+                    await self._send({**connector_hello(PLUGIN_VERSION, _hermes_commands())})
                     async for raw in ws:
                         frame = parse_frame(raw)
                         if frame is None:
@@ -558,6 +576,7 @@ class TwringAdapter(BasePlatformAdapter):
                             delays = backoff_delays()
                             connected = True
                             self._server_takes_detail = says(frame.get("features"), APPROVAL_DETAIL)
+                            self._server_takes_choices = says(frame.get("features"), CHOICES)
                             self._ready.set()
                             self._mark_connected()
                             continue
@@ -576,7 +595,8 @@ class TwringAdapter(BasePlatformAdapter):
                 logger.debug("Twring: link dropped", exc_info=True)
             finally:
                 self._ws = None
-                self._server_takes_detail = False  # the next one may be an older server
+                # The next one may be an older server.
+                self._server_takes_detail = self._server_takes_choices = False
             if close_code == CLOSE_REVOKED:
                 self._fatal = ("revoked", "This computer was removed in the Twring app. Run `hermes twring link` again.")
             elif close_code == CLOSE_REPLACED:
@@ -629,6 +649,7 @@ class TwringAdapter(BasePlatformAdapter):
         for key, turn in list(self._turns.items()):
             if not turn.finished:
                 self._orphan_text.setdefault(key, "")
+        self._choice = None  # Hermes goes on waiting: the owner's next message answers it, as before
         self._deny_lost_cards()
         self._release_call_approvals()
         self._end_holds()
@@ -697,6 +718,10 @@ class TwringAdapter(BasePlatformAdapter):
             await self._on_turn_cancel(channel, message)
         elif kind == "approval.decision":
             await self._on_approval_decision(message)
+        elif kind == "choice.answer":
+            await self._on_choice_answer(channel, message)
+        elif kind == "choice.cancel":
+            await self._on_choice_cancel(channel, message)
 
     def _hung_up(self, key: str, turn: TurnState) -> None:
         if key not in self._orphan_text:  # not after a dropped link, or a second time
@@ -727,6 +752,7 @@ class TwringAdapter(BasePlatformAdapter):
         await self._emit(turn, turn.finish("cancelled"))
         if turn.surface == "text":
             self._drop_chat_approvals(key)
+            self._take_choice(turn)
         if key in self._awaiting:  # Hermes already returned from it: nothing to stop
             self._awaiting.pop(key, None)
             self._turns.pop(key, None)
@@ -837,6 +863,7 @@ class TwringAdapter(BasePlatformAdapter):
     async def _close_stopped(self, turns: dict[str, TurnState]) -> None:
         closing: list[tuple[TurnState, list[dict[str, Any]]]] = []
         for key, turn in turns.items():
+            self._take_choice(turn)  # Hermes ends its own wait as it stops
             events = []
             for approval_id, (_, turn_key, waiting) in list(self._approvals.items()):
                 if turn_key == key:  # not run: Hermes ends its own wait as it stops
@@ -1192,6 +1219,9 @@ class TwringAdapter(BasePlatformAdapter):
         turn.takes_detail = (
             surface == "text" and self._server_takes_detail and says(message.get("app_features"), APPROVAL_DETAIL)
         )
+        turn.takes_choices = (
+            surface == "text" and self._server_takes_choices and says(message.get("app_features"), CHOICES)
+        )
         self._turns[key] = turn
         logger.info("Twring: %s turn %s on %s", surface, turn_id, channel)
         if not self._message_handler:
@@ -1391,6 +1421,52 @@ class TwringAdapter(BasePlatformAdapter):
                 extra=getattr(self.config, "extra", None),
             )
         )
+
+    async def _on_choice_answer(self, channel: str, message: dict[str, Any]) -> None:
+        """Gives Hermes the owner's answer to the card it waits on, in the form its own chat gives one."""
+        choice = self._choice_named(channel, message)
+        if choice is None:
+            return
+        ids, other = message.get("option_ids"), message.get("other")
+        picked = [choice.labels[one] for one in ids if one in choice.labels] if isinstance(ids, list) else []
+        if picked:
+            multiple = bool(getattr(choice.entry, "multi_select", False))
+            answer = json.dumps(picked, ensure_ascii=False) if multiple else picked[0]
+        elif isinstance(other, str) and other.strip():
+            answer = _own_words(other.strip())
+        else:
+            return
+        self._choice = None
+        answered = _answer_clarify(choice.choice_id, answer)
+        logger.info("Twring: a question was answered on the phone (%s)", "taken" if answered else "too late")
+        await self._close_choice(choice, "answered" if answered else "expired")
+
+    async def _on_choice_cancel(self, channel: str, message: dict[str, Any]) -> None:
+        """The card can no longer be answered (its time ran out, or the owner wrote something else):
+        Hermes goes on without an answer rather than wait for one nobody can give."""
+        choice = self._choice_named(channel, message)
+        if choice is not None:
+            self._choice = None
+            _answer_clarify(choice.choice_id, "")
+            self.resume_typing_for_chat(CHAT_ID)
+
+    def _choice_named(self, channel: str, message: dict[str, Any]) -> Optional[Choice]:
+        choice = self._choice
+        named = (channel, message.get("turn_id"), message.get("choice_id"))
+        if choice is None or named != (choice.turn.channel, choice.turn.turn_id, choice.choice_id):
+            return None
+        return choice
+
+    def _take_choice(self, turn: TurnState) -> None:
+        if self._choice is not None and self._choice.turn is turn:
+            self._choice = None
+
+    async def _close_choice(self, choice: Choice, outcome: str) -> None:
+        self.resume_typing_for_chat(CHAT_ID)  # paused by Hermes while it asked
+        if not choice.turn.finished:
+            await self._emit(
+                choice.turn, [choice.turn.event("choice.resolved", choice_id=choice.choice_id, outcome=outcome)]
+            )
 
     # ── Hermes → Twring ───────────────────────────────────────────────────────────────────────
 
@@ -1911,6 +1987,59 @@ class TwringAdapter(BasePlatformAdapter):
         await self._emit(turn, [approval_required(turn, prompt.request_id, prompt.command, prompt.description)])
         return SendResult(success=True, message_id=prompt.request_id)
 
+    async def send_clarify(self, chat_id: str, question: str, choices: Optional[list], clarify_id: str,
+                           session_key: str, metadata: Optional[dict[str, Any]] = None) -> SendResult:
+        """Hermes's question with fixed answers, as a card on the typed turn it was asked in. Wherever
+        the card would not do (a call, an older app or server, a part that does not fit) Hermes asks in
+        its own numbered text, as it always did."""
+        if choices and await self._ask_choice(str(question or ""), list(choices), clarify_id, session_key):
+            return SendResult(success=True, message_id=clarify_id)
+        return await super().send_clarify(chat_id, question, choices, clarify_id, session_key, metadata)
+
+    async def _ask_choice(self, question: str, choices: list, clarify_id: str, session_key: str) -> bool:
+        turn = self._turn_for()
+        if turn is None or turn.finished or not turn.takes_choices or not _is_twring_session(session_key):
+            return False
+        if _turn_key(turn.channel, turn.turn_id) in self._orphan_text:
+            return False
+        if self._choice is not None and not self._choice.turn.finished:
+            return False
+        try:
+            from tools import clarify_gateway
+
+            entry = clarify_gateway._entries.get(clarify_id)
+            wait_s = float(clarify_gateway.get_clarify_timeout())
+            card = choice_required(
+                turn, clarify_id, question, choices, multiple=bool(entry.multi_select), expires_in_s=wait_s
+            )
+            # So that words typed after a dropped link still answer it, as they do Hermes's own text.
+            if card is None or entry.event.is_set() or not clarify_gateway.mark_awaiting_text(clarify_id):
+                return False
+        except Exception as error:  # a Hermes that keeps its questions another way
+            logger.info("Twring: a question goes out as text (%s)", type(error).__name__)
+            return False
+        labels = {option["id"]: str(label).strip() for option, label in zip(card["options"], choices)}
+        self._choice = choice = Choice(turn, clarify_id, labels, entry)
+        if await self._emit(turn, [card]):
+            return True
+        if self._choice is choice:
+            self._choice = None
+        return False
+
+    async def retire_clarify_card(self, clarify_id: str, notice: str = "") -> None:
+        """Hermes says a question is over without a tap: its time ran out, the owner typed the answer
+        to it, or they wrote something else. Hermes counts on the card being gone before the first await."""
+        choice = self._choice
+        if choice is None or choice.choice_id != clarify_id:
+            return
+        self._choice = None
+        answer = getattr(choice.entry, "response", None)
+        if answer is None:
+            outcome = "expired"
+        else:  # Hermes marks a question it withdrew or skipped with a NUL
+            outcome = "cancelled" if answer == "" or str(answer).startswith("\x00") else "answered"
+        await self._close_choice(choice, outcome)
+
     async def _ask_in_chat(self, turn: TurnState, prompt: ExecApprovalPrompt) -> SendResult:
         """Shows Hermes's own approval as the typed turn's card. False sends Hermes's text prompt
         instead: the card holds the whole command, or opens to it, or is not used."""
@@ -2154,6 +2283,36 @@ class ApprovalWaiter:
 
 def _is_twring_session(session_key: str) -> bool:
     return "twring" in str(session_key).split(":")
+
+
+def _answer_clarify(clarify_id: str, answer: str) -> bool:
+    """False when Hermes no longer waits for this answer."""
+    try:
+        from tools.clarify_gateway import resolve_gateway_clarify
+
+        return bool(resolve_gateway_clarify(clarify_id, answer))
+    except Exception as error:
+        logger.warning("Twring: could not answer a question (%s)", type(error).__name__)
+        return False
+
+
+def _own_words(text: str) -> str:
+    """A newer Hermes tells the owner they may answer "skip", and has its own mark for it."""
+    from tools import clarify_gateway
+
+    word = getattr(clarify_gateway, "SKIP_WORD", None)
+    return getattr(clarify_gateway, "SKIPPED", text) if word and text.casefold() == word else text
+
+
+def _hermes_commands() -> list[dict[str, str]]:
+    """What the chat offers after "/". A Hermes that does not list its commands offers none."""
+    try:
+        from hermes_cli.commands import COMMAND_REGISTRY
+
+        return command_list(COMMAND_REGISTRY)
+    except Exception as error:
+        logger.info("Twring: no list of commands (%s)", type(error).__name__)
+        return []
 
 
 def _answer(waiting: Optional[concurrent.futures.Future], answer: Optional[str]) -> None:

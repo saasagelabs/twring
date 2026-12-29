@@ -124,6 +124,8 @@ type AgentEvent =
   | AgentToolEnd
   | AgentApprovalRequired
   | AgentApprovalResolved
+  | AgentChoiceRequired
+  | AgentChoiceResolved
   | AgentError
   | AgentDone;
 ```
@@ -336,6 +338,58 @@ Disturb, quiet hours, minutes, hourly limit, one ring at a time): a ring refused
 not tried again. There is never a second notification. The ring stops as soon as the card settles. The notification and
 the ring carry the title only, so put the command in `description`, not in `title`.
 
+### A question with fixed answers (ADR-074)
+
+In a typed turn an agent can ask a question whose answers the owner taps:
+
+```json
+{
+  "type": "choice.required",
+  "event_id": "evt_21",
+  "turn_id": "turn_123",
+  "choice_id": "q_7",
+  "question": "Which branch should I deploy?",
+  "options": [
+    { "id": "main", "label": "main" },
+    { "id": "beta", "label": "beta" }
+  ],
+  "multiple": false,
+  "other": true,
+  "expires_in_s": 600
+}
+```
+
+**Who may use it.** All three sides say `choices`, or it is not used: the server in
+`connector.ready.features`, the computer in `connector.hello.features`, and the owner's app, which the
+agent hears as `choices` in `user.turn.app_features`. Otherwise ask in the text of the reply.
+
+**Limits** (in UTF-16 units): `question` 1 to 500; 2 to 10 `options`; `id` `^[a-z0-9_]{1,32}$`; `label` 1
+to 80 on one line. Ids and labels must differ. `multiple` lets the owner pick several, `other` lets them
+answer in their own words (up to 500 characters on the card, 4,000 in the message box). `expires_in_s` is 10 to 1800 seconds, 600 when absent or out
+of range. Never cut a label to make it fit: ask in text instead.
+
+**What comes back**, on the same turn, exactly one of:
+
+- `{ "type": "choice.answer", "turn_id", "choice_id", "option_ids": ["main"] }`, or with
+  `"option_ids": []` and `"other": "the owner's own words"`.
+- `{ "type": "choice.cancel", "turn_id", "choice_id" }`: no answer will come. Its time ran out, the owner
+  wrote about something else or removed the card, a new question took its place, the question was refused
+  (malformed, on a call, in a private chat, or not declared as above), or more than 50 were asked in one turn.
+- nothing, when the turn itself ends or the link drops.
+
+Go on with the turn after either one. When the agent stops waiting by itself, or the question was answered
+somewhere else, send `{ "type": "choice.resolved", "choice_id", "outcome" }` with `answered`, `cancelled`
+or `expired`, so that the card closes. When an answer arrives after the agent gave up, send `expired`: the
+card then says so instead of showing the answer as given.
+
+- One question waits at a time in a turn. While it waits the turn may be silent; the whole turn still ends
+  after 30 minutes, so a question ends at the latest 1 minute before that.
+- What the owner types in the chat while a question waits is its answer when it is an option's label or
+  number, or any words where `other` is true. Files, a quoted reply and a slash command are not: the
+  question is then cancelled and the message follows as usual. A control command (`/stop`) leaves it.
+- It notifies like a message (the first line of the question) and rings once if nobody answers, with the
+  same rules as an approval below.
+
 ### Example done
 
 ```json
@@ -497,6 +551,7 @@ Twring → agent:
 | --- | --- | --- |
 | `session.hello` | `protocol` (`cord-agent/1`), `session_id`, `call_id`, `capabilities_requested[]` | First frame after the upgrade |
 | `user.turn` | `session_id`, `turn_id`, `text`, `started_at`, `committed_at`, optional `surface` (`call` or `text`; absent means `call`), optional `attachments`, optional `delivery` (`control`: see "Control turns"), optional `app_features` (what the owner's app can show, e.g. `approval_detail`: see "A request too long for its card" in section 7) | Once per committed turn. It is never resent, even after a reconnect |
+| `choice.answer`, `choice.cancel` | `turn_id`, `choice_id`, and for an answer `option_ids`, `other?` | After a `choice.required`, once: see "A question with fixed answers" in section 7 |
 | `turn.cancel` | `turn_id`, `reason` (`superseded`, `barge_in`, `call_ended`, `timeout`) | Twring stopped listening to a turn, and only when the agent declared `cancel` |
 | `ping` | `id` | Every 20 s when idle |
 
@@ -638,7 +693,7 @@ Socket: `wss://<gateway>/v1/connectors/socket` with `Authorization: Bearer <toke
 
 | Direction | Frame |
 | --- | --- |
-| connector → gateway, first | `{ type: "connector.hello", protocol: "cord-relay/1", agent_protocol: "cord-agent/1", agents, version?, features?, control_commands? }` (within 10 s, or close 4400). A refused hello also closes 4400, with the close reason `duplicate_agent_ids`, `too_many_agents`, `invalid_agents`, `unsupported_protocol` or `invalid_hello`: the connector tells the person what is wrong and keeps retrying |
+| connector → gateway, first | `{ type: "connector.hello", protocol: "cord-relay/1", agent_protocol: "cord-agent/1", agents, version?, features?, control_commands?, commands? }` (within 10 s, or close 4400). A refused hello also closes 4400, with the close reason `duplicate_agent_ids`, `too_many_agents`, `invalid_agents`, `unsupported_protocol` or `invalid_hello`: the connector tells the person what is wrong and keeps retrying |
 | gateway → connector | `{ type: "connector.ready", protocol, connector_id, name }` |
 | gateway → connector | `{ type: "channel.open", channel, agent }`: one call to local agent `agent` |
 | both | `{ type: "channel.message", channel, message }`: one `cord-agent/1` frame |
@@ -651,6 +706,8 @@ Rules: frames sent after the hello and before `connector.ready` are kept (at mos
 **How soon a message is needed (ADR-073).** A client may send `twring-urgency: normal | soon | urgent` with `POST /v1/connectors/messages` (a header, because older servers refuse an unknown body field and ignore this). `normal` is a notification without a sound. `soon` is a notification and, if the message is still unread after the owner's chosen wait (2 minutes unless they changed it), one ring that opens the chat. `urgent` rings now with the message's first sentence, and is a notification where that ring is refused. With the chat on screen it rings only if the owner leaves the message unread. Neither rings through Do Not Disturb or quiet hours, and both count toward six rings an hour. The result of work from a call (`call_turn`) never rings for an owner who chose a message for finished work. The answer then also has `ring`: `now`, `later` (once, if it is still unread and rings are allowed then) or `no` (also when it is already known that no ring could come at that time). No header, or a word the server does not know: an ordinary notification and no `ring`. A private chat ignores the urgency. The connected-app tool `message_me` takes the same words as `urgency`.
 
 **Approvals outside a call (ADR-047).** A connector may ask the owner to allow one action with `POST /v1/connectors/approvals` (`Idempotency-Key` equal to `request_id`; body `{local_agent, request_id, title, description, detail?, origin_label?, expires_in_s}`; `detail` is the full text of a request too long for the card, section 7, and only for a server that said `approval_detail`). It answers `201 {approval_id, status, expires_at}` for a new approval and `200` with the same body for a repeat. `GET /v1/connectors/approvals/:approvalId?wait=0..25` long-polls for `pending | allowed | denied | expired`; `DELETE` withdraws it (204). Refusals: 404 `agent_not_saved`, 409 `approval_private_chat`, 409 `approvals_full` (3 pending per agent), 409 `approval_needs_app_update` (`detail`, and the owner's app cannot show it; nothing was created, so ask on the computer), 409 `invalid_request` (the `request_id` was used for another title, description or `detail`), 403 `session_scoped` (shared computer), 404 `not_found`, 429 `rate_limited` (30 a minute per connector). The card notifies at once and rings later, if nobody answers, by the same rule as a card in a typed turn (section 7). The phone answers on `POST /v1/agents/:agentId/approvals/:messageId`; a restart expires every pending approval.
+
+**Commands for the chat's menu (ADR-074).** `commands` in `connector.hello` is an optional list of at most 50 `{ name, description }`, for every agent on the link: `name` without the slash, `^[a-z][a-z0-9_]{0,31}$`, `description` at most 80 characters. When the owner types `/` in the chat, the app offers them; a tap puts `/name ` in the message box and sends nothing. A malformed list counts as absent and never refuses the link; a repeated hello replaces it. An older server ignores the field. It says nothing about when a command may run: that is `control_commands`.
 
 **Control turns (ADR-065).** A connector may name the commands its agent takes while it works: `control_commands` in `connector.hello`, at most 16 names without the slash, each `^[a-z][a-z0-9_]{0,31}$`, for every agent on the link. A malformed list counts as absent and never refuses the link; a repeated hello replaces it. A typed message that starts with a declared command while a typed turn of that chat runs is then sent at once, as a `user.turn` with `surface: "text"` and `delivery: "control"`, on a channel of its own beside the running turn's.
 

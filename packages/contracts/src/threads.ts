@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { agentIdSchema } from './agents';
 import { MAX_ACTIVITY_LABEL_CHARS, MAX_APPROVAL_DETAIL_CHARS } from './agent';
+import { choiceAnswerSchema, choiceOptionsSchema, MAX_CHOICE_QUESTION_CHARS } from './choices';
 import { attachmentSchema, fileIdSchema, MAX_ATTACHMENTS_PER_MESSAGE } from './files';
 import {
   MAX_SEALED_BODY_CHARS,
@@ -154,6 +155,20 @@ export const threadMessageSchema = z.discriminatedUnion('kind', [
      */
     detail_chars: z.number().int().min(1).max(MAX_APPROVAL_DETAIL_CHARS).optional(),
   }),
+  /** A question with fixed answers (ADR-074). Older apps are sent it as an `agent_text`. */
+  z.object({
+    ...common,
+    kind: z.literal('choice'),
+    choice_id: z.string().max(128),
+    question: z.string().max(MAX_CHOICE_QUESTION_CHARS),
+    options: choiceOptionsSchema,
+    multiple: z.boolean().optional(),
+    other: z.boolean().optional(),
+    status: z.enum(['pending', 'answered', 'expired', 'cancelled']),
+    expires_at: z.iso.datetime(),
+    /** Only once answered. */
+    answer: choiceAnswerSchema.optional(),
+  }),
   z.object({ ...common, kind: z.literal('notice'), code: z.literal('new_session') }),
   /**
    * A private chat message (ADR-044): only the paired phone and computer can open `sealed`.
@@ -288,7 +303,8 @@ export type SendSealedMessageRequest = z.infer<typeof sendSealedMessageRequestSc
 export const setPrivateRequestSchema = z.object({ on: z.boolean() }).strict();
 /**
  * Header the app sends to say what it can show, comma separated: `sealed_chat` (it can seal and
- * open messages), `approval_detail` (it shows the full text of a long approval).
+ * open messages), `approval_detail` (it shows the full text of a long approval),
+ * `choices` (it shows a question with its answers to tap).
  */
 export const CLIENT_FEATURES_HEADER = 'x-twring-features';
 export const voiceNoteQuerySchema = z

@@ -82,6 +82,9 @@ import {
   type StartTrialRequest,
   taskListResponseSchema,
   type Task,
+  agentCommandsResponseSchema,
+  type AgentCommand,
+  type ChoiceAnswer,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -231,6 +234,15 @@ export interface TwringApi {
   ): Promise<ThreadMessage>;
   /** The full text of a long request (ADR-065), only while its card waits. Never kept. */
   approvalDetail?(agentId: string, messageId: string, signal?: AbortSignal): Promise<string>;
+  /** Answers a question with fixed answers (ADR-074); 409 with the card as it is once it ended. */
+  answerChoice?(
+    agentId: string,
+    messageId: string,
+    answer: ChoiceAnswer,
+    signal?: AbortSignal,
+  ): Promise<ThreadMessage>;
+  /** The agent's own commands (ADR-074); 404 on a server from before them. */
+  listCommands?(agentId: string, signal?: AbortSignal): Promise<AgentCommand[]>;
   /** A private chat's approval (C3 #11): the answer goes sealed, the server only relays it. */
   decideSealedApproval(
     agentId: string,
@@ -946,6 +958,22 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
           { signal, features: true },
         ),
       ).detail;
+    },
+    async answerChoice(agentId, messageId, answer, signal) {
+      return parse(
+        z.object({ message: threadMessageSchema }),
+        await request('POST', `${agentPath(agentId)}/choices/${encodeURIComponent(messageId)}`, {
+          body: answer,
+          signal,
+          features: true,
+        }),
+      ).message;
+    },
+    async listCommands(agentId, signal) {
+      return parse(
+        agentCommandsResponseSchema,
+        await request('GET', `${agentPath(agentId)}/commands`, { signal }),
+      ).commands;
     },
     async decideSealedApproval(agentId, messageId, sealed, signal) {
       return parse(

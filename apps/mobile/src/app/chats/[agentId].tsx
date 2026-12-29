@@ -51,6 +51,8 @@ import { ChatApproval, ChatSealedApproval } from '@/components/chat/ChatApproval
 import { CallCard } from '@/components/chat/CallCard';
 import { CallTasks } from '@/components/chat/CallTasks';
 import { CallTranscript } from '@/components/chat/CallTranscript';
+import { ChatChoice } from '@/components/chat/ChatChoice';
+import { CommandMenu } from '@/components/chat/CommandMenu';
 import { Composer } from '@/components/chat/Composer';
 import { DateSeparator } from '@/components/chat/DateSeparator';
 import { NewReplyPill, UnreadDivider } from '@/components/chat/NewReplyPill';
@@ -89,7 +91,13 @@ import { STATUS_POLL_MS, useResource } from '@/hooks/useResource';
 import { bottomEdge } from '@/theme/edges';
 import { font } from '@/theme/fonts';
 import { type, usePalette } from '@/theme/tokens';
-import { chatController, useAgentTasks, useChat, useDraft } from '@/threads/chats';
+import {
+  chatController,
+  useAgentCommands,
+  useAgentTasks,
+  useChat,
+  useDraft,
+} from '@/threads/chats';
 import { canRetry } from '@/threads/outbox';
 import {
   firstUnreadSeq,
@@ -201,6 +209,7 @@ export default function ChatScreen() {
   const [draft, setDraft] = useDraft(id);
   // The agent's work list (ADR-064): always empty for a private chat or an older server.
   const tasks = useAgentTasks(id);
+  const commands = useAgentCommands(id, draft === '/');
   const [workView, setWorkView] = useState<WorkView>();
   const [focusRequest, setFocusRequest] = useState(0);
   /** The long request whose full text is open. */
@@ -350,6 +359,7 @@ export default function ChatScreen() {
   const lastUser = latestOwn(messages);
   const working = !!chat.state.progress || lastUser?.working === true;
   const asking = messages.some((m) => m.kind === 'approval' && m.status === 'pending');
+  const questioning = messages.some((m) => m.kind === 'choice' && m.status === 'pending');
   // Only from the live chat, which signing out, clearing or another chat empties: the text goes too.
   const fullRequest = chat.state.messages.find(
     (m): m is Extract<ThreadMessage, { kind: 'approval' }> =>
@@ -626,6 +636,7 @@ export default function ChatScreen() {
     working,
     activity: chat.state.progress?.activity,
     asking,
+    questioning,
     pending: latestPending,
     latest: lastUser,
   });
@@ -815,6 +826,14 @@ export default function ChatScreen() {
             Keyboard.dismiss(); // it could stay up over Allow and Deny
             setFullRequestId(message.id);
           }}
+        />
+      );
+    if (message.kind === 'choice')
+      return (
+        <ChatChoice
+          message={message}
+          name={name}
+          onAnswer={(answer) => chat.answerChoice(message.id, answer)}
         />
       );
     if (message.kind === 'notice' && message.code === 'new_session')
@@ -1162,6 +1181,16 @@ export default function ChatScreen() {
                 from={replyTo.from}
                 text={replyTo.text}
                 onCancel={() => setReplyTo(undefined)}
+              />
+            )}
+            {!onCall && !chat.private && (
+              <CommandMenu
+                commands={commands}
+                draft={draft}
+                onPick={(text) => {
+                  setDraft(text);
+                  setFocusRequest((count) => count + 1);
+                }}
               />
             )}
             <Composer

@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => {
     consent,
     phoneOnline: true,
     tasks: [] as unknown[],
+    commands: [{ name: 'help', description: 'Show help' }],
     draft: '',
     setDraft: vi.fn(),
     effects: [] as (() => unknown)[],
@@ -151,6 +152,8 @@ for (const [path, name] of [
   ['chat/Bubble', 'Bubble'],
   ['chat/ApprovalSheet', 'ApprovalSheet'],
   ['chat/ChatApproval', 'ChatApproval'],
+  ['chat/ChatChoice', 'ChatChoice'],
+  ['chat/CommandMenu', 'CommandMenu'],
   ['chat/CallCard', 'CallCard'],
   ['chat/CallTasks', 'CallTasks'],
   ['chat/CallTranscript', 'CallTranscript'],
@@ -221,6 +224,7 @@ vi.mock('@/threads/chats', () => ({
   chatController: () => undefined,
   useChat: () => mocks.chat,
   useAgentTasks: () => mocks.tasks,
+  useAgentCommands: () => mocks.commands,
   useDraft: () => [mocks.draft, mocks.setDraft],
 }));
 vi.mock('@/threads/scroll-state', () => ({
@@ -290,6 +294,7 @@ function setChat(input: { private: boolean; messages: ThreadMessage[]; opened?: 
     loadUntil: vi.fn(() => Promise.resolve('found')),
     deleteMessage: vi.fn(),
     decideApproval: vi.fn(),
+    answerChoice: vi.fn(),
   };
 }
 function render() {
@@ -1011,5 +1016,39 @@ describe('a long request (ADR-065)', () => {
     expect(asking()).toBe(true);
     setChat({ private: false, messages: [card({ status: 'allowed', detail_chars: undefined })] });
     expect(asking()).toBe(false);
+  });
+});
+
+describe('a question and the commands (ADR-074)', () => {
+  const question = (status: string): ThreadMessage =>
+    ({
+      ...base,
+      id: 'm1',
+      seq: 1,
+      rev: 1,
+      kind: 'choice',
+      question: 'Which city?',
+      options: [],
+      status,
+    }) as unknown as ThreadMessage;
+
+  it('a tap answers that card, and the status line waits only while it does', () => {
+    setChat({ private: false, messages: [question('pending')] });
+    const { all, items } = render();
+    (of(items, 'ChatChoice')[0].props.onAnswer as (a: unknown) => void)({ option_ids: ['a'] });
+    expect(mocks.chat.answerChoice).toHaveBeenCalledExactlyOnceWith('m1', { option_ids: ['a'] });
+    expect(of(all, 'StatusLine')[0].props.content).toMatchObject({ questioning: true });
+    setChat({ private: false, messages: [question('answered')] });
+    expect(of(render().all, 'StatusLine')[0].props.content).toMatchObject({ questioning: false });
+  });
+
+  it('a command fills the message box and sends nothing; a private chat has no menu', () => {
+    setChat({ private: false, messages: [] });
+    const menu = of(render().all, 'CommandMenu')[0];
+    (menu.props.onPick as (text: string) => void)('/help ');
+    expect(mocks.setDraft).toHaveBeenLastCalledWith('/help ');
+    expect(mocks.chat.send).not.toHaveBeenCalled();
+    setChat({ private: true, messages: [] });
+    expect(of(render().all, 'CommandMenu')).toEqual([]);
   });
 });

@@ -99,6 +99,11 @@ call_ended
 call_failed
 ```
 
+Questions with fixed answers in chats (ADR-074), never with their words:
+
+- `choice_asked` (`agent_id`, `message_id`, `options`: how many answers it offers).
+- `choice_settled` (`agent_id`, `message_id`, `status`: `answered`, `expired` or `cancelled`).
+
 Rings held during another call (ADR-063), never with the agent's words:
 
 - `ring_held` (`invite_id`, `agent_id`): a ring waits for the owner's call to end.
