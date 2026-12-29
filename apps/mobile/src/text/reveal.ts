@@ -6,6 +6,8 @@ export const CHAT_LAG_MS = 320;
 export const CALL_LAG_MS = 160;
 /** The slowest the letters go while any are waiting: the last ones never crawl. */
 const MIN_PER_MS = 0.012;
+/** The fastest: an answer that comes all at once still flows in instead of rushing by. */
+const MAX_PER_MS = 0.5;
 /** The longest step taken at once, so a stalled frame does not drop a block of text in. */
 const MAX_STEP_MS = 64;
 
@@ -99,7 +101,9 @@ export class Reveal {
     const waiting = this.text.length - this.due;
     if (waiting > 0) {
       // The speed itself changes gradually, so a new block is not seen as a jolt.
-      this.perMs += (waiting / this.lagMs - this.perMs) * (1 - Math.exp((-dt * 4) / this.lagMs));
+      this.perMs +=
+        (Math.min(MAX_PER_MS, waiting / this.lagMs) - this.perMs) *
+        (1 - Math.exp((-dt * 4) / this.lagMs));
       this.due = Math.min(this.text.length, this.due + Math.max(this.perMs, MIN_PER_MS) * dt);
     } else this.perMs *= Math.exp((-dt * 4) / this.lagMs);
     const from = this.shown;
@@ -126,6 +130,12 @@ export class Reveal {
     };
   }
 }
+
+/**
+ * Letters laid out but not shown yet. Never `transparent`: React Native reads that as no colour at
+ * all on a part of a text, and draws the part in the colour of the text around it.
+ */
+export const UNSEEN = 'rgba(0, 0, 0, 0.01)';
 
 /** A stretch of text drawn in one colour: settled, still turning (`age`), or `unseen`. */
 export interface Stretch {
@@ -155,7 +165,8 @@ const channels = (hex: string) =>
 /** The colour of a letter this old: out of nothing in `first`, settling into `ink` (both #RRGGBB). */
 export function letterColor(age: number, first: string, ink: string): string {
   const left = 1 - Math.min(1, Math.max(0, age / LETTER_FADE_MS));
-  const seen = 1 - left * left;
+  // Never quite nothing, for the same reason as `UNSEEN`.
+  const seen = Math.max(0.01, 1 - left * left);
   const start = channels(first);
   const mixed = channels(ink).map((value, at) =>
     Math.round((start[at] ?? value) + (value - (start[at] ?? value)) * seen * seen),

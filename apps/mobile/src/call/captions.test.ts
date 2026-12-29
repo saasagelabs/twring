@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { captionTail, readableReply } from './captions';
+import { captionTail, continued, readableReply } from './captions';
 
 describe('captionTail', () => {
   it('keeps short text as is', () => {
@@ -33,6 +33,34 @@ describe('captionTail', () => {
 
   it('cuts mid-word when there is no space to cut at', () => {
     expect(captionTail('x'.repeat(30), 10)).toBe(`…${'x'.repeat(10)}`);
+  });
+});
+
+describe('continued', () => {
+  const words = Array.from({ length: 200 }, (_, index) => `word${index % 7} of ${index}`);
+  /** As the server sends it: the last 400 characters, from a word on, after an ellipsis. */
+  const sent = (said: string) =>
+    said.length <= 400 ? said : `…${said.slice(said.indexOf(' ', said.length - 400) + 1)}`;
+
+  it('puts a reply whose start is cut off back together', () => {
+    let whole = '';
+    for (let count = 1; count <= words.length; count += 1) {
+      const said = words.slice(0, count).join(' ');
+      whole = continued(whole, sent(said));
+      expect(whole).toBe(said);
+    }
+  });
+
+  it('goes on from a reply that was cut when it was first seen', () => {
+    expect(continued('…and the sea is calm', '…the sea is calm today')).toBe(
+      '…and the sea is calm today',
+    );
+  });
+
+  it('takes other words as they are', () => {
+    expect(continued('The sea is calm', 'No. Stop.')).toBe('No. Stop.');
+    expect(continued('The sea is calm', '…something else')).toBe('…something else');
+    expect(continued('', '…')).toBe('…');
   });
 });
 

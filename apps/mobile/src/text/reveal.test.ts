@@ -4,6 +4,7 @@ import { segmentText } from '../threads/presentation';
 import {
   CHAT_LAG_MS,
   closeMarkdown,
+  UNSEEN,
   letterColor,
   LETTER_FADE_MS,
   Reveal,
@@ -47,7 +48,7 @@ describe('Reveal', () => {
     const reveal = new Reveal(CHAT_LAG_MS);
     reveal.to(TEXT.repeat(60));
     let most = 0;
-    for (let now = 0; now < 2500; now += 16) most = Math.max(most, reveal.step(now).runs.length);
+    for (let now = 0; now < 12_000; now += 16) most = Math.max(most, reveal.step(now).runs.length);
     expect(most).toBeLessThan(30);
     expect(reveal.moving).toBe(false);
   });
@@ -91,8 +92,15 @@ describe('Reveal', () => {
 });
 
 it('a letter starts unseen in Twring blue and ends as the text', () => {
-  expect(letterColor(0, '#19D6F2', '#FFFFFF')).toBe('rgba(25, 214, 242, 0.000)');
+  expect(letterColor(0, '#19D6F2', '#FFFFFF')).toBe('rgba(25, 214, 242, 0.010)');
   expect(letterColor(LETTER_FADE_MS, '#19D6F2', '#FFFFFF')).toBe('rgba(255, 255, 255, 1.000)');
+});
+
+it('never draws a letter in no colour: React Native would show it as the text around it', () => {
+  // Fully clear black is 0, which it takes for "not set".
+  expect(UNSEEN).not.toBe('transparent');
+  for (const age of [-5, 0, 1])
+    expect(letterColor(age, '#000000', '#FFFFFF')).not.toMatch(/, 0(\.0+)?\)$/);
 });
 
 describe('closeMarkdown', () => {

@@ -1,6 +1,6 @@
 import { shownText, type TextSegment } from '@/threads/presentation';
 
-import { letterColor, stretches, type RevealFrame } from './reveal';
+import { letterColor, stretches, UNSEEN, type RevealFrame } from './reveal';
 
 /** Letters of one look: settled when it has no `color`. */
 export interface Piece {
@@ -39,7 +39,7 @@ export function liveBlocks(
       const ink = part.kind === 'link' ? colors.link : colors.text;
       for (const stretch of stretches(frame, from, at)) {
         const color = stretch.unseen
-          ? 'transparent'
+          ? UNSEEN
           : stretch.age === undefined
             ? undefined
             : letterColor(stretch.age, colors.first, ink);

@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { blocksText, liveBlocks, type Piece } from '@/text/live-blocks';
-import { closeMarkdown, type Reveal } from '@/text/reveal';
+import { closeMarkdown, UNSEEN, type Reveal } from '@/text/reveal';
 import { useReveal } from '@/text/useReveal';
 import { font } from '@/theme/fonts';
 import { radius, usePalette, type } from '@/theme/tokens';
@@ -51,7 +51,7 @@ const Line = memo(
                 style={{
                   color: piece.color ?? (piece.kind === 'link' ? link : ink),
                   textDecorationLine:
-                    piece.kind === 'link' && piece.color !== 'transparent' ? 'underline' : 'none',
+                    piece.kind === 'link' && piece.color !== UNSEEN ? 'underline' : 'none',
                   fontFamily: mono
                     ? font.mono
                     : piece.kind === 'bold'

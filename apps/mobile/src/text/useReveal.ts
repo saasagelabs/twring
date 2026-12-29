@@ -53,7 +53,8 @@ export function useReveal(
   return {
     ...drawn,
     onHeight: (measured) => {
-      goal.current = measured;
+      // Nothing to show yet: the first line then has its room at once.
+      goal.current = measured > 0 ? measured : undefined;
       wake.current?.();
     },
   };

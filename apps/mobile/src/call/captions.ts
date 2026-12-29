@@ -18,6 +18,26 @@ export function captionTail(text: string, max: number, step = 1): string {
   return rest.startsWith('…') ? rest : `…${rest}`;
 }
 
+/** Enough letters to find a place in the reply by. */
+const PLACE_CHARS = 12;
+
+/**
+ * The reply so far, whole, from the text sent `next`. Past a few hundred characters the server
+ * sends only the end of what was said, after a `…`, and its start moves with every word: the words
+ * already here keep their place, and only the new ones are added.
+ */
+export function continued(before: string, next: string): string {
+  if (!next.startsWith('…')) return next;
+  const end = next.slice(1);
+  const place = end.slice(0, PLACE_CHARS);
+  if (place === '') return next;
+  for (let at = before.indexOf(place); at !== -1; at = before.indexOf(place, at + 1)) {
+    const known = before.slice(at);
+    if (end.startsWith(known)) return before.slice(0, at) + end;
+  }
+  return next;
+}
+
 const SENTENCE_END = /[.!?…]/;
 
 /**

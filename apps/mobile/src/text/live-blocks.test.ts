@@ -4,7 +4,7 @@ vi.mock('@/threads/presentation', () => import('../threads/presentation'));
 
 import { messageBlocks, shownText } from '../threads/presentation';
 import { blocksText, liveBlocks } from './live-blocks';
-import { closeMarkdown, Reveal } from './reveal';
+import { closeMarkdown, Reveal, UNSEEN } from './reveal';
 
 const colors = { first: '#19D6F2', text: '#FFFFFF', link: '#19D6F2' };
 /** What a finished message draws: the text of each block, as MessageText does. */
@@ -53,7 +53,7 @@ describe('a reply being written', () => {
             block.lines
               .map((line) =>
                 line
-                  .filter((piece) => piece.color !== 'transparent')
+                  .filter((piece) => piece.color !== UNSEEN)
                   .map((piece) => piece.text)
                   .join(''),
               )
