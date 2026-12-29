@@ -15,6 +15,7 @@ import {
   BackHandler,
   KeyboardAvoidingView,
   type LayoutRectangle,
+  type TextLayoutEvent,
   Linking,
   ScrollView,
   StyleSheet,
@@ -64,7 +65,7 @@ import { INTERRUPTION_NOTICE } from '@/call/call-interruption';
 import { callTitle, lostCall, RECONNECTING_DETAIL } from '@/call/live-copy';
 import { finishedActions, finishedCallExit, type FinishedAction } from '@/call/finished-actions';
 import { createFeedbackSender } from '@/call/feedback-draft';
-import { activeWave, callWords, microphoneProblem, ringKey } from '@/call/portrait';
+import { activeWave, callWords, microphoneProblem, ringKey, wholeLines } from '@/call/portrait';
 import { callLook, waveIntensity } from '@/call/wave';
 import { ApprovalCard } from '@/components/ApprovalCard';
 import { statusLineCount, statusLineMinHeight } from '@/components/call/status-height';
@@ -142,7 +143,9 @@ function minimize() {
 /** Says so when no sound from the phone reaches Twring. Quiet while all is well. */
 function MicrophoneLine({ view, mutedSaid }: { view: CallView; mutedSaid: boolean }) {
   const now = useNow(true);
-  const fresh = view.inbound !== undefined && now - view.inbound.at < INBOUND_STALE_MS;
+  // The first sound takes a moment after connecting: that is not a problem yet.
+  const heardAt = view.inbound?.at ?? view.connectedAt;
+  const fresh = heardAt !== undefined && now - heardAt < INBOUND_STALE_MS;
   const problem = microphoneProblem({ muted: view.muted, mutedSaid, fresh });
   return (
     <Text
@@ -247,7 +250,17 @@ function ActiveCall({
   const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
   const frame = useCallFramePadding(space.xl);
   const compact = windowHeight < 700;
-  const wordsHeight = (compact ? REPLY_LINES_COMPACT : REPLY_LINES) * WORDS_LINE_HEIGHT * fontScale;
+  // Android makes larger text grow less than the setting says, so a line is measured once drawn.
+  const [drawnLine, setDrawnLine] = useState<{ height: number; fontScale: number }>();
+  const lineHeight =
+    drawnLine?.fontScale === fontScale ? drawnLine.height : WORDS_LINE_HEIGHT * fontScale;
+  const wordsHeight = (compact ? REPLY_LINES_COMPACT : REPLY_LINES) * lineHeight;
+  const [wordsRoom, setWordsRoom] = useState<number>();
+  const measureLine = (event: TextLayoutEvent) => {
+    const height = event.nativeEvent.lines[0]?.height;
+    if (height !== undefined && height > 0 && height !== lineHeight)
+      setDrawnLine({ height, fontScale });
+  };
   const words = callWords(view);
   const avatarSize = compact ? 80 : windowHeight < 780 ? 104 : 120;
   const waveHeight = compact ? 56 : 78;
@@ -422,25 +435,38 @@ function ActiveCall({
         {/* One place for words: the reply as it is heard, otherwise what the caller last said. */}
         <View
           accessibilityLiveRegion="polite"
-          style={[styles.words, { height: wordsHeight, minHeight: WORDS_LINE_HEIGHT * fontScale }]}
+          onLayout={(event) => setWordsRoom(event.nativeEvent.layout.height)}
+          style={[styles.words, { height: wordsHeight, minHeight: lineHeight }]}
         >
-          {/* As tall as its frame at least, and pinned to the bottom: short words stay at the top,
+          <View
+            style={[
+              styles.wholeLines,
+              { height: wholeLines(wordsRoom ?? wordsHeight, lineHeight) },
+            ]}
+          >
+            {/* As tall as its frame at least, and pinned to the bottom: short words stay at the top,
               and a long reply keeps its newest line in view while the frame clips the oldest. */}
-          <View testID="call-words" style={styles.rollUp}>
-            {words?.who === 'agent' && (
-              <Text
-                accessibilityLabel={replyLabel(words, status === 'AGENT_SPEAKING')}
-                style={styles.reply}
-              >
-                {captionTail(words.text, REPLY_TAIL_CHARS)}
-                {status === 'AGENT_SPEAKING' && !reducedMotion && <Caret />}
-              </Text>
-            )}
-            {words?.who === 'you' && (
-              <Text accessibilityLabel={`You: ${words.text}`} style={[styles.reply, styles.own]}>
-                “{captionTail(words.text, CAPTION_TAIL_CHARS)}”
-              </Text>
-            )}
+            <View testID="call-words" style={styles.rollUp}>
+              {words?.who === 'agent' && (
+                <Text
+                  onTextLayout={measureLine}
+                  accessibilityLabel={replyLabel(words, status === 'AGENT_SPEAKING')}
+                  style={styles.reply}
+                >
+                  {captionTail(words.text, REPLY_TAIL_CHARS)}
+                  {status === 'AGENT_SPEAKING' && !reducedMotion && <Caret />}
+                </Text>
+              )}
+              {words?.who === 'you' && (
+                <Text
+                  onTextLayout={measureLine}
+                  accessibilityLabel={`You: ${words.text}`}
+                  style={[styles.reply, styles.own]}
+                >
+                  “{captionTail(words.text, CAPTION_TAIL_CHARS)}”
+                </Text>
+              )}
+            </View>
           </View>
         </View>
       </View>
@@ -940,6 +966,7 @@ const styles = StyleSheet.create({
   waveFrame: { width: '100%', justifyContent: 'center' },
   // Gives way first where a short phone or very large text leaves too little room.
   words: { flexShrink: 1, overflow: 'hidden' },
+  wholeLines: { overflow: 'hidden' },
   reply: {
     ...type.callWords,
     color: palette.textPrimary,

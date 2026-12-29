@@ -48,6 +48,12 @@ export function callWords(
   return undefined;
 }
 
+/** The height of as many whole lines as fit in this room, one at least: no line is cut in half. */
+export function wholeLines(room: number, lineHeight: number): number {
+  // Layout rounds to pixels, so a room of four lines can come back a hair smaller.
+  return Math.max(1, Math.floor((room + 1) / lineHeight)) * lineHeight;
+}
+
 /** Undefined while all is well. `mutedSaid`: the status line already says it. */
 export function microphoneProblem({
   muted,

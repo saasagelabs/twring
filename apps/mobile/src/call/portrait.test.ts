@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { activeWave, callWords, microphoneProblem, ringKey } from './portrait';
+import { activeWave, callWords, microphoneProblem, ringKey, wholeLines } from './portrait';
 import { callLook } from './wave';
 
 describe('ringKey', () => {
@@ -66,4 +66,14 @@ describe('microphoneProblem', () => {
       'You are muted',
     );
   });
+});
+
+it.each([
+  [104, 26, 104],
+  [103.6, 26, 104],
+  [120, 27, 108],
+  [90, 26, 78],
+  [10, 26, 26],
+])('a room of %d with lines of %d shows %d: whole lines only', (room, line, shown) => {
+  expect(wholeLines(room, line)).toBe(shown);
 });

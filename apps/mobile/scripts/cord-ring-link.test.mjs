@@ -25,3 +25,17 @@ it('the Android ring link carries every detail the incoming-call screen reads', 
   const sent = [...details.matchAll(/"(\w+)" to /g)].map((match) => match[1]);
   expect(sent.sort()).toEqual(names.filter((n) => n !== 'inviteId' && n !== 'answer').sort());
 });
+
+it('a ring for an app Android closed but kept in Recents shows over the lock screen', () => {
+  // The activity comes back with its old intent and the ring arrives before JS runs (Moto, build 89).
+  const listener = read(
+    'modules/cord-call-service/android/src/main/java/expo/modules/cordcallservice/CordCallServicePackage.kt',
+  );
+  const onNewIntent = listener.slice(
+    listener.indexOf('override fun onNewIntent'),
+    listener.indexOf('override fun onResume'),
+  );
+  expect(onNewIntent).toContain('activity.intent = intent');
+  // Both ways: a chat opened after an old ring must not stay visible over the lock screen.
+  expect(onNewIntent).toContain('Ring.showWhenLocked(activity, Ring.isRingIntent(intent))');
+});
