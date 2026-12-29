@@ -4,6 +4,7 @@ import type { GatewayEnv } from '@twring/config/gateway';
 import type {
   CallUsage,
   DeviceInfoMessage,
+  MicProfile,
   GatewayEndReason,
   ListeningProvider,
   SpeakerLanguage,
@@ -195,6 +196,8 @@ export interface CallRuntimeOptions {
   acknowledge?: boolean;
   /** The line that says words waiting behind a working turn were heard (ADR-028). */
   heardLine?: boolean;
+  /** The microphone setup by Android model, `*` for the rest (ADR-075). */
+  micProfiles?: ReadonlyMap<string, MicProfile>;
   /** Self-hosted: the agent runs on the computer of its owner, who is not this caller. */
   sharedAgent?: boolean;
   /** Grace for a one- or two-word normal turn. */
@@ -544,7 +547,10 @@ export class CallRuntime {
   private onDeviceInfo(info: DeviceInfoMessage): void {
     if (this.deviceReports >= MAX_DEVICE_REPORTS) return;
     this.deviceReports += 1;
-    this.firstDevice ??= info;
+    if (this.firstDevice === undefined) {
+      this.firstDevice = info;
+      this.sendMicProfile(info);
+    }
     if (info.route === this.lastRoute) return;
     this.lastRoute = info.route;
     this.log('call_route', {
@@ -554,6 +560,19 @@ export class CallRuntime {
       model: info.model,
       app_build: info.app_build,
     });
+  }
+
+  /**
+   * Tells an Android phone its microphone setup, `default` when none is set for its model. A server
+   * with no setups at all says nothing, so it never undoes another server's choice.
+   */
+  private sendMicProfile(info: DeviceInfoMessage): void {
+    const { micProfiles, transport, callId } = this.options;
+    if (info.platform !== 'android' || !micProfiles?.size) return;
+    const profile = micProfiles.get(info.model ?? '') ?? micProfiles.get('*') ?? 'default';
+    transport
+      .sendStatus({ v: 1, type: 'mic_profile', call_id: callId, profile }, { reliable: true })
+      .catch(() => undefined);
   }
 
   /** Diagnostics for the call's usage line (not part of billed usage). */

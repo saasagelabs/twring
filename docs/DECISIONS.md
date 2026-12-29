@@ -3130,3 +3130,48 @@ with the card beside it in `meta.newer` (its words sealed), which an older serve
 settles a card writes both. On that build an old question is text, and one that still waited can no longer be
 answered. The newer build shows the cards again, and closes any that still waited. A later kind of message
 gets the same from its entry in `DOWNGRADES`; one that needs its own column or table must do as much.
+
+## ADR-075: The call microphone on Android: no automatic gain, and a setup per phone (2026-12-29)
+
+**Status:** Accepted for staging. The default is confirmed or changed after the device bench.
+
+### Context
+
+ADR-048 (November) switched off the phone's echo canceller and noise suppressor. On 29 December, on a moto g86 on
+loudspeaker, a caller's "wait, wait, wait" over the agent still arrived as pieces of 40 to 180 ms, and the last one
+was read as "Great". The same voice at the same distance and volume was heard in full while the agent was silent.
+Four measured tries: the agent stopped after 1.0, 2.9 and 3.0 s, and once not at all.
+
+Android's effect list puts three effects on every VOICE_COMMUNICATION recording: echo canceller, noise suppressor
+and automatic gain. `dumpsys media.audio_flinger` during a call showed the first two off and the gain on. WebRTC
+manages only the first two. A gain that moves ahead of WebRTC's echo canceller changes the echo it has learned, which
+makes it cut harder. The phone's sound driver also takes its own call path for that source. That either of them is
+what cuts the voice is not proven yet: the bench decides.
+
+### Decision
+
+- The `@livekit/react-native` patch adds `TwringMic`: named setups `vc` (as before), `vc_nogain` (as before, automatic
+  gain off: the default), `vr` (VOICE_RECOGNITION), `mic` and `raw` (UNPROCESSED). WebRTC's echo canceller runs in all.
+- The gain is held off on our own recording session for as long as it runs. With another app recording the same way at
+  that moment nothing is touched, and the log says so. Android lists recordings without names, so ours must be the
+  only one with our source twice in a row.
+- `MIC_PROFILES` on the gateway (`model=setup;*=setup`) picks a setup per phone model. The gateway sends it in a
+  `mic_profile` message on every Android call, `default` when its list has none for that model. A server with no list
+  sends nothing. The phone keeps one value for all its servers, the last one it was sent, and uses it from its next
+  start. This is the way back without a new app: one call, then a restart of the app. To clear every phone, set
+  `*=default` before the list is removed. Older apps ignore the message.
+- Model names are written as in the `call_route` log. A name with more than four spaces, or with characters outside
+  letters, digits and `._,()+-`, is not reported by the phone message and only `*` reaches it.
+- The staging app also reads `debug.twring.mic`, `debug.twring.trials` (WebRTC field trials) and
+  `debug.twring.miclog=1` (microphone level before echo cancelling, levels only), set over adb. Production never reads
+  them.
+- A change to this patch, the capture defaults, the duck rules or voice isolation goes out only after the listening
+  bench: a fixed voice talks over the agent, and the server log gives the time to stop, the words that arrived, and
+  turns while nobody spoke.
+
+### Consequences
+
+One phone proves nothing for other makers: watch `call_route` with the barge-in numbers per model. The other sources
+follow Android's recording route, so Bluetooth must be checked before one of them becomes a default. They also lose
+the priority Android gives a call's recording: another app in front that records could silence ours. Without the
+automatic gain callers may arrive quieter, so compare the `audio_stats` level too. iPhone is unchanged.

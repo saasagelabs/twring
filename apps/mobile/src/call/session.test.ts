@@ -56,6 +56,7 @@ vi.mock('@/observability/perf', () => ({ recordPerf: () => undefined }));
 vi.mock('@/platform/audio-route', () => ({
   audioRoutePlatform: {},
   callInterruptionPlatform: h.platform,
+  rememberMicProfile: vi.fn(),
 }));
 vi.mock('@/platform/device-facts', () => ({ deviceFacts: () => ({}) }));
 vi.mock('@/platform/call-service', () => ({

@@ -58,7 +58,10 @@ export interface CallRegistryOptions {
     | 'DEBUG_AUDIO_CAPTURE_DIR'
   > &
     Partial<
-      Pick<GatewayEnv, 'PRESENCE_CUES' | 'PRESENCE_ACK' | 'PRESENCE_HEARD' | 'SHORT_TURN_HOLD_MS'>
+      Pick<
+        GatewayEnv,
+        'PRESENCE_CUES' | 'PRESENCE_ACK' | 'PRESENCE_HEARD' | 'SHORT_TURN_HOLD_MS' | 'MIC_PROFILES'
+      >
     > &
     RateEnv;
   /**
@@ -793,6 +796,7 @@ export class CallRegistry {
       presenceCues: env.PRESENCE_CUES !== 'off',
       acknowledge: env.PRESENCE_ACK !== 'off',
       heardLine: env.PRESENCE_HEARD !== 'off',
+      ...(env.MIC_PROFILES !== undefined && { micProfiles: env.MIC_PROFILES }),
       sharedAgent: agent?.sessionScope !== undefined,
       ...(env.SHORT_TURN_HOLD_MS !== undefined && { shortTurnHoldMs: env.SHORT_TURN_HOLD_MS }),
       scheduler,

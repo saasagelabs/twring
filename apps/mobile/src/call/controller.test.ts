@@ -160,6 +160,7 @@ function setup(
   const ended: string[] = [];
   const telemetry: CallTelemetryEvent[] = [];
   const invalid: string[] = [];
+  const micProfiles: string[] = [];
   const api: CallApi = {
     create: options.create ?? (() => create.promise),
     end: (callId, signal) => {
@@ -176,6 +177,7 @@ function setup(
       status: () => Promise.resolve(options.permission ?? 'granted'),
     },
     ...(options.background !== undefined && { background: options.background }),
+    rememberMicProfile: (profile) => micProfiles.push(profile),
     timers,
     telemetry: (event) => telemetry.push(event),
     onInvalidTransition: (state, event) => invalid.push(`${state.status}+${event.type}`),
@@ -185,7 +187,17 @@ function setup(
     const status = controller.getView().call.status;
     if (statuses.at(-1) !== status) statuses.push(status);
   });
-  return { controller, timers, transport, create, ended, telemetry, invalid, statuses };
+  return {
+    controller,
+    timers,
+    transport,
+    create,
+    ended,
+    telemetry,
+    invalid,
+    statuses,
+    micProfiles,
+  };
 }
 
 /** Drives a call to LISTENING. */
@@ -397,6 +409,18 @@ describe('CallController happy path', () => {
       t_ms: 1200,
     });
     expect(ctx.invalid).toEqual([]);
+  });
+
+  it("keeps the server's microphone setup for the next app start, without touching the call", async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const before = ctx.controller.getView();
+    ctx.transport.emit({
+      type: 'status',
+      message: { v: 1, type: 'mic_profile', call_id: CALL_ID, profile: 'vr' },
+    });
+    expect(ctx.micProfiles).toEqual(['vr']);
+    expect(ctx.controller.getView()).toBe(before);
   });
 
   it('shows the gateway hearing the caller', async () => {

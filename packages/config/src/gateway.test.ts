@@ -318,6 +318,7 @@ describe('loadGatewayEnv', () => {
       SITE_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       PRESENCE_ACK: 'on',
       PRESENCE_HEARD: 'on',
+      MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
       AGENT_TESTS_ENABLED: true,
       VOICE_SAMPLES_ENABLED: true,
@@ -582,6 +583,16 @@ describe('loadGatewayEnv', () => {
     expect(() => loadGatewayEnv(gatewayEnvFixture({ PRESENCE_HEARD: 'false' }))).toThrow(
       ConfigError,
     );
+  });
+
+  it('reads the microphone setup per phone model and refuses an unknown one', () => {
+    const read = (text: string) =>
+      loadGatewayEnv(gatewayEnvFixture({ MIC_PROFILES: text })).MIC_PROFILES;
+    expect([...read('moto g86 power 5G=vr; *=vc_nogain;')]).toEqual([
+      ['moto g86 power 5G', 'vr'],
+      ['*', 'vc_nogain'],
+    ]);
+    for (const bad of ['vr', '=vr', 'Pixel 7=loud']) expect(() => read(bad)).toThrow();
   });
 
   it('holds short normal turns for 800 ms by default, allows 0, and rejects over 3000 ms', () => {

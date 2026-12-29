@@ -167,6 +167,18 @@ export const approvalResolvedMessageSchema = z.object({
   by: z.enum(['voice', 'tap', 'timeout', 'call_end', 'stop']),
 });
 
+/** How an Android phone opens the microphone for a call (ADR-075); `default` is the app's own choice. */
+export const micProfileSchema = z.enum(['default', 'vc', 'vc_nogain', 'vr', 'mic', 'raw']);
+export type MicProfile = z.infer<typeof micProfileSchema>;
+
+/** The microphone setup for this phone's model, kept on the phone and used from its next start. */
+export const micProfileMessageSchema = z.object({
+  v: z.literal(1),
+  type: z.literal('mic_profile'),
+  call_id: z.string(),
+  profile: micProfileSchema,
+});
+
 export const statusMessageSchema = z.discriminatedUnion('type', [
   audioStatsMessageSchema,
   captionMessageSchema,
@@ -175,6 +187,7 @@ export const statusMessageSchema = z.discriminatedUnion('type', [
   noticeMessageSchema,
   approvalMessageSchema,
   approvalResolvedMessageSchema,
+  micProfileMessageSchema,
 ]);
 export type StatusMessage = z.infer<typeof statusMessageSchema>;
 

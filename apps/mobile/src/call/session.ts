@@ -13,7 +13,11 @@ import {
   reportInterruptionReactivateFailed,
   reportInterruptionUnrecovered,
 } from '@/observability/sentry';
-import { audioRoutePlatform, callInterruptionPlatform } from '@/platform/audio-route';
+import {
+  audioRoutePlatform,
+  callInterruptionPlatform,
+  rememberMicProfile,
+} from '@/platform/audio-route';
 import { deviceFacts } from '@/platform/device-facts';
 import {
   callBackgroundService,
@@ -63,6 +67,7 @@ export function callController(): CallController | undefined {
     approvalApi: twringApi()!,
     createTransport: () => new LiveKitCallTransport(),
     rememberMedia: (url) => rememberLiveKitUrl(activeServerUrl(), url),
+    rememberMicProfile,
     microphone: microphonePermission,
     background: callBackgroundService,
     timers: systemTimers,

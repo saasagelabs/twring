@@ -5,6 +5,8 @@ import {
   TRIAL_LANGUAGES,
   twringEnvironmentSchema,
   type ServiceNotice,
+  micProfileSchema,
+  type MicProfile,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -425,6 +427,28 @@ export const gatewayEnvSchema = z
      * turn (ADR-028), and the progress lines after it. Also off when PRESENCE_CUES is off.
      */
     PRESENCE_HEARD: z.enum(['on', 'off']).default('on'),
+    /**
+     * The microphone setup per Android model (ADR-075): `moto g86 power 5G=vr;*=vc_nogain`, names as
+     * in `call_route`, `*` for every other phone. A phone uses it from its next start.
+     */
+    MIC_PROFILES: z
+      .string()
+      .optional()
+      .transform((text, ctx) => {
+        const profiles = new Map<string, MicProfile>();
+        for (const entry of (text ?? '').split(';')) {
+          if (entry.trim() === '') continue;
+          const at = entry.lastIndexOf('=');
+          const profile = micProfileSchema.safeParse(entry.slice(at + 1).trim());
+          const model = entry.slice(0, Math.max(at, 0)).trim();
+          if (model === '' || !profile.success) {
+            ctx.addIssue({ code: 'custom', message: 'must be model=profile, split by ;' });
+            return z.NEVER;
+          }
+          profiles.set(model, profile.data);
+        }
+        return profiles;
+      }),
     /** Grace for a one- or two-word normal turn; 0 sends it immediately. */
     SHORT_TURN_HOLD_MS: z.coerce.number().int().min(0).max(3000).default(800),
     /**

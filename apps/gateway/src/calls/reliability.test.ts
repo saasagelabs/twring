@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { AdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
-import type { AgentEvent, CallHistoryItem, CallUsage } from '@twring/contracts';
+import type { AgentEvent, CallHistoryItem, CallUsage, MicProfile } from '@twring/contracts';
 
 import { SAMPLES_PER_FRAME } from '../audio/pcm';
 import { STT_IDLE_KEEPALIVE_MS } from '../voice/pipeline';
@@ -24,6 +24,7 @@ function setup(
   opts: {
     agent?: TwringAgentAdapter;
     rates?: { sttPerMinute: number; ttsPer1kChars: number; roomPerMinute: number };
+    micProfiles?: ReadonlyMap<string, MicProfile>;
   } = {},
 ) {
   const transport = new FakeTransport();
@@ -42,6 +43,7 @@ function setup(
     logger,
     voice: { stt, tts },
     ...(opts.rates && { usageRates: opts.rates }),
+    ...(opts.micProfiles && { micProfiles: opts.micProfiles }),
     onEnded: ({ reason, usage }) => ended.push({ reason, usage }),
   });
   return { runtime, transport, scheduler, logger, stt, tts, ended };
@@ -102,6 +104,34 @@ describe('call usage telemetry', () => {
     expect(lines[0]!.fields).not.toHaveProperty('route');
     expect(lines[0]!.fields).not.toHaveProperty('hf_ratio');
     expect(lines[0]!.fields).not.toHaveProperty('detect_audio_s');
+  });
+
+  it('tells an Android phone the microphone setup for its model, once', async () => {
+    const micProfiles = new Map([
+      ['moto g86 power 5G', 'vr'],
+      ['*', 'mic'],
+    ] as const);
+    const sentTo = async (
+      info: { platform?: 'android' | 'ios'; model?: string },
+      profiles: ReadonlyMap<string, MicProfile> = micProfiles,
+    ) => {
+      const { transport } = await started({ micProfiles: profiles });
+      const report = { v: 1, type: 'device_info', route: 'speaker', os: '16', ...info } as const;
+      transport.emit({ type: 'device_info', info: { ...report, app_build: '92' } });
+      transport.emit({
+        type: 'device_info',
+        info: { ...report, app_build: '92', route: 'earpiece' },
+      });
+      return transport.statuses.flatMap((m) => (m.type === 'mic_profile' ? [m.profile] : []));
+    };
+    expect(await sentTo({ platform: 'android', model: 'moto g86 power 5G' })).toEqual(['vr']);
+    expect(await sentTo({ platform: 'android', model: 'Pixel 7' })).toEqual(['mic']);
+    // No choice left for it: the phone goes back to the app's own.
+    const others = new Map([['Pixel 9', 'vr']] as const);
+    expect(await sentTo({ platform: 'android', model: 'Pixel 7' }, others)).toEqual(['default']);
+    // A server that sets none leaves the phone's setup alone.
+    expect(await sentTo({ platform: 'android', model: 'Pixel 7' }, new Map())).toEqual([]);
+    expect(await sentTo({ platform: 'ios', model: 'iPhone 15' })).toEqual([]);
   });
 
   it('logs call_route on each route change and adds the first route and caller audio to call_usage', async () => {

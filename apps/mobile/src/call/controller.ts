@@ -20,6 +20,7 @@ import {
   type GatewayEndReason,
   type FloorMessage,
   type NoticeMessage,
+  type MicProfile,
   type StatusMessage,
   type ApprovalAction,
   type DeviceInfoMessage,
@@ -118,6 +119,8 @@ export interface CallControllerDeps {
   timeouts?: Partial<typeof CALL_TIMEOUTS>;
   /** Told the media URL of each created (or answered) call, so the next press-in can warm it. */
   rememberMedia?: (url: string) => void;
+  /** Keeps the server's microphone setup for this phone, used from the app's next start (ADR-075). */
+  rememberMicProfile?: (profile: MicProfile) => void;
 }
 
 /**
@@ -939,6 +942,9 @@ export class CallController {
       case 'approval_resolved':
         if (this.view.approval?.id !== message.approval_id) return;
         this.clearApproval();
+        return;
+      case 'mic_profile':
+        this.deps.rememberMicProfile?.(message.profile);
         return;
     }
     this.emit();
