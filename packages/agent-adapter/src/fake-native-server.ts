@@ -122,6 +122,8 @@ export async function startFakeNativeServer(
           turns.get(message.turn_id)?.abort();
           return;
         case 'approval.decision':
+        case 'choice.answer':
+        case 'choice.cancel':
           return;
         case 'user.turn': {
           const controller = new AbortController();

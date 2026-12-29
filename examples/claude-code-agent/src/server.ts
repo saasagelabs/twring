@@ -289,6 +289,8 @@ export async function startClaudeAgentServer(
           session?.cancel(message.turn_id);
           return;
         case 'approval.decision':
+        case 'choice.answer':
+        case 'choice.cancel':
           return;
       }
     });

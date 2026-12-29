@@ -223,6 +223,8 @@ export function startFakeConnector(options: FakeConnectorOptions): FakeConnector
             send({ type: 'pong', id: m.id });
             return;
           case 'approval.decision':
+          case 'choice.answer':
+          case 'choice.cancel':
             return;
           case 'turn.cancel':
             state.turns.get(m.turn_id)?.abort();

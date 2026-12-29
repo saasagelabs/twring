@@ -140,6 +140,10 @@ export class ChannelSession {
             this.active.pendingApproval = undefined;
         }
         return;
+      case 'choice.answer':
+      case 'choice.cancel':
+        // These answer a question the agent asked in this turn, and this tool never asks one.
+        return;
       case 'user.turn': {
         this.active?.controller.abort();
         const turnId = message.turn_id;
