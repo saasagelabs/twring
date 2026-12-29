@@ -83,11 +83,11 @@ describe('@livekit/react-native Android echo cancelling (patched)', () => {
 // Android also puts the phone's automatic gain on every voice call recording, and WebRTC leaves it
 // on. Decision record: ADR-075 in docs/DECISIONS.md.
 describe('@livekit/react-native Android microphone setup (patched)', () => {
-  it('opens the microphone as chosen and keeps the automatic gain off by default', () => {
+  it('opens the microphone as chosen and changes nothing by default', () => {
     const body = setupAdmBody();
     expect(body).toContain('.setAudioSource(mic.source)');
     expect(body).toContain('.setAudioRecordStateCallback(TwringMicGain(context, mic))');
-    expect(mic).toContain('val DEFAULT = VOICE_CALL_NO_GAIN');
+    expect(mic).toContain('val DEFAULT = VOICE_CALL\n');
     expect(mic).toContain('("vc_nogain", AudioSource.VOICE_COMMUNICATION, true)');
     expect(mic).toContain('gain?.setEnabled(false)');
     expect(transport).toMatch(/autoGainControl:\s*false/);

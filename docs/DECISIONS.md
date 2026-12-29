@@ -3151,8 +3151,8 @@ what cuts the voice is not proven yet: the bench decides.
 
 ### Decision
 
-- The `@livekit/react-native` patch adds `TwringMic`: named setups `vc` (as before), `vc_nogain` (as before, automatic
-  gain off: the default), `vr` (VOICE_RECOGNITION), `mic` and `raw` (UNPROCESSED). WebRTC's echo canceller runs in all.
+- The `@livekit/react-native` patch adds `TwringMic`: named setups `vc` (as before: the default), `vc_nogain` (as before,
+  automatic gain off; it was the default for one day and made no difference on the moto g86, 30 December), `vr` (VOICE_RECOGNITION), `mic` and `raw` (UNPROCESSED). WebRTC's echo canceller runs in all.
 - The gain is held off on our own recording session for as long as it runs. With another app recording the same way at
   that moment nothing is touched, and the log says so. Android lists recordings without names, so ours must be the
   only one with our source twice in a row.

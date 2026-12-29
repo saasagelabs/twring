@@ -75,8 +75,8 @@ index 0000000000000000000000000000000000000000..4e8f562c7e7fe2a04a4d7ccf2c346557
 +/**
 + * Twring: how a call opens the microphone. Android applies the phone maker's echo canceller, noise
 + * suppressor and automatic gain to every VOICE_COMMUNICATION recording. WebRTC switches the first
-+ * two off for us but not the gain, and a gain that moves ahead of WebRTC's echo canceller makes it
-+ * cut the caller while the agent speaks (ADR-075 in Twring's docs/DECISIONS.md).
++ * two off for us but not the gain. Measured on 30 December, the gain is not what cuts the caller while
++ * the agent speaks, so calls keep the setup they always had (ADR-075 in Twring's docs/DECISIONS.md).
 + */
 +internal enum class TwringMic(val key: String, val source: Int, val gainOff: Boolean) {
 +    VOICE_CALL("vc", AudioSource.VOICE_COMMUNICATION, false),
@@ -87,7 +87,7 @@ index 0000000000000000000000000000000000000000..4e8f562c7e7fe2a04a4d7ccf2c346557
 +
 +    companion object {
 +        const val TAG = "TwringMic"
-+        val DEFAULT = VOICE_CALL_NO_GAIN
++        val DEFAULT = VOICE_CALL
 +
 +        private fun of(key: String?) = values().firstOrNull { it.key == key }
 +
