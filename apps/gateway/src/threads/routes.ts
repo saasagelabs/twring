@@ -4,6 +4,8 @@ import {
   OFFICE_MIME_TYPES,
   approvalDetailResponseSchema,
   approvalDecisionRequestSchema,
+  agentCommandsResponseSchema,
+  choiceAnswerRequestSchema,
   sealedApprovalDecisionRequestSchema,
   agentIdSchema,
   fileIdSchema,
@@ -193,19 +195,23 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     return record;
   };
   /** The card no longer waits: the answer carries it as it is now. */
+  const cardOver = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    cause: ThreadServiceError,
+    code: GatewayErrorCode,
+    text: string,
+  ): FastifyReply =>
+    reply.code(409).send({
+      error: { code, message: text, request_id: request.id },
+      message: messageForApp(cause.current ?? null, clientFeatures(request.headers)) ?? undefined,
+    });
   const approvalOver = (
     request: FastifyRequest,
     reply: FastifyReply,
     cause: ThreadServiceError,
   ): FastifyReply =>
-    reply.code(409).send({
-      error: {
-        code: 'approval_already_decided',
-        message: 'Approval is no longer pending.',
-        request_id: request.id,
-      },
-      message: messageForApp(cause.current ?? null, clientFeatures(request.headers)) ?? undefined,
-    });
+    cardOver(request, reply, cause, 'approval_already_decided', 'Approval is no longer pending.');
   const sendFailure = (reply: FastifyReply, cause: unknown): FastifyReply => {
     if (cause instanceof ThreadServiceError) {
       if (cause.code === 'queue_full')
@@ -730,6 +736,48 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         }
         throw cause;
       }
+    },
+  );
+
+  // The answer to a question with fixed answers (ADR-074).
+  app.post<{ Params: { agentId: string; messageId: string } }>(
+    '/v1/agents/:agentId/choices/:messageId',
+    { bodyLimit: 16 * 1024 },
+    async (request, reply) => {
+      const userId = userFor(request);
+      const { agentId, messageId } = request.params;
+      if (!(await agentFor(userId, agentId)) || !threadMessageIdSchema.safeParse(messageId).success)
+        return error(reply, 404, 'not_found', 'No such question.');
+      const body = choiceAnswerRequestSchema.safeParse(request.body);
+      if (!body.success) return error(reply, 400, 'bad_request', 'Invalid answer.');
+      if (!writes.tryAcquire(userId)) return limited(reply);
+      try {
+        const message = await options.service.answerChoice(userId, agentId, messageId, body.data);
+        return messageBody(request, message);
+      } catch (cause) {
+        if (!(cause instanceof ThreadServiceError)) throw cause;
+        if (cause.code === 'choice_not_found')
+          return error(reply, 404, 'not_found', 'No such question.');
+        if (cause.code === 'choice_invalid')
+          return error(reply, 400, 'bad_request', 'This question does not take that answer.');
+        if (cause.code === 'choice_conflict')
+          return cardOver(request, reply, cause, 'choice_settled', 'This question has ended.');
+        throw cause;
+      }
+    },
+  );
+
+  // The agent's commands for the chat's `/` menu (ADR-074).
+  app.get<{ Params: { agentId: string } }>(
+    '/v1/agents/:agentId/commands',
+    async (request, reply) => {
+      const userId = userFor(request);
+      if (!(await agentFor(userId, request.params.agentId)))
+        return error(reply, 404, 'not_found', 'No such agent.');
+      if (!taskReads.tryAcquire(userId)) return limited(reply);
+      return agentCommandsResponseSchema.parse({
+        commands: await options.service.commands(userId, request.params.agentId),
+      });
     },
   );
 

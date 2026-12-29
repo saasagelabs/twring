@@ -13,6 +13,7 @@ import {
   DEMO_CALLS_PER_DAY,
   TEST_RINGS_PER_DAY,
   APPROVAL_DETAIL_FEATURE,
+  CHOICES_FEATURE,
   OFFICE_FILES_FEATURE,
   SEALED_CHAT_FEATURE,
   SEALED_FILES_FEATURE,
@@ -460,6 +461,7 @@ const connectorHub = new ConnectorHub({
         'messages',
         APPROVAL_DETAIL_FEATURE,
         ...(env.FILES_ENABLED && env.OFFICE_FILES_ENABLED ? [OFFICE_FILES_FEATURE] : []),
+        ...(env.CHAT_CHOICES_ENABLED ? [CHOICES_FEATURE] : []),
         ...(env.PRIVATE_CHATS_ENABLED
           ? [SEALED_CHAT_FEATURE, SEALED_WORKING_FEATURE, SEALED_FILES_FEATURE]
           : []),
@@ -843,6 +845,7 @@ threadService =
         ...(fileService && { files: fileService }),
         fileFetchEnv: env.CORD_ENV,
         ...threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents),
+        choices: env.CHAT_CHOICES_ENABLED,
         hasLiveCallToAgent: (userId, agentId) =>
           calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
         callAgent: (userId, callId) => calls?.registry.callAgent(userId, callId),

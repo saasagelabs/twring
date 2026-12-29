@@ -2385,6 +2385,12 @@ export class ConversationController {
       case 'file':
         // Files belong in the chat, not a call.
         return;
+      case 'choice.required':
+        // Questions to tap belong in the chat too, and no call says it shows them (ADR-074).
+        void this.options.adapter.cancelChoice?.(turn.id, event.choice_id).catch(() => undefined);
+        return;
+      case 'choice.resolved':
+        return;
     }
   }
 

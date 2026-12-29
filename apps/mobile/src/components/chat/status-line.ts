@@ -34,6 +34,8 @@ export interface StatusLineInput {
   activity?: string;
   /** A request in this chat waits for Allow or Deny: the agent does nothing until then. */
   asking?: boolean;
+  /** A question in this chat waits for its answer (ADR-074). */
+  questioning?: boolean;
   /** The newest unconfirmed send, if any. */
   pending?: {
     clientId: string;
@@ -105,6 +107,12 @@ export function statusLineContent(input: StatusLineInput): StatusLineContent {
         kind: 'working',
         text: 'Waiting for your OK',
         spoken: `${input.name} is waiting for your OK`,
+      };
+    if (input.questioning === true)
+      return {
+        kind: 'working',
+        text: 'Waiting for your answer',
+        spoken: `${input.name} is waiting for your answer`,
       };
     const label = workingLabel(input.activity);
     return { kind: 'working', text: workingText(label), label };

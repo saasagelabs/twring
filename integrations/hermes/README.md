@@ -8,6 +8,8 @@ Twring is a phone app (iPhone and Android) for the AI agents you already run. Th
 
 - **Live two-way calls.** Press Call in the Twring app and talk to your own Hermes. Twring turns your speech into text, Hermes streams its answer, and Twring speaks it as it arrives. Talk over Hermes at any time: its voice stops at once and its work carries on. When you go on to ask something new, Twring replaces the old turn, Hermes stops that run (as if you typed `/stop`) and answers what you just said. Hang up instead, and Hermes keeps working.
 - **Calls and chat in one conversation.** Typed messages in the Twring app and spoken turns on a call reach the same Hermes conversation. Photos, PDFs, Word, Excel and text files you attach to a chat message reach Hermes too (up to five, 10 MB each), and once you turn it on, photos, PDFs, Word, Excel and text files Hermes makes for you arrive in the same chat. **Start new conversation** in the app starts a new Hermes session, as `/new` does, so background tasks Hermes handed out in the old one end with it. An answer Hermes is still working on is not cut off: if it is still working after a few seconds, the old conversation goes on and Hermes says so.
+- **Questions you answer with a tap.** When Hermes asks a question with fixed answers in the chat, you tap one, or type your own. A question that does not fit a card (more than 10 answers, or a long one), an older app and a call get Hermes's numbered list as before.
+- **Hermes's commands after "/".** Type "/" in the chat and pick one: it goes into the message box, and you send it.
 - **Approvals by voice or tap.** When Hermes needs your OK for a risky command, the request appears on your phone, on a call or in the chat. Say "yes" or "no", or tap. The answer goes back through Hermes's own approval system: the plugin never approves anything for you, and silence means no.
 - **It rings you back.** When a scheduled Hermes job delivers to `twring`, its result lands in your Twring chat and your phone rings with the first sentence. Hang up while Hermes is still working, and the rest of its answer reaches your chat, with a ring if your Twring settings allow. A short goodbye it needed no tools for comes as a message, not a ring.
 
@@ -137,6 +139,9 @@ Twring links agents on your own machine through one outbound WebSocket (`cord-re
 | a ring and a chat message | cron delivery to `twring` |
 | the work list | the `twring_task` and `twring_tasks` tools |
 | `user.turn` with `delivery: "control"` (`/stop`, `/status`) | the same command, past the running turn; its reply ends that turn |
+| `choice.required` / `choice.answer`, `choice.cancel` (typed turns) | Hermes's `clarify` question (`send_clarify`) / `resolve_gateway_clarify` |
+| `choice.resolved` | your answer, or Hermes no longer waiting (`retire_clarify_card`) |
+| `commands` in `connector.hello` | Hermes's own commands that work in a chat |
 | `user.turn` with `delivery: "control"` (`/approve`, `/deny`) | the one waiting request, answered by its id |
 | `turn.cancel` (your next turn replaced this one) | `/stop` for the run; a hang-up does not stop it |
 

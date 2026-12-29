@@ -464,6 +464,8 @@ export const gatewayEnvSchema = z
     FILES_ENABLED: envBoolean.default(false),
     /** Word and Excel files in chats (ADR-072). Off: refused; those already stored stay readable. */
     OFFICE_FILES_ENABLED: envBoolean.default(true),
+    /** Questions with answers to tap, and the `/` menu, in chats (ADR-074). */
+    CHAT_CHOICES_ENABLED: envBoolean.default(true),
     /** Private chats with computer agents (ADR-044): sealed messages relayed as opaque blobs. */
     PRIVATE_CHATS_ENABLED: envBoolean.default(false),
     /** Account ids allowed private chats, comma-separated; unset means everyone once enabled. */

@@ -97,6 +97,11 @@ Run these on staging first, then once on production. Link Hermes with `hermes tw
 - [ ] Turn on Do Not Disturb (or quiet hours) in Twring and ask Hermes to ring you. The phone does not ring; the news is in Twring's Hermes chat, and Hermes does not retry.
 - [ ] Ask Hermes to send you a message marked soon, and leave it: a notification at once, and one ring after 2 minutes. Do it again and read the chat on another phone within 2 minutes: no ring.
 - [ ] Ask Hermes to send you an urgent message: the phone rings now. Open the chat on a second phone while it rings: the first phone stops. With Do Not Disturb on, an urgent message makes no ring and no sound.
+- [ ] Type to Hermes: "Ask me which city, Chennai or Pune, with your clarify tool." A card with two answers and "Something else" shows. Tap one: Hermes goes on with it. On a second phone the card shows the same answer.
+- [ ] Ask again and type the answer in the message box instead: it is taken and the card shows it. Ask again and send a photo: the card closes and Hermes gets the photo.
+- [ ] Ask again and leave it. A notification comes at once and the phone rings once (after 2 minutes, or sooner when Hermes waits less). When Hermes stops waiting, the card has nothing left to tap.
+- [ ] Ask again, turn on airplane mode and tap an answer: "Couldn't send. Try again." Nothing is sent when the network returns until you tap again.
+- [ ] Type "/" in the Hermes chat: its commands show over the message box. Tap one: it is in the box, not sent. In a private chat and with an agent that has no commands, nothing shows.
 - [ ] Make a scheduled job stop on a model error. You get a ring (or, with `TWRING_RING_ON_DELIVERY=false`, a message): "A scheduled Hermes job stopped: <error type>." The error text is not in it.
 - [ ] Run `hermes twring link`. It asks "Approve Hermes's commands from your phone? [Y/n]", and pressing Enter turns phone approvals on.
 - [ ] Run `hermes twring approvals off`, then `status`, then `on`, then `status`. Each `status` reports the setting just made.

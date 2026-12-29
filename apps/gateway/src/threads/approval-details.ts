@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 
 import {
   APPROVAL_DETAIL_FEATURE,
+  choiceAnswerText,
+  choiceQuestionText,
+  CHOICES_FEATURE,
   CLIENT_FEATURES_HEADER,
   isOfficeMime,
   MAX_STORED_AGENT_MESSAGE_CHARS,
@@ -87,11 +90,41 @@ const officeFiles: Downgrade = {
   },
 };
 
+/** Under a question that waits, in an app without answers to tap. */
+export const CHOICE_NOTE = 'Type your answer, or its number. Update Twring to answer with a tap.';
+
+/** An app from before questions reads one as a message of the agent's, with its answers listed. */
+const choices: Downgrade = {
+  feature: CHOICES_FEATURE,
+  apply: (message) => {
+    if (message.kind !== 'choice') return message;
+    const { id, agent_id, seq, rev, created_at, updated_at, status, answer } = message;
+    const last =
+      status === 'pending'
+        ? CHOICE_NOTE
+        : answer
+          ? `You answered: ${choiceAnswerText(message, answer)}`
+          : undefined;
+    return {
+      id,
+      agent_id,
+      seq,
+      rev,
+      created_at,
+      updated_at,
+      kind: 'agent_text',
+      text: [choiceQuestionText(message), ...(last ? ['', last] : [])].join('\n'),
+      cut: false,
+      partial: false,
+    };
+  },
+};
+
 /** One entry per feature: a new kind of message needs its line here, or older apps break on it. */
-const DOWNGRADES: readonly Downgrade[] = [longApproval, officeFiles];
+const DOWNGRADES: readonly Downgrade[] = [longApproval, officeFiles, choices];
 
 /** What Twring notes about the app a person used last: only what `store.appHas` is asked for. */
-export const NOTED_APP_FEATURES: readonly string[] = [APPROVAL_DETAIL_FEATURE];
+export const NOTED_APP_FEATURES: readonly string[] = [APPROVAL_DETAIL_FEATURE, CHOICES_FEATURE];
 
 /** A message as this app may see it. */
 export function messageForApp<T extends ThreadMessage | null>(

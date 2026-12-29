@@ -9,6 +9,10 @@ export const APPROVAL_RING_DELAY_MS = 2 * 60_000;
 /** A card that lasts less than twice that rings at half its lifetime, but never before this. */
 export const APPROVAL_RING_MIN_DELAY_MS = 60_000;
 
+/** From a card's notification to its ring. */
+export const approvalRingDelay = (lifetimeMs: number): number =>
+  Math.min(APPROVAL_RING_DELAY_MS, Math.max(APPROVAL_RING_MIN_DELAY_MS, lifetimeMs / 2));
+
 /** What a notification and a ring say about a card: its title only, never the description. */
 export const approvalLine = (title: string): string =>
   truncateRingText(sanitizeRingText(`Needs your OK: ${title}`), 120);
@@ -32,14 +36,13 @@ export class ApprovalRings {
 
   start(userId: string, agentId: string, agentName: string, card: ApprovalCard): void {
     const deadline = Date.parse(card.expires_at);
-    const lifetime = deadline - Date.now();
     this.rings.start({
       id: card.id,
       userId,
       agentId,
       agentName,
       line: approvalLine(card.title),
-      delayMs: Math.min(APPROVAL_RING_DELAY_MS, Math.max(APPROVAL_RING_MIN_DELAY_MS, lifetime / 2)),
+      delayMs: approvalRingDelay(deadline - Date.now()),
       deadline,
       pending: () => this.options.pending(userId, agentId, card.id),
     });

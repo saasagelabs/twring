@@ -6,6 +6,7 @@ export * from './approval-sas';
 export * from './billing';
 export * from './call-state';
 export * from './calls';
+export * from './choices';
 export * from './connectors';
 export * from './errors';
 export * from './files';

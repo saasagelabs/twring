@@ -14,6 +14,7 @@ import {
   DEVICES_CHANGED_FEATURE,
   SEALED_CANCEL_FEATURE,
   SEALED_CHAT_FEATURE,
+  type AgentCommand,
   type LocalAgent,
   type RelayConnectorMessage,
   type RelayGatewayMessage,
@@ -289,6 +290,8 @@ interface LiveConnector extends ConnectorIdentity {
   features: ReadonlySet<string>;
   /** Commands it takes while a turn runs (ADR-065), from its latest hello. */
   controlCommands: ReadonlySet<string>;
+  /** For the chat's `/` menu (ADR-074), from its latest hello. */
+  commands: readonly AgentCommand[];
   channels: Map<string, RelayChannelSocket>;
   heartbeat?: ReturnType<typeof setInterval>;
   helloTimer?: ReturnType<typeof setTimeout>;
@@ -495,6 +498,7 @@ export class ConnectorHub {
       agents: [],
       features: new Set(),
       controlCommands: new Set(),
+      commands: [],
       channels: new Map(),
       awaitingPong: false,
       missedPongs: 0,
@@ -565,6 +569,12 @@ export class ConnectorHub {
   controlCommands(connectorId: string): ReadonlySet<string> {
     const entry = this.live.get(connectorId);
     return entry === undefined || !entry.ready ? NO_COMMANDS : entry.controlCommands;
+  }
+
+  /** The commands a connected computer lists for the chat's `/` menu (ADR-074). */
+  commands(connectorId: string): readonly AgentCommand[] {
+    const entry = this.live.get(connectorId);
+    return entry === undefined || !entry.ready ? [] : entry.commands;
   }
 
   isOnline(userId: string, connectorId: string): boolean {
@@ -699,6 +709,7 @@ export class ConnectorHub {
       entry.agents = message.agents;
       entry.features = new Set(message.features ?? []);
       entry.controlCommands = new Set(message.control_commands ?? []);
+      entry.commands = message.commands ?? [];
       if (version !== undefined) entry.version = version;
       entry.greeting = true;
       entry.persistedAgents = JSON.stringify(message.agents);
@@ -717,6 +728,7 @@ export class ConnectorHub {
         entry.agents = message.agents;
         entry.features = new Set(message.features ?? []);
         entry.controlCommands = new Set(message.control_commands ?? []);
+        entry.commands = message.commands ?? [];
         this.queuePersist(entry, message.agents);
         return;
       case 'channel.message':

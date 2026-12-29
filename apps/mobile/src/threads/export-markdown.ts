@@ -1,4 +1,9 @@
-import type { Task, ThreadMessage } from '@twring/contracts';
+import {
+  choiceAnswerText,
+  choiceQuestionText,
+  type Task,
+  type ThreadMessage,
+} from '@twring/contracts';
 
 import { fileMarker } from '../e2e/sealed-files';
 import type { OpenedMessage } from '../e2e/sealed-thread';
@@ -124,6 +129,12 @@ function body(message: ThreadMessage, opened?: ReadonlyMap<string, OpenedMessage
       return `_Rang your phone: ${escapeInline(message.reason)} (${message.outcome})_`;
     case 'approval':
       return `_Asked to approve: ${escapeInline(message.title)} (${message.status})_`;
+    case 'choice': {
+      const answer = message.answer
+        ? `You answered: ${escapeInline(choiceAnswerText(message, message.answer))}`
+        : 'Not answered';
+      return [quote(choiceQuestionText(message)), `_${answer}_`].join(LINE + LINE);
+    }
     case 'notice':
       return '_New conversation started_';
     case 'sealed': {

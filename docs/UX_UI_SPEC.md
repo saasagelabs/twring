@@ -287,6 +287,21 @@ Send the prepared message to John?
 
 V1 should favor explicit tap approval over loosely interpreted voice approval for consequential actions.
 
+### A question with fixed answers (ADR-074)
+
+A card in the chat with the question, its answers and the time left, in the approval card's style.
+
+- One tap on an answer sends it. When several may be picked, a tap marks one and Send sends them.
+- "Something else", where the agent allows it, opens a field in the card. The message box works too.
+- When it is over the card keeps the question and says how it ended: "You answered: Pune", "This question has
+  ended. You can still type your answer.", or "This question was closed without an answer." Nothing is left to tap.
+- No connection: "Couldn't send. Try again." An answer is never sent later by itself.
+
+### Commands after "/"
+
+Typing "/" shows the agent's own commands over the message box, narrowed as the person types. A tap puts the
+command in the box with a space after it and sends nothing. No list, a private chat or a call: no menu.
+
 ## 14. Interruption UX
 
 When user starts speaking during agent speech:

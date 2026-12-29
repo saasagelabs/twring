@@ -4,6 +4,8 @@ import { isAdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import {
   APPROVAL_DETAIL_FEATURE,
   APPROVAL_HOLD_MS,
+  CHOICES_FEATURE,
+  choiceTakes,
   CONNECTOR_APPROVALS_MAX_PENDING,
   DEMO_AGENT_ID,
   isOfficeMime,
@@ -17,8 +19,11 @@ import {
   sanitizeRingText,
   stripHangupMarkers,
   truncateRingText,
+  typedChoiceAnswer,
   userRef,
+  type AgentCommand,
   type AgentEvent,
+  type ChoiceAnswer,
   type ConnectorApproval,
   type ConnectorDeliveryWhy,
   type MessageRing,
@@ -41,6 +46,7 @@ import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { ownerUnavailable, type RingService } from '../ring/service';
 import { ApprovalDetails, detailDigest } from './approval-details';
 import { ApprovalRings, approvalLine } from './approval-rings';
+import { ChoiceCards, choiceLine } from './choice-cards';
 import { FollowUpRings } from './follow-up-rings';
 import { FileStoreError, ThreadStoreError, type SqliteThreadStore } from './store';
 import type { FileService } from '../files/service';
@@ -101,6 +107,10 @@ export interface ThreadServiceOptions {
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
   /** Commands the agent's computer takes while a turn runs (ADR-065); absent means none. */
   controlCommands?: (record: AgentRecord) => ReadonlySet<string>;
+  /** Commands for the chat's `/` menu (ADR-074), from the agent's connected computer. */
+  commands?: (record: AgentRecord) => readonly AgentCommand[];
+  /** Questions to tap and the `/` menu (`CHAT_CHOICES_ENABLED`); absent means on. */
+  choices?: boolean;
   /** Whether the agent's connected computer said it knows `feature`; absent means none does. */
   computerSupports?: (record: AgentRecord, feature: string) => boolean;
   hasLiveCallToAgent(userId: string, agentId: string): boolean;
@@ -151,6 +161,9 @@ export class ThreadServiceError extends Error {
       | 'bad_attachment'
       | 'approval_conflict'
       | 'approval_unread'
+      | 'choice_not_found'
+      | 'choice_invalid'
+      | 'choice_conflict'
       | 'app_update_needed'
       | 'idempotency_conflict'
       | 'approval_not_found'
@@ -194,6 +207,8 @@ interface Running {
   requeued: boolean;
   /** The agent was told that the owner's app shows the full text of a long request. */
   longApprovals: boolean;
+  /** The agent was told that the owner's app shows questions to tap (ADR-074). */
+  choices: boolean;
   approval?: {
     messageId: string;
     approvalId: string;
@@ -213,11 +228,11 @@ function connectorView(message: Extract<ThreadMessage, { kind: 'approval' }>): C
 }
 
 /** An adapter that never answers a decision must not hold the turn (or its run slot) forever. */
-async function boundedAdapterCall(call: Promise<void> | undefined): Promise<void> {
-  if (!call) return;
+async function boundedAdapterCall<T>(call: Promise<T> | undefined): Promise<T | undefined> {
+  if (!call) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
+    return await Promise.race([
       call,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('adapter_decision_timeout')), ADAPTER_CLOSE_MS);
@@ -289,6 +304,8 @@ export class ThreadService {
   /** Control turns in flight (ADR-065). They never count as the chat's turn. */
   private readonly controls = new Set<Running>();
   private readonly approvalRings: ApprovalRings;
+  /** Questions with answers to tap (ADR-074). */
+  private readonly choices: ChoiceCards;
   /** Messages marked `soon` that wait to ring (ADR-073). */
   private readonly soonRings: FollowUpRings;
   /** Full texts of long requests, only while they wait. */
@@ -330,6 +347,15 @@ export class ThreadService {
         const card = await options.store.findMessageById(userId, agentId, messageId);
         return card?.kind === 'approval' && card.status === 'pending';
       },
+    });
+    this.choices = new ChoiceCards({
+      ...followUps,
+      store: options.store,
+      upsert: (userId, message) => this.upsert(userId, message),
+      announce: (userId, agentId, agentName, card) =>
+        void this.notifyCard(userId, agentId, agentName, card.id, choiceLine(card.question)),
+      bounded: boundedAdapterCall,
+      ...(options.log && { log: options.log }),
     });
   }
 
@@ -807,7 +833,7 @@ export class ThreadService {
       const epoch = this.epoch;
       await this.settleAppMessages();
       await this.options.store.interruptInFlight();
-      await this.options.store.expirePendingApprovals();
+      await this.options.store.expirePendingCards();
       if (epoch !== this.epoch || this.timer) return;
       this.timer = setInterval(() => void this.sweep(), this.options.sweepIntervalMs ?? 5_000);
       this.timer.unref();
@@ -829,6 +855,7 @@ export class ThreadService {
       for (const timer of this.connectorApprovalTimers.values()) clearTimeout(timer);
       this.connectorApprovalTimers.clear();
       this.approvalRings.clear();
+      this.choices.clear();
       this.soonRings.clear();
       this.approvalDetails.clear();
       for (const wake of [...this.connectorApprovalWaiters.values()].flatMap((set) => [...set]))
@@ -1011,6 +1038,37 @@ export class ThreadService {
       pending.deciding = undefined;
       throw error;
     }
+  }
+
+  /**
+   * The owner's answer to a question (ADR-074). It goes to the agent once, for the question it was
+   * given to: any later tap, from any phone, gets `choice_conflict` with the card as it is.
+   */
+  async answerChoice(
+    userId: string,
+    agentId: string,
+    messageId: string,
+    answer: ChoiceAnswer,
+  ): Promise<ThreadMessage> {
+    const current = await this.options.store.findMessageById(userId, agentId, messageId);
+    if (current?.kind !== 'choice') throw new ThreadServiceError('choice_not_found');
+    if (current.status !== 'pending') throw new ThreadServiceError('choice_conflict', current);
+    if (!choiceTakes(current, answer)) throw new ThreadServiceError('choice_invalid');
+    const run = this.running.get(keyOf(userId, agentId));
+    const { card, reached } = await this.choices.answer(run, messageId, answer);
+    if (reached && card) return card;
+    throw new ThreadServiceError(
+      'choice_conflict',
+      card ?? (await this.options.store.findMessageById(userId, agentId, messageId)) ?? current,
+    );
+  }
+
+  /** The agent's commands for the chat's `/` menu; none in a private chat or when switched off. */
+  async commands(userId: string, agentId: string): Promise<readonly AgentCommand[]> {
+    if (this.options.choices === false) return [];
+    const record = await this.options.agents.get(userId, agentId);
+    if (!record || (await this.options.store.isPrivate(userId, agentId))) return [];
+    return this.options.commands?.(record) ?? [];
   }
 
   /** A linked computer asks its owner to allow one action outside a call (ADR-047). */
@@ -1309,6 +1367,7 @@ export class ThreadService {
   private async endAllAsking(userId: string, agentId?: string): Promise<void> {
     this.approvalDetails.forgetAll(userId, agentId);
     await this.approvalRings.endAll(userId, agentId);
+    await this.choices.endRings(userId, agentId);
     await this.endMessageRings(userId, agentId);
   }
 
@@ -1320,7 +1379,7 @@ export class ThreadService {
     message: ThreadMessage,
   ): void {
     if (message.kind !== 'approval') return;
-    void this.notifyApproval(userId, agentId, agentName, message);
+    void this.notifyCard(userId, agentId, agentName, message.id, approvalLine(message.title));
     this.approvalRings.start(userId, agentId, agentName, message);
   }
 
@@ -1482,13 +1541,23 @@ export class ThreadService {
       input.replyTo === undefined &&
       this.controlSlot(userId, agentId) &&
       this.takesCommand(joined, agentId, record, input.text);
+    // What is written while a question waits is its answer when it can be one (ADR-074).
+    const question = control ? undefined : this.choices.waiting(joined);
+    const answer =
+      question !== undefined &&
+      input.attachmentIds === undefined &&
+      // A quoted message is about that message.
+      input.replyTo === undefined &&
+      commandOf(input.text) === undefined
+        ? typedChoiceAnswer(question, input.text)
+        : undefined;
     let result: { message: ThreadMessage; created: boolean };
     try {
       result = await this.options.store.appendUserMessage(userId, agentId, {
         ...input,
         // An AI app reads its mailbox (check_replies) and never runs a turn here: the message is
         // delivered, shown as Sent, never as Working (finding 8).
-        status: mcpApp ? 'answered' : ready || control ? 'sent' : 'queued',
+        status: mcpApp ? 'answered' : ready || control || answer ? 'sent' : 'queued',
       });
     } catch (error) {
       if (error instanceof ThreadStoreError && error.code === 'queue_full')
@@ -1502,6 +1571,7 @@ export class ThreadService {
     if (!result.created) return result;
     // The owner answered in the chat (ADR-073).
     void this.settleMessageRings(userId, agentId);
+    if (question && joined) return this.sendDuringQuestion(joined, question.id, answer, result);
     if (control) {
       // Nothing may run between this check and the launch: it is a control turn or a queued
       // message, never both.
@@ -1531,6 +1601,39 @@ export class ThreadService {
     this.upsert(userId, result.message);
     if (ready) this.launch(userId, agentId, record, result.message);
     return result;
+  }
+
+  /**
+   * A message written while a question waited. An answer goes to that question; anything else means
+   * the owner moved on, so the agent stops waiting and the message follows as usual.
+   */
+  private async sendDuringQuestion(
+    joined: Running,
+    questionId: string,
+    answer: ChoiceAnswer | undefined,
+    result: { message: ThreadMessage; created: boolean },
+  ): Promise<{ message: ThreadMessage; created: boolean }> {
+    const { userId } = joined;
+    const { id } = result.message;
+    if (answer === undefined) {
+      this.upsert(userId, result.message);
+      await this.choices.withdraw(joined, questionId).catch(() => undefined);
+      return result;
+    }
+    const { reached } = await this.choices
+      .answer(joined, questionId, answer)
+      .catch(() => ({ reached: false }));
+    // Another phone was first, or the question was over: an ordinary message after all.
+    const message =
+      (await this.options.store.updateUserMessage(userId, id, {
+        status: reached ? 'answered' : 'queued',
+        from: ['sent'],
+      })) ?? result.message;
+    if (reached) joined.commanded = true;
+    this.upsert(userId, message);
+    if (reached) this.resendProgress(joined);
+    else void this.sweep();
+    return { message, created: true };
   }
 
   /**
@@ -2116,6 +2219,8 @@ export class ThreadService {
    * Idempotent: a message that is already gone (or never was in this thread) is a success.
    */
   async deleteMessage(userId: string, agentId: string, messageId: string): Promise<void> {
+    // A question the owner removes while it waits gets no answer: the agent is told.
+    await this.choices.withdraw(this.running.get(keyOf(userId, agentId)), messageId);
     const deleted = await this.options.store.deleteMessage(userId, agentId, messageId);
     if (deleted.result === 'in_progress') throw new ThreadServiceError('message_in_progress');
     if (deleted.result === 'missing') return;
@@ -2218,6 +2323,7 @@ export class ThreadService {
       timedOut: false,
       requeued: false,
       longApprovals: false,
+      choices: false,
     };
   }
 
@@ -2452,11 +2558,17 @@ export class ThreadService {
       ]
         .filter(Boolean)
         .join('\n');
-      run.longApprovals =
-        !run.control &&
-        this.options.computerSupports?.(record, APPROVAL_DETAIL_FEATURE) === true &&
-        this.options.store.appHas(userId, APPROVAL_DETAIL_FEATURE) &&
-        !(await this.options.store.isPrivate(userId, agentId));
+      const shown =
+        run.control || (await this.options.store.isPrivate(userId, agentId))
+          ? []
+          : [APPROVAL_DETAIL_FEATURE, ...(this.options.choices === false ? [] : [CHOICES_FEATURE])];
+      const appFeatures = shown.filter(
+        (feature) =>
+          this.options.computerSupports?.(record, feature) === true &&
+          this.options.store.appHas(userId, feature),
+      );
+      run.longApprovals = appFeatures.includes(APPROVAL_DETAIL_FEATURE);
+      run.choices = appFeatures.includes(CHOICES_FEATURE);
       if (run.stopped || run.discarded) return;
       // From this point the adapter may have handed the turn to the agent, even if it throws.
       sent = true;
@@ -2476,7 +2588,7 @@ export class ThreadService {
           committedAt: at,
           surface: 'text',
           ...(run.control && { delivery: 'control' as const }),
-          ...(run.longApprovals && { appFeatures: [APPROVAL_DETAIL_FEATURE] }),
+          ...(appFeatures.length && { appFeatures }),
         },
         run.controller.signal,
       );
@@ -2484,6 +2596,7 @@ export class ThreadService {
       const deadline = started + (run.control ? this.timeouts.controlMs : this.timeouts.totalMs);
       let first = true;
       while (true) {
+        const question = this.choices.waiting(run);
         const next = await timed(
           events.next(),
           Math.min(
@@ -2491,7 +2604,9 @@ export class ThreadService {
               ? this.timeouts.firstEventMs
               : run.approval
                 ? this.timeouts.totalMs
-                : this.timeouts.idleMs,
+                : // While a question waits the agent says nothing; after it, the usual silence.
+                  this.timeouts.idleMs +
+                  (question ? Math.max(0, Date.parse(question.expires_at) - Date.now()) : 0),
             Math.max(0, deadline - Date.now()),
           ),
         );
@@ -2647,6 +2762,10 @@ export class ThreadService {
           }
         } else if (event.type === 'approval.resolved') {
           await this.resolveApproval(run, agentId, event);
+        } else if (event.type === 'choice.required') {
+          await this.choices.ask(run, agentId, record.name, event, run.choices, deadline);
+        } else if (event.type === 'choice.resolved') {
+          await this.choices.resolved(run, agentId, event);
         } else if (event.type === 'error') {
           errorCode = event.code;
         } else if (event.type === 'done') {
@@ -2674,6 +2793,8 @@ export class ThreadService {
       run.open = false;
       run.progress = undefined;
       await this.expireApproval(run, agentId);
+      // A store that fails here leaves the card to the next start(), which expires it.
+      await this.choices.end(run).catch(() => undefined);
       clearTimeout(progressTimer);
       if (progressPending && !run.discarded && !run.stopped)
         this.options.notify(userId, progressFrame());
@@ -2748,14 +2869,16 @@ export class ThreadService {
     }
   }
 
-  private async notifyApproval(
+  /** A message notification for a card that waits for the owner, unless that chat is on screen. */
+  private async notifyCard(
     userId: string,
     agentId: string,
     agentName: string,
-    message: ThreadMessage,
+    messageId: string,
+    line: string,
   ): Promise<void> {
     const ring = this.options.ring;
-    if (!ring || message.kind !== 'approval' || (await this.focused(userId, agentId))) return;
+    if (!ring || (await this.focused(userId, agentId))) return;
     try {
       const settings = await ring.settings(userId);
       await ring.pushMessage(userId, {
@@ -2763,10 +2886,8 @@ export class ThreadService {
         user_ref: userRef(userId),
         agent_id: agentId,
         agent_name: agentName,
-        message_id: message.id,
-        preview: (await this.options.store.isPrivate(userId, agentId))
-          ? PRIVATE_PUSH_TEXT
-          : approvalLine(message.title),
+        message_id: messageId,
+        preview: (await this.options.store.isPrivate(userId, agentId)) ? PRIVATE_PUSH_TEXT : line,
         silent: ownerUnavailable(settings, ring.nowDate()) ? '1' : '0',
       });
     } catch {

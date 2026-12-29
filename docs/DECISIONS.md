@@ -3045,3 +3045,55 @@ matters soon was either missed among notifications or rang at once.
 
 Deploy the older server: it ignores the header. First take `soon_ring_after_s` out of the stored ring
 settings, or the people who chose another time lose Do Not Disturb and quiet hours until they set them again.
+
+## ADR-074: Questions answered with a tap, and an agent's commands after "/" (2026-12-29)
+
+**Status:** Accepted for 1.2.0 (owner, 2026-12-29)
+**Amends:** ADR-065 (`app_features` also says `choices`), ADR-073 (`FollowUpRings` also rings for a question)
+
+### Context
+
+An agent that needed one of a few answers wrote a numbered list, and the owner typed a number. In the
+meantime the turn said nothing, so Twring ended it after 2 minutes of silence while the agent still waited.
+And nobody knew which commands an agent has.
+
+### Decision
+
+- **A question is an event of its turn:** `choice.required`, with 2 to 10 answers. It is a card in the chat
+  (message kind `choice`), modelled on the typed-turn approval. It gives no permission: an approval stays an
+  approval.
+- **An answer reaches the agent at most once, for the question it was given to, from whoever is first.**
+  Everything that can end a question (a tap, typed words, its time, a new question, the owner moving on, the
+  agent, the turn's end) goes through one claim taken before anything is awaited. A later tap gets 409
+  `choice_settled` with the card as it is. An answer that may not have reached the agent is not sent again:
+  the card says the question ended. The app keeps no answer for later.
+- One tap sends a single choice. With `multiple`, Send does. "Something else" is a field in the card, so
+  the words can never be taken for a new message.
+- **Words typed in the message box while a question waits** are its answer when they are a label, a number, or
+  anything where the agent takes own words. The server decides, so every app version behaves the same. What
+  cannot be an answer (a file, a quoted reply, a slash command) ends the question and follows as a message.
+  Before this, such a message waited behind a turn that only its own timeout ended.
+- **The agent is always told.** `choice.cancel` says that no answer will come, so an agent that would wait an
+  hour goes on. A question ends at the latest 1 minute before the turn's 30 minutes, which leaves the agent
+  time to finish. The usual 2 minutes of silence start only when the question is over.
+- It notifies like a message, with the first line of the question, and rings once with the approval's rules.
+- **Used only when server, computer and app all say `choices`.** Otherwise the agent asks in text. An older
+  app beside a newer one reads the card as text with the numbered answers. Calls and private chats never get
+  one: the agent asks in words there.
+- **Hermes:** the plugin shows only `send_clarify` this way, and falls back to Hermes's own numbered text for
+  whatever does not fit. The model and session pickers stay text for now.
+- **Commands:** a computer lists them in `connector.hello` (`commands`), for display only. A bad list counts as
+  none. The app offers them after "/", and a tap fills the message box and never sends. They are held in memory
+  while the computer is connected.
+- `CHAT_CHOICES_ENABLED` (on by default) switches both off.
+
+### Known limits
+
+- A settled question does not take back a notification already on a phone, as for approvals. Its ring stops.
+- Waits are in memory. A restart ends the turn, and its question shows as ended.
+- A Hermes that waits less than 10 seconds, or a label over 80 characters, means a question in text.
+
+### Rollback
+
+Set `CHAT_CHOICES_ENABLED=false`: computers go back to asking in text, and old cards stay readable. An older
+server build cannot read `choice` messages, so use the switch rather than the older build once one was asked.

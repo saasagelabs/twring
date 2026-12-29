@@ -1,5 +1,7 @@
 import type { ThreadMessage } from '@twring/contracts';
 
+import { choiceText } from './choice';
+
 /**
  * Chat search on the phone: a copy of chat text kept on this device so the person can search it.
  * The server never searches it. Only message text is kept, never files, tokens or keys. Every
@@ -44,8 +46,9 @@ const defaultLog: Log = (event, counts) => {
 
 /** The searchable text of a message, or undefined (calls, rings, notices, empty or bad text). */
 export function searchRow(message: ThreadMessage): SearchRow | undefined {
-  if (message.kind !== 'user_text' && message.kind !== 'agent_text') return undefined;
-  const text: unknown = message.text;
+  if (message.kind !== 'user_text' && message.kind !== 'agent_text' && message.kind !== 'choice')
+    return undefined;
+  const text: unknown = message.kind === 'choice' ? choiceText(message) : message.text;
   if (typeof text !== 'string' || !text.trim()) return undefined;
   if (typeof message.id !== 'string' || typeof message.agent_id !== 'string') return undefined;
   return {

@@ -13,6 +13,7 @@ import {
   MAX_STORED_AGENT_MESSAGE_CHARS,
   QUEUED_MESSAGE_TTL_MS,
   threadMessageSchema,
+  type ChoiceAnswer,
   type ThreadMessage,
   type SealedEnvelopeV1,
   type ThreadSummary,
@@ -140,6 +141,10 @@ type AppendInput =
        */
       detail?: { chars: number; digest: string };
     })
+  | Pick<
+      Extract<ThreadMessage, { kind: 'choice' }>,
+      'kind' | 'choice_id' | 'question' | 'options' | 'multiple' | 'other' | 'status' | 'expires_at'
+    >
   | Pick<Extract<ThreadMessage, { kind: 'notice' }>, 'kind' | 'code'>;
 
 export class ThreadStoreError extends Error {
@@ -344,7 +349,10 @@ export class SqliteThreadStore {
     try {
       // Ring text (reason, decline note) is sealed as JSON in the body, never left in meta.
       const sealedFields =
-        (row.kind === 'ring' || row.kind === 'approval' || row.kind === 'call') &&
+        (row.kind === 'ring' ||
+          row.kind === 'approval' ||
+          row.kind === 'choice' ||
+          row.kind === 'call') &&
         text !== undefined
           ? (JSON.parse(text) as Record<string, unknown>)
           : row.kind === 'sealed' && text !== undefined
@@ -386,6 +394,7 @@ export class SqliteThreadStore {
         ...(text === undefined ||
         row.kind === 'ring' ||
         row.kind === 'approval' ||
+        row.kind === 'choice' ||
         row.kind === 'call' ||
         row.kind === 'sealed'
           ? {}
@@ -1045,6 +1054,15 @@ export class SqliteThreadStore {
         });
         return clientId === undefined ? message : { message, created: true };
       }
+      if (input.kind === 'choice') {
+        // The question and its answers are words of the chat: sealed in the body, never in meta.
+        const { kind, question, options, status, ...meta } = input;
+        return this.insert(userId, thread, kind, {
+          text: JSON.stringify({ question, options }),
+          status,
+          meta,
+        });
+      }
       if (input.kind === 'call') {
         // A call's transcript (ADR-050) is sealed in the body, like ring text; never in meta.
         const { kind, transcript, ...meta } = input;
@@ -1258,6 +1276,61 @@ export class SqliteThreadStore {
     });
   }
 
+  /**
+   * Ends a question (ADR-074), only while its stored status is `from`. The answer is sealed with the
+   * question; one that turned out to be too late is dropped.
+   */
+  async settleChoice(
+    userId: string,
+    agentId: string,
+    messageId: string,
+    from: 'pending' | 'answered',
+    outcome: { status: 'answered' | 'expired' | 'cancelled'; answer?: ChoiceAnswer },
+  ): Promise<Extract<ThreadMessage, { kind: 'choice' }> | undefined> {
+    return this.transaction(() => {
+      const thread = this.thread(userId, agentId);
+      if (!thread) return undefined;
+      const row = this.db
+        .prepare(
+          "SELECT * FROM messages WHERE id=? AND thread_id=? AND user_id=? AND kind='choice' AND status=?",
+        )
+        .get(messageId, thread.id, userId, from) as Row | undefined;
+      if (!row) return undefined;
+      const aad = messageAad(userId, thread.id, row.id);
+      const { question, options } = JSON.parse(
+        this.cipher.open(sealedSecretSchema.parse(JSON.parse(row.body!)), aad),
+      ) as Record<string, unknown>;
+      const body = this.cipher.seal(
+        JSON.stringify({
+          question,
+          options,
+          ...(outcome.answer !== undefined && { answer: outcome.answer }),
+        }),
+        aad,
+      );
+      this.db
+        .prepare('UPDATE messages SET status=?,body=?,rev=?,updated_at=? WHERE id=? AND user_id=?')
+        .run(
+          outcome.status,
+          JSON.stringify(body),
+          thread.next_rev,
+          this.now().toISOString(),
+          messageId,
+          userId,
+        );
+      this.db
+        .prepare('UPDATE threads SET next_rev=next_rev+1 WHERE id=? AND user_id=?')
+        .run(thread.id, userId);
+      const settled = this.decode(
+        this.db
+          .prepare('SELECT * FROM messages WHERE id=? AND user_id=?')
+          .get(messageId, userId) as Row,
+        agentId,
+      );
+      return settled.kind === 'choice' ? settled : undefined;
+    });
+  }
+
   /** A connector's approval card (ADR-047) of this person's, with where it came from. */
   async findConnectorApproval(
     userId: string,
@@ -1338,8 +1411,13 @@ export class SqliteThreadStore {
     });
   }
 
-  async expirePendingApprovals(): Promise<number> {
-    return this.changeStatuses("m.kind='approval' AND m.status='pending'", [], 'expired').count;
+  /** Approvals and questions whose turn did not survive a restart. */
+  async expirePendingCards(): Promise<number> {
+    return this.changeStatuses(
+      "m.kind IN ('approval','choice') AND m.status='pending'",
+      [],
+      'expired',
+    ).count;
   }
 
   async listThreads(userId: string): Promise<ThreadSummary[]> {

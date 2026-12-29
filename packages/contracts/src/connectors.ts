@@ -201,6 +201,20 @@ export type RelinkResponse = z.infer<typeof relinkResponseSchema>;
 
 const channelId = z.string().regex(/^ch_[a-z0-9]{1,40}$/);
 
+/** Most commands a computer lists for the chat's `/` menu, and the longest description. */
+export const MAX_AGENT_COMMANDS = 50;
+export const MAX_AGENT_COMMAND_DESCRIPTION_CHARS = 80;
+export const agentCommandSchema = z.object({
+  /** Without the slash. */
+  name: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
+  description: z.string().max(MAX_AGENT_COMMAND_DESCRIPTION_CHARS),
+});
+export type AgentCommand = z.infer<typeof agentCommandSchema>;
+/** `GET /v1/agents/:agentId/commands`: empty when the agent has no list, or is not connected. */
+export const agentCommandsResponseSchema = z.object({
+  commands: z.array(agentCommandSchema).max(MAX_AGENT_COMMANDS),
+});
+
 /** Connector → gateway, first frame. */
 export const relayHelloSchema = z.object({
   type: z.literal('connector.hello'),
@@ -221,6 +235,11 @@ export const relayHelloSchema = z.object({
     .max(MAX_CONTROL_COMMANDS)
     .optional()
     .catch(undefined),
+  /**
+   * Commands the person can type, for the chat's `/` menu (ADR-074). For every agent on the link,
+   * in the order shown. A malformed list counts as absent: it never refuses the link.
+   */
+  commands: z.array(agentCommandSchema).max(MAX_AGENT_COMMANDS).optional().catch(undefined),
 });
 
 /** Either direction: one `cord-agent/1` frame for a channel. Checked by the receiving end. */

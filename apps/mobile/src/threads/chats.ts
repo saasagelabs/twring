@@ -1,5 +1,7 @@
 import {
   threadSummarySchema,
+  type AgentCommand,
+  type ChoiceAnswer,
   type Task,
   type ThreadMessage,
   type ThreadSocketFrame,
@@ -90,6 +92,8 @@ export class ChatController {
   private readonly loadingOlder = new Map<string, Promise<void>>();
   private socketConnectedBefore = false;
   private readonly focusCounts = new Map<string, number>();
+  /** Each agent's own commands (ADR-074), in memory only. */
+  private readonly commands = new Map<string, readonly AgentCommand[]>();
   private summaries: ThreadSummary[] = [];
   private availability: boolean | undefined;
   /** While chats are off (404): when the list may be asked again, and the wait after that. */
@@ -895,6 +899,23 @@ export class ChatController {
   removeTask(agentId: string, taskId: string): Promise<void> {
     return this.tasks.remove(agentId, taskId);
   }
+  /** The agent's own commands, for the menu after "/" (ADR-074); none in a private chat. */
+  getCommands = (agentId: string): readonly AgentCommand[] =>
+    this.isPrivate(agentId) ? NO_COMMANDS : (this.commands.get(agentId) ?? NO_COMMANDS);
+  /** Best effort: a list that cannot be read leaves the last one, and never an error. */
+  async loadCommands(agentId: string): Promise<void> {
+    if (!this.listLoaded) await this.refreshList();
+    if (!this.listLoaded || this.isPrivate(agentId) || !this.api.listCommands) return;
+    const epoch = this.epoch;
+    const commands = await this.api.listCommands(agentId).catch((error: unknown) =>
+      // An older server, or the agent is gone.
+      error instanceof ApiError && error.status === 404 ? NO_COMMANDS : undefined,
+    );
+    if (commands === undefined || epoch !== this.epoch) return;
+    if (JSON.stringify(this.getCommands(agentId)) === JSON.stringify(commands)) return;
+    this.commands.set(agentId, commands);
+    this.emit();
+  }
   /** The work list for "Export chat": never asked for a private chat, empty when it can't be read. */
   async tasksForExport(agentId: string): Promise<readonly Task[]> {
     if (!this.listLoaded) await this.refreshList();
@@ -945,11 +966,33 @@ export class ChatController {
     decision: 'approve' | 'deny',
     read = false,
   ): Promise<ThreadMessage> {
+    return this.settleCard(agentId, () =>
+      read
+        ? this.api.decideChatApproval(agentId, messageId, decision, undefined, true)
+        : this.api.decideChatApproval(agentId, messageId, decision),
+    );
+  }
+
+  /**
+   * Answers a question with fixed answers (ADR-074) and resolves to the card as it is then: a tap
+   * that came too late shows how it ended. Never kept for later: with no connection it fails.
+   */
+  answerChoice(agentId: string, messageId: string, answer: ChoiceAnswer): Promise<ThreadMessage> {
+    const { api } = this;
+    return this.settleCard(agentId, () => {
+      if (!api.answerChoice) throw new Error('Answers unavailable');
+      return api.answerChoice(agentId, messageId, answer);
+    });
+  }
+
+  /** Sends one answer to a card. A card that had ended (409) is shown as it is, not as an error. */
+  private async settleCard(
+    agentId: string,
+    send: () => Promise<ThreadMessage>,
+  ): Promise<ThreadMessage> {
     const epoch = this.epoch;
     try {
-      const message = await (read
-        ? this.api.decideChatApproval(agentId, messageId, decision, undefined, true)
-        : this.api.decideChatApproval(agentId, messageId, decision));
+      const message = await send();
       if (epoch === this.epoch) this.put(agentId, upsert(this.getChat(agentId), [message]));
       return message;
     } catch (error) {
@@ -1073,6 +1116,7 @@ export class ChatController {
     this.reads.clear();
     this.focusCounts.clear();
     this.tasks.clear();
+    this.commands.clear();
     this.chats.clear();
     this.opened.clear();
     this.previews.clear();
@@ -1303,6 +1347,10 @@ export function useChat(agentId: string) {
       active
         ? active.decideApproval(agentId, messageId, decision, read)
         : Promise.reject(new Error('Not configured')),
+    answerChoice: (messageId: string, answer: ChoiceAnswer) =>
+      active
+        ? active.answerChoice(agentId, messageId, answer)
+        : Promise.reject(new Error('Not configured')),
     loadApprovalText: (messageId: string, signal: AbortSignal) =>
       active
         ? active.loadApprovalText(agentId, messageId, signal)
@@ -1337,6 +1385,20 @@ export function useAgentTasks(agentId: string | undefined): readonly Task[] {
   return (agentId ? active?.getTasks(agentId) : undefined) ?? NO_TASKS;
 }
 
+/** The agent's commands for the menu after "/", read when the chat opens and at each new "/". */
+export function useAgentCommands(agentId: string, slash: boolean): readonly AgentCommand[] {
+  // Reads a mutable controller after subscribing: the React Compiler must not cache those reads.
+  'use no memo';
+  const active = chatController();
+  useEffect(() => void active?.loadCommands(agentId), [active, agentId]);
+  useEffect(() => {
+    if (slash) void active?.loadCommands(agentId);
+  }, [active, agentId, slash]);
+  useSyncExternalStore(active?.subscribe ?? noopSubscribe, active?.getRevision ?? zero);
+  return active?.getCommands(agentId) ?? NO_COMMANDS;
+}
+
+const NO_COMMANDS: readonly AgentCommand[] = [];
 const EMPTY_CHAT = emptyChat();
 const NONE_UNDELIVERED: ReadonlySet<string> = new Set();
 const EMPTY_LIST: ThreadSummary[] = [];
