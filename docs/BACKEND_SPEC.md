@@ -91,6 +91,14 @@ The agent's work list (ADR-064), newest update first: `{tasks: [{id, agent_id, t
 
 Takes one task off the list. 204 also when it is already gone; 404 `not_found` for an agent that is not the person's, 404 `task_not_found` for a malformed id. The agent is not told and its work goes on.
 
+### `PUT` and `DELETE /v1/agents/:agentId/messages/:messageId/star`
+
+Stars a message or takes the star off (ADR-076). Both can be repeated and answer 200 with `{message}` as it then is (`starred: true`, or no such field). 404 `not_found` for a message or agent that is not the person's; 409 `not_starrable` in a private chat and for anything but `user_text` and `agent_text`. A real change goes to the person's phones as `message.upserted`, with no push, ring or unread count.
+
+### `GET /v1/agents/:agentId/starred`
+
+Starred messages, the newest star first: `{items: [{message, starred_at}], next_cursor}`, with `cursor` and `limit` (at most 50). Empty for a private chat. `GET /v1/threads` answers `stars: true` on a server that has these routes; without it the app shows no stars.
+
 ## 4. Authentication
 
 Use Supabase Auth initially if it remains the shortest reliable path.

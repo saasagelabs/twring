@@ -3176,3 +3176,34 @@ One phone proves nothing for other makers: watch `call_route` with the barge-in 
 follow Android's recording route, so Bluetooth must be checked before one of them becomes a default. They also lose
 the priority Android gives a call's recording: another app in front that records could silence ours. Without the
 automatic gain callers may arrive quieter, so compare the `audio_stats` level too. iPhone is unchanged.
+
+## ADR-076: Stars on messages, and what the message menu holds (2026-12-30)
+
+**Status:** Accepted for staging.
+
+### Context
+
+People want to come back to a message that matters, to copy a part of a long reply, and to see less under every
+message: "Listen" stood under each agent reply. All three belong in the menu a long press opens.
+
+### Decision
+
+- A star is one row in its own table, `message_stars`, in `threads.db`. Its key is the message and it is deleted with
+  the message, so clearing a chat, deleting an agent, Delete my data and the 2,000 message limit take stars along.
+  Older gateway code never reads the table, so going back needs no step.
+- Only typed or written messages (`user_text`, `agent_text`) can be starred, and none in a private chat. Making a chat
+  private deletes its stars: a list on the server of what matters in it would say more than a private chat should.
+- Only a real change gives the message a new `rev`, so the person's other phones learn it from the socket or from
+  catch-up. It never moves the chat up the list, marks it unread, sends a push or rings. The agent is not told.
+- `starred: true` on a message and `stars: true` on the thread list are optional fields. An app shows Star and the
+  Starred page only with the second; an older app ignores both.
+- A phone that gets a change to a message older than what it has loaded only notes the `rev`. Added alone it would
+  stand above a gap that loading older messages then skips.
+- The menu is: Reply, Copy, Select text, Listen, Star or Unstar, Share, Delete, Report, each only where it applies.
+  The player shows under a message only after Listen is chosen, or while a reply is read out by itself. Sealed
+  messages get Select text once opened, on the phone alone, and still no Listen and no star.
+
+### Consequences
+
+A star is lost with a message that falls out of the 2,000 kept per agent. Stars are not encrypted: the server knows
+which message was starred and when, never more than it knows of the message itself.

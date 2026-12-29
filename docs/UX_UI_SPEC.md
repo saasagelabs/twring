@@ -317,6 +317,24 @@ A card in the chat with the question, its answers and the time left, in the appr
   got it elsewhere and does not say what it was. Nothing is left to tap.
 - No connection: "Couldn't send. Try again." An answer is never sent later by itself.
 
+### The message menu and stars (ADR-076)
+
+A long press on a message opens its menu, one row with a small icon for each choice: Reply, Copy, Select text, Listen,
+Star (or Unstar), Share, Delete, Report. A choice that does not apply is left out. A screen reader has the same choices
+as actions on the message.
+
+- **Select text** shows the message alone on a black screen, larger, as readable text without its markdown marks. "Press
+  and hold a word, then drag to choose." "Copy all" says "Copied" for a moment. It fades in; with reduced motion it is
+  simply there.
+- **Listen** reads an agent's reply aloud. Nothing stands under a message until it is chosen: then the small player with
+  Stop, or the reason it could not play with "Try again" and "Close". Chosen again while it plays, it plays on.
+- **Star** puts a small filled star beside the time, in the accent colour (in the bubble's quiet ink on the person's own
+  messages). It shows at once and is undone with "Couldn't star this message" if the server refuses.
+- **Starred** on the agent's page, after Photos and files, lists them, the newest star first: who said it, when, and up
+  to three lines. A tap opens the chat at that message; the star at the end of the row, or a long press, unstars. Empty:
+  "No starred messages yet." and "Press and hold a message in the chat, then tap Star."
+- A private chat has no stars and no Starred row.
+
 ### Commands after "/"
 
 Typing "/" shows the agent's own commands over the message box, narrowed as the person types. A tap puts the

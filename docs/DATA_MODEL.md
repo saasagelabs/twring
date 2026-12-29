@@ -31,6 +31,8 @@ A permission request too long for its card (ADR-065) keeps its full text in gate
 
 A question with fixed answers (ADR-074) is a `choice` message: the question, its options and the answer are sealed; `meta` has only its time and flags. Its row says `agent_text`, with the question as plain text for an older server, and holds the card in `meta.newer`. A message with a Word or Excel file is stored the same way, and the file's type is in `files.newer_type`. An agent's list of commands is never stored: it is held in memory while its computer is connected.
 
+Stars (ADR-076) are the `message_stars` table in the same file: `message_id` (primary key, a foreign key, deleted with the message), `user_id`, `thread_id`, `created_at`. Setting or removing one gives the message a new `rev` and changes nothing else of the thread. Making a chat private deletes its stars.
+
 The work list (ADR-064) is the `tasks` table in the same file: `id`, `thread_id` (a foreign key, deleted with the thread), `user_id`, `key_hash` (HMAC-SHA256 of the thread id and the agent's key, unique per thread; the HMAC key is derived by HKDF, info `cord-task-keys-v1`, from the key that seals message bodies, and older key versions are looked up too), `state`, `body` (key, title and note, sealed as message bodies are, AAD = user, thread and task ids), `source` (a call id or message id), `created_at`, `updated_at`. A row without a `body` is a task the owner removed. Done and stopped tasks are swept 7 days after their last update, every other row after 30.
 
 Twring IDs and usernames (ADR-066, hosted only) live in their own SQLite file, `identity.db`, behind `IdentityStore`. Three tables:
