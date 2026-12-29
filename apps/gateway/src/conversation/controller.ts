@@ -27,7 +27,6 @@ import {
   VOICE_PAUSE_FALSE_BUDGET,
   VOICE_PAUSE_MAX_MS,
   VOICE_RESUME_MS,
-  VOICE_SURE_FALSE_BUDGET,
   type CallerOnset,
   type DuckSnapshot,
 } from '../voice/duck';
@@ -315,8 +314,6 @@ interface VoicePause {
   generationId: string;
   at: number;
   voiceMs: number;
-  /** Paused on a short piece of sure speech; ordinary once the voice reached VOICE_CUT_MS. */
-  sure: boolean;
   /** STT is in a turn it heard start: only its words (or the cap) end the pause. */
   stt: boolean;
   /** When the caller's voice ended, unless they are talking now. */
@@ -718,8 +715,6 @@ export class ConversationController {
   private voicePause: VoicePause | undefined;
   /** Voice pauses that resumed unconfirmed. At VOICE_PAUSE_FALSE_BUDGET the call stops pausing. */
   private falseVoicePauses = 0;
-  /** The same for sure pauses. At VOICE_SURE_FALSE_BUDGET only a voice of VOICE_CUT_MS pauses. */
-  private falseSurePauses = 0;
   /** Caller voice episodes and what came of them (diagnostics only). */
   private readonly voiceDiag: CallerVoiceDiagnostics;
   private heldShort: HeldShortTurn | undefined;
@@ -911,13 +906,10 @@ export class ConversationController {
   callerVoiceSustained(voice: SustainedVoice): void {
     if (this.closed) return;
     if (this.voicePause !== undefined) {
-      // A sure pause the voice went on to VOICE_CUT_MS in is an ordinary one: it counts as one.
-      if (voice.sure !== true) this.voicePause.sure = false;
       this.holdVoicePause();
       return;
     }
     if (this.falseVoicePauses >= VOICE_PAUSE_FALSE_BUDGET) return;
-    if (voice.sure === true && this.falseSurePauses >= VOICE_SURE_FALSE_BUDGET) return;
     // Never Twring's own lines, cues or approval prompts.
     if (this.cue !== undefined || this.turn?.approval !== undefined) return;
     const { scheduler, speech } = this.options;
@@ -937,7 +929,6 @@ export class ConversationController {
       generationId,
       at: scheduler.now(),
       voiceMs: voice.voiceMs,
-      sure: voice.sure === true,
       stt: this.pendingBargeIn !== undefined,
       voiceEndedAt: undefined,
       cancelResume: undefined,
@@ -949,7 +940,6 @@ export class ConversationController {
       voice_ms: voice.voiceMs,
       detect_ms: voice.detectMs,
       ...(voice.speechProb !== undefined && { speech_prob: voice.speechProb }),
-      ...(voice.sure === true && { sure: true }),
     });
   }
 
@@ -984,16 +974,14 @@ export class ConversationController {
     this.options.speech.resume?.();
     this.voiceDiag.resumed();
     const unconfirmed = reason !== 'backchannel';
-    if (unconfirmed && pause.sure) this.falseSurePauses += 1;
-    else if (unconfirmed) this.falseVoicePauses += 1;
+    if (unconfirmed) this.falseVoicePauses += 1;
     this.log('voice_resumed', {
       generation_id: pause.generationId,
       reason,
       paused_ms: Math.round(this.options.scheduler.now() - pause.at),
       false_voice_pauses: this.falseVoicePauses,
-      ...(pause.sure && { sure: true, false_sure_pauses: this.falseSurePauses }),
     });
-    if (unconfirmed && !pause.sure && this.falseVoicePauses === VOICE_PAUSE_FALSE_BUDGET) {
+    if (unconfirmed && this.falseVoicePauses === VOICE_PAUSE_FALSE_BUDGET) {
       this.log('voice_pause_disabled', { false_voice_pauses: this.falseVoicePauses });
     }
   }
@@ -2863,7 +2851,6 @@ export class ConversationController {
       ...(pause !== undefined && {
         voice_ms: pause.voiceMs,
         pause_ms: Math.round(now - pause.at),
-        ...(pause.sure && { sure: true }),
       }),
       ...(onsetAt !== undefined && { detect_ms: Math.round(startedAt - onsetAt) }),
       confirm_ms: Math.round(this.options.scheduler.now() - startedAt),

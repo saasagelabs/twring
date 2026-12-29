@@ -553,7 +553,6 @@ export class CallRuntime {
     }
     if (info.route === this.lastRoute) return;
     this.lastRoute = info.route;
-    this.duckDetector?.setEarpiece(info.route === 'earpiece');
     this.log('call_route', {
       route: info.route,
       platform: info.platform,
@@ -756,10 +755,9 @@ export class CallRuntime {
         this.duckDetector.lastFrameLoud(),
         this.speechDetector?.probability(),
       );
-      // The pause first: ended on the same frame (the episode cap), it must still see its end.
+      if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
       const sustained = this.voiceEpisode.sustained();
       if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
-      if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
       if (wasActive && !this.duckDetector.callerActive()) this.conversation?.callerQuiet();
     }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
@@ -904,7 +902,6 @@ export class CallRuntime {
       }),
     });
     this.duckDetector = new DuckDetector();
-    this.duckDetector.setEarpiece(this.lastRoute === 'earpiece');
     this.speechDetector = this.options.speechDetector?.({
       onError: (error) =>
         logger.warn(

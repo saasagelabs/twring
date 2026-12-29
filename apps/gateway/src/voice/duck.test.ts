@@ -34,29 +34,6 @@ describe('DuckDetector', () => {
     expect(voice.onsets).toEqual([{ at: t + 40, peakDbfs: -2, floorDbfs: -14 }]);
   });
 
-  it('on the earpiece takes a voice down to -45 dBFS, still 10 dB over the echo', () => {
-    // Quieter than the -33 and -25 dBFS peaks of the owner's earpiece call of 2026-12-30.
-    const detector = new DuckDetector();
-    detector.setEarpiece(true);
-    let { t } = play(detector, 0, 60, -60);
-    const breath = play(detector, t, 3, -46);
-    expect(breath.onsets).toEqual([]);
-    t = breath.t;
-    const voice = play(detector, t, 3, -38);
-    expect(voice.onsets).toHaveLength(1);
-
-    const echoing = new DuckDetector();
-    echoing.setEarpiece(true);
-    const warm = play(echoing, 0, 60, -40);
-    expect(play(echoing, warm.t, 3, -31).onsets).toEqual([]);
-
-    const back = new DuckDetector();
-    back.setEarpiece(true);
-    back.setEarpiece(false);
-    const quiet = play(back, 0, 60, -60);
-    expect(play(back, quiet.t, 3, -38).onsets).toEqual([]);
-  });
-
   it('in a quiet room never fires below the old -35 dBFS level', () => {
     const detector = new DuckDetector();
     let { t } = play(detector, 0, 60, -70);
