@@ -1422,6 +1422,16 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
       expect(level((await next()).slice(1))).toBe(10_000);
     });
 
+    it('still follows the phone after the log has stopped taking its reports', async () => {
+      const { ctx } = await levelOn({ platform: 'android', route: 'speaker' }, 6);
+      for (let i = 0; i < 60; i += 1) report(ctx, { platform: 'android', route: 'speaker' });
+      report(ctx, { platform: 'android', route: 'earpiece' });
+      const before = ctx.transport.published.length;
+      ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
+      await flushMicrotasks();
+      expect(level(ctx.transport.published.slice(before + 1))).toBe(10_000);
+    });
+
     it('a duck goes under the quieter level, and its replay is not lowered twice', async () => {
       const { ctx } = await levelOn({ platform: 'android', route: 'speaker' }, 6);
       ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });

@@ -550,6 +550,12 @@ export class CallRuntime {
    * first report kept for the call's usage line. Metadata only, never words.
    */
   private onDeviceInfo(info: DeviceInfoMessage): void {
+    // Before the cap on reports: that is for the log, the level always follows the phone.
+    const quietDb =
+      info.platform === 'android' && info.route === 'speaker'
+        ? (this.options.speakerQuietDb ?? 0)
+        : 0;
+    this.routeGainTarget = 10 ** (-quietDb / 20);
     if (this.deviceReports >= MAX_DEVICE_REPORTS) return;
     this.deviceReports += 1;
     if (this.firstDevice === undefined) {
@@ -558,11 +564,6 @@ export class CallRuntime {
     }
     if (info.route === this.lastRoute) return;
     this.lastRoute = info.route;
-    const quietDb =
-      info.platform === 'android' && info.route === 'speaker'
-        ? (this.options.speakerQuietDb ?? 0)
-        : 0;
-    this.routeGainTarget = 10 ** (-quietDb / 20);
     this.log('call_route', {
       route: info.route,
       platform: info.platform,
