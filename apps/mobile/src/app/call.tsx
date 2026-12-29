@@ -140,12 +140,13 @@ function minimize() {
 }
 
 /** Says so when no sound from the phone reaches Twring. Quiet while all is well. */
-function MicrophoneLine({ view }: { view: CallView }) {
+function MicrophoneLine({ view, mutedSaid }: { view: CallView; mutedSaid: boolean }) {
   const now = useNow(true);
   const fresh = view.inbound !== undefined && now - view.inbound.at < INBOUND_STALE_MS;
-  const problem = microphoneProblem({ muted: view.muted, fresh });
+  const problem = microphoneProblem({ muted: view.muted, mutedSaid, fresh });
   return (
     <Text
+      accessibilityLiveRegion="polite"
       accessibilityLabel={problem === undefined ? undefined : `Microphone at Twring: ${problem}`}
       style={[type.caption, styles.hearing]}
     >
@@ -419,7 +420,10 @@ function ActiveCall({
         </View>
 
         {/* One place for words: the reply as it is heard, otherwise what the caller last said. */}
-        <View accessibilityLiveRegion="polite" style={[styles.words, { height: wordsHeight }]}>
+        <View
+          accessibilityLiveRegion="polite"
+          style={[styles.words, { height: wordsHeight, minHeight: WORDS_LINE_HEIGHT * fontScale }]}
+        >
           {/* As tall as its frame at least, and pinned to the bottom: short words stay at the top,
               and a long reply keeps its newest line in view while the frame clips the oldest. */}
           <View testID="call-words" style={styles.rollUp}>
@@ -526,7 +530,7 @@ function ActiveCall({
         {routeFailure !== undefined ? (
           <Text style={[type.caption, styles.routeFailure]}>{routeFailure}</Text>
         ) : connected ? (
-          <MicrophoneLine view={view} />
+          <MicrophoneLine view={view} mutedSaid={showMuted && !paused} />
         ) : (
           <Text style={styles.hearing}> </Text>
         )}
@@ -715,7 +719,7 @@ function FinishedCall({
             accessibilityRole={failed !== undefined ? 'alert' : undefined}
             style={styles.outcomeContent}
           >
-            <Text style={[type.microLabel, styles.outcomeAgent]}>{title.toUpperCase()}</Text>
+            <Text style={[type.support, styles.outcomeAgent]}>{title}</Text>
             <View
               style={styles.outcomeWave}
               onLayout={(event) => setWaveWidth(event.nativeEvent.layout.width)}
@@ -935,7 +939,7 @@ const styles = StyleSheet.create({
   detail: { color: palette.textSecondary, textAlign: 'center' },
   waveFrame: { width: '100%', justifyContent: 'center' },
   // Gives way first where a short phone or very large text leaves too little room.
-  words: { flexShrink: 1, minHeight: WORDS_LINE_HEIGHT, overflow: 'hidden' },
+  words: { flexShrink: 1, overflow: 'hidden' },
   reply: {
     ...type.callWords,
     color: palette.textPrimary,
@@ -985,7 +989,7 @@ const styles = StyleSheet.create({
   },
   switchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, justifyContent: 'center' },
   outcomeContent: { width: '100%', alignItems: 'center' },
-  outcomeAgent: { color: palette.textTertiary, letterSpacing: 1.6 },
+  outcomeAgent: { color: palette.textTertiary, textAlign: 'center' },
   outcomeWave: { width: '100%', height: 40, marginTop: 26, marginBottom: 22 },
   outcomeTitle: { color: palette.textPrimary, textAlign: 'center' },
   outcomeDetail: { color: palette.textSecondary, textAlign: 'center', marginTop: 10 },

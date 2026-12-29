@@ -128,9 +128,13 @@ export interface RingTarget {
 }
 
 /** `held`: refused now, but it rings once after the owner's call (ADR-063). */
-export type RingResult = { invite: InviteRecord } | { refused: RingRefusal; held?: InviteRecord };
+export type RingResult =
+  | { invite: InviteRecord }
+  /** `sameAgent`: with `ring_pending`, the ring in the way is this agent's own. */
+  | { refused: RingRefusal; held?: InviteRecord; sameAgent?: boolean };
 /** With `untilSeen` also `already_seen`: the owner saw the message before the phone could ring. */
-export type MessageRingResult = RingResult | { refused: 'already_seen'; held?: undefined };
+export type MessageRingResult =
+  RingResult | { refused: 'already_seen'; held?: undefined; sameAgent?: undefined };
 
 /** A held ring older than this is a missed call: its reason is out of date. */
 export const HELD_RING_MAX_AGE_MS = 10 * 60_000;
@@ -354,15 +358,20 @@ export class RingService {
       status: 'pending',
       expires_at: new Date(now.getTime() + RING_INVITE_TTL_MS).toISOString(),
     };
+    let ownRing: true | undefined;
     const refused = await stores.invites.create<RingRefusal | 'already_seen'>(
       invite,
       now,
-      (mine) =>
-        this.anotherRings(mine)
-          ? 'ring_pending'
-          : (this.messageRingOver(target) ?? this.overRate(mine, target, now)),
+      (mine) => {
+        if (!this.anotherRings(mine))
+          return this.messageRingOver(target) ?? this.overRate(mine, target, now);
+        if (this.anotherRings(mine.filter((row) => row.agent_id === target.agentId)))
+          ownRing = true;
+        return 'ring_pending';
+      },
     );
-    if (refused !== undefined) return { refused };
+    if (refused === 'already_seen') return { refused };
+    if (refused !== undefined) return { refused, sameAgent: ownRing };
     // Seen while the invite was being saved: whoever read it may have looked for a ring too early.
     const late = this.messageRingOver(target);
     if (late !== undefined) {

@@ -48,13 +48,16 @@ export function callWords(
   return undefined;
 }
 
-/** Undefined while all is well. Muted is said by the status line. */
+/** Undefined while all is well. `mutedSaid`: the status line already says it. */
 export function microphoneProblem({
   muted,
+  mutedSaid,
   fresh,
 }: {
   muted: boolean;
+  mutedSaid: boolean;
   fresh: boolean;
 }): string | undefined {
-  return muted || fresh ? undefined : 'Waiting for audio…';
+  if (muted) return mutedSaid ? undefined : 'You are muted';
+  return fresh ? undefined : 'Waiting for audio…';
 }

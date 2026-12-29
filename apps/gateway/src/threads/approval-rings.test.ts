@@ -283,7 +283,17 @@ describe.each(['turn', 'computer'] as const)('an unanswered approval rings later
     },
   );
 
-  it('another ring is going: rings once after it, with no second notification', async () => {
+  it("its own agent's ring is going: no second ring straight after it", async () => {
+    const t = setup();
+    await ask(t);
+    await wait(APPROVAL_RING_DELAY_MS - 1_000);
+    await t.ring.ring({ userId: 'u1', agentId: A, agentName: 'A', reason: 'x' });
+    await wait(5 * 60_000);
+    expect(t.rings()).toHaveLength(1);
+    expect(t.notes()).toHaveLength(1);
+  });
+
+  it("another agent's ring is going: rings once after it, with no second notification", async () => {
     const t = setup();
     await ask(t);
     await wait(APPROVAL_RING_DELAY_MS - 1_000);

@@ -895,6 +895,10 @@ export class CallController {
         if (message.floor === 'user_speaking') {
           // The caller has the floor again: the previous answer and any notice are done with.
           this.view = withoutReply(this.view);
+          // So is their last question: it must not come back while they start the next one. Its turn
+          // number stays, against late packets.
+          if (this.view.caption?.final)
+            this.view = { ...this.view, caption: { ...this.view.caption, text: '' } };
         } else if (
           message.turn_id !== undefined &&
           reply !== undefined &&

@@ -581,6 +581,29 @@ describe('CallController happy path', () => {
     expect(ctx.controller.getView().caption).toEqual({ turnIndex: 1, text: 'next', final: false });
   });
 
+  it('starting to speak clears the last question, and its late packets stay away', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const say = (turn_index: number, text: string, final: boolean) =>
+      ctx.transport.emit({
+        type: 'status',
+        message: { v: 1, type: 'caption', call_id: CALL_ID, turn_index, text, final },
+      });
+    const speak = (seq: number) =>
+      ctx.transport.emit({
+        type: 'status',
+        message: { v: 1, type: 'floor', call_id: CALL_ID, seq, floor: 'user_speaking' },
+      });
+    say(2, 'What time is it?', true);
+    speak(1);
+    expect(ctx.controller.getView().caption?.text).toBe('');
+    say(1, 'an older turn', true);
+    expect(ctx.controller.getView().caption?.text).toBe('');
+    say(3, 'And in', false);
+    speak(2);
+    expect(ctx.controller.getView().caption?.text).toBe('And in');
+  });
+
   it('mirrors the gateway floor through a whole turn, ignoring stale updates', async () => {
     const ctx = setup();
     await connect(ctx);

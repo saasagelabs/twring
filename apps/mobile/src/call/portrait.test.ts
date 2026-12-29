@@ -56,8 +56,14 @@ describe('callWords', () => {
 
 describe('microphoneProblem', () => {
   it('speaks up only when no sound arrives and the caller is not muted', () => {
-    expect(microphoneProblem({ muted: false, fresh: false })).toBe('Waiting for audio…');
-    expect(microphoneProblem({ muted: false, fresh: true })).toBeUndefined();
-    expect(microphoneProblem({ muted: true, fresh: false })).toBeUndefined();
+    const well = { muted: false, mutedSaid: false, fresh: true };
+    expect(microphoneProblem(well)).toBeUndefined();
+    expect(microphoneProblem({ ...well, fresh: false })).toBe('Waiting for audio…');
+    expect(microphoneProblem({ muted: true, mutedSaid: true, fresh: false })).toBeUndefined();
+  });
+  it('says muted when the status line has something else to say', () => {
+    expect(microphoneProblem({ muted: true, mutedSaid: false, fresh: false })).toBe(
+      'You are muted',
+    );
   });
 });

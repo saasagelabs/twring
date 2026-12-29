@@ -13,6 +13,8 @@ import { ORB_START_S, orbPaths } from '@/theme/orb';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
+/** Redrawn about 25 times a second: it turns slowly, and several rows may show one. */
+const REDRAW_MS = 40;
 /** How far the orb reaches past its own line, above and below, so it never makes a row taller. */
 const OVERHANG = 5;
 
@@ -23,8 +25,12 @@ const OVERHANG = 5;
 export function WorkingOrb({ size, color }: { size: number; color: string }) {
   const still = useReducedMotion();
   const seconds = useSharedValue(ORB_START_S);
+  const waited = useSharedValue(0);
   const frame = useFrameCallback(({ timeSincePreviousFrame }) => {
-    seconds.value += (timeSincePreviousFrame ?? 0) / 1000;
+    waited.value += timeSincePreviousFrame ?? 0;
+    if (waited.value < REDRAW_MS) return;
+    seconds.value += waited.value / 1000;
+    waited.value = 0;
   }, false);
   useEffect(() => {
     frame.setActive(!still);

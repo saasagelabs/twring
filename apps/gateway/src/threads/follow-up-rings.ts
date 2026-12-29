@@ -170,8 +170,12 @@ export class FollowUpRings {
             if (untilSeen) this.forget(entry);
           }
           // On a call with another agent, or another ring rings now: look again soon. Neither refusal
-          // records or logs anything.
-          else if (result.refused === 'owner_busy' || result.refused === 'ring_pending')
+          // records or logs anything. An approval does not ring straight after its own agent's ring:
+          // that one already brought the owner to the phone, and the notification is there.
+          else if (
+            result.refused === 'owner_busy' ||
+            (result.refused === 'ring_pending' && (untilSeen || !result.sameAgent))
+          )
             this.later(entry);
           else this.forget(entry);
         },
