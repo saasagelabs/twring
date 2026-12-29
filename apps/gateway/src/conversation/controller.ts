@@ -2803,7 +2803,13 @@ export class ConversationController {
         v: 1,
         type: 'notice',
         call_id: this.options.callId,
-        code: outcome === 'timeout' ? 'agent_timeout' : failureNotice,
+        // An app too old to read `reason` must not ask for the words again while the computer is off.
+        code:
+          outcome === 'timeout'
+            ? 'agent_timeout'
+            : failureReason === 'computer_offline'
+              ? 'agent_unreachable'
+              : failureNotice,
         ...(failureReason !== undefined && { reason: failureReason }),
       });
       // Stop the agent working on a turn Twring has given up on.

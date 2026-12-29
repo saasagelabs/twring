@@ -5906,8 +5906,8 @@ describe('ConversationController an agent that fails for a known reason', () => 
   });
 
   it.each([
-    ['connection_lost', 'computer_offline', 'agent_failed'],
-    ['agent_offline', 'computer_offline', 'agent_failed'],
+    ['connection_lost', 'computer_offline', 'agent_unreachable'],
+    ['agent_offline', 'computer_offline', 'agent_unreachable'],
   ] as const)('the computer going away (%s) is named, once', async (code, reason, notice) => {
     const p = await asked();
     p.agent.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'Bash' });
