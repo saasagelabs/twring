@@ -196,6 +196,8 @@ export interface CallRuntimeOptions {
   acknowledge?: boolean;
   /** The line that says words waiting behind a working turn were heard (ADR-028). */
   heardLine?: boolean;
+  /** How many dB quieter the agent plays on an Android loudspeaker (ADR-015); 0 or absent is off. */
+  speakerQuietDb?: number;
   /** The microphone setup by Android model, `*` for the rest (ADR-075). */
   micProfiles?: ReadonlyMap<string, MicProfile>;
   /** Self-hosted: the agent runs on the computer of its owner, who is not this caller. */
@@ -277,6 +279,9 @@ export class CallRuntime {
   private gainTarget = 1;
   /** Where a ramp up starts from: DUCK_GAIN after a duck, silence after a voice pause. */
   private rampFrom = DUCK_GAIN;
+  /** Level for the phone's audio route, under every other gain, and where it is heading. */
+  private routeGain = 1;
+  private routeGainTarget = 1;
   /** Voice pause (ADR-015): speech waits in the queue, nothing is published. */
   private paused = false;
   /** Speech frames handed to the transport lately, to queue again ducked (DUCK_REPLAY_MS). */
@@ -553,12 +558,18 @@ export class CallRuntime {
     }
     if (info.route === this.lastRoute) return;
     this.lastRoute = info.route;
+    const quietDb =
+      info.platform === 'android' && info.route === 'speaker'
+        ? (this.options.speakerQuietDb ?? 0)
+        : 0;
+    this.routeGainTarget = 10 ** (-quietDb / 20);
     this.log('call_route', {
       route: info.route,
       platform: info.platform,
       os: info.os,
       model: info.model,
       app_build: info.app_build,
+      ...(quietDb > 0 && { quiet_db: quietDb }),
     });
   }
 
@@ -1159,7 +1170,10 @@ export class CallRuntime {
         ? Math.min(this.gainTarget, from + (1 - this.rampFrom) / UNDUCK_RAMP_FRAMES)
         : this.gainTarget;
     this.gain = to;
-    return applyGain(frame, from, to);
+    // The route's level changes across one frame: a ramp of 20 ms, no click.
+    const routeFrom = this.routeGain;
+    this.routeGain = this.routeGainTarget;
+    return applyGain(frame, from * routeFrom, to * this.routeGain);
   }
 
   private agentFramePublished(frame: Int16Array): void {

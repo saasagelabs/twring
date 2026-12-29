@@ -1370,6 +1370,71 @@ describe('CallRuntime barge-in duck (ADR-015, 2026-12-05)', () => {
     expect(level(replay.slice(1))).toBeLessThanOrEqual(ducked);
   });
 
+  describe('quieter on an Android loudspeaker (2026-12-30)', () => {
+    const HALF = 10_000 * 10 ** (-6 / 20);
+    type Info = { platform?: 'android' | 'ios'; route: 'speaker' | 'earpiece' | 'bluetooth' };
+    const report = (ctx: Awaited<ReturnType<typeof started>>, info: Info) =>
+      ctx.transport.emit({ type: 'device_info', info: { v: 1, type: 'device_info', ...info } });
+    /** The level of a second of answer after the phone reported `info`, first frame left out. */
+    async function levelOn(info: Info, speakerQuietDb?: number) {
+      const ctx = await started(speakerQuietDb === undefined ? {} : { speakerQuietDb });
+      report(ctx, info);
+      ctx.stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+      await flushMicrotasks();
+      const before = ctx.transport.published.length;
+      ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
+      await flushMicrotasks();
+      return { ctx, heard: level(ctx.transport.published.slice(before + 1)) };
+    }
+
+    it('lowers the agent there and nowhere else, and not when it is off', async () => {
+      const speaker = await levelOn({ platform: 'android', route: 'speaker' }, 6);
+      expect(speaker.heard).toBe(Math.round(HALF));
+      expect(
+        speaker.ctx.logger.events.find((e) => e.fields.event === 'call_route')?.fields,
+      ).toMatchObject({ route: 'speaker', quiet_db: 6 });
+      for (const [info, db] of [
+        [{ platform: 'android', route: 'earpiece' }, 6],
+        [{ platform: 'android', route: 'bluetooth' }, 6],
+        [{ platform: 'ios', route: 'speaker' }, 6],
+        [{ route: 'speaker' }, 6],
+        [{ platform: 'android', route: 'speaker' }, 0],
+        [{ platform: 'android', route: 'speaker' }, undefined],
+      ] as const) {
+        expect((await levelOn(info, db)).heard).toBe(10_000);
+      }
+    });
+
+    it('follows a route change in the middle of an answer across one frame', async () => {
+      const { ctx } = await levelOn({ platform: 'android', route: 'earpiece' }, 6);
+      const next = async () => {
+        const before = ctx.transport.published.length;
+        ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
+        await flushMicrotasks();
+        return ctx.transport.published.slice(before);
+      };
+      report(ctx, { platform: 'android', route: 'speaker' });
+      const down = await next();
+      expect(down[0]![0]).toBeGreaterThan(9_900);
+      expect(down[0]!.at(-1)).toBe(Math.round(HALF));
+      expect(level(down.slice(1))).toBe(Math.round(HALF));
+      report(ctx, { platform: 'android', route: 'earpiece' });
+      expect(level((await next()).slice(1))).toBe(10_000);
+    });
+
+    it('a duck goes under the quieter level, and its replay is not lowered twice', async () => {
+      const { ctx } = await levelOn({ platform: 'android', route: 'speaker' }, 6);
+      ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: secondOf(10_000) });
+      await flushMicrotasks();
+      const before = ctx.transport.published.length;
+      for (let i = 0; i < 3; i += 1) ctx.transport.frame(loud());
+      await flushMicrotasks();
+      const replay = ctx.transport.published.slice(before);
+      expect(replay).toHaveLength(10);
+      expect(level(replay.slice(1))).toBe(Math.round(HALF * 10 ** (-24 / 20)));
+    });
+  });
+
   it('no word follows: the volume comes back, ramped, for the rest of the answer', async () => {
     const { transport, tts, scheduler, logger } = await answering();
     for (let i = 0; i < 3; i += 1) transport.frame(loud());

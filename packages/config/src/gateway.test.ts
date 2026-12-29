@@ -318,6 +318,7 @@ describe('loadGatewayEnv', () => {
       SITE_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       PRESENCE_ACK: 'on',
       PRESENCE_HEARD: 'on',
+      SPEAKER_QUIET_DB: 0,
       MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
       AGENT_TESTS_ENABLED: true,
@@ -583,6 +584,14 @@ describe('loadGatewayEnv', () => {
     expect(() => loadGatewayEnv(gatewayEnvFixture({ PRESENCE_HEARD: 'false' }))).toThrow(
       ConfigError,
     );
+  });
+
+  it('leaves the loudspeaker level alone by default and takes 0 to 18 dB (ADR-015)', () => {
+    const read = (text: string) =>
+      loadGatewayEnv(gatewayEnvFixture({ SPEAKER_QUIET_DB: text })).SPEAKER_QUIET_DB;
+    expect(read('')).toBe(0);
+    expect(read('6')).toBe(6);
+    for (const bad of ['-1', '19', 'loud']) expect(() => read(bad)).toThrow(ConfigError);
   });
 
   it('reads the microphone setup per phone model and refuses an unknown one', () => {

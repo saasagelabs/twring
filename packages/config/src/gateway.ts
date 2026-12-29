@@ -428,6 +428,11 @@ export const gatewayEnvSchema = z
      */
     PRESENCE_HEARD: z.enum(['on', 'off']).default('on'),
     /**
+     * How many dB quieter the agent is while an Android phone plays it on the loudspeaker (ADR-015):
+     * a loud agent makes the phone's echo canceller cut the caller's words short. 0 turns it off.
+     */
+    SPEAKER_QUIET_DB: z.coerce.number().min(0).max(18).default(0),
+    /**
      * The microphone setup per Android model (ADR-075): `moto g86 power 5G=vr;*=vc_nogain`, names as
      * in `call_route`, `*` for every other phone. A phone uses it from its next start.
      */
