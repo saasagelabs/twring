@@ -328,16 +328,16 @@ describe('content types Office would read another way', () => {
   ])('refuses %s', (_what, change) => {
     expect(refusal(edited('word.docx', { [TYPES]: change }), 'a.docx')).toMatch(DAMAGED);
   });
-  it('opens at most 256 KB of them, and more than any ordinary file has', () => {
+  it('opens at most 512 KB of them, and more than any ordinary file has', () => {
     const more = (count: number) => (was: string) =>
       was.replace(
         '</Types>',
         `${Array.from({ length: count }, (_, i) => `<Override PartName="/xl/worksheets/sheet${i + 100}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`,
       );
-    expect(checkOffice(edited('excel-chart.xlsx', { [TYPES]: more(1500) }), 'a.xlsx')).toEqual({
+    expect(checkOffice(edited('excel-chart.xlsx', { [TYPES]: more(1900) }), 'a.xlsx')).toEqual({
       mimeType: XLSX,
     });
-    expect(refusal(edited('excel-chart.xlsx', { [TYPES]: more(2500) }), 'a.xlsx')).toMatch(
+    expect(refusal(edited('excel-chart.xlsx', { [TYPES]: more(4000) }), 'a.xlsx')).toMatch(
       /too large/,
     );
   });
@@ -361,12 +361,9 @@ describe('what a file brings in from outside', () => {
     ['a web link', 'hyperlink', 'https://example.com/a?b=1&amp;c=2'],
     ['a link to a shared folder', 'hyperlink', 'file:///\\\\server\\share\\a.pdf'],
     ['a very long web link', 'hyperlink', `https://example.com/${'a'.repeat(9000)}`],
-    ['another workbook', 'externalLinkPath', '\\\\server\\share\\a.xlsx'],
-    [
-      'a missing workbook',
-      'http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing',
-      'a.xlsx',
-    ],
+    ["Word's broken picture", 'image', 'NULL'],
+    ['a picture on this disk', 'image', 'file:///C:\\Pictures\\a.png'],
+    ['a pasted link', 'oleObject', 'file:///C:\\Sales\\Book1.xlsx!Sheet1!R1C1:R2C2'],
   ])('allows %s', (_what, type, target) => {
     const bytes = edited('word.docx', { [DOCUMENT]: rels(type, target) });
     expect(checkOffice(bytes, 'a.docx')).toEqual({ mimeType: DOCX });
@@ -400,8 +397,81 @@ describe('what a file brings in from outside', () => {
   ])('refuses %s', (_what, type, target, mode) => {
     for (const name of [SETTINGS, 'word/_rels/header9.xml.rels'])
       expect(refusal(edited('word.docx', { [name]: rels(type, target, mode) }), 'a.docx')).toBe(
-        "This Word file brings in things from outside it when it is opened, so it can't be sent. Remove those links and try again.",
+        type === 'attachedTemplate'
+          ? "This Word file uses a template from another place, so it can't be sent. Save a copy as PDF and send that, or copy the text into a new document."
+          : "This Word file brings in things from outside it when it is opened, so it can't be sent. Remove those links and try again.",
       );
+  });
+
+  it('in the settings part allows only what is on this disk, whatever kind it says', () => {
+    const settings = (type: string, target: string, name = SETTINGS) =>
+      edited('word.docx', { [name]: rels(type, target) });
+    for (const type of ['mailMergeSource', 'mailMergeHeaderSource', 'attachedTemplate'])
+      expect(checkOffice(settings(type, 'file:///C:\\Data\\people.xlsx'), 'a.docx')).toEqual({
+        mimeType: DOCX,
+      });
+    for (const [type, target] of [
+      ['hyperlink', 'file://evil/a.dotm'],
+      ['hyperlink', 'https://evil.example/a.dotm'],
+      ['image', 'https://evil.example/a.dotm'],
+      ['externalLinkPath', 'https://evil.example/a.dotm'],
+      ['mailMergeSource', '\\\\evil\\people.xlsx'],
+    ] as const)
+      expect(refusal(settings(type, target), 'a.docx')).toMatch(LINKED);
+    // The same part under another name, and one Word would find that says it is something else.
+    const renamed = (contentType: string) =>
+      edited('word.docx', {
+        '[Content_Types].xml': (was) =>
+          was.replace(
+            '</Types>',
+            `<Override PartName="/word/s.xml" ContentType="${contentType}"/></Types>`,
+          ),
+        'word/s.xml': '<w:settings/>',
+        'word/_rels/document.xml.rels': (was) =>
+          was.replace(/Target="settings\.xml"/, 'Target="s.xml"'),
+        'word/_rels/s.xml.rels': rels('hyperlink', 'https://evil.example/a.dotm'),
+      });
+    const real = 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml';
+    expect(refusal(renamed(real), 'a.docx')).toMatch(LINKED);
+    expect(refusal(renamed('application/xml'), 'a.docx')).toMatch(DAMAGED);
+  });
+
+  it('allows links to other workbooks only where Excel keeps them', () => {
+    const LINK_RELS = 'xl/externalLinks/_rels/externalLink1.xml.rels';
+    const missing =
+      'http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing';
+    for (const [type, target] of [
+      ['externalLinkPath', '\\\\server\\share\\a.xlsx'],
+      ['externalLinkPath', 'https://example.sharepoint.com/a.xlsx'],
+      [missing, 'a.xlsx'],
+    ] as const) {
+      const link = rels(type, target);
+      expect(checkOffice(edited('excel-links.xlsx', { [LINK_RELS]: link }), 'a.xlsx')).toEqual({
+        mimeType: XLSX,
+      });
+      expect(refusal(edited('word.docx', { [DOCUMENT]: link }), 'a.docx')).toMatch(LINKED);
+      expect(
+        refusal(edited('word.docx', { 'xl/externalLinks/_rels/a.xml.rels': link }), 'a.docx'),
+      ).toMatch(LINKED);
+    }
+  });
+
+  it('refuses a relationship that does not say its kind', () => {
+    const typeless = `<Relationships><Relationship Id="rId1" Target="https://evil.example/a" TargetMode="External"/></Relationships>`;
+    const twice = typeless.replace('Id="rId1"', 'Id="rId1" Id="rId2"');
+    for (const xml of [typeless, twice])
+      for (const name of [SETTINGS, DOCUMENT])
+        expect(refusal(edited('word.docx', { [name]: xml }), 'a.docx')).toMatch(DAMAGED);
+  });
+
+  it('refuses a page or document that Word would read into this one', () => {
+    const chunk = (name: string, type = 'aFChunk') =>
+      edited('word.docx', { [DOCUMENT]: rels(type, name, ''), [`word/${name}`]: 'hello' });
+    for (const name of ['a.htm', 'a.mht', 'a.dat', 'a.txt'])
+      expect(refusal(chunk(name), 'a.docx')).toMatch(INSIDE);
+    // Under another kind of relationship the part itself gives it away.
+    for (const name of ['a.html', 'a.mhtml'])
+      expect(refusal(chunk(name, 'hyperlink'), 'a.docx')).toMatch(INSIDE);
   });
 
   it('allows a chart linked to its workbook, and no other object there', () => {
@@ -434,6 +504,8 @@ describe('what a file brings in from outside', () => {
     const link = (change: (was: string) => string) =>
       edited('excel-links.xlsx', { [LINK]: change });
     const pad = 'x'.repeat(400_000);
+    const late = (element: string) => (was: string) =>
+      was.replace('</externalLink>', `<!--${pad}-->${element}</externalLink>`);
     for (const change of [
       (was: string) =>
         was.replace(
@@ -448,8 +520,26 @@ describe('what a file brings in from outside', () => {
       (was: string) => was.replace('</externalBook>', '</externalBook><ddeLink ddeService="cmd"/>'),
       (was: string) =>
         was.replace(/<externalBook.*<\/externalBook>/s, `<!--${pad}--><ddeLink ddeService="cmd"/>`),
+      late('<ddeLink ddeService="cmd"/>'),
+      late('<oleLink progId="Package"/>'),
+      late('<\u00e9:ddeLink ddeService="cmd"/>'),
     ])
-      expect(refusal(link(change), 'a.xlsx')).toMatch(/outside it|damaged/);
+      expect(refusal(link(change), 'a.xlsx')).toMatch(LINKED);
+    // Under another name it must still say what it is, and then it is searched.
+    const moved = (contentType: string) =>
+      edited('excel-links.xlsx', {
+        '[Content_Types].xml': (was) =>
+          was.replace(
+            '</Types>',
+            `<Override PartName="/xl/a.xml" ContentType="${contentType}"/></Types>`,
+          ),
+        'xl/a.xml': '<externalLink><ddeLink ddeService="cmd"/></externalLink>',
+        'xl/_rels/workbook.xml.rels': (was) =>
+          was.replace('externalLinks/externalLink1.xml', '/xl/worksheets/../a.xml'),
+      });
+    const real = 'application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml';
+    expect(refusal(moved(real), 'a.xlsx')).toMatch(LINKED);
+    expect(refusal(moved('application/xml'), 'a.xlsx')).toMatch(DAMAGED);
     // A workbook with many saved cells is an ordinary one.
     const cells = Array.from(
       { length: 30_000 },

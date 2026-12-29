@@ -57,9 +57,10 @@ MESSAGE_DESCRIPTION = (
 )
 
 URGENCY_DESCRIPTION = (
-    "Most messages are normal: a silent notification. Use soon only if waiting would cost your owner "
-    "something: it rings later if they have not seen it. Use urgent only if it can't wait at all: it "
-    "rings now. Both share the limit of six rings an hour."
+    "Leave it out for an ordinary notification. normal makes no sound: use it for news that can wait. "
+    "Use soon only if waiting would cost your owner something: it rings later if they have not seen "
+    "it. Use urgent only if it can't wait at all: it rings now. Both share the limit of six rings an "
+    "hour."
 )
 
 Result = dict[str, Any]

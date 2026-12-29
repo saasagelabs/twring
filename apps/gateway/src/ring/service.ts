@@ -120,6 +120,11 @@ export interface RingTarget {
   untilSeen?: true;
   /** That message was already notified. */
   notified?: true;
+  /**
+   * The agent waits for the owner's answer to it (an approval): rings about messages do not use up
+   * its hourly limit.
+   */
+  needsAnswer?: true;
 }
 
 /** `held`: refused now, but it rings once after the owner's call (ADR-063). */
@@ -270,6 +275,19 @@ export class RingService {
     return pending ? 'ring_pending' : undefined;
   }
 
+  /**
+   * Whether a ring by this agent at `at` could reach the owner, as far as is known now. A call or
+   * another ring does not count against it: both only put a ring off.
+   */
+  async couldRingAt(userId: string, agentId: string, at: Date): Promise<boolean> {
+    const { settings, invites } = this.options.stores;
+    return (
+      !ownerUnavailable(await settings.get(userId), at) &&
+      (await this.cannotRing(userId, false)) === undefined &&
+      this.overRate(await invites.list(userId), { agentId }, at) === undefined
+    );
+  }
+
   /** Shared by `ring()` and `preflight()` so they cannot drift. */
   private async unavailability(
     userId: string,
@@ -342,7 +360,7 @@ export class RingService {
       (mine) =>
         this.anotherRings(mine)
           ? 'ring_pending'
-          : (this.messageRingOver(target) ?? this.overRate(mine, target.agentId, now)),
+          : (this.messageRingOver(target) ?? this.overRate(mine, target, now)),
     );
     if (refused !== undefined) return { refused };
     // Seen while the invite was being saved: whoever read it may have looked for a ring too early.
@@ -429,12 +447,15 @@ export class RingService {
 
   private overRate(
     mine: readonly InviteRecord[],
-    agentId: string,
+    { agentId, needsAnswer }: Pick<RingTarget, 'agentId' | 'needsAnswer'>,
     now: Date,
   ): 'ring_rate_limited' | undefined {
     const hourAgo = now.getTime() - 60 * 60_000;
     const recent = mine.filter(
-      (row) => row.agent_id === agentId && Date.parse(row.created_at) > hourAgo,
+      (row) =>
+        row.agent_id === agentId &&
+        Date.parse(row.created_at) > hourAgo &&
+        !(needsAnswer && row.until_seen),
     );
     return recent.length >= RING_RATE_PER_AGENT_PER_HOUR ? 'ring_rate_limited' : undefined;
   }
@@ -467,7 +488,7 @@ export class RingService {
       expires_at: new Date(now.getTime() + HELD_RING_MAX_AGE_MS).toISOString(),
     };
     const refused = await this.options.stores.invites.create<RingRefusal>(held, now, (mine) =>
-      this.overRate(mine, target.agentId, now),
+      this.overRate(mine, target, now),
     );
     if (refused !== undefined) return { refused };
     if (this.seen(held)) {

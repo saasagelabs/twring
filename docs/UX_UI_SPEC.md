@@ -383,7 +383,7 @@ One header row (title and Twring lockup), then groups: account, calls (whether a
 this phone, Do not disturb, quiet hours, today's calling), language, AI apps, help, privacy and
 data, about.
 
-- "Ring me if I have not answered after" (calls) opens a choice of 1, 2, 5, 10 or 30 minutes. It is for
+- "Ring me about an unread message after" (calls) opens a choice of 1, 2, 5, 10 or 30 minutes. It is for
   messages an agent marks as needed soon (ADR-073). A server without the setting has no such row.
 - Short values (an email, a language, a version) sit on the right of the row; sentences sit under
   the label.

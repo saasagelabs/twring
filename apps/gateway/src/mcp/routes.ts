@@ -33,7 +33,7 @@ const rpcSchema = z.object({
 });
 const versions = new Set(['2025-03-26', '2025-06-18', '2025-11-25']);
 const URGENCY_DESCRIPTION =
-  "Most messages are normal: a silent notification. Use soon only if waiting would cost the owner something: it rings later if they have not seen it. Use urgent only if it can't wait at all: it rings now. Both share the limit of 6 rings per hour.";
+  "Leave it out for an ordinary notification. normal makes no sound: use it for news that can wait. Use soon only if waiting would cost the owner something: it rings later if they have not seen it. Use urgent only if it can't wait at all: it rings now. Both share the limit of 6 rings per hour.";
 const schemas = {
   ring_me: {
     type: 'object',

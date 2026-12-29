@@ -1,4 +1,4 @@
-import { constants, inflateRawSync } from 'node:zlib';
+import { inflateRawSync } from 'node:zlib';
 
 import type { FileMimeType } from '@twring/contracts';
 
@@ -22,6 +22,7 @@ type Reason =
   | 'controls'
   | 'file_inside'
   | 'linked'
+  | 'outside_template'
   | 'password'
   | 'template'
   | 'other_format'
@@ -50,6 +51,9 @@ function sentence(reason: Reason, named: Kind, real: Kind): string {
       return `This ${app} file has another file inside it, so it can't be sent. Take that file out and try again.`;
     case 'linked':
       return `This ${app} file brings in things from outside it when it is opened, so it can't be sent. Remove those links and try again.`;
+    case 'outside_template':
+      // "Save as" would keep the template, so a new document needs the text copied.
+      return `This ${app} file uses a template from another place, so it can't be sent. Save a copy as PDF and send that, or copy the text into a new document.`;
     case 'password':
       return `This ${app} file has a password, so it can't be sent. Save a copy without the password and send that.`;
     case 'template':
@@ -85,12 +89,12 @@ const MAX_ENTRIES = 2_000;
 const MAX_NAME_BYTES = 256;
 /** What the file may say it holds once opened. */
 const MAX_OPENED_BYTES = 150 * 1024 * 1024;
-const MAX_TYPES_BYTES = 256 * 1024;
+/** A workbook with 1,900 sheets has about 330 KB. */
+const MAX_TYPES_BYTES = 512 * 1024;
 /** A sheet with the most web links Excel allows (65,530) has 13 MB of relationships. */
 const MAX_RELS_BYTES = 15 * 1024 * 1024;
-/** Of a link to another workbook, whose saved cells may be long: enough to see what it links to. */
-const MAX_LINK_BYTES = 256 * 1024;
-const LINK_HEAD_PACKED_BYTES = 2 * 1024;
+/** Word's settings have a handful. */
+const MAX_SETTINGS_RELS_BYTES = 256 * 1024;
 /** An attribute that is read. Web addresses, which may be longer, are not. */
 const MAX_VALUE_CHARS = 4096;
 const MAX_ATTRIBUTES = 64;
@@ -326,10 +330,10 @@ interface Element {
 
 /** A web link as programs write it. Passed over quickly, because a sheet can have thousands. */
 const WEB_LINK =
-  /<Relationship(?: (?:Id|TargetMode)="\w{1,64}"| Target="[^"<]*"| Type="http:\/\/[\w./]{1,80}\/hyperlink"){3,4} ?\/>/y;
+  /<Relationship(?: (?:Id|TargetMode)="\w{1,64}"| Target="[^"<]*"){0,3} Type="http:\/\/[\w./]{1,80}\/hyperlink"(?: (?:Id|TargetMode)="\w{1,64}"| Target="[^"<]*"){0,3} ?\/>/y;
 
-/** The elements of an XML part, in one pass, without plain web links. Anything unexpected refuses the file. */
-function* elementsOf(xml: string, budget: Budget): Generator<Element, void> {
+/** The elements of an XML part, in one pass, if asked without plain web links. Anything unexpected refuses the file. */
+function* elementsOf(xml: string, budget: Budget, skipWebLinks = false): Generator<Element, void> {
   const skip = (from: number, mark: string): number => {
     const found = xml.indexOf(mark, from);
     need(found >= 0);
@@ -338,7 +342,7 @@ function* elementsOf(xml: string, budget: Budget): Generator<Element, void> {
   let depth = 0;
   for (let at = xml.indexOf('<'); at >= 0; at = xml.indexOf('<', at)) {
     WEB_LINK.lastIndex = at;
-    if (WEB_LINK.test(xml)) {
+    if (skipWebLinks && WEB_LINK.test(xml)) {
       at = WEB_LINK.lastIndex;
       continue;
     }
@@ -451,69 +455,89 @@ function onLocalDisk(target: string): boolean {
   path = path.trim().replaceAll('\\', '/');
   const file = /^file:/i.test(path);
   if (file) path = path.slice(5).replace(/^\/\/(?:localhost(?=\/)|(?=\/))/i, '');
-  if (path.startsWith('//')) return false;
+  // An address further on, as in "C:/a!x-usc:https://...", is one Office may fetch.
+  if (path.startsWith('//') || path.includes('://')) return false;
   // C:/ or /C:/, or no scheme. (An old Mac path has colons: "/Macintosh HD:Users:...".)
   return /^\/?[a-z]:/i.test(path) || path.startsWith('/') || !/^[a-z][a-z0-9+.-]*:/i.test(path);
 }
 
+/** The part a relationship of a part in `folder` points at, named as `Entry` names it. */
+function partAt(folder: string, target: string): string {
+  const slashes = target.replaceAll('\\', '/').toLowerCase();
+  const path = slashes.startsWith('/') ? [] : folder.split('/');
+  for (const step of slashes.split('/')) {
+    if (step === '..') path.pop();
+    else if (step !== '' && step !== '.') path.push(step);
+  }
+  return path.filter((step) => step !== '').join('/');
+}
+
+const SETTINGS_TYPE = 'wordprocessingml.settings+xml';
+const WORKBOOK_LINK_TYPE = 'externallink+xml';
+/** Parts Office finds by a relationship, whatever their name, and that this check finds by type. */
+const TYPE_BY_KIND = new Map([
+  ['settings', SETTINGS_TYPE],
+  ['externallink', WORKBOOK_LINK_TYPE],
+]);
+
 /** Refuses what a file would fetch or open from outside it, other than what Office asks about. */
 function refuseLinks(bytes: Buffer, entries: Entry[], types: ContentTypes, budget: Budget): void {
+  const names = new Set(entries.map(({ name }) => name));
+  const isType = (name: string, type: string) => types.typeOf(name)?.includes(type) === true;
   for (const entry of entries) {
-    if (entry.name.endsWith('.rels')) {
-      const xml = openXml(bytes, entry, MAX_RELS_BYTES, budget);
+    const { name } = entry;
+    if (name.endsWith('.rels')) {
+      const source = name.replace(/(^|\/)_rels\/([^/]*)\.rels$/, '$1$2');
+      const folder = source.slice(0, Math.max(0, source.lastIndexOf('/')));
+      // Word takes its template from here by number and does not look at the kind.
+      const settings = isType(source, SETTINGS_TYPE) || /(?:^|\/)settings\.xml$/.test(source);
+      const workbookLink =
+        name.startsWith('xl/externallinks/_rels/') && isType(source, WORKBOOK_LINK_TYPE);
       // A chart pasted from Excel "with a link" names the workbook its numbers came from.
-      const chart = /^word\/charts\/_rels\/[^/]*$/.test(entry.name);
-      for (const element of elementsOf(xml, budget)) {
+      const chart = name.startsWith('word/charts/_rels/');
+      const xml = openXml(
+        bytes,
+        entry,
+        settings ? MAX_SETTINGS_RELS_BYTES : MAX_RELS_BYTES,
+        budget,
+      );
+      for (const element of elementsOf(xml, budget, !settings)) {
         if (element.name === 'Relationships') continue;
         need(element.name === 'Relationship');
         const type = element.value('Type')?.trim().toLowerCase();
         need(type !== undefined && element.has('Target'));
         const kind = type.slice(type.lastIndexOf('/') + 1);
-        if (kind === 'hyperlink') continue;
+        if (kind === 'hyperlink' && !settings) continue;
         const target = element.value('Target')!.trim();
         const mode = element.value('TargetMode') ?? 'Internal';
         // An address counts as outside whatever the mode says.
-        if (mode === 'Internal' && !/^(?:[a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(target)) continue;
-        if (WORKBOOK_LINKS.has(kind)) continue;
+        if (mode === 'Internal' && !/^(?:[a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(target)) {
+          // Another document, or a web page, that Word reads into this one.
+          need(kind !== 'afchunk', 'file_inside');
+          const expected = TYPE_BY_KIND.get(kind);
+          const part = partAt(folder, target);
+          need(expected === undefined || (names.has(part) && isType(part, expected)));
+          continue;
+        }
         const web = /^https?:\/\//i.test(target);
-        const allowed =
-          kind === 'image'
-            ? web
-            : kind === 'attachedtemplate'
-              ? onLocalDisk(target)
-              : kind === 'oleobject' && chart && (web || onLocalDisk(target));
-        need(allowed, 'linked');
+        const local = onLocalDisk(target);
+        if (kind === 'attachedtemplate') need(local, 'outside_template');
+        else if (kind === 'oleobject')
+          need((local && !PROGRAM.test(target.split('!', 1)[0]!)) || (chart && web), 'linked');
+        else if (settings) need(local, 'linked');
+        else if (kind === 'image') need(web || local, 'linked');
+        else need(workbookLink && WORKBOOK_LINKS.has(kind), 'linked');
       }
-    } else if (
-      types.typeOf(entry.name)?.includes('externallink+xml') === true ||
-      /^xl\/externallinks\/[^/]*\.xml$/.test(entry.name)
-    )
+    } else if (isType(name, WORKBOOK_LINK_TYPE) || /^xl\/externallinks\/[^/]*\.xml$/.test(name))
       refuseProgramLink(bytes, entry, budget);
   }
 }
 
 /** A "link to a workbook" part can instead talk to a program (DDE) or an object (OLE). */
 function refuseProgramLink(bytes: Buffer, entry: Entry, budget: Budget): void {
-  let xml: string;
-  if (entry.opened <= MAX_LINK_BYTES) xml = openXml(bytes, entry, MAX_LINK_BYTES, budget);
-  else {
-    // Long because of the other workbook's saved cells. What it links to comes before them.
-    let head = bytes.subarray(entry.dataStart, entry.dataStart + entry.packed);
-    if (entry.method === 8)
-      try {
-        head = inflateRawSync(head.subarray(0, LINK_HEAD_PACKED_BYTES), {
-          finishFlush: constants.Z_SYNC_FLUSH,
-        });
-      } catch {
-        throw new Refused('damaged');
-      }
-    head = head.subarray(0, MAX_LINK_BYTES);
-    budget.xmlBytes -= head.length;
-    need(budget.xmlBytes >= 0, 'too_large');
-    // Cut in the middle: whatever it ends with, a broken letter included, is not looked at.
-    xml = head.toString('latin1');
-  }
-  need(!/<(?:[\w.-]{1,40}:)?(?:dde|ole)Link[\s/>]/.test(xml), 'linked');
+  const xml = openXml(bytes, entry, MAX_OPENED_BYTES, budget);
+  // Searched whole, because Excel would read one after a long comment too.
+  need(!/[<:](?:dde|ole)Link[\s/>]/.test(xml), 'linked');
   const first = elementsOf(xml, budget);
   need(nextName(first) === 'externalLink' && nextName(first) === 'externalBook', 'linked');
 }
@@ -526,7 +550,7 @@ const nextName = (elements: Iterator<Element, void>): string | undefined => {
 const PLAIN_BIN = /^(?:printersettings|customproperty)\d*\.bin$/;
 
 /** Parts nobody's document needs, whatever type they claim. */
-const PROGRAM = /\.(?:exe|dll|js|vbs|ps1|bat|cmd|hta|lnk|scr|msi|jar|rtf)[. ]*$/;
+const PROGRAM = /\.(?:exe|dll|js|vbs|ps1|bat|cmd|hta|lnk|scr|msi|jar|rtf|x?html?|mht(?:ml)?)[. ]*$/;
 
 /** Refuses what a part's name or type gives away; returns the workbooks of a document's charts. */
 function refuseUnsafeParts(entries: Entry[], types: ContentTypes, kind: Kind | undefined): Entry[] {
@@ -539,7 +563,7 @@ function refuseUnsafeParts(entries: Entry[], types: ContentTypes, kind: Kind | u
   const chartData: Entry[] = [];
   let macros = has('vbaproject') || has('vbadata') || has('macrosheet') || has('macroenabled');
   let controls = has('activex');
-  let inside = has('oleobject') || has('/rtf');
+  let inside = ['oleobject', '/rtf', 'html', 'message/rfc822'].some(has);
   for (const entry of entries) {
     const { name } = entry;
     const folders = name.split('/');

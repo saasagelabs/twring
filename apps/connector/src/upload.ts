@@ -154,7 +154,8 @@ export async function uploadFile(options: UploadFileOptions): Promise<string> {
 
 /**
  * Whether the chat is private, which only the server knows. An empty upload asks: a private chat
- * wants it sealed, any other finds it empty. Nothing is stored or counted either way.
+ * wants it sealed, any other finds it empty. Nothing is stored, but an ordinary chat counts it as one
+ * of the computer's 30 uploads a minute.
  */
 export async function isPrivateChat(target: UploadTarget): Promise<boolean> {
   try {

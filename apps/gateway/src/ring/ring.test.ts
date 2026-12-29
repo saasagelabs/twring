@@ -1,7 +1,12 @@
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   answeredTurnText,
   callHistoryResponseSchema,
   createCallResponseSchema,
+  DEFAULT_RING_SETTINGS,
   deleteMyDataResponseSchema,
   errorResponseSchema,
   inviteListResponseSchema,
@@ -19,7 +24,7 @@ import { z } from 'zod';
 
 import { flushMicrotasks, ManualScheduler, recordingLogger } from '../calls/testing';
 import { startConnectorGateway, type ConnectorGateway } from '../connectors/harness';
-import { MemoryCollection } from '../store/collection';
+import { JsonFileCollection, MemoryCollection } from '../store/collection';
 import { newAgentId } from '../calls/ids';
 import { OPENING_LEAD_IN_MS } from '../calls/runtime';
 
@@ -27,8 +32,9 @@ import { RingService } from './service';
 import {
   InviteRepository,
   RingSettingsRepository,
+  ringSettingsRecordSchema,
+  soonWaitRecordSchema,
   type InviteRecord,
-  type RingSettingsRecord,
   type RingStores,
 } from './store';
 
@@ -256,18 +262,86 @@ describe('ringing', () => {
     expect(now.json()).toMatchObject({ dnd: true, soon_ring_after_s: 600 });
   });
 
-  it('stores the soon-ring time only when it is not the usual one', async () => {
-    // An older server sets aside a row with a field it does not know, quiet hours and all.
-    const rows = new MemoryCollection<RingSettingsRecord>();
-    const settings = new RingSettingsRepository(rows);
-    await settings.put('alice', { dnd: true, quiet_hours: null });
-    expect((await rows.read())[0]).not.toHaveProperty('soon_ring_after_s');
-    await settings.put('alice', { dnd: true, quiet_hours: null, soon_ring_after_s: 300 });
-    expect((await rows.read())[0]).toMatchObject({ soon_ring_after_s: 300 });
-    await settings.put('alice', { dnd: true, quiet_hours: null, soon_ring_after_s: 120 });
-    expect((await rows.read())[0]).not.toHaveProperty('soon_ring_after_s');
-    expect(await settings.get('alice')).toMatchObject({ soon_ring_after_s: 120 });
+  it('keeps the soon-ring wait out of the settings file, so an older server still reads it', async () => {
+    // `ringSettingsRecordSchema` as production has it (9ea45d0): it refuses a field it does not know.
+    const older = z
+      .object({
+        dnd: z.boolean(),
+        after_call_result: z.enum(['ring', 'message']).optional(),
+        call_transcripts: z.boolean().optional(),
+        quiet_hours: z
+          .object({ enabled: z.boolean(), start: z.string(), end: z.string(), tz: z.string() })
+          .strict()
+          .nullable(),
+        user_id: z.string().min(1),
+      })
+      .strict();
+    const dir = await mkdtemp(join(tmpdir(), 'twring-ring-settings-'));
+    try {
+      const file = join(dir, 'ring-settings.json');
+      const waits = new JsonFileCollection(join(dir, 'ring-soon-wait.json'), soonWaitRecordSchema);
+      const settings = new RingSettingsRepository(
+        new JsonFileCollection(file, ringSettingsRecordSchema),
+        waits,
+      );
+      const quiet_hours = { enabled: true, start: '22:00', end: '07:00', tz: 'UTC' };
+      await settings.put('alice', { dnd: true, quiet_hours, soon_ring_after_s: 300 });
+      expect(await new JsonFileCollection(file, older).read()).toEqual([
+        {
+          user_id: 'alice',
+          dnd: true,
+          quiet_hours,
+          after_call_result: 'ring',
+          call_transcripts: false,
+        },
+      ]);
+      expect(await readdir(dir)).toEqual(['ring-settings.json', 'ring-soon-wait.json']);
+      // An older app saves without the field: the wait stays, over a restart too.
+      expect(await settings.put('alice', { dnd: false, quiet_hours: null })).toMatchObject({
+        soon_ring_after_s: 300,
+      });
+      const restarted = new RingSettingsRepository(
+        new JsonFileCollection(file, ringSettingsRecordSchema),
+        new JsonFileCollection(join(dir, 'ring-soon-wait.json'), soonWaitRecordSchema),
+      );
+      expect(await restarted.get('alice')).toMatchObject({ dnd: false, soon_ring_after_s: 300 });
+      await settings.put('bob', { dnd: true, quiet_hours: null, soon_ring_after_s: 600 });
+      expect(await settings.deleteAllForUser('alice')).toBe(1);
+      expect(await waits.read()).toEqual([{ user_id: 'bob', soon_ring_after_s: 600 }]);
+      expect(await settings.get('alice')).toEqual(DEFAULT_RING_SETTINGS);
+      // The usual time is not stored at all.
+      await settings.put('bob', { dnd: true, quiet_hours: null, soon_ring_after_s: 120 });
+      expect(await waits.read()).toEqual([]);
+      // A broken file for the wait costs only the wait, never Do Not Disturb.
+      await writeFile(join(dir, 'ring-soon-wait.json'), '[{"user_id":');
+      const broken = new RingSettingsRepository(
+        new JsonFileCollection(file, ringSettingsRecordSchema),
+        new JsonFileCollection(join(dir, 'ring-soon-wait.json'), soonWaitRecordSchema),
+      );
+      expect(await broken.get('bob')).toMatchObject({ dnd: true, soon_ring_after_s: 120 });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
+
+  it.each(['', '?scope=account'])(
+    'DELETE /v1/me/data%s forgets the soon-ring wait',
+    async (scope) => {
+      const g = await gateway({ threads: {} });
+      const wait = async () =>
+        z
+          .object({ soon_ring_after_s: z.number() })
+          .parse((await g.send('GET', '/v1/me/ring-settings', { user: 'alice' })).json())
+          .soon_ring_after_s;
+      await g.send('PUT', '/v1/me/ring-settings', {
+        user: 'alice',
+        body: { dnd: false, quiet_hours: null, soon_ring_after_s: 600 },
+      });
+      expect(await wait()).toBe(600);
+      await g.send('DELETE', `/v1/me/data${scope}`, { user: 'alice' });
+      expect(await wait()).toBe(120);
+    },
+  );
 
   it('saves a call reply without its hang-up marker, and refuses a marker alone', async () => {
     const g = await gateway({ threads: {} });
