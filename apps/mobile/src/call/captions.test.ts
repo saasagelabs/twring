@@ -15,18 +15,6 @@ describe('captionTail', () => {
     expect(tail.length).toBeLessThanOrEqual(51);
   });
 
-  it('with a step, keeps the same start while the text grows', () => {
-    const text = 'alpha '.repeat(300);
-    const starts = new Set<number>();
-    for (let end = 700; end < 900; end += 1) {
-      const tail = captionTail(text.slice(0, end), 600, 200);
-      expect(tail.length).toBeLessThanOrEqual(601);
-      expect(tail.length).toBeGreaterThan(390);
-      starts.add(end - tail.length);
-    }
-    expect(starts.size).toBe(2);
-  });
-
   it('does not double an ellipsis the server already put on', () => {
     expect(captionTail(`…${'x'.repeat(20)} …tail`, 8)).toBe('…tail');
   });
@@ -55,6 +43,28 @@ describe('continued', () => {
     expect(continued('…and the sea is calm', '…the sea is calm today')).toBe(
       '…and the sea is calm today',
     );
+  });
+
+  it('changes nothing already there when the whole reply comes at the end', () => {
+    const said = words.slice(0, 150).join(' ');
+    const reply = words.join(' ');
+    expect(continued(said, reply).startsWith(said)).toBe(true);
+    // The screen was opened in the middle of the answer: it has only the end of what was said.
+    const opened = continued(sent(said), sent(words.slice(0, 160).join(' ')));
+    expect(opened.startsWith(sent(said))).toBe(true);
+    const all = continued(opened, reply);
+    expect(all.startsWith(opened)).toBe(true);
+    expect(reply.endsWith(all.slice(1))).toBe(true);
+    // A very long reply is itself sent without its start.
+    expect(continued(opened, `…${reply.slice(200)}`)).toBe(all);
+    expect(continued(said, `…${reply.slice(200)}`)).toBe(reply);
+  });
+
+  it('keeps its place when the caller cuts in and some of it was not heard', () => {
+    const said = words.slice(0, 150).join(' ');
+    const heard = words.slice(0, 140).join(' ');
+    expect(continued(said, sent(heard))).toBe(heard);
+    expect(continued(sent(said), sent(heard)).endsWith(heard.slice(-200))).toBe(true);
   });
 
   it('takes other words as they are', () => {

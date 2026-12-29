@@ -115,7 +115,7 @@ const press = (nodes: ReactElement<Props>[], label: string) =>
   (nodes.find((n) => n.props.label === label)!.props.onPress as () => void)();
 
 describe('the bar', () => {
-  const bar = (tasks: Task[]) => WorkBar({ name: 'Hermes', tasks, onPress: () => undefined });
+  const bar = (tasks: Task[]) => WorkBar({ name: 'Hermes', tasks, now, onPress: () => undefined });
 
   it('is not there without tasks', () => expect(bar([])).toBeNull());
 

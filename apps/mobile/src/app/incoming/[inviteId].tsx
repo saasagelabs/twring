@@ -12,7 +12,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
@@ -38,7 +37,6 @@ import { Icon } from '@/components/Icon';
 import { NoticeLine } from '@/components/NoticeLine';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Sheet } from '@/components/Sheet';
-import { Waveform } from '@/components/Waveform';
 import { microphonePermission } from '@/platform/microphone';
 import { ringPlatform } from '@/platform/ring';
 import { charactersLeft, checkNote, QUICK_REPLIES } from '@/ring/decline-note';
@@ -243,7 +241,6 @@ export default function IncomingCallScreen() {
   const [now, setNow] = useState(() => Date.now());
   const [replyOpen, setReplyOpen] = useState(false);
   const [reply, setReply] = useState('');
-  const { width: windowWidth } = useWindowDimensions();
   // The buttons' height, kept when the ring ends and they go: the name above stays where it was.
   const [buttonsHeight, setButtonsHeight] = useState(0);
   const autoAnswered = useRef(false);
@@ -438,7 +435,6 @@ export default function IncomingCallScreen() {
   return (
     <CallScreenFrame style={styles.container} horizontalPadding={space.xl}>
       <StatusBar style="light" />
-      <Text style={[type.microLabel, styles.topLabel]}>TWRING CALL</Text>
       <View style={styles.centerContent}>
         <Avatar
           id={invite.agentId || invite.inviteId}
@@ -447,25 +443,9 @@ export default function IncomingCallScreen() {
           size={96}
           ringing={ringing}
         />
-        <View style={styles.nameWrap}>
-          <View
-            importantForAccessibility="no-hide-descendants"
-            accessibilityElementsHidden
-            pointerEvents="none"
-            style={styles.nameWave}
-          >
-            <Waveform
-              color={palette.speaking}
-              width={Math.max(0, windowWidth - space.xl * 2)}
-              height={90}
-              intensity={ringing ? 0.45 : 0.18}
-              animated={ringing}
-            />
-          </View>
-          <Text accessibilityRole="header" numberOfLines={2} style={styles.name}>
-            {invite.agentName}
-          </Text>
-        </View>
+        <Text accessibilityRole="header" numberOfLines={2} style={styles.name}>
+          {invite.agentName}
+        </Text>
         <Text style={styles.aiLine}>{AI_RING_CAPTION}</Text>
         {invite.reason !== '' && (
           <Text
@@ -626,41 +606,14 @@ const ROUND = 72;
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: palette.background },
-  topLabel: {
-    color: palette.textTertiary,
-    letterSpacing: 2.4,
-    textAlign: 'center',
-    paddingTop: 22,
-  },
   centerContent: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   center: { textAlign: 'center' },
-  nameWrap: {
-    width: '100%',
-    minHeight: 90,
-    marginTop: 26,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  nameWave: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    // The wave sits behind the name as atmosphere; faded, so the name always reads first.
-    opacity: 0.45,
-  },
   name: {
     ...type.hero,
     letterSpacing: -1.4,
     color: palette.textPrimary,
     textAlign: 'center',
-    // A dark halo lifts the thin letters off the white wave lines.
-    textShadowColor: palette.background,
-    textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 14,
+    marginTop: 26,
     paddingHorizontal: 14,
   },
   reason: {

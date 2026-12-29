@@ -412,6 +412,28 @@ async def test_only_a_scheduled_job_rings_other_notices_are_quiet_chat_messages(
     ]
 
 
+async def test_hermes_note_about_its_own_memory_stays_off_the_phone_unless_the_owner_asked(linked, monkeypatch):
+    adapter, fake, _ = linked
+    calls = []
+
+    async def fake_deliver(http, server, token, content, *, ring, exact):
+        calls.append(content)
+        return {"success": True, "message_id": "m"}
+
+    monkeypatch.setattr(twring, "deliver", fake_deliver)
+    note = "\U0001f4be Self-improvement review: Memory updated"
+    result = await adapter.send("owner", note)
+    assert result.success and calls == []
+    # An answer that only looks a little like it is still an answer.
+    await adapter.send("owner", "\U0001f4be Memory updated: your flight is on Friday.")
+    assert calls == ["\U0001f4be Memory updated: your flight is on Friday."]
+    # Typed by the owner, the note is the answer; the next one is not.
+    adapter._review_asked = True
+    await adapter.send("owner", note)
+    await adapter.send("owner", note)
+    assert calls[1:] == [note]
+
+
 async def test_a_quiet_message_has_no_em_dash_and_a_request_for_the_owners_ok_keeps_its_own(linked, monkeypatch):
     adapter, _, _ = linked
     posted = []

@@ -1,18 +1,13 @@
-/** Most of the agent's reply the call screen lays out; earlier words have rolled off the top. */
-export const REPLY_TAIL_CHARS = 600;
-/** How far the start of a long reply moves at once. */
-export const REPLY_TAIL_STEP = 200;
 /** Most of what the caller said that the call screen lays out. */
 export const CAPTION_TAIL_CHARS = 300;
 
 /**
  * The last `max` characters of `text`, starting on a word, with a leading `…` when cut. Bounds
- * layout work on a long answer; the band only shows its last lines anyway. With a `step` the start
- * moves that many characters at a time, so the lines on screen don't wrap anew at every word.
+ * layout work on a long text; the band only shows its last lines anyway.
  */
-export function captionTail(text: string, max: number, step = 1): string {
+export function captionTail(text: string, max: number): string {
   if (text.length <= max) return text;
-  const from = Math.ceil((text.length - max) / step) * step;
+  const from = text.length - max;
   const space = text.indexOf(' ', from);
   const rest = space === -1 || space + 1 >= text.length ? text.slice(from) : text.slice(space + 1);
   return rest.startsWith('…') ? rest : `…${rest}`;
@@ -21,21 +16,33 @@ export function captionTail(text: string, max: number, step = 1): string {
 /** Enough letters to find a place in the reply by. */
 const PLACE_CHARS = 12;
 
+/** Where `part` starts in `text`, running past its end or lying inside it; -1 when nowhere. */
+function placeOf(part: string, text: string): number {
+  const place = part.slice(0, PLACE_CHARS);
+  if (place === '') return -1;
+  for (let at = text.indexOf(place); at !== -1; at = text.indexOf(place, at + 1))
+    if (part.startsWith(text.slice(at))) return at;
+  return text.lastIndexOf(part);
+}
+
 /**
- * The reply so far, whole, from the text sent `next`. Past a few hundred characters the server
- * sends only the end of what was said, after a `…`, and its start moves with every word: the words
- * already here keep their place, and only the new ones are added.
+ * The reply so far from the text sent `next`, with every word in the place it already had. Past a
+ * few hundred characters the server sends only the end of what was said, after a `…`, and that
+ * start moves with every word; when the voice is done it sends the whole reply again.
  */
 export function continued(before: string, next: string): string {
-  if (!next.startsWith('…')) return next;
-  const end = next.slice(1);
-  const place = end.slice(0, PLACE_CHARS);
-  if (place === '') return next;
-  for (let at = before.indexOf(place); at !== -1; at = before.indexOf(place, at + 1)) {
-    const known = before.slice(at);
-    if (end.startsWith(known)) return before.slice(0, at) + end;
+  const joined = before.startsWith('…');
+  const known = joined ? before.slice(1) : before;
+  if (next.startsWith('…')) {
+    const end = next.slice(1);
+    const at = placeOf(end, known);
+    if (at !== -1) return (joined ? '…' : '') + known.slice(0, at) + end;
+    const from = joined ? placeOf(known, end) : -1;
+    return from === -1 ? next : `…${end.slice(from)}`;
   }
-  return next;
+  // Joined in the middle of it: what came before that stays out, or every line would move.
+  const at = joined ? placeOf(known, next) : -1;
+  return at === -1 ? next : `…${next.slice(at)}`;
 }
 
 const SENTENCE_END = /[.!?…]/;

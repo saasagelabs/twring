@@ -41,6 +41,7 @@ export function MessageText({
             <CopyCodeButton code={parts[0].value} color={tone?.action} />
             <Text
               selectable
+              textBreakStrategy="simple"
               style={{
                 color: ink,
                 fontFamily: font.mono,
@@ -55,6 +56,8 @@ export function MessageText({
         ) : (
           <Text
             key={index}
+            // The same lines as while it was being written (LiveMessageText).
+            textBreakStrategy="simple"
             style={{
               color: ink,
               fontFamily: regular,

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { segmentText } from '../threads/presentation';
 import {
+  CALL_LAG_MS,
+  CALL_MAX_PER_MS,
   CHAT_LAG_MS,
   closeMarkdown,
   UNSEEN,
@@ -82,6 +84,30 @@ describe('Reveal', () => {
     expect(reveal.frame(2000).shown).toBe('The first '.length);
     reveal.to('Another');
     expect(reveal.frame(2000).shown).toBe(0);
+  });
+
+  it('on a call, brings the last words at reading pace when the whole reply comes at once', () => {
+    const reply = TEXT.repeat(4);
+    const said = TEXT.length * 2;
+    const reveal = new Reveal(CALL_LAG_MS, CALL_MAX_PER_MS);
+    run(reveal, () => reply.slice(0, said), 4000);
+    expect(reveal.frame(4000).shown).toBe(said);
+    let last = said;
+    for (let now = 4016; now < 4300; now += 16) {
+      reveal.to(reply);
+      const { shown } = reveal.step(now);
+      expect(shown - last).toBeLessThanOrEqual(1);
+      last = shown;
+    }
+    expect(last).toBeGreaterThan(said);
+  });
+
+  it('does not write a long text again when its place in it was lost', () => {
+    const reveal = new Reveal(CALL_LAG_MS, CALL_MAX_PER_MS);
+    reveal.finish(`…${TEXT}`);
+    const other = `…${TEXT.slice(30)}${TEXT}`;
+    reveal.to(other);
+    expect(reveal.frame()).toMatchObject({ shown: other.length, runs: [] });
   });
 
   it('shows everything at once with reduced motion', () => {

@@ -101,7 +101,7 @@ export function ChatChoice({
       >
         <View style={styles.label}>
           <View style={[styles.dot, { backgroundColor: palette.accent }]} />
-          <Text style={[styles.micro, { color: palette.accent }]}>NEEDS YOUR ANSWER</Text>
+          <Text style={[styles.lead, { color: palette.accent }]}>Needs your answer</Text>
         </View>
         <Text style={[styles.question, { color: palette.textPrimary }]}>{question}</Text>
         {!!hint && <Text style={[styles.words, { color: palette.textSecondary }]}>{hint}</Text>}
@@ -224,7 +224,7 @@ const styles = StyleSheet.create({
   heading: { gap: 12 },
   label: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  micro: { fontFamily: font.microLabel, fontSize: type.microLabel.fontSize, letterSpacing: 1.4 },
+  lead: type.sectionLabel,
   question: { fontFamily: font.headline, fontSize: type.headline.fontSize },
   words: { fontFamily: font.body, fontSize: type.body.fontSize, lineHeight: 22 },
   options: { gap: 8 },

@@ -1,14 +1,31 @@
-import { useState } from 'react';
-import { Text, View, type TextLayoutEvent, type TextStyle } from 'react-native';
+import { memo, useState } from 'react';
+import { StyleSheet, Text, View, type TextLayoutEvent, type TextStyle } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { captionTail, continued, REPLY_TAIL_CHARS, REPLY_TAIL_STEP } from '@/call/captions';
-import { CALL_LAG_MS, letterColor, Reveal, stretches, UNSEEN } from '@/text/reveal';
+import { continued } from '@/call/captions';
+import { keptBlocks, SETTLE_CHARS, settleLines } from '@/call/settled-lines';
+import {
+  CALL_LAG_MS,
+  CALL_MAX_PER_MS,
+  letterColor,
+  Reveal,
+  stretches,
+  UNSEEN,
+} from '@/text/reveal';
 import { useReveal } from '@/text/useReveal';
 import { callPalette as palette } from '@/theme/tokens';
 
 /** An answer this long did not just begin. */
 const ALREADY_SAID_CHARS = 80;
+
+/** Lines that are done: drawn once. The line end after the last one is the end of the block. */
+const Settled = memo(function Settled({ text, style }: { text: string; style: TextStyle }) {
+  return (
+    <Text textBreakStrategy="simple" style={style}>
+      {text.replace(/[^\S\n]*\n?$/, '')}
+    </Text>
+  );
+});
 
 /** The agent's words as they are heard: each letter turns from Twring blue to white. */
 export function ReplyWords({
@@ -24,7 +41,7 @@ export function ReplyWords({
 }) {
   const still = useReducedMotion();
   const [reveal] = useState(() => {
-    const started = new Reveal(CALL_LAG_MS);
+    const started = new Reveal(CALL_LAG_MS, CALL_MAX_PER_MS);
     // Opened in the middle of an answer: what was already said is simply there.
     if (text.length > ALREADY_SAID_CHARS) started.finish(text);
     return started;
@@ -33,42 +50,55 @@ export function ReplyWords({
   const whole = continued(said, text);
   if (whole !== said) setSaid(whole);
   const { frame } = useReveal(reveal, whole, still);
-  // The end of a long answer, up to the word being shown.
+  // Up to the end of the word being shown.
   const seen = frame.text.slice(0, frame.held);
-  const tail = captionTail(still ? whole : seen, REPLY_TAIL_CHARS, REPLY_TAIL_STEP);
-  const cut = tail !== seen && tail.startsWith('…');
+  const [settled, setSettled] = useState<readonly string[]>([]);
+  const blocks = keptBlocks(settled, seen);
+  if (blocks !== settled) setSettled(blocks);
+  const start = blocks.join('').length;
+  const readLines = (event: TextLayoutEvent) => {
+    onTextLayout?.(event);
+    const lines = event.nativeEvent.lines.map((line) => line.text);
+    const done = frame.runs[0]?.from ?? frame.shown;
+    setSettled((before) => settleLines(before, seen, done, lines));
+  };
   return (
     // The label is on the outside: a screen reader hears whole sentences, never the letters.
-    <View accessible accessibilityLabel={label}>
-      <Text
-        importantForAccessibility="no-hide-descendants"
-        onTextLayout={onTextLayout}
-        style={style}
-      >
-        {still ? (
-          tail
-        ) : (
-          <>
-            {cut && '…'}
-            {stretches(frame, seen.length - (cut ? tail.length - 1 : tail.length), seen.length).map(
-              (stretch, index) => (
-                <Text
-                  key={index}
-                  style={
-                    stretch.unseen
-                      ? { color: UNSEEN }
-                      : stretch.age !== undefined && {
-                          color: letterColor(stretch.age, palette.accent, palette.textPrimary),
-                        }
-                  }
-                >
-                  {stretch.text}
-                </Text>
-              ),
-            )}
-          </>
-        )}
-      </Text>
+    <View accessible accessibilityLabel={label} style={styles.words}>
+      <View importantForAccessibility="no-hide-descendants">
+        {blocks.map((block, index) => (
+          <Settled key={index} text={block} style={style} />
+        ))}
+        <Text
+          // Line by line from the top: Android otherwise weighs the whole text again at each new
+          // word, and words already read change lines.
+          textBreakStrategy="simple"
+          onTextLayout={
+            onTextLayout !== undefined || seen.length - start > SETTLE_CHARS ? readLines : undefined
+          }
+          style={style}
+        >
+          {stretches(frame, start, seen.length).map((stretch, index) => (
+            <Text
+              key={index}
+              style={
+                stretch.unseen
+                  ? { color: UNSEEN }
+                  : stretch.age !== undefined && {
+                      color: letterColor(stretch.age, palette.accent, palette.textPrimary),
+                    }
+              }
+            >
+              {stretch.text}
+            </Text>
+          ))}
+        </Text>
+      </View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  // As wide as its room, so a settled block wraps exactly as it did in the growing text.
+  words: { alignSelf: 'stretch' },
+});

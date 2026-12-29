@@ -229,6 +229,13 @@ in the chat. With reduced motion they are simply there. The icon opposite Back t
 the call off and on: off means no words at all, the agent's or the caller's. They are on by default,
 the phone keeps the choice, and the chat is not affected (owner, 29 December 2026).
 
+A word that is on screen never moves to another line and is never written twice, however long the
+answer is and also when it ends: the last words come at reading pace, not all at once.
+
+The ring screen shows who calls: the picture, the name once, "Twring call, AI voice", the reason and
+how long it still rings. No wave behind the name and no small spaced capitals (owner, 29 December
+2026).
+
 ## 11. Voice visualization
 
 States must visually differ:

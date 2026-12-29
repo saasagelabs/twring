@@ -8,6 +8,10 @@ export const CALL_LAG_MS = 160;
 const MIN_PER_MS = 0.012;
 /** The fastest: an answer that comes all at once still flows in instead of rushing by. */
 const MAX_PER_MS = 0.5;
+/** On a call: well ahead of any voice, yet the last words can be followed when they come at once. */
+export const CALL_MAX_PER_MS = 0.05;
+/** Another text in place of one longer than this is no new answer: its words are simply there. */
+const REPLACED_CHARS = 80;
 /** The longest step taken at once, so a stalled frame does not drop a block of text in. */
 const MAX_STEP_MS = 64;
 
@@ -62,7 +66,10 @@ export class Reveal {
   private last: number | undefined;
   private born: { from: number; to: number; at: number }[] = [];
 
-  constructor(private readonly lagMs: number) {}
+  constructor(
+    private readonly lagMs: number,
+    private readonly maxPerMs = MAX_PER_MS,
+  ) {}
 
   /** The text so far. Letters already shown stay, up to where the new text differs. */
   to(text: string): void {
@@ -71,6 +78,11 @@ export class Reveal {
     const most = Math.min(this.shown, text.length);
     if (text.startsWith(this.text.slice(0, most))) same = most;
     else while (same < most && text[same] === this.text[same]) same += 1;
+    // Not even the first letters are the same (a leading `…` may be): the place was lost.
+    if (same <= 1 && this.shown > REPLACED_CHARS && text.length > REPLACED_CHARS) {
+      this.finish(text);
+      return;
+    }
     this.text = text;
     if (same < this.shown) {
       this.shown = same;
@@ -102,7 +114,7 @@ export class Reveal {
     if (waiting > 0) {
       // The speed itself changes gradually, so a new block is not seen as a jolt.
       this.perMs +=
-        (Math.min(MAX_PER_MS, waiting / this.lagMs) - this.perMs) *
+        (Math.min(this.maxPerMs, waiting / this.lagMs) - this.perMs) *
         (1 - Math.exp((-dt * 4) / this.lagMs));
       this.due = Math.min(this.text.length, this.due + Math.max(this.perMs, MIN_PER_MS) * dt);
     } else this.perMs *= Math.exp((-dt * 4) / this.lagMs);

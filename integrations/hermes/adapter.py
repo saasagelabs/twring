@@ -25,6 +25,7 @@ import itertools
 import json
 import logging
 import os
+import re
 import uuid
 import weakref
 from typing import Any, Callable, Optional
@@ -278,6 +279,8 @@ CLOSE_HELLO_REFUSED = 4400
 CLOSE_REVOKED = 4403
 CLOSE_REPLACED = 4409
 
+#: Hermes's own note after a turn ("💾 Self-improvement review: Memory updated"), not an answer.
+_REVIEW_NOTE = re.compile(r"\s*💾\s*Self-improvement review:", re.IGNORECASE)
 _TRUTHY = {"1", "true", "yes", "on"}
 #: Longest call or message id a task may name (`source` in packages/contracts/src/tasks.ts).
 MAX_CALL_ID_CHARS = 200
@@ -446,6 +449,7 @@ class TwringAdapter(BasePlatformAdapter):
         self._controls: dict[str, TurnState] = {}  # turn key -> command still owed an answer
         # Turn keys of commands, answered ones too, oldest first -> whether Twring cancelled it.
         self._control_ids: dict[str, bool] = {}
+        self._review_asked = False  # the owner typed /refine and waits for its result
         # Order of arrival, for what was there before a command. Not a clock: on Windows two frames
         # in a row can have the same time.
         self._arrivals = itertools.count(1)
@@ -1212,6 +1216,8 @@ class TwringAdapter(BasePlatformAdapter):
             # On its own task: Hermes's `/stop` returns only once the run has ended.
             self._spawn(self._run_control(key, control, text))
             return
+        if text.lower().split()[:1] == ["/refine"]:
+            self._review_asked = True  # its result is that same note, and this time it is the answer
         surface = "text" if message.get("surface") == "text" else "call"
         turn = TurnState(channel, turn_id, surface)
         turn.arrival = next(self._arrivals)
@@ -1691,6 +1697,12 @@ class TwringAdapter(BasePlatformAdapter):
             if self._control_ids[reply_to]:  # the owner no longer wants it
                 return SendResult(success=True, message_id=f"{reply_to}-note")
             return await self._deliver_proactive(content)  # too late for its turn
+        if _REVIEW_NOTE.match(content or ""):
+            # After any turn, unasked: on a phone it would be one more message, or part of the next answer.
+            if not self._review_asked:
+                logger.info("Twring: kept Hermes's note about its own memory off the phone")
+                return SendResult(success=True, message_id=f"{reply_to or 'review'}-note")
+            self._review_asked = False
         if self._is_note(reply_to) or winding_down:
             logger.info("Twring: kept Hermes's note of %d chars about %s off the phone", len(content), reply_to)
             return SendResult(success=True, message_id=f"{reply_to}-note")

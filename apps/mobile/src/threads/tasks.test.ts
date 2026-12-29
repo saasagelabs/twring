@@ -49,11 +49,27 @@ describe('groups and the bar', () => {
   });
 
   it('leaves zero groups out of the bar, and says nothing without tasks', () => {
-    expect(workBarParts(mixed).map((p) => p.text)).toEqual(['1 needs you', '2 working', '2 done']);
-    expect(workBarParts([task()]).map((p) => p.text)).toEqual(['1 working']);
+    const now = at.getTime();
+    expect(workBarParts(mixed, now).map((p) => p.text)).toEqual([
+      '1 needs you',
+      '2 working',
+      '2 done',
+    ]);
+    expect(workBarParts([task()], now).map((p) => p.text)).toEqual(['1 working']);
     const two = [task({ state: 'needs_you' }), task({ state: 'needs_you' })];
-    expect(workBarParts(two).map((p) => p.text)).toEqual(['2 need you']);
-    expect(workBarParts([])).toEqual([]);
+    expect(workBarParts(two, now).map((p) => p.text)).toEqual(['2 need you']);
+    expect(workBarParts([], now)).toEqual([]);
+  });
+
+  it('does not call work working that the agent said nothing about for an hour', () => {
+    const now = at.getTime() + STALE_AFTER_MS;
+    const fresh = task({ updated_at: new Date(now).toISOString() });
+    expect(workBarParts([task(), fresh, task({ state: 'done' })], now)).toEqual([
+      { key: 'working', text: '1 working' },
+      { key: 'silent', text: '1 no update' },
+      { key: 'done', text: '1 done' },
+    ]);
+    expect(workBarParts([task()], now).map((p) => p.text)).toEqual(['1 no update']);
   });
 });
 

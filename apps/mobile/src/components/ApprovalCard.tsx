@@ -75,7 +75,7 @@ export function ApprovalCard({
       <View accessibilityLiveRegion="polite" style={styles.card}>
         <View style={styles.eyebrow}>
           <StatusDot color={palette.accent} pulse />
-          <Text style={[type.microLabel, styles.eyebrowText]}>NEEDS YOUR OK</Text>
+          <Text style={[type.sectionLabel, styles.eyebrowText]}>Needs your OK</Text>
         </View>
         <Text style={[type.title, styles.title]}>
           {approval.agentName} wants to {phrase}
@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
     boxShadow: glow.accentSoft,
   },
   eyebrow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  eyebrowText: { color: palette.accent, letterSpacing: 1.6 },
+  eyebrowText: { color: palette.accent },
   title: { color: palette.textPrimary, fontSize: type.title.fontSize },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
   button: { flexGrow: 1, minWidth: 120 },

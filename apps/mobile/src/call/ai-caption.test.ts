@@ -10,7 +10,7 @@ const app = join(__dirname, '..', 'app');
 describe('AI caption', () => {
   it('says AI in both places', () => {
     expect(AI_CALL_CAPTION).toBe('AI voice');
-    expect(AI_RING_CAPTION).toBe('AI agent, computer voice');
+    expect(AI_RING_CAPTION).toBe('Twring call, AI voice');
   });
   it('is drawn under the name on the call screen, before and after it connects', () => {
     const source = readFileSync(join(app, 'call.tsx'), 'utf8');

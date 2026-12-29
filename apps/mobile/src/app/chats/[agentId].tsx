@@ -1067,7 +1067,12 @@ export default function ChatScreen() {
       </View>
       {privateLabel && <PrivateBanner label={privateLabel.text} />}
       {!removed && (
-        <WorkBar name={name} tasks={tasks} onPress={() => setWorkView({ step: 'list' })} />
+        <WorkBar
+          name={name}
+          tasks={tasks}
+          now={now}
+          onPress={() => setWorkView({ step: 'list' })}
+        />
       )}
       <KeyboardAvoidingView behavior="padding" style={styles.body}>
         <View style={styles.body}>

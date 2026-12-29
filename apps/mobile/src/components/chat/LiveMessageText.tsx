@@ -30,6 +30,8 @@ const Line = memo(
   }) {
     return (
       <Text
+        // As MessageText: a line that was read never changes when the next word comes.
+        textBreakStrategy="simple"
         style={
           mono
             ? {

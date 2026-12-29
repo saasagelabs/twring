@@ -131,7 +131,6 @@ vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
 vi.mock('@/components/Sheet', () => ({ Sheet: 'Sheet' }));
-vi.mock('@/components/Waveform', () => ({ Waveform: 'Waveform' }));
 vi.mock('@/platform/microphone', () => ({
   microphonePermission: {
     request: () => Promise.resolve(),
