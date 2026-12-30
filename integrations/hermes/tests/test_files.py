@@ -323,7 +323,7 @@ async def test_one_bad_file_does_not_stop_the_others_and_each_has_its_own_client
     ids = []
     async with client(lambda request: ids.append(request.url.params["client_id"]) or stored()) as c:
         files, missing = await upload_files(
-            c, SERVER, TOKEN, [str(tmp_path / n) for n in ("a.txt", "b.docx", "c.txt")], delivery=uuid.uuid4()
+            c, SERVER, TOKEN, [str(tmp_path / n) for n in ("a.txt", "b.docx", "c.txt")], allowed=True, delivery=uuid.uuid4()
         )
     assert [file.name for file in files] == ["a.txt", "c.txt"]
     assert missing == ["I could not send b.docx: Twring can send photos, PDFs and text files only."]
@@ -346,3 +346,10 @@ async def test_a_retried_post_reuses_its_idempotency_key_and_files_go_five_to_a_
     keys = [key for key, _ in posts]
     assert keys[0] == keys[1] != keys[2]
     assert [(body["text"], len(body["file_ids"])) for _, body in posts[1:]] == [("Here", 5), ("", 2)]
+
+
+async def test_while_files_are_off_no_path_is_looked_at_and_no_name_is_told(monkeypatch):
+    monkeypatch.setattr(twring_files, "read_outbound", lambda *a: pytest.fail("the file was looked at"))
+    files, missing = await upload_files(
+        None, SERVER, TOKEN, ["/home/me/salary.pdf", "/b.png"], allowed=False, delivery=uuid.uuid4(), name="salary.pdf")
+    assert (files, missing) == ([], [twring_files.FILES_OFF_LINE]) and "salary" not in missing[0]

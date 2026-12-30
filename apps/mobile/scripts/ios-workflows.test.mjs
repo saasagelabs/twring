@@ -17,8 +17,19 @@ describe('ios-testflight.yml', () => {
   });
 
   it('runs only from main, in the protected testflight environment', () => {
-    expect(text).toContain("if: github.ref == 'refs/heads/main'");
+    expect(text).toContain("if: github.ref == 'refs/heads/main' && (");
     expect(text).toMatch(/environment:\s*testflight/);
+  });
+
+  it('builds main or a named release branch, and no other branch, tag or pull request', () => {
+    expect(text).toMatch(
+      /^ {6}from:\n {8}description: .*\n {8}type: choice\n {8}options: \[main(, release\/\d+\.\d+\.\d+)*\]\n {8}default: main$/m,
+    );
+    expect(text.match(/^ +ref: .*$/gm)).toEqual(['          ref: refs/heads/${{ inputs.from }}']);
+    // A release branch has no pull request check, so the owner's account starts its builds.
+    expect(text).toContain(
+      "&& (inputs.from == 'main' || github.triggering_actor == 'saasagelabs')\n",
+    );
   });
 
   it('gives signing secrets only to the steps that need them, never job-wide', () => {

@@ -7,7 +7,7 @@
 Twring is a phone app (iPhone and Android) for the AI agents you already run. This plugin makes Twring a Hermes messaging platform, like Telegram, except you can also **talk**:
 
 - **Live two-way calls.** Press Call in the Twring app and talk to your own Hermes. Twring turns your speech into text, Hermes streams its answer, and Twring speaks it as it arrives. Talk over Hermes at any time: its voice stops at once and its work carries on. When you go on to ask something new, Twring replaces the old turn, Hermes stops that run (as if you typed `/stop`) and answers what you just said. Hang up instead, and Hermes keeps working.
-- **Calls and chat in one conversation.** Typed messages in the Twring app and spoken turns on a call reach the same Hermes conversation. Photos, PDFs and text files you attach to a chat message reach Hermes too (up to five, 10 MB each), and photos, PDFs and text files Hermes makes for you arrive in the same chat. **Start new conversation** in the app starts a new Hermes session, as `/new` does, so background tasks Hermes handed out in the old one end with it. An answer Hermes is still working on is not cut off: if it is still working after a few seconds, the old conversation goes on and Hermes says so.
+- **Calls and chat in one conversation.** Typed messages in the Twring app and spoken turns on a call reach the same Hermes conversation. Photos, PDFs and text files you attach to a chat message reach Hermes too (up to five, 10 MB each), and once you turn it on, photos, PDFs and text files Hermes makes for you arrive in the same chat. **Start new conversation** in the app starts a new Hermes session, as `/new` does, so background tasks Hermes handed out in the old one end with it. An answer Hermes is still working on is not cut off: if it is still working after a few seconds, the old conversation goes on and Hermes says so.
 - **Approvals by voice or tap.** When Hermes needs your OK for a risky command, the request appears on your phone, on a call or in the chat. Say "yes" or "no", or tap. The answer goes back through Hermes's own approval system: the plugin never approves anything for you, and silence means no.
 - **It rings you back.** When a scheduled Hermes job delivers to `twring`, its result lands in your Twring chat and your phone rings with the first sentence. Hang up while Hermes is still working, and the rest of its answer reaches your chat, with a ring if your Twring settings allow. A short goodbye it needed no tools for comes as a message, not a ring.
 
@@ -37,7 +37,7 @@ That's it: **Hermes** now appears in the Twring app. Press Call.
 
 ### Hermes can message you or ring you from anywhere
 
-From any chat (Telegram, Discord, the terminal) or a scheduled job, Hermes can send a message to your Twring chat with it (`twring_message_owner`, with a file if it helps) or ring your phone (`twring_ring_owner`) when it is blocked on you, finished something long, or hit a failure. If the ring is refused (quiet hours, Do Not Disturb, the hourly limit), the news is still in your Twring chat. If you are on a call with another agent, the ring waits: Twring tries to ring you once when that call ends, and if it cannot you see a missed call. When Hermes asks for your OK at the computer and nobody answers for 2 minutes, your phone rings once: "Hermes is waiting for your OK in Telegram." That ring stops once you answer at the computer or the request times out. A scheduled job that stops on an error tells you too.
+From any chat (Telegram, Discord, the terminal) or a scheduled job, Hermes can send a message to your Twring chat with it (`twring_message_owner`, with a file if you turned that on) or ring your phone (`twring_ring_owner`) when it is blocked on you, finished something long, or hit a failure. If the ring is refused (quiet hours, Do Not Disturb, the hourly limit), the news is still in your Twring chat. If you are on a call with another agent, the ring waits: Twring tries to ring you once when that call ends, and if it cannot you see a missed call. When Hermes asks for your OK at the computer and nobody answers for 2 minutes, your phone rings once: "Hermes is waiting for your OK in Telegram." That ring stops once you answer at the computer or the request times out. A scheduled job that stops on an error tells you too.
 
 ### What you asked for, on a list
 
@@ -47,11 +47,21 @@ When you ask Hermes to do something, on a call or in the chat, it writes that do
 
 Deliver any Hermes cron job to `twring`. Its result is saved in your Twring chat and your phone rings with its first sentence (at most 140 characters). Set `TWRING_RING_ON_DELIVERY=false` for a notification instead of a ring.
 
-### Files from Hermes
+### Files from Hermes (off until you turn it on)
 
-Ask for a chart, a PDF or a text file in the chat and it arrives with the answer. On a call, after you hang up, or from a scheduled job, the file is its own message in your Twring chat. Twring carries photos (JPEG, PNG, WebP), PDFs and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each. Hermes says so in the chat when a file could not be sent.
+Hermes sends you text only until you say it may send files from this computer:
 
-Hermes decides which files may leave this computer: the plugin asks Hermes's own path check before it reads one. By default that check allows most files outside system and credential folders. Set `HERMES_MEDIA_DELIVERY_STRICT=1` for Hermes to allow only its own folders, folders you list and files it has just made.
+```sh
+hermes twring files on      # Hermes may send files to your Twring chat
+hermes twring files off     # text only
+hermes twring files status  # show which one is set
+```
+
+`hermes twring link` asks too, and Enter means no. The choice belongs to one Hermes profile and one link: a computer linked before this setting existed starts off, and linking again or unlinking turns it off. A change works at once, without restarting the gateway; newer Hermes versions reconnect Twring for about a second when it changes, so do it between calls. For another profile, run `hermes -p <profile> twring files on`. Turning it on is yours to do: the command refuses to run without a terminal, and Hermes is told never to run it. While it is off, no file is opened, looked up or named. The words still arrive, with a line saying a file was not sent and how to turn this on. Files you attach for Hermes are not affected.
+
+When it is on, ask for a chart, a PDF or a text file in the chat and it arrives with the answer. On a call, after you hang up, or from a scheduled job, the file is its own message in your Twring chat. Twring carries photos (JPEG, PNG, WebP), PDFs and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each. Hermes says so in the chat when a file could not be sent.
+
+When it is on, Hermes decides which files may leave this computer: the plugin asks Hermes's own path check before it reads one. By default that check allows most files outside system and credential folders. Set `HERMES_MEDIA_DELIVERY_STRICT=1` for Hermes to allow only its own folders, folders you list and files it has just made.
 
 ### Use one link, not two
 
@@ -70,6 +80,7 @@ Self-host Twring? Link to it with `hermes twring link --server https://your-twri
 | `TWRING_ALLOWED_USERS` | `owner` (the linked Twring account), set by `link` |
 | `TWRING_HOME_CHANNEL` | Where scheduled-job results go: `owner`, set by `link` |
 | `TWRING_RING_ON_DELIVERY` | Ring for scheduled-job results and stopped scheduled jobs (`true` by default) |
+| `TWRING_SEND_FILES` | Let Hermes send files from this computer (`false` by default). Set by `hermes twring files on` or `off` |
 
 ## Approve Hermes's commands from your phone
 
@@ -99,10 +110,10 @@ In the Twring chat, these work at once, even while Hermes is still on your last 
 
 ## What this plugin does on your computer (disclosure)
 
-- **Network:** one outbound WebSocket to your Twring server (`wss://api.twring.com/v1/connectors/socket` by default) while `hermes gateway` runs, plus HTTPS calls to the same server to link, to post messages and scheduled-job results to your chat, to ring your phone or stop a ring (`/v1/connectors/ring`), to fetch the files you attach to a chat message, to upload the files Hermes sends you (`/v1/connectors/files`), and to save and read the work list (`/v1/connectors/tasks`). Those HTTPS calls also happen outside the gateway when Hermes uses its Twring tools, when an approval at the computer waits 2 minutes, and when a scheduled job stops on an error. With phone approvals on, every approval from any Hermes process (terminal, Telegram, cron, gateway) makes up to three HTTPS calls to `/v1/connectors/approvals`: a POST to ask, a GET long-poll for your answer and a DELETE when it is settled. Nothing else is contacted. Redirects are refused, and the token only travels in an `Authorization` header to the server you linked.
+- **Network:** one outbound WebSocket to your Twring server (`wss://api.twring.com/v1/connectors/socket` by default) while `hermes gateway` runs, plus HTTPS calls to the same server to link, to post messages and scheduled-job results to your chat, to ring your phone or stop a ring (`/v1/connectors/ring`), to fetch the files you attach to a chat message, only if you turned it on, to upload the files Hermes sends you (`/v1/connectors/files`), and to save and read the work list (`/v1/connectors/tasks`). Those HTTPS calls also happen outside the gateway when Hermes uses its Twring tools, when an approval at the computer waits 2 minutes, and when a scheduled job stops on an error. With phone approvals on, every approval from any Hermes process (terminal, Telegram, cron, gateway) makes up to three HTTPS calls to `/v1/connectors/approvals`: a POST to ask, a GET long-poll for your answer and a DELETE when it is settled. Nothing else is contacted. Redirects are refused, and the token only travels in an `Authorization` header to the server you linked.
 - **What goes to Twring:** the text of your turns comes from Twring, and Hermes's replies, approval questions (the command, after Hermes's own redaction, and its reason; on a call cut to fit the card) and scheduled-job results go to Twring, which shows them in your app and speaks them on calls. While a turn runs, the name of each tool Hermes starts and whether it succeeded go to Twring (never its arguments or output), so Twring knows Hermes acted on that turn. With phone approvals on, every approval from any surface sends the command (after Hermes's own redaction), Hermes's reason and an origin label such as "from Telegram" to the Twring server.
 - **The work list:** for each task Hermes writes down, its title (at most 140 characters), state and one-line note go to the Twring server, with the id of the call or message you asked on when the plugin knows it for certain. The plugin keeps no copy of the list on your computer.
-- **Files Hermes sends:** a photo, PDF or text file Hermes attaches to an answer, a scheduled job's result or a message to you is uploaded, with its name, to your Twring server and shown in your chat. Only files Hermes's own path check allows are read, and the path itself is never sent.
+- **Files Hermes sends:** off until you turn it on for this Hermes profile (`hermes twring files on`). While off, no file is read, and neither its contents nor its name leaves this computer. When on, a photo, PDF or text file Hermes attaches to an answer, a scheduled job's result or a message to you is uploaded, with its name, to your Twring server and shown in your chat. Only files Hermes's own path check allows are read, and the path itself is never sent.
 - **Tools and hooks:** four tools, `twring_message_owner`, `twring_ring_owner`, `twring_task` and `twring_tasks`, shown to Hermes only while it is linked; Hermes decides when to use them and never sees the token. Hooks on Hermes's approvals and model errors send only "Hermes is waiting for your OK in <where>." (never the command) and "A scheduled Hermes job stopped: <error type>." (never the error text). They never block, change or answer an approval.
 - **Stored credential:** one long-lived link token (`TWRING_TOKEN`), saved through Hermes's own `.env` route by `hermes twring link`. Revoke it by deleting Hermes in the Twring app.
 - **Files you send:** a photo, PDF or text file you attach in the Twring app is fetched from your Twring server and saved in Hermes's own cache folder on this computer, where Hermes deletes it after about 24 hours. The plugin writes no other files.
@@ -117,7 +128,7 @@ Twring links agents on your own machine through one outbound WebSocket (`cord-re
 | --- | --- |
 | `user.turn` (spoken or typed) | `MessageEvent` in one direct chat with the owner |
 | files on a typed `user.turn` | the event's media: images to look at, other files as saved paths |
-| `file` on a typed turn, else a chat message with the file | `MEDIA:` files in an answer (`send_image_file`, `send_document`, `send_multiple_images`) |
+| `file` on a typed turn, else a chat message with the file | `MEDIA:` files in an answer, if you turned files on (`send_image_file`, `send_document`, `send_multiple_images`) |
 | `text.delta` (spoken as it arrives) | streaming drafts (`send_draft`) and the final `send` |
 | `activity` (the phone shows "working") | the typing heartbeat |
 | `tool.start` / `tool.end` | Hermes's `pre_tool_call` / `post_tool_call` hooks |

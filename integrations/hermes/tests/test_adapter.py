@@ -164,11 +164,14 @@ async def test_a_spoken_turn_streams_hermes_reply_and_ends_the_turn(linked):
 async def test_a_typed_turn_is_tagged_so_hermes_answers_in_writing(linked):
     _, fake, events = linked
     event = await turn(fake, events, "List my repos", surface="text", turn_id="t2")
-    assert event.text == f"[Twring message]\nList my repos\n{twring.FILES_NOTE}"
+    assert event.text == "[Twring message]\nList my repos"
 
 
-async def test_an_older_conversation_is_told_once_that_the_chat_carries_files(linked):
+async def test_a_conversation_is_told_once_about_files_and_only_when_the_owner_turned_them_on(linked, monkeypatch):
     _, fake, events = linked
+    before = await turn(fake, events, "Zero", surface="text", turn_id="t0")
+    assert before.text == "[Twring message]\nZero"
+    monkeypatch.setenv("TWRING_SEND_FILES", "true")
     spoken = await turn(fake, events, "Hello", turn_id="t1")
     command = await turn(fake, events, "/status", surface="text", turn_id="t2")
     first = await turn(fake, events, "One", surface="text", turn_id="t3")
@@ -1775,7 +1778,7 @@ async def test_a_photo_a_pdf_and_two_files_reach_hermes_with_their_names(linked,
     await send_files(fake, "f1", "What are these?", [chat_files.offer(n, b) for n, b in bodies.items()])
     await until(lambda: events)
     [event] = events
-    assert event.text == f"[Twring message]\nWhat are these?\n{twring.FILES_NOTE}"
+    assert event.text == f"[Twring message]\nWhat are these?"
     assert event.message_id == "ch_1/f1" and event.message_type.value == "photo"
     assert event.media_types == ["image/png", "application/pdf", "text/csv", "text/plain"]
     assert event.media_filenames == ["beach.png", "bill.pdf", "sums.csv", ".._note.txt"]
@@ -1793,7 +1796,7 @@ async def test_one_file_that_fails_still_delivers_the_text_and_names_it(linked, 
     await until(lambda: events)
     assert events[0].text == (
         "[Twring message]\nLook\n[Twring: b.pdf could not be opened.]\n[Twring: c.png could not be opened.]"
-        f"\n[Twring: 1 attached file could not be opened.]\n{twring.FILES_NOTE}"
+        "\n[Twring: 1 attached file could not be opened.]"
     )
     assert events[0].media_filenames == ["a.txt"] and events[0].message_type.value == "document"
 
@@ -2043,6 +2046,7 @@ def sending(linked, monkeypatch, tmp_path):
     """Files Hermes sends: `make(name)` writes one, `uploads` and `posts` are what Twring's HTTPS side
     got. `gate` holds every upload while it is cleared; `refuse` answers a call instead when set."""
     adapter, _, _ = linked
+    monkeypatch.setenv("TWRING_SEND_FILES", "true")
 
     class Sending:
         gate = asyncio.Event()
@@ -2547,6 +2551,91 @@ async def test_a_jobs_words_go_even_when_twring_refuses_its_file_message(standal
     assert result["success"] and result["warnings"] == [line]
     assert not (await standalone("", sending.make("a.csv"))).get("success")
     assert [p["text"] for p in sending.posts] == [f"Nightly report.\n\n{line}", line]
+
+
+@pytest.fixture
+def files_off(sending, monkeypatch):
+    """A computer linked before the setting existed: nothing is set, and any look at a file fails."""
+    import twring_files
+
+    monkeypatch.delenv("TWRING_SEND_FILES")
+    monkeypatch.setattr(twring_files, "read_outbound", lambda *a: pytest.fail("the file was looked at"))
+    return twring_files.FILES_OFF_LINE
+
+
+async def test_files_off_a_typed_answers_words_arrive_and_its_files_are_mentioned_once(linked, sending, files_off):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Chart it", surface="text", turn_id="o1")
+    answer = "\n".join(["Here you go.", *(f"MEDIA:{sending.make(n)}" for n in ("a.png", "b.pdf", "c.csv", "d.mp4"))])
+    await run(adapter, event, lambda e: streamed(adapter, e, answer))
+    await fake.wait_for(lambda m: m["type"] == "done")
+    assert said(fake, "o1") == f"Here you go.\n\n{files_off}"
+    assert [m for m in of_turn(fake, "o1") if m["type"] == "file"] == [] and sending.uploads == sending.posts == []
+
+
+async def test_files_off_a_calls_answer_is_spoken_and_the_line_goes_to_the_chat(linked, sending, files_off):
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Send me the chart")
+    await run(adapter, event, lambda e: streamed(adapter, e, f"It is ready.\nMEDIA:{sending.make('chart.png')}"))
+    await fake.wait_for(lambda m: m["type"] == "done")
+    assert said(fake, "t1") == "It is ready."
+    assert sending.uploads == [] and [p["text"] for p in sending.posts] == [files_off]
+    assert "file_ids" not in sending.posts[0]
+
+
+async def test_files_off_every_send_method_keeps_the_caption_and_drops_the_file(linked, sending, files_off):
+    adapter, _, _ = linked
+    path = sending.make("salary.pdf")
+    for send in (adapter.send_document, adapter.send_image_file, adapter.send_video, adapter.send_voice):
+        result = await send("owner", path, caption="Look")
+        assert not result.success and result.error == files_off
+    assert not (await adapter.send_multiple_images("owner", [(f"file://{path}", "Look")])).success
+    assert sending.uploads == [] and [p["text"] for p in sending.posts] == [f"Look\n\n{files_off}"] + ["Look"] * 4
+
+
+async def test_files_off_a_job_with_three_files_says_so_once_while_the_gateway_runs(linked, sending, files_off, monkeypatch):
+    adapter, _, _ = linked
+    for _ in range(3):
+        await adapter.send_document("owner", sending.make("a.csv"))
+    assert [p["text"] for p in sending.posts] == [files_off]
+    monkeypatch.setattr(twring, "FILES_OFF_AGAIN_S", 0.0)  # the next job, later
+    await adapter.send_document("owner", sending.make("a.csv"))
+    assert [p["text"] for p in sending.posts] == [files_off] * 2
+
+
+async def test_files_off_a_jobs_words_arrive_without_its_files(standalone, sending, files_off):
+    result = await standalone("Nightly report.", sending.make("a.csv"), sending.make("b.png"))
+    assert result["success"] and result["warnings"] == [files_off]
+    assert [p["text"] for p in sending.posts] == [f"Nightly report.\n\n{files_off}"] and sending.uploads == []
+
+
+async def test_files_off_a_job_that_is_only_a_file_fails_and_the_owner_reads_why(standalone, sending, files_off):
+    result = await standalone("", sending.make("a.csv"))
+    assert not result.get("success") and files_off in result["error"]
+    assert [p["text"] for p in sending.posts] == [files_off] and sending.uploads == []
+
+
+async def test_turning_files_off_reaches_a_gateway_that_is_already_running(linked, sending, monkeypatch):
+    adapter, _, _ = linked
+    assert (await adapter.send_document("owner", sending.make("a.pdf"))).success
+    monkeypatch.setenv("TWRING_SEND_FILES", "false")
+    assert not (await adapter.send_document("owner", sending.make("b.pdf"))).success
+    assert [u["name"] for u in sending.uploads] == ["a.pdf"]
+
+
+async def test_one_profiles_yes_never_sends_another_profiles_files(monkeypatch):
+    """One gateway, two profiles: each adapter keeps to the choice of the profile it was made in."""
+    import contextvars
+
+    profile = contextvars.ContextVar("profile", default="none")
+    monkeypatch.setattr(twring, "files_allowed", lambda: profile.get() == "on")
+    adapters = {}
+    for name in ("on", "off"):
+        profile.set(name)
+        adapters[name] = twring.TwringAdapter(PlatformConfig(enabled=True, extra={}))
+    for caller in ("on", "off", "none"):
+        profile.set(caller)
+        assert (adapters["on"]._files_allowed(), adapters["off"]._files_allowed()) == (True, False)
 
 
 def test_a_hermes_without_a_standalone_setting_still_registers(monkeypatch):
