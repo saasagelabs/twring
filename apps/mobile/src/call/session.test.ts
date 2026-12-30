@@ -4,6 +4,7 @@ const h = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   const platform: { otherCallActive?: () => Promise<boolean> } = {};
   return {
+    callApi: [] as { appVersion?: string }[],
     listeners,
     removeAppState: vi.fn(),
     appState: [] as ((state: string) => void)[],
@@ -20,7 +21,11 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('react', () => ({ useSyncExternalStore: vi.fn() }));
+vi.mock('expo-constants', () => ({
+  default: { expoConfig: { version: '1.1.1', android: { versionCode: 58 } } },
+}));
 vi.mock('react-native', () => ({
+  Platform: { OS: 'android' },
   AppState: {
     addEventListener: (_event: string, listener: (state: string) => void) => {
       h.appState.push(listener);
@@ -65,7 +70,13 @@ vi.mock('@/platform/call-service', () => ({
 }));
 vi.mock('@/platform/haptics', () => ({ playCallFeedback: () => undefined }));
 vi.mock('@/platform/microphone', () => ({ microphonePermission: {} }));
-vi.mock('./api', () => ({ createCallApi: () => ({}) }));
+vi.mock('@/api/app-version', () => import('../api/app-version'));
+vi.mock('./api', () => ({
+  createCallApi: (options: { appVersion?: string }) => {
+    h.callApi.push(options);
+    return {};
+  },
+}));
 vi.mock('./audio-routes', () => ({
   AudioRoutes: class {
     subscribe = () => () => true;
@@ -119,6 +130,11 @@ describe('callController across a server switch', () => {
     const second = callController();
     expect(second).not.toBe(first);
     expect(h.controllers).toHaveLength(2);
+  });
+
+  it('calls name the app build, like every other request', () => {
+    callController();
+    expect(h.callApi.at(-1)?.appVersion).toBe('1.1.1 (58) android');
   });
 
   it('hangs up a live call on the old controller and swallows a rejection', async () => {

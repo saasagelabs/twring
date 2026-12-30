@@ -45,6 +45,8 @@ export interface CallApiOptions {
   auth?: ApiAuth;
   /** A person's own server: requests carrying its token follow no redirect. */
   rejectRedirects?: boolean;
+  /** Sent as `x-app-version`: the server picks the plan error codes this build understands by it. */
+  appVersion?: string;
 }
 
 /** Server text is kept for the speech key codes (it names the provider) and a self-hosted sign-out. */
@@ -96,6 +98,7 @@ export function createCallApi(options: CallApiOptions): CallApi {
         headers: {
           'content-type': 'application/json',
           accept: 'application/json',
+          ...(options.appVersion !== undefined && { 'x-app-version': options.appVersion }),
           ...authHeaders,
         },
         body: JSON.stringify(payload),
