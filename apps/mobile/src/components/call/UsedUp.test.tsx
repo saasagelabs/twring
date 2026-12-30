@@ -316,9 +316,9 @@ describe('buying minutes on the screen of a refused call', () => {
     const view = draw();
     expect(view.notes).toEqual(lines);
     expect(view.notes).toEqual(
-      expect.arrayContaining([paywallCopy.appleManage, paywallCopy.localTax]),
+      expect.arrayContaining([paywallCopy.appleManage, paywallCopy.finalPrice]),
     );
-    expect(JSON.stringify(UsedUpChoices({ usedUp: view }))).toContain(paywallCopy.localTax);
+    expect(JSON.stringify(UsedUpChoices({ usedUp: view }))).toContain(paywallCopy.finalPrice);
   });
 
   it('loading rows only once billing is known to be on', () => {

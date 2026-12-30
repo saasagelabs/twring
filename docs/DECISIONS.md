@@ -1186,6 +1186,11 @@ only Twring's app keys can do.
   `paid_until`. Without it (or without a confirmed email after 7 days) rings pause, and so do calls
   through Twring's audio service; chats and calls on a server's own audio keep working while the
   app is open.
+- **Call audio is the server's own.** Amended 2026-12-31 (owner): Twring's audio service is not open,
+  so the installer never chooses it. With 7881 and 7882 closed it still sets up the server's own
+  audio and says calls start once they are open. `twring audio own` moves a server that was set up
+  for Twring's audio, keeping its data. Behind `TWRING_PUBLIC_URL` (a sandbox, or another web server)
+  rings and chats work and calls do not. Revisit with the plan for a machine per user.
 - **Ring relay.** Rings and notifications for every self-hosted server go through a relay Twring
   runs (`relay.twring.com`). Each install registers with a server key, gets a relay key (stored
   hashed) and must verify an email; a 7-day grace covers the unverified start. Calls to the relay

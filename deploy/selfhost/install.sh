@@ -7,7 +7,7 @@
 #   TWRING_SPEECH_KEY, TWRING_SPEECH_PROVIDER (deepgram|xai, default deepgram)
 #   TWRING_EMAIL, TWRING_NEWS (yes|no, default no)
 #   TWRING_DOMAIN (optional), TWRING_PUBLIC_URL (sandboxes), TWRING_LISTEN_PORT (sandboxes, 8080)
-#   TWRING_TRUSTED_PROXIES (sandboxes, default false), TWRING_AUDIO (auto|own|twring, default auto)
+#   TWRING_TRUSTED_PROXIES (sandboxes, default false), TWRING_AUDIO (auto|own|twring: rings and chats only)
 #   TWRING_LINK_AGENTS (yes|no, default yes), TWRING_AGENT_USER (whose agents, default the sudo
 #   user), TWRING_SHARE_AGENTS (yes|no, default no: share those agents with people you add),
 #   TWRING_VERSION (default latest)
@@ -416,7 +416,7 @@ main() {
   if [ -n "${TWRING_PUBLIC_URL:-}" ]; then
     SETUP=sandbox
     check_public_url "$TWRING_PUBLIC_URL"
-    [ "$TWRING_AUDIO" != own ] || die "In a sandbox (TWRING_PUBLIC_URL), call audio is Twring's: set TWRING_AUDIO to auto or twring."
+    [ "$TWRING_AUDIO" != own ] || die "With TWRING_PUBLIC_URL this server cannot carry calls, so TWRING_AUDIO=own does not work. Leave TWRING_AUDIO unset for rings and chats only, or install without TWRING_PUBLIC_URL."
     LISTEN_PORT=${TWRING_LISTEN_PORT:-8080}
     case $LISTEN_PORT in '' | *[!0-9]*) die "TWRING_LISTEN_PORT must be a port number." ;; esac
     TRUSTED_PROXIES=${TWRING_TRUSTED_PROXIES:-false}
@@ -440,7 +440,7 @@ main() {
   if [ "$SETUP" != sandbox ]; then
     busy=$(port_users | head -n 1)
     if [ -n "$busy" ]; then
-      die "Port ${busy%% *} is already in use by ${busy#* }. Twring needs ports 80 and 443 for HTTPS: stop ${busy#* } (for example: systemctl stop ${busy#* }), or install in a sandbox with TWRING_PUBLIC_URL, then run this again."
+      die "Port ${busy%% *} is already in use by ${busy#* }. Twring needs ports 80 and 443 for HTTPS: stop ${busy#* } (for example: systemctl stop ${busy#* }), then run this again. If it has to stay, TWRING_PUBLIC_URL puts Twring behind it, but only for rings and chats: calls do not work that way yet."
     fi
   fi
 
@@ -497,7 +497,16 @@ main() {
 
   if [ "$SETUP" != sandbox ] && [ -z "${TWRING_DOMAIN:-}" ] && has_tty; then
     ask TWRING_DOMAIN "Your domain name for this server (Enter for an automatic address):" none
-    if [ "$TWRING_DOMAIN" = none ]; then TWRING_DOMAIN=""; else check_domain "$TWRING_DOMAIN"; fi
+    if [ "$TWRING_DOMAIN" = none ]; then
+      TWRING_DOMAIN=""
+    else
+      check_domain "$TWRING_DOMAIN"
+    fi
+  fi
+  # The server is not ready until it reaches its call audio under this name.
+  if [ "$SETUP" != sandbox ] && [ "$TWRING_AUDIO" != twring ] && [ -n "${TWRING_DOMAIN:-}" ] &&
+    ! getent ahosts "livekit.$TWRING_DOMAIN" >/dev/null 2>&1; then
+    die "Calls need a second name, and livekit.$TWRING_DOMAIN was not found. In your DNS, point both $TWRING_DOMAIN and livekit.$TWRING_DOMAIN at this machine, then run this again. For rings and chats without calls, set TWRING_AUDIO=twring instead. Nothing was installed."
   fi
 
   # --- 5. Keys: the server key in the data volume, the rest in twring.env (root, 600) ----------
@@ -556,14 +565,20 @@ main() {
 
   # --- 8. Call audio ----------------------------------------------------------------------------
 
+  CALLS=yes
   if [ "$SETUP" = sandbox ]; then
     AUDIO=twring
+    CALLS=no
   else
     if [ "$TWRING_AUDIO" = auto ]; then
       say "Checking whether phones can reach this machine for call audio (7881/tcp and 7882/udp)..."
-      docker run -d --rm --name twring-probe-echo -p 7881:7881/tcp -p 7882:7882/udp \
-        -e TWRING_PROBE_ECHO_SECONDS=60 "$IMAGE" node dist/probe-echo.js >/dev/null 2>&1 </dev/null ||
-        say "Could not listen on 7881/7882 (another program may be using them)."
+      # Left from a run that was cut off.
+      docker rm -f twring-probe-echo >/dev/null 2>&1 || true
+      if ! output=$(docker run -d --rm --name twring-probe-echo -p 7881:7881/tcp -p 7882:7882/udp \
+        -e TWRING_PROBE_ECHO_SECONDS=60 "$IMAGE" node dist/probe-echo.js 2>&1 </dev/null); then
+        printf '%s\n' "$output" >&2
+        die "This machine could not open 7881/tcp and 7882/udp, which calls need (Docker's error is above). If another program uses them, stop it. Then run this again after: docker volume rm $VOLUME"
+      fi
       # The echo says when it listens; up to 5 seconds, then the check runs anyway.
       waited=0
       while [ "$waited" -lt 5 ]; do
@@ -576,18 +591,27 @@ main() {
       closed=""
       probe_ok "$result" udp7882 || closed="7882/udp"
       probe_ok "$result" tcp7881 || closed="$closed 7881/tcp"
-      if probe_ok "$result" udp7882 || probe_ok "$result" tcp7881; then
-        AUDIO=own
-        if ! probe_ok "$result" udp7882; then MEDIA=tcp; fi
+      # Always this server's own audio: Twring's audio service is not open, so a server set up for
+      # it could never have a call. With both ports closed, calls work as soon as they are opened.
+      AUDIO=own
+      if probe_ok "$result" udp7882; then
         say "Call audio runs on this server."
+      elif probe_ok "$result" tcp7881; then
+        MEDIA=tcp
+        say "Call audio runs on this server."
+      elif [ -z "$result" ]; then
+        CALLS=unknown
+        closed=""
+        say "Twring's ring service could not run the check just now. Call audio runs on this server."
       else
-        AUDIO=twring
-        say "Phones cannot reach this machine on 7881 or 7882, so calls use Twring's audio service."
+        CALLS=closed
+        say "Phones cannot reach this machine on 7881 or 7882, so calls will not work until you open them."
       fi
       # shellcheck disable=SC2086
       if [ -n "$closed" ]; then firewall_help $closed; fi
     else
       AUDIO=$TWRING_AUDIO
+      if [ "$AUDIO" = twring ]; then CALLS=no; fi
     fi
     if [ "$AUDIO" = own ]; then SETUP=own; else SETUP=caddy; fi
     pick_subnet
@@ -679,6 +703,18 @@ main() {
 
   say ""
   say "Twring is running at $PUBLIC_URL"
+  case $CALLS in
+    closed) say "Calls do not work yet: open 7881/tcp and 7882/udp (see above), then run: twring audio check --full" ;;
+    unknown) say "To see whether phones can reach this server for calls, run: twring audio check --full" ;;
+    no)
+      say "Rings and chats work on this server, calls do not: they would need Twring's audio service, which is not open yet."
+      if [ "$SETUP" = sandbox ]; then
+        say "For calls, install on a machine where Twring can use ports 80, 443, 7881 and 7882 itself."
+      else
+        say "To carry calls on this server, run: twring audio own"
+      fi
+      ;;
+  esac
 
   # --- 10 and 11. The first admin's phone, then the agents --------------------------------------
 

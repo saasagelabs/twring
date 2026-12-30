@@ -1,4 +1,6 @@
 #!/bin/sh
 # `getent passwd <name>`: every user lives in ${STUB_HOME_BASE:-/home}/<name>.
+# `getent ahosts <name>`: every name resolves, unless STUB_NO_DNS.
+if [ "$1" = ahosts ]; then [ -z "${STUB_NO_DNS:-}" ] && exit 0 || exit 2; fi
 [ "$1" = passwd ] && [ -n "${2:-}" ] || exit 2
 printf '%s:x:1000:1000::%s/%s:/bin/sh\n' "$2" "${STUB_HOME_BASE:-/home}" "$2"

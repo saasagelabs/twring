@@ -1012,7 +1012,7 @@ describe('CallController failures', () => {
     [
       'audio_unavailable',
       'AUDIO_UNAVAILABLE',
-      "Twring's audio service can't be reached right now. Try again in a minute.",
+      "Calls aren't set up on this server yet. Whoever runs it can run twring audio own on the server, or read Twring's server guide.",
     ],
     [
       'audio_unreachable',

@@ -14,7 +14,8 @@ import type { SelfhostProfile } from './profiles';
 import { leaveServer, switchToHosted } from './switching';
 
 export const OWN_AUDIO_LINE = "Calls use your server's audio";
-export const TWRING_AUDIO_LINE = "Calls on this server use Twring's audio service";
+/** Twring-run call audio is not open yet, so such a server cannot carry calls. */
+export const TWRING_AUDIO_LINE = "Calls aren't set up on this server yet";
 export const UNVERIFIED_REMINDER =
   'Confirm the email Twring sent you within 7 days, or rings pause.';
 

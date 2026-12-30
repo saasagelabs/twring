@@ -893,12 +893,12 @@ describe('api error copy', () => {
     expect(copy.retryable).toBe(true);
   });
 
-  it('a Twring audio outage says to try again in a minute', () => {
+  it('a server without its own call audio says how to set calls up', () => {
     const copy = apiErrorCopy(new ApiError('http', 'audio_unavailable'));
     expect(copy.message).toBe(
-      "Twring's audio service can't be reached right now. Try again in a minute.",
+      "Calls aren't set up on this server yet. Whoever runs it can run twring audio own on the server, or read Twring's server guide.",
     );
-    expect(copy.retryable).toBe(true);
+    expect(copy.retryable).toBe(false);
   });
 
   it('tells an account that has not joined how to join', () => {

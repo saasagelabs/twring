@@ -58,8 +58,8 @@
       <h2 id="needs">What you need</h2>
       <ul>
         <li>Linux on x86_64 or arm64, with Docker and the Docker Compose plugin. The installer never installs Docker for you.</li>
-        <li>Ports 80 and 443 reachable from the internet. A domain is optional: without one, the installer uses an <code>sslip.io</code> name for your public IP.</li>
-        <li>For calls: 7881/tcp and 7882/udp reachable, opened before you install. Without them, rings and chats work but calls don't (see <a href="#audio">Call audio</a>).</li>
+        <li>Ports 80 and 443 reachable from the internet. A domain is optional: without one, the installer uses an <code>sslip.io</code> name for your public IP. With your own domain, point both it and <code>livekit.</code> plus that domain at the server: calls use the second one.</li>
+        <li>For calls: 7881/tcp and 7882/udp reachable. Without them, rings and chats work but calls don't (see <a href="#audio">Call audio</a>).</li>
         <li>A speech account key: Deepgram, or xAI.</li>
         <li>An email address. Twring's ring service sends one confirmation link. If it isn't confirmed within 7 days, rings pause.</li>
         <li>Node.js 20 or newer, only if you want the installer to link the agents on this machine.</li>
@@ -95,9 +95,10 @@ ufw allow 80/tcp &amp;&amp; ufw allow 443/tcp &amp;&amp; ufw allow 7881/tcp &amp
 firewall-cmd --permanent --add-port={80,443,7881}/tcp --add-port=7882/udp &amp;&amp; firewall-cmd --reload</code></pre>
 
       <h2 id="audio">Call audio</h2>
-      <p>Call audio runs on 7881/tcp and 7882/udp and goes only between your server and the phones. HTTPS on 443 is needed too. The installer checks these ports from outside.</p>
+      <p>Call audio runs on 7881/tcp and 7882/udp and goes directly between your server and the phones. HTTPS on 443 is needed too. The installer checks these ports from outside.</p>
       <p><code>twring audio check</code> tells you whether phones can reach your audio. <code>twring audio check --full</code> also checks 7882/udp, and stops call audio for about 10 seconds while it does: don't run it during a call.</p>
-      <p><strong>Ports closed when you installed?</strong> Then calls don't work, and opening the ports later is not enough. If the server is new, open them, run <code>twring uninstall</code> (it deletes everything on the server) and install again. To keep what you have, write to <a href="mailto:support@twring.com">support@twring.com</a>.</p>
+      <p><strong>Ports closed at install?</strong> Open them: calls work from then on, with nothing to install again.</p>
+      <p><strong>Does the app or <code>twring status</code> say calls aren't set up or don't work on your server?</strong> Servers installed before Twring 1.2.0 with these ports closed were set up for Twring's audio service, which isn't open yet. Run the install command once more (it only renews the <code>twring</code> command), then <code>twring audio own</code>. Your people, phones, chats and keys stay. It restarts the server, so do it when nobody is on a call. It can't help a server installed with <code>TWRING_PUBLIC_URL</code>.</p>
 
       <h2 id="commands">The twring command</h2>
       <ul>
@@ -108,6 +109,7 @@ firewall-cmd --permanent --add-port={80,443,7881}/tcp --add-port=7882/udp &amp;&
         <li><code>twring link [--user &lt;name&gt;] [--shared]</code>: link this machine's agents (<code>--shared</code>: let people you add use them too; read <a href="#memory">Sharing agents</a> first).</li>
         <li><code>twring register</code>: register this server again with Twring's ring service (asks for the email again), when it is no longer registered.</li>
         <li><code>twring audio check [--full]</code>: can phones reach call audio.</li>
+        <li><code>twring audio own</code>: carry calls on this server, if it was not set up to.</li>
         <li><code>twring update</code>: the newest version of Twring, Caddy and LiveKit, rolling back by itself if it fails.</li>
         <li><code>twring backup [file]</code> and <code>twring restore &lt;file&gt;</code>: encrypted backup and restore.</li>
         <li><code>twring logs</code>, <code>twring start</code>, <code>twring stop</code>.</li>

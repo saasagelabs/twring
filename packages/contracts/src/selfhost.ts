@@ -301,9 +301,12 @@ export const relayAudioCallIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 export const relayAudioSessionRequestSchema = z.object({ call_id: relayAudioCallIdSchema });
 
-/** `audio_unavailable`: Twring-run call audio could not be reached (verbatim app copy). */
+/**
+ * `audio_unavailable`: the server counts on Twring-run call audio, which is not open (verbatim app
+ * copy). Change this when it opens.
+ */
 export const AUDIO_UNAVAILABLE_MESSAGE =
-  "Twring's audio service can't be reached right now. Try again in a minute.";
+  "Calls aren't set up on this server yet. Whoever runs it can run twring audio own on the server, or read Twring's server guide.";
 /** `audio_unreachable`: the server's own call audio could not be reached (verbatim app copy). */
 export const AUDIO_UNREACHABLE_MESSAGE =
   "Call audio isn't reachable on your server. Run twring audio check on the server.";

@@ -92,6 +92,7 @@ case $1 in
       elif has connector-code "$@"; then
         printf '{"code":"ABCD-EFGH","expires_at":"2026-10-29T12:10:00.000Z"}\n'
       elif has probe "$@"; then
+        [ -z "${STUB_WEB_PROBE_FAIL:-}" ] || exit 3
         probe=${STUB_WEB_PROBE:-}
         [ -n "$probe" ] || probe='{"https":{"ok":true,"ms":40},"http":{"ok":true},"tcp7881":{"ok":true,"ms":41},"udp7882":{"ok":true}}'
         printf '%s\n' "$probe"
@@ -124,7 +125,11 @@ case $1 in
     ;;
   run)
     if has dist/check-speech-key.js "$@"; then exit "${STUB_SPEECH_EXIT:-0}"; fi
-    if has dist/probe-echo.js "$@"; then exit 0; fi
+    if has dist/probe-echo.js "$@"; then
+      [ -n "${STUB_ECHO_FAIL:-}" ] || exit 0
+      echo 'docker: listen tcp4 0.0.0.0:7881: bind: address already in use' >&2
+      exit 125
+    fi
     if has dist/admin-cli.js "$@"; then
       if has ip "$@"; then
         printf '%s\n' "${STUB_IP:-203.0.113.7}"
@@ -139,6 +144,8 @@ case $1 in
         fi
         printf '{"server_id":"srv_abc","install_id":"inst_1","verified":false}\n'
       elif has probe "$@"; then
+        # STUB_PROBE_FAIL: the ring service cannot run the check.
+        [ -z "${STUB_PROBE_FAIL:-}" ] || exit 3
         probe=${STUB_PROBE:-}
         [ -n "$probe" ] || probe='{"tcp7881":{"ok":true},"udp7882":{"ok":true}}'
         printf '%s\n' "$probe"

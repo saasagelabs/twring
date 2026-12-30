@@ -236,7 +236,7 @@ const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
       'Your voice service key was refused, so the call ended. Update it in Settings, under Advanced.',
     retryable: false,
   },
-  AUDIO_UNAVAILABLE: { message: AUDIO_UNAVAILABLE_MESSAGE, retryable: true },
+  AUDIO_UNAVAILABLE: { message: AUDIO_UNAVAILABLE_MESSAGE, retryable: false },
   AUDIO_UNREACHABLE: { message: AUDIO_UNREACHABLE_MESSAGE, retryable: false },
   AUDIO_PAUSED: { message: AUDIO_PAUSED_MESSAGE, retryable: false },
   AUDIO_EXPIRED: { message: AUDIO_EXPIRED_MESSAGE, retryable: false },

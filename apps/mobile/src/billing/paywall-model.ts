@@ -45,8 +45,8 @@ export const paywallCopy = {
   offerFailed: "We couldn't load the prices. Check your connection and try again.",
   founding: 'Founding price, for life. 20% below Plus.',
   appleManage: 'Manage or cancel in Settings, Apple ID, Subscriptions.',
-  gst: 'Prices include GST.',
-  localTax: 'Prices plus local tax where applicable.',
+  // One line for every country: the store's price may or may not include tax there.
+  finalPrice: 'Your store shows the final price before you pay.',
 } as const;
 
 const BODY = {
@@ -138,12 +138,11 @@ export function paywallModel(
           line: `100 voice minutes, ${topUpPkg.priceString}, one time. They never expire.`,
         };
 
-  const currency = offer?.plus?.currencyCode ?? offer?.pro?.currencyCode;
   const lines: string[] = [];
   if (loaded) {
     lines.push(renewLine(platform));
     if (platform === 'ios') lines.push(paywallCopy.appleManage);
-    lines.push(currency === 'INR' ? paywallCopy.gst : paywallCopy.localTax);
+    lines.push(paywallCopy.finalPrice);
   } else {
     lines.push(paywallCopy.offerFailed);
   }

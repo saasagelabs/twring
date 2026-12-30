@@ -116,7 +116,7 @@ describe('call audio through Twring (self-hosted twring)', () => {
     const { error } = errorResponseSchema.parse(res.json());
     expect(error.code).toBe('audio_unavailable');
     expect(error.message).toBe(
-      "Twring's audio service can't be reached right now. Try again in a minute.",
+      "Calls aren't set up on this server yet. Whoever runs it can run twring audio own on the server, or read Twring's server guide.",
     );
     expect(registry.activeCount).toBe(0);
   });

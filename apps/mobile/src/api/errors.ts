@@ -351,7 +351,7 @@ export function apiErrorCopy(
         retryable: true,
       });
     case 'audio_unavailable':
-      return withDetail({ message: AUDIO_UNAVAILABLE_MESSAGE, retryable: true });
+      return withDetail({ message: AUDIO_UNAVAILABLE_MESSAGE, retryable: false });
     case 'audio_unreachable':
       return withDetail({ message: AUDIO_UNREACHABLE_MESSAGE, retryable: false });
     case 'audio_paused':
