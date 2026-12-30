@@ -321,6 +321,8 @@ export class CallRuntime {
   private lastRoute: string | undefined;
   /** `speakerHold` while the phone plays the agent on an Android loudspeaker, else off. */
   private speakerHold: SpeakerHold = 'off';
+  /** The hold came to nothing too often: off for the rest of the call, on every route. */
+  private holdDisabled = false;
   /** Set while the phone is on an Android loudspeaker and VOICE_TRACE is on. */
   private voiceTrace: VoiceTrace | undefined;
   private deviceReports = 0;
@@ -561,6 +563,13 @@ export class CallRuntime {
     this.maybeSendOpening();
   }
 
+  private setSpeakerHold(mode: SpeakerHold): void {
+    this.speakerHold = mode;
+    this.voiceEpisode.setSure(mode !== 'off');
+    this.duckDetector?.setSpeechGuard(mode === 'on');
+    this.conversation?.setHold(mode);
+  }
+
   /**
    * The phone's device and audio route: logged when the route changes (repeats are skipped), the
    * first report kept for the call's usage line. Metadata only, never words.
@@ -570,12 +579,11 @@ export class CallRuntime {
     const loudspeaker = info.platform === 'android' && info.route === 'speaker';
     const quietDb = loudspeaker ? (this.options.speakerQuietDb ?? 0) : 0;
     this.routeGainTarget = 10 ** (-quietDb / 20);
-    this.speakerHold = loudspeaker ? (this.options.speakerHold ?? 'off') : 'off';
-    this.voiceEpisode.setSure(this.speakerHold !== 'off');
-    this.duckDetector?.setSpeechGuard(this.speakerHold === 'on');
+    this.setSpeakerHold(
+      loudspeaker && !this.holdDisabled ? (this.options.speakerHold ?? 'off') : 'off',
+    );
     if (!loudspeaker) this.flushTrace();
     else if (this.options.voiceTrace === true) this.voiceTrace ??= new VoiceTrace();
-    this.conversation?.setHold(this.speakerHold);
     if (this.deviceReports >= MAX_DEVICE_REPORTS) return;
     this.deviceReports += 1;
     if (this.firstDevice === undefined) {
@@ -899,6 +907,10 @@ export class CallRuntime {
         void this.end('agent_unavailable');
       },
       onAgentHangup: () => void this.end('agent_hangup'),
+      onHoldDisabled: () => {
+        this.holdDisabled = true;
+        this.setSpeakerHold('off');
+      },
       onAgentAnswered: () => this.agentAnswered(),
       ...(this.options.agentName !== undefined && { agentName: this.options.agentName }),
       ...(this.options.language !== undefined && { language: this.options.language }),
@@ -921,7 +933,10 @@ export class CallRuntime {
         duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         callerActive: () => this.duckDetector?.callerActive() === true,
         callerLoudAt: () => this.duckDetector?.lastLoudAt(),
-        callerSpeechMs: (since) => this.duckDetector?.speechMsSince(since) ?? 0,
+        callerSpeechMs: (since, minProb) =>
+          this.speechDetector?.probability() === undefined
+            ? undefined
+            : this.duckDetector?.speechMsSince(since, minProb),
         callerVoiceMs: () => this.voiceEpisode.voiceMs(),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),

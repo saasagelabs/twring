@@ -305,5 +305,19 @@ describe('DuckDetector speech guard (loudspeaker hold, 2026-12-30)', () => {
     ]);
     expect(detector.speechMsSince(0)).toBe(60);
     expect(detector.speechMsSince(60)).toBe(40);
+    feed(detector, 100, [[-10, 0.6]]);
+    expect(detector.speechMsSince(0)).toBe(80);
+    expect(detector.speechMsSince(0, 0.9)).toBe(60);
+  });
+
+  it('setting the guard it already has changes nothing: echo on its way is still learned', () => {
+    const detector = new DuckDetector();
+    detector.setSpeechGuard(true);
+    let { t } = feed(detector, 0, ECHO);
+    for (let i = 0; i < 40; i += 1) {
+      detector.setSpeechGuard(true);
+      ({ t } = feed(detector, t, [[-40, 0.1]]));
+    }
+    expect(detector.snapshot(t).floorDbfs).toBe(-40);
   });
 });

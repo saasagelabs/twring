@@ -76,16 +76,25 @@ export const VOICE_SURE_LAG_MS = 200;
 export const VOICE_SURE_MARGIN_DB = 12;
 /** On that route every pause resumes this long after the caller's last loud frame... */
 export const VOICE_HOLD_MS = 3_000;
+/**
+ * ...or this long when they clearly spoke in it (HOLD_SPEECH_MS at HOLD_CLEAR_THRESHOLD): STT has
+ * reported the word up to 3.6 s after the hold began, after the agent had gone on (2026-12-30)...
+ */
+export const VOICE_HOLD_CLEAR_MS = 4_500;
 /** ...and after this long whatever STT is doing. */
 export const VOICE_HOLD_MAX_MS = 8_000;
 /**
- * Holds in a row that came to nothing; then the call is back to the ordinary voice pause. One in
- * which the caller went on speaking while the agent was silent was no false alarm (STT only missed
- * the words): it counts half.
+ * Holds in a row that came to nothing; then the call is back to the ordinary voice pause. One that
+ * went quiet after the caller clearly spoke was no false alarm (STT only missed the words): it
+ * counts half.
  */
 export const VOICE_HOLD_STRIKES = 3;
-/** This much of the caller's speech in a hold, once the agent's echo is gone, proves a voice. */
+/** The same strikes over the whole call: real barge-ins in between do not reset these. */
+export const VOICE_HOLD_STRIKES_TOTAL = 6;
+/** This much of the caller's speech in a hold proves a voice. */
 export const HOLD_SPEECH_MS = 100;
+/** Speech in a hold is clearly the caller's at this probability, also over the agent's echo. */
+export const HOLD_CLEAR_THRESHOLD = 0.9;
 /**
  * Words that only acknowledge ("yeah", "mm-hmm"): said over a paused answer they resume it
  * instead of interrupting. Answer words ("yes", "sure", "right") are left out: they may answer
@@ -183,8 +192,8 @@ export class DuckDetector {
   private speechAt: number | undefined;
   /** The latest onset scored as speech: a voice, whatever STT made of it. */
   private onsetSpeech = false;
-  /** Times of the loud frames that scored as speech, newest last. */
-  private readonly loudSpeech: number[] = [];
+  /** The loud frames that scored as speech, newest last. */
+  private readonly loudSpeech: { at: number; prob: number }[] = [];
   /** Last time a full WARM_FRAMES of agent audio had gone out within WARM_WINDOW_MS. */
   private warmAt: number | undefined;
 
@@ -208,13 +217,15 @@ export class DuckDetector {
    * caller had to get louder with every try.
    */
   setSpeechGuard(on: boolean): void {
+    if (on === this.guard) return;
     this.guard = on;
     this.pending = [];
   }
 
-  /** How much of the caller's audio since `since` was over the bar and scored as speech. */
-  speechMsSince(since: number): number {
-    return this.loudSpeech.filter((at) => at >= since).length * FRAME_MS;
+  /** How much of the caller's audio since `since` was over the bar and scored `minProb` or more. */
+  speechMsSince(since: number, minProb = VOICE_SPEECH_THRESHOLD): number {
+    const frames = this.loudSpeech.filter(({ at, prob }) => at >= since && prob >= minProb);
+    return frames.length * FRAME_MS;
   }
 
   /** The caller is still loud since the last onset (not yet quiet for 300 ms). */
@@ -258,8 +269,8 @@ export class DuckDetector {
     this.lastLoud = loud;
     if (loud) this.loudAt = now;
     if (loud && speech) {
-      this.loudSpeech.push(now);
-      while ((this.loudSpeech[0] ?? now) < now - SPEECH_KEEP_MS) this.loudSpeech.shift();
+      this.loudSpeech.push({ at: now, prob: speechProb });
+      while ((this.loudSpeech[0]?.at ?? now) < now - SPEECH_KEEP_MS) this.loudSpeech.shift();
     }
     this.recent.push({ peak: peakDbfs, loud });
     if (this.recent.length > SNAPSHOT_FRAMES) this.recent.shift();

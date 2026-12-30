@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AdapterError, FakeAgentAdapter, type TwringAgentAdapter } from '@twring/agent-adapter';
 
 import { LINES } from '../conversation/lines';
+import { DuckDetector } from '../voice/duck';
 import type { SpeechDetector } from '../voice/speech-detector';
 import { SAMPLES_PER_FRAME } from '../audio/pcm';
 import { createDeepgramTts } from '../voice/deepgram-tts';
@@ -1735,7 +1736,7 @@ describe('CallRuntime voice pause speech gate (ADR-015, 2026-12-06)', () => {
       push: () => {
         seen.pushed += 1;
       },
-      probability: () => probability,
+      probability: () => probability ?? undefined,
       close: () => {
         seen.closed = true;
       },
@@ -1815,10 +1816,11 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     info: Info,
     speakerHold?: CallRuntimeOptions['speakerHold'],
     voiceTrace?: boolean,
+    probability: number | null = 0.98,
   ) {
     const detector: SpeechDetector = {
       push: () => undefined,
-      probability: () => 0.98,
+      probability: () => probability ?? undefined,
       close: () => undefined,
     };
     const ctx = await started({
@@ -1889,6 +1891,59 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     expect(count('voice_resumed')).toBe(0);
     await caller(4, 0);
     expect(count('voice_resumed')).toBe(1);
+  });
+
+  it('a word with 100 ms of clear speech is waited for 4.5 s', async () => {
+    const { caller, count } = await answering(SPEAKER, 'on');
+    await caller(7, 8_000); // the onset on the third frame, 100 ms from there
+    await caller(223, 0);
+    expect(count('voice_resumed')).toBe(0);
+    await caller(3, 0);
+    expect(count('voice_resumed')).toBe(1);
+  });
+
+  it('once the hold is off for the call the echo guard ends too, and stays off', async () => {
+    const guard = vi.spyOn(DuckDetector.prototype, 'setSpeechGuard');
+    const { tts, report, caller, word, count } = await answering(SPEAKER, 'on');
+    expect(guard).toHaveBeenLastCalledWith(true);
+    for (let i = 0; i < 3; i += 1) {
+      tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 60) });
+      await word();
+      await caller(151, 0);
+      expect(count('voice_resumed')).toBe(i + 1);
+    }
+    expect(count('voice_hold_disabled')).toBe(1);
+    expect(guard).toHaveBeenLastCalledWith(false);
+    report({ platform: 'android', route: 'earpiece' });
+    report(SPEAKER);
+    expect(guard).toHaveBeenLastCalledWith(false);
+    guard.mockRestore();
+  });
+
+  it('without a speech detector result, words 1 s into a hold are the caller, before that echo', async () => {
+    for (const [frames, echo] of [
+      [30, true],
+      [60, false],
+    ] as const) {
+      const { runtime, transport, stt, caller, count } = await answering(
+        SPEAKER,
+        'on',
+        undefined,
+        null,
+      );
+      await caller(14, 8_000);
+      expect(count('voice_hold')).toBe(1);
+      await caller(frames, 0);
+      const said = transport.reliableStatuses.flatMap((m) =>
+        m.type === 'agent_text' ? [m.text] : [],
+      );
+      stt.send({ type: 'speech_started', turnIndex: 1 });
+      stt.send({ type: 'partial', turnIndex: 1, text: said.at(-1) ?? 'long' });
+      await flushMicrotasks();
+      expect(count('echo_rejected')).toBe(echo ? 1 : 0);
+      expect(count('barge_in')).toBe(echo ? 0 : 1);
+      await runtime.end('hangup');
+    }
   });
 
   it('is still armed right after the agent goes on', async () => {
