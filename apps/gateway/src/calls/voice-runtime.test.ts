@@ -1874,6 +1874,10 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     const { tts, caller, word, count } = await answering(SPEAKER, 'on');
     await word();
     tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 20) });
+    // This transport takes the answer at once, so the detector stays warm longer than on a call:
+    // a second word makes the hold long enough to outlast that and its grace.
+    await caller(50, 0);
+    await caller(1, 8_000);
     await caller(151, 0);
     expect(count('voice_resumed')).toBe(1);
     await word();
