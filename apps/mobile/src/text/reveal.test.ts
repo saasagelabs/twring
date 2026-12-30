@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { segmentText } from '../threads/presentation';
 import {
+  callReveal,
   CALL_LAG_MS,
   CALL_MAX_PER_MS,
   CHAT_LAG_MS,
@@ -114,6 +115,56 @@ describe('Reveal', () => {
     const reveal = new Reveal(CHAT_LAG_MS);
     expect(reveal.finish(TEXT)).toMatchObject({ shown: TEXT.length, runs: [] });
     expect(reveal.moving).toBe(false);
+  });
+});
+
+describe('callReveal', () => {
+  /** When the last letter appears, in ms. */
+  const written = (reveal: Reveal, text: string) => {
+    reveal.to(text);
+    for (let now = 0; now < 20_000; now += 16)
+      if (reveal.step(now).shown === text.length) return now;
+    return Infinity;
+  };
+  const GREETING = 'Hey Gowri, it’s Hermes. What’s up?';
+
+  it('writes a line of Twring’s own at the speed of the voice', () => {
+    // At the pace of an answer it popped in: most of it within a quarter of a second.
+    const popped = run(callReveal('One moment.'), () => 'One moment.', 256);
+    expect(popped.at(-1)).toBeGreaterThanOrEqual(9);
+    const short = written(callReveal('One moment.', '', true), 'One moment.');
+    expect(short).toBeGreaterThan(600);
+    expect(short).toBeLessThan(900);
+    const greeting = written(callReveal(GREETING, '', true), GREETING);
+    expect(greeting).toBeGreaterThan(1900);
+    expect(greeting).toBeLessThan(2500);
+  });
+
+  it('brings such a line letter by letter, a long one too', () => {
+    const long = TEXT.repeat(2);
+    const reveal = callReveal(long, '', true);
+    expect(reveal.frame().shown).toBe(0);
+    let last = 0;
+    for (const shown of run(reveal, () => long, 3000)) {
+      expect(shown - last).toBeLessThanOrEqual(1);
+      last = shown;
+    }
+    expect(last / 3).toBeGreaterThan(14);
+    expect(last / 3).toBeLessThanOrEqual(16.5);
+  });
+
+  it('leaves answers and the caller’s words as they were', () => {
+    const said = 'Let me check.';
+    const more = `${said} It is ten.`;
+    const plain = new Reveal(CALL_LAG_MS, CALL_MAX_PER_MS);
+    expect(run(callReveal(more), () => more, 2000)).toEqual(run(plain, () => more, 2000));
+    const long = TEXT.repeat(2);
+    expect(callReveal(long).frame()).toMatchObject({ shown: long.length, runs: [] });
+    // An answer back after a line: what was seen of it is there from the first frame.
+    const back = callReveal(more, said);
+    expect(back.frame()).toMatchObject({ text: said, shown: said.length, runs: [] });
+    back.to(more);
+    expect(back.step(0).shown).toBeGreaterThanOrEqual(said.length);
   });
 });
 

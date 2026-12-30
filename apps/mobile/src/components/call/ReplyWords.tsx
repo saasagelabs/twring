@@ -4,19 +4,9 @@ import { useReducedMotion } from 'react-native-reanimated';
 
 import { continued, withoutEmptyLines } from '@/call/captions';
 import { keptBlocks, keptLines, laidOut, placeLines, settleLines } from '@/call/settled-lines';
-import {
-  CALL_LAG_MS,
-  CALL_MAX_PER_MS,
-  letterColor,
-  Reveal,
-  stretches,
-  UNSEEN,
-} from '@/text/reveal';
+import { callReveal, letterColor, stretches, UNSEEN } from '@/text/reveal';
 import { useReveal } from '@/text/useReveal';
 import { callPalette as palette } from '@/theme/tokens';
-
-/** An answer this long did not just begin. */
-const ALREADY_SAID_CHARS = 80;
 
 /** Lines that are done: drawn once. The line end after the last one is the end of the block. */
 const Settled = memo(function Settled({ text, style }: { text: string; style: TextStyle }) {
@@ -35,8 +25,8 @@ export function ReplyWords({
   text,
   quoted,
   already = '',
+  ownLine = false,
   label,
-  onTextLayout,
   ink = palette.textPrimary,
   style,
 }: {
@@ -45,8 +35,9 @@ export function ReplyWords({
   quoted?: 'open' | 'whole';
   /** Its first words, seen before: they are simply there. */
   already?: string;
+  /** A line of Twring's own: it is written at the speed of the voice. */
+  ownLine?: boolean;
   label: string;
-  onTextLayout?: (event: TextLayoutEvent) => void;
   /** The colour the letters settle in (#RRGGBB), as in `style`. */
   ink?: string;
   style: TextStyle;
@@ -54,12 +45,8 @@ export function ReplyWords({
   const still = useReducedMotion();
   const heard = withoutEmptyLines(text);
   const [reveal] = useState(() => {
-    const started = new Reveal(CALL_LAG_MS, CALL_MAX_PER_MS);
-    // Opened in the middle of an answer: what was already said is simply there.
-    if (heard.length > ALREADY_SAID_CHARS) started.finish(heard);
-    else if (already !== '')
-      started.finish(`${quoted === undefined ? '' : '“'}${withoutEmptyLines(already)}`);
-    return started;
+    const before = already === '' || quoted === undefined ? '' : '“';
+    return callReveal(heard, `${before}${withoutEmptyLines(already)}`, ownLine);
   });
   const [said, setSaid] = useState(heard);
   const joined = continued(said, heard);
@@ -77,7 +64,6 @@ export function ReplyWords({
   if (blocks !== settled) setSettled(blocks);
   const start = blocks.join('').length;
   const readLines = (event: TextLayoutEvent) => {
-    onTextLayout?.(event);
     const drawn = event.nativeEvent.lines.map((line) => line.text);
     const done = frame.runs[0]?.from ?? frame.shown;
     setPlaced((before) => placeLines(before, seen, start, drawn));

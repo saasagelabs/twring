@@ -10,6 +10,10 @@ const MIN_PER_MS = 0.012;
 const MAX_PER_MS = 0.5;
 /** On a call: well ahead of any voice, yet the last words can be followed when they come at once. */
 export const CALL_MAX_PER_MS = 0.05;
+/** A line of Twring's own comes whole: it is written at about the speed the voice says it. */
+export const LINE_MAX_PER_MS = 0.016;
+/** An answer this long did not just begin. */
+const ALREADY_SAID_CHARS = 80;
 /** Another text in place of one longer than this is no new answer: its words are simply there. */
 const REPLACED_CHARS = 80;
 /** The longest step taken at once, so a stalled frame does not drop a block of text in. */
@@ -141,6 +145,18 @@ export class Reveal {
       runs: this.born.map(({ from, to, at }) => ({ from, to, age: Math.max(0, now - at) })),
     };
   }
+}
+
+/**
+ * The reveal of words on a call. `already`: their first letters, seen before, are simply there.
+ * `ownLine`: a line of Twring's own, which always just began, however long it is.
+ */
+export function callReveal(text: string, already = '', ownLine = false): Reveal {
+  const reveal = new Reveal(CALL_LAG_MS, ownLine ? LINE_MAX_PER_MS : CALL_MAX_PER_MS);
+  // Opened in the middle of an answer: what was already said is simply there.
+  if (!ownLine && text.length > ALREADY_SAID_CHARS) reveal.finish(text);
+  else if (already !== '') reveal.finish(already);
+  return reveal;
 }
 
 /**

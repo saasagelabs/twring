@@ -64,7 +64,15 @@ import { INTERRUPTION_NOTICE } from '@/call/call-interruption';
 import { callTitle, lostCall, RECONNECTING_DETAIL } from '@/call/live-copy';
 import { finishedActions, finishedCallExit, type FinishedAction } from '@/call/finished-actions';
 import { createFeedbackSender } from '@/call/feedback-draft';
-import { activeWave, callWords, microphoneProblem, ringKey, wholeLines } from '@/call/portrait';
+import {
+  activeWave,
+  callWords,
+  linePitch,
+  lineRoom,
+  microphoneProblem,
+  ringKey,
+  wholeLines,
+} from '@/call/portrait';
 import { callLook, waveIntensity } from '@/call/wave';
 import { ApprovalCard } from '@/components/ApprovalCard';
 import { useLiveWords } from '@/call/live-words';
@@ -211,8 +219,8 @@ function useRouteFailure(): string | undefined {
   return shown === undefined ? undefined : routeFailureText(shown.target);
 }
 /**
- * The words keep a fixed height (lines × line height, scaled with the phone's text size): text
- * growing or clearing must not re-center the panels and tilt the screen. They start at the top, and
+ * The words keep a fixed height (lines × the most a line can take at the phone's text size): text
+ * growing, clearing or being measured must not re-center the panels and tilt the screen. They start at the top, and
  * once the area is full the earlier lines roll up and off it like captions. A short window (under
  * 700 dp, the same cut as the smaller avatar) gets one reply line fewer to keep the controls on
  * screen at large text sizes.
@@ -220,6 +228,13 @@ function useRouteFailure(): string | undefined {
 const REPLY_LINES = 4;
 const REPLY_LINES_COMPACT = 3;
 const WORDS_LINE_HEIGHT = type.callWords.lineHeight;
+/**
+ * Never seen: its lines tell how far apart the phone draws them. Only these are measured, never the
+ * words: a line with Tamil or an emoji reports its letters at another height, and looks further
+ * apart than it is drawn.
+ */
+const RULER = 'x\nx\nx';
+const MEASURE_WAIT_MS = 400;
 const STATUS_SIZE = 17;
 
 /** The call behind the open audio menu: a screen reader must not wander into it. */
@@ -239,19 +254,29 @@ function ActiveCall({
   agentId?: string;
   avatarVersion?: number;
 }) {
-  const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const { fontScale, scale, height: windowHeight, width: windowWidth } = useWindowDimensions();
   const frame = useCallFramePadding(space.xl);
   const compact = windowHeight < 700;
-  // Android makes larger text grow less than the setting says, so a line is measured once drawn.
-  const [drawnLine, setDrawnLine] = useState<{ height: number; fontScale: number }>();
-  const measured = drawnLine?.fontScale === fontScale;
-  const lineHeight = measured ? drawnLine.height : WORDS_LINE_HEIGHT * fontScale;
-  const wordsHeight = (compact ? REPLY_LINES_COMPACT : REPLY_LINES) * lineHeight;
+  // The room is reserved from the setting and stays; only the frame inside it follows the drawn
+  // lines, so nothing on the screen moves when they are measured.
+  const mostLines = compact ? REPLY_LINES_COMPACT : REPLY_LINES;
+  const oneLine = lineRoom(WORDS_LINE_HEIGHT, fontScale, scale);
+  const wordsHeight = mostLines * oneLine;
   const [wordsRoom, setWordsRoom] = useState<number>();
-  const measureLine = (event: TextLayoutEvent) => {
-    const height = event.nativeEvent.lines[0]?.height;
-    if (height !== undefined && height > 0 && !measured) setDrawnLine({ height, fontScale });
+  const textSize = `${fontScale}:${scale}`;
+  const [drawn, setDrawn] = useState<{ pitch: number; textSize: string }>();
+  const pitch = drawn?.textSize === textSize ? drawn.pitch : undefined;
+  const measureLines = (event: TextLayoutEvent) => {
+    const next = linePitch(event.nativeEvent.lines);
+    if (next !== undefined && (pitch === undefined || Math.abs(next - pitch) > 0.1))
+      setDrawn({ pitch: next, textSize });
   };
+  // Words must never stay hidden: with no measurement by now, the size the setting gives is used.
+  useEffect(() => {
+    if (pitch !== undefined) return;
+    const timer = setTimeout(() => setDrawn({ pitch: oneLine, textSize }), MEASURE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [pitch, oneLine, textSize]);
   const words = callWords(view);
   const liveWords = useLiveWords();
   const avatarSize = compact ? 80 : windowHeight < 780 ? 104 : 120;
@@ -430,12 +455,23 @@ function ActiveCall({
           <View
             accessibilityLiveRegion="polite"
             onLayout={(event) => setWordsRoom(event.nativeEvent.layout.height)}
-            style={[styles.words, { height: wordsHeight, minHeight: lineHeight }]}
+            style={[styles.words, { height: wordsHeight, minHeight: oneLine }]}
           >
+            <Text
+              // Another text size is measured anew.
+              key={textSize}
+              {...HIDDEN_FROM_READERS}
+              onTextLayout={measureLines}
+              style={[styles.reply, styles.ruler]}
+            >
+              {RULER}
+            </Text>
             <View
               style={[
                 styles.wholeLines,
-                { height: wholeLines(wordsRoom ?? wordsHeight, lineHeight) },
+                { height: wholeLines(wordsRoom ?? wordsHeight, pitch ?? oneLine, mostLines) },
+                // A moment at most: words are not shown in a frame that could cut one of them.
+                pitch === undefined && styles.unmeasured,
               ]}
             >
               {/* As tall as its frame at least, and pinned to the bottom: short words stay at the top,
@@ -452,8 +488,8 @@ function ActiveCall({
                     key={`${words.id}:${windowWidth}:${fontScale}`}
                     text={words.text}
                     already={words.already}
+                    ownLine={words.ownLine}
                     label={replyLabel(words, status === 'AGENT_SPEAKING')}
-                    onTextLayout={measured ? undefined : measureLine}
                     style={styles.reply}
                   />
                 )}
@@ -464,7 +500,6 @@ function ActiveCall({
                     quoted={words.final ? 'whole' : 'open'}
                     already={words.already}
                     label={`You: ${words.text}`}
-                    onTextLayout={measured ? undefined : measureLine}
                     ink={palette.textTertiary}
                     style={styles.own}
                   />
@@ -995,6 +1030,8 @@ const styles = StyleSheet.create({
   // Gives way first where a short phone or very large text leaves too little room.
   words: { flexShrink: 1, overflow: 'hidden' },
   wholeLines: { overflow: 'hidden' },
+  unmeasured: { opacity: 0 },
+  ruler: { position: 'absolute', top: 0, left: 0, right: 0, opacity: 0 },
   reply: {
     ...type.callWords,
     color: palette.textPrimary,
