@@ -7,6 +7,7 @@ vi.mock('@/theme/tokens', () => ({
   type: new Proxy({}, { get: () => ({ fontSize: 0 }) }),
 }));
 vi.mock('@/theme/fonts', () => ({ font: { caption: 'caption' } }));
+vi.mock('@/components/BackSwipe', () => ({ NoBackSwipe: 'NoBackSwipe' }));
 vi.mock('@/components/Icon', () => ({ Icon: vi.fn() }));
 vi.mock('@/api', () => ({ twringApi: vi.fn() }));
 vi.mock('@/platform/secure-store', () => ({ secureStore: {} }));

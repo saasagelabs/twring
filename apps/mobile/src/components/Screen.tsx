@@ -16,14 +16,20 @@ import { useOnCall } from '@/call/on-call';
 import { bottomEdge } from '@/theme/edges';
 import { type, usePalette } from '@/theme/tokens';
 
+import { BackSwipe } from './BackSwipe';
 import { TwringLockup } from './Brand';
 import { IconButton } from './IconButton';
 import { OnCallChip } from './OnCallChip';
 
 interface Props {
   title?: string;
-  /** Shows a Back control; `true` leaves the screen, a function replaces that. */
+  /**
+   * The screen's one back action, for its Back control, Android's Back and the back swipe; `true`
+   * leaves the screen, a function replaces that.
+   */
   back?: boolean | (() => void);
+  /** False hides the Back control on a step that only offers Done; the other two still work. */
+  backButton?: boolean;
   /** Extra controls on the right of the header. */
   headerRight?: ReactNode;
   headerLeft?: ReactNode;
@@ -49,6 +55,7 @@ export function goBack() {
 export function Screen({
   title,
   back,
+  backButton = true,
   headerRight,
   headerLeft,
   brand = false,
@@ -61,6 +68,8 @@ export function Screen({
 }: Props) {
   const palette = usePalette();
   const onBack = typeof back === 'function' ? back : goBack;
+  const hasBack = back !== undefined && back !== false;
+  const showBack = hasBack && backButton;
   const onCall = useOnCall();
   const chip = onCall.active ? <OnCallChip startedAt={onCall.connectedAt} /> : undefined;
   const branded = brand && title !== undefined;
@@ -69,20 +78,10 @@ export function Screen({
   // So every edge comes from the provider; a branded screen is a tab, and its bar has the bottom.
   const insets = useSafeAreaInsets();
   const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
-  return (
-    <View
-      testID="screen"
-      style={[
-        styles.container,
-        { backgroundColor: palette.background },
-        {
-          paddingTop: Math.max(insets.top, statusBarHeight),
-          paddingBottom: branded ? 0 : bottomEdge(insets.bottom),
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-        },
-      ]}
-    >
+  const paddingTop = Math.max(insets.top, statusBarHeight);
+  const swipes = hasBack && !branded;
+  const page = (
+    <>
       {branded ? (
         <View style={styles.brandHeader}>
           {/* Look v2: the lockup row on top, the big title under it (spec 2, 4). */}
@@ -100,14 +99,11 @@ export function Screen({
             {title}
           </Text>
         </View>
-      ) : onCall.active ||
-        (back !== undefined && back !== false) ||
-        headerLeft !== undefined ||
-        headerRight !== undefined ? (
+      ) : onCall.active || showBack || headerLeft !== undefined || headerRight !== undefined ? (
         <View style={styles.header}>
           <View style={styles.headerSlot}>
             {headerLeft ??
-              (back !== undefined && back !== false ? (
+              (showBack ? (
                 <IconButton icon="back" accessibilityLabel="Back" onPress={onBack} />
               ) : null)}
           </View>
@@ -121,6 +117,8 @@ export function Screen({
       */}
       <KeyboardAvoidingView
         behavior="padding"
+        // It measures itself against its parent: the swipe area starts below the top padding.
+        keyboardVerticalOffset={swipes ? paddingTop : 0}
         onLayout={(event) => onBodyTop?.(event.nativeEvent.layout.y)}
         style={styles.body}
       >
@@ -147,6 +145,29 @@ export function Screen({
         </ScrollView>
         {footer !== undefined && <View style={styles.footer}>{footer}</View>}
       </KeyboardAvoidingView>
+    </>
+  );
+  return (
+    <View
+      testID="screen"
+      style={[
+        styles.container,
+        { backgroundColor: palette.background },
+        {
+          paddingTop,
+          paddingBottom: branded ? 0 : bottomEdge(insets.bottom),
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
+    >
+      {swipes ? (
+        <BackSwipe action={onBack} custom={typeof back === 'function'}>
+          {page}
+        </BackSwipe>
+      ) : (
+        page
+      )}
     </View>
   );
 }

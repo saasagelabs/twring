@@ -9,7 +9,7 @@ import {
   alreadyAddedFor,
   linkedFromConnector,
 } from '@/agents/agent-message';
-import { ConnectStepHeader, useConnectFlow, useHardwareBack } from '@/agents/connect-flow';
+import { ConnectStepHeader, useConnectFlow } from '@/agents/connect-flow';
 import { REDESIGN } from '@/config/redesign';
 import { onPhoneClock, pairingTimedOut, timeLeft, waitForClaim } from '@/agents/computer';
 import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
@@ -65,7 +65,6 @@ export function AgentMessage({
 }) {
   const palette = usePalette();
   const flow = useConnectFlow();
-  useHardwareBack(flow.back);
   const reduceMotion = useReducedMotion();
   const api = twringApi();
   const server = activeServerUrl();

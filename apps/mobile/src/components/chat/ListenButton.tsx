@@ -17,6 +17,7 @@ import { isCallLive } from '@/call/call-live';
 import { ApiError } from '../../api/client';
 import { apiErrorCopy } from '../../api/errors';
 import { probeSpeech, probeSpeechKeyError } from '../../api/speech-key-probe';
+import { NoBackSwipe } from '@/components/BackSwipe';
 import { Icon } from '@/components/Icon';
 import { font } from '@/theme/fonts';
 import { secureStore } from '@/platform/secure-store';
@@ -335,38 +336,40 @@ export function ListenButton({ agentId, messageId, name, autoPlay = false, playR
           const shown = drag === undefined ? progress : { ...progress, position: drag };
           return (
             <View style={styles.progressRow}>
-              <View
-                accessible
-                accessibilityRole="adjustable"
-                accessibilityLabel="Position"
-                accessibilityValue={{ text: progressText(shown) }}
-                accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-                onAccessibilityAction={onAccessibilityAction}
-                onLayout={(event: LayoutChangeEvent) =>
-                  setTrackWidth(event.nativeEvent.layout.width)
-                }
-                onStartShouldSetResponder={() => true}
-                onMoveShouldSetResponder={() => true}
-                onResponderGrant={dragTo}
-                onResponderMove={dragTo}
-                onResponderRelease={release}
-                onResponderTerminate={() => setDrag(undefined)}
-                style={styles.track}
-              >
-                <View style={[styles.rail, { backgroundColor: palette.inactive }]}>
-                  {progressFraction(shown) !== undefined && (
-                    <View
-                      style={[
-                        styles.fill,
-                        {
-                          backgroundColor: palette.accent,
-                          width: `${(progressFraction(progress) ?? 0) * 100}%`,
-                        },
-                      ]}
-                    />
-                  )}
+              <NoBackSwipe>
+                <View
+                  accessible
+                  accessibilityRole="adjustable"
+                  accessibilityLabel="Position"
+                  accessibilityValue={{ text: progressText(shown) }}
+                  accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                  onAccessibilityAction={onAccessibilityAction}
+                  onLayout={(event: LayoutChangeEvent) =>
+                    setTrackWidth(event.nativeEvent.layout.width)
+                  }
+                  onStartShouldSetResponder={() => true}
+                  onMoveShouldSetResponder={() => true}
+                  onResponderGrant={dragTo}
+                  onResponderMove={dragTo}
+                  onResponderRelease={release}
+                  onResponderTerminate={() => setDrag(undefined)}
+                  style={styles.track}
+                >
+                  <View style={[styles.rail, { backgroundColor: palette.inactive }]}>
+                    {progressFraction(shown) !== undefined && (
+                      <View
+                        style={[
+                          styles.fill,
+                          {
+                            backgroundColor: palette.accent,
+                            width: `${(progressFraction(progress) ?? 0) * 100}%`,
+                          },
+                        ]}
+                      />
+                    )}
+                  </View>
                 </View>
-              </View>
+              </NoBackSwipe>
               <Text style={[styles.time, { color: palette.textSecondary }]}>
                 {formatClock(shown.position)} /{' '}
                 {knownDuration(progress.duration) === undefined

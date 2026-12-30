@@ -1,15 +1,7 @@
 import type { Agent, AgentProtocol, ConnectedApp, Voice } from '@twring/contracts';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useReducer, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  BackHandler,
-  Linking,
-  Share,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Linking, Share, StyleSheet, Text, View } from 'react-native';
 import { Pressable } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useReducedMotion } from 'react-native-reanimated';
@@ -31,7 +23,6 @@ import {
   ConnectStepHeader,
   parentStep,
   useConnectFlow,
-  useHardwareBack,
   type ConnectFlow,
   type ConnectWhere,
 } from '@/agents/connect-flow';
@@ -291,7 +282,6 @@ const AI_APP_POLL_MS = 5000;
 function AiAppStep() {
   const palette = usePalette();
   const flow = useConnectFlow();
-  useHardwareBack(flow.back);
   const auth = useAuth();
   const email = auth.status === 'signed_in' ? auth.email : undefined;
   const [connected, setConnected] = useState<string>();
@@ -329,9 +319,13 @@ function AiAppStep() {
   }, []);
 
   if (connected !== undefined) {
-    if (REDESIGN) return <ReadyStep appName={connected} />;
+    if (REDESIGN) return <ReadyStep appName={connected} onBack={flow.back} />;
     return (
-      <Screen footer={<PrimaryButton label="Done" onPress={() => router.replace('/')} />}>
+      <Screen
+        back={flow.back ?? true}
+        backButton={false}
+        footer={<PrimaryButton label="Done" onPress={() => router.replace('/')} />}
+      >
         <View style={styles.step} accessibilityLiveRegion="polite">
           <Heading>{`${connected} is connected`}</Heading>
           <Support>It can now ring and message you.</Support>
@@ -381,7 +375,6 @@ function WhereStep({
   onBack?: () => void;
 }) {
   const [where, setWhere] = useState<'computer' | 'online' | 'ai-app'>('computer');
-  useHardwareBack(onBack);
   return (
     <Screen
       back={onBack ?? true}
@@ -600,14 +593,6 @@ function ComputerWizard() {
     dispatch({ type: 'BACK' });
   }
 
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      back();
-      return true;
-    });
-    return () => subscription.remove();
-  });
-
   function content() {
     switch (state.step) {
       case 'pair': {
@@ -773,7 +758,7 @@ function ComputerWizard() {
   }
 
   return (
-    <Screen back={state.step === 'ready' ? undefined : back} footer={footer()}>
+    <Screen back={back} backButton={state.step !== 'ready'} footer={footer()}>
       <View key={state.step} style={styles.step}>
         <ConnectStepHeader />
         {content()}
@@ -858,15 +843,6 @@ function Wizard({ initial }: { initial: WizardState }) {
     setShowErrors(false);
     dispatch({ type: 'BACK' });
   }
-
-  // Android back steps back through the wizard instead of dropping it.
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      back();
-      return true;
-    });
-    return () => subscription.remove();
-  });
 
   async function next() {
     if (validateStep(state) !== undefined) {
@@ -1108,7 +1084,8 @@ function Wizard({ initial }: { initial: WizardState }) {
 
   return (
     <Screen
-      back={state.step === 'ready' ? undefined : back}
+      back={back}
+      backButton={state.step !== 'ready'}
       headerRight={
         REDESIGN ? undefined : (
           <View style={styles.position}>

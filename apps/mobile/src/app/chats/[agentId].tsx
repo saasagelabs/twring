@@ -7,7 +7,6 @@ import {
   AccessibilityInfo,
   Alert,
   AppState,
-  BackHandler,
   FlatList,
   Keyboard,
   Platform,
@@ -27,7 +26,6 @@ import { useTopInset } from '@/hooks/useTopInset';
 import { arrivalNumber, arrivalOrder, pickNotice } from '@/threads/notices';
 import {
   agentOffline,
-  hardwareBack,
   HIGHLIGHT_MS,
   jumpOutcome,
   jumpRetry,
@@ -44,6 +42,7 @@ import { ApiError, twringApi } from '@/api';
 import { callAgent } from '@/call/call-agent';
 import { callController, useCallView } from '@/call/session';
 import { Avatar } from '@/components/Avatar';
+import { SwipeArea, useBackAction } from '@/components/BackSwipe';
 import { ComputerCallHint } from '@/components/ComputerCallHint';
 import { SealedAttachments } from '@/components/chat/SealedAttachments';
 import { Bubble } from '@/components/chat/Bubble';
@@ -172,13 +171,7 @@ export default function ChatScreen() {
   }>();
   const topInset = useTopInset();
   const bottomInset = useSafeAreaInsets().bottom;
-  // With nothing behind this chat, hardware Back lands on Agents.
-  useFocusEffect(
-    useCallback(() => {
-      const subscription = BackHandler.addEventListener('hardwareBackPress', hardwareBack);
-      return () => subscription.remove();
-    }, []),
-  );
+  const backSwipe = useBackAction(leaveChat, false);
   const id = typeof agentId === 'string' ? agentId : '';
   useFocusEffect(
     useCallback(() => {
@@ -1124,7 +1117,7 @@ export default function ChatScreen() {
         />
       )}
       <KeyboardAvoidingView behavior="padding" style={styles.body}>
-        <View style={styles.body}>
+        <SwipeArea action={backSwipe.run} enabled={backSwipe.js} skipEdge={backSwipe.skipEdge}>
           {(agent.loading || messagePage.loading) && (
             <View style={styles.skeleton}>
               <Skeleton height={64} />
@@ -1194,7 +1187,7 @@ export default function ChatScreen() {
             />
           )}
           {pill.show && rows.length > 0 && <NewReplyPill count={pill.count} onPress={toBottom} />}
-        </View>
+        </SwipeArea>
         {notice !== undefined && (
           <View style={styles.notice}>
             {notice.key === 'removed' && <Notice text="This agent was removed." />}

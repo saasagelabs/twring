@@ -78,7 +78,6 @@ vi.mock('react-native', () => ({
     announceForAccessibilityWithOptions: vi.fn(),
     announceForAccessibility: vi.fn(),
   },
-  BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   Alert: { alert: vi.fn() },
   FlatList: 'FlatList',
   Keyboard: { dismiss: mocks.dismissKeyboard },
@@ -192,6 +191,10 @@ vi.mock('@/components/chat/NewReplyPill', () => ({
 vi.mock('@/components/chat/StatusLine', () => ({
   StatusLine: 'StatusLine',
   STATUS_LINE_ROOM: 48,
+}));
+vi.mock('@/components/BackSwipe', () => ({
+  SwipeArea: 'SwipeArea',
+  useBackAction: () => ({ native: false, js: true, skipEdge: 32, run: vi.fn() }),
 }));
 vi.mock('@/components/ReportSheet', () => ({ ReportSheet: 'ReportSheet' }));
 vi.mock('@/components/chat/SelectTextScreen', () => ({ SelectTextScreen: 'SelectTextScreen' }));

@@ -1,4 +1,4 @@
-import { isValidElement, type ReactElement } from 'react';
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -37,11 +37,12 @@ vi.mock('@/theme/tokens', () => ({
   type: new Proxy({}, { get: () => ({ fontSize: 0 }) }),
   usePalette: () => ({ background: 'bg', textPrimary: 'primary' }),
 }));
+vi.mock('./BackSwipe', () => ({ BackSwipe: 'BackSwipe' }));
 vi.mock('./Brand', () => ({ TwringLockup: () => null }));
-vi.mock('./IconButton', () => ({ IconButton: () => null }));
+vi.mock('./IconButton', () => ({ IconButton: 'IconButton' }));
 vi.mock('./OnCallChip', () => ({ OnCallChip: () => null }));
 
-import { Screen } from './Screen';
+import { goBack, Screen } from './Screen';
 
 function rootStyle(tab = false): Record<string, unknown> {
   const root = Screen({
@@ -89,4 +90,53 @@ it('leaves the bottom of a tab screen to the tab bar', () => {
   mocks.os = 'ios';
   mocks.insets = { top: 47, bottom: 34, left: 0, right: 0 };
   expect(rootStyle(true)).toMatchObject({ paddingBottom: 0 });
+});
+
+type El = ReactElement<Record<string, unknown> & { children?: ReactNode }>;
+const all = (node: ReactNode): El[] =>
+  Children.toArray(node).flatMap((child) =>
+    isValidElement(child) ? [child as El, ...all((child as El).props.children)] : [],
+  );
+function parts(props: Partial<Parameters<typeof Screen>[0]>) {
+  const nodes = all(Screen({ children: 'body', ...props }));
+  const find = (type: string) => nodes.find((n) => n.type === type)?.props;
+  return { swipe: find('BackSwipe'), button: find('IconButton'), body: find('ScrollView') };
+}
+
+it('Back and the swipe run one function', () => {
+  const plain = parts({ back: true });
+  expect(plain.swipe).toMatchObject({ action: goBack, custom: false });
+  expect(plain.button?.onPress).toBe(goBack);
+  const step = vi.fn();
+  const wizard = parts({ back: step });
+  expect(wizard.swipe).toMatchObject({ action: step, custom: true });
+  expect(wizard.button?.onPress).toBe(step);
+  // The page is inside the swipe area, not beside it.
+  expect(all(wizard.swipe?.children).some((n) => n.type === 'ScrollView')).toBe(true);
+});
+
+it('a tab, and a screen with no Back, have no swipe', () => {
+  for (const props of [{}, { back: false }, { brand: true, title: 'Agents' }]) {
+    const { swipe, button, body } = parts(props);
+    expect(swipe).toBeUndefined();
+    expect(button).toBeUndefined();
+    expect(body).toBeDefined();
+  }
+});
+
+it('a step that only offers Done hides Back and keeps the action', () => {
+  const { swipe, button } = parts({ back: true, backButton: false });
+  expect(button).toBeUndefined();
+  expect(swipe).toMatchObject({ action: goBack });
+});
+
+it('keeps the footer above the keyboard with the swipe area around it', () => {
+  mocks.os = 'ios';
+  mocks.insets = { top: 47, bottom: 34, left: 0, right: 0 };
+  const offset = (back: boolean) =>
+    all(Screen({ children: null, back })).find((n) => n.type === 'KeyboardAvoidingView')?.props
+      .keyboardVerticalOffset;
+  // The area starts under the 47 points of padding, which the view cannot see from inside it.
+  expect(offset(true)).toBe(47);
+  expect(offset(false)).toBe(0);
 });

@@ -7,7 +7,7 @@ import {
   withTiming,
   withSequence,
 } from 'react-native-reanimated';
-import { BackHandler, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
 import {
   agentDescription,
@@ -262,14 +262,6 @@ export function LinkComputer({
     }
   }
 
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      back();
-      return true;
-    });
-    return () => subscription.remove();
-  });
-
   const errorNotice = state.error !== undefined ? <ErrorNotice error={state.error} /> : undefined;
 
   function content() {
@@ -505,11 +497,16 @@ export function LinkComputer({
   }
 
   if (REDESIGN && state.step === 'done' && state.callFirst !== undefined) {
-    return <ReadyStep agent={{ id: state.callFirst.agentId, name: state.callFirst.name }} />;
+    return (
+      <ReadyStep
+        agent={{ id: state.callFirst.agentId, name: state.callFirst.name }}
+        onBack={back}
+      />
+    );
   }
 
   return (
-    <Screen back={state.step === 'done' ? undefined : back} footer={footer()}>
+    <Screen back={back} backButton={state.step !== 'done'} footer={footer()}>
       <View key={state.step} style={styles.step}>
         {content()}
       </View>

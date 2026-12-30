@@ -1,7 +1,6 @@
 import { expect, it, vi } from 'vitest';
 
-// parentStep is pure; the module's React Native imports are stubbed so it loads under Node.
-vi.mock('react-native', () => ({ BackHandler: { addEventListener: vi.fn() } }));
+// parentStep is pure; the step header is stubbed so the module loads under Node.
 vi.mock('../components/StepHeader', () => ({ StepHeader: () => null }));
 
 import { leaveAction, parentStep } from './connect-flow';

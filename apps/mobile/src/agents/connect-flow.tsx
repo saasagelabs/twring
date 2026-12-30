@@ -1,5 +1,4 @@
-import { createContext, useContext, useEffect } from 'react';
-import { BackHandler } from 'react-native';
+import { createContext, useContext } from 'react';
 
 import { StepHeader, type SubStep } from '../components/StepHeader';
 import { REDESIGN } from '../config/redesign';
@@ -28,18 +27,6 @@ export const ConnectFlowContext = createContext<ConnectFlow>({ firstRun: false }
 
 export function useConnectFlow(): ConnectFlow {
   return useContext(ConnectFlowContext);
-}
-
-/** Android's Back runs `handler` while it is set (switch on only); true only when it handled it. */
-export function useHardwareBack(handler: (() => void) | undefined): void {
-  useEffect(() => {
-    if (!REDESIGN || handler === undefined) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      handler();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [handler]);
 }
 
 /** The progress line at the top of a connect screen (switch on). */

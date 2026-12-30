@@ -31,9 +31,12 @@ export function readyActions(input: { callable: boolean }): {
 export function ReadyStep({
   agent,
   appName,
+  onBack,
 }: {
   agent?: { id: string; name: string };
   appName?: string;
+  /** What Android's Back and the back swipe do; leaving, unless given. */
+  onBack?: () => void;
 }) {
   const palette = usePalette();
   const flow = useConnectFlow();
@@ -61,6 +64,8 @@ export function ReadyStep({
 
   return (
     <Screen
+      back={onBack ?? true}
+      backButton={false}
       headerRight={<TextButton label="Done" onPress={done} />}
       footer={
         <View style={styles.footer}>

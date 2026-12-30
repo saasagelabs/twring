@@ -56,6 +56,7 @@ vi.mock('@/theme/tokens', () => ({
   type: new Proxy({}, { get: () => ({ fontSize: 0 }) }),
 }));
 vi.mock('@/theme/fonts', () => ({ font: {} }));
+vi.mock('@/components/BackSwipe', () => ({ NoBackSwipe: 'NoBackSwipe' }));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('@/api', () => ({
   twringApi: () => ({ messageSpeechUrl: () => Promise.resolve({ uri: 'https://x', headers: {} }) }),

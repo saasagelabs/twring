@@ -7,14 +7,7 @@ const router = vi.hoisted(() => ({
 }));
 vi.mock('expo-router', () => ({ router }));
 
-import {
-  agentOffline,
-  hardwareBack,
-  jumpOutcome,
-  jumpRetry,
-  jumpTarget,
-  leaveChat,
-} from './chat-nav';
+import { agentOffline, jumpOutcome, jumpRetry, jumpTarget, leaveChat } from './chat-nav';
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -24,15 +17,11 @@ describe('Back from a chat', () => {
     leaveChat();
     expect(router.back).toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalled();
-    expect(hardwareBack()).toBe(false);
   });
 
-  it('lands on Agents with no history, for the header and the hardware button', () => {
+  it('lands on Agents with no history', () => {
     router.canGoBack.mockReturnValue(false);
     leaveChat();
-    expect(router.replace).toHaveBeenCalledWith('/');
-    router.replace.mockClear();
-    expect(hardwareBack()).toBe(true);
     expect(router.replace).toHaveBeenCalledWith('/');
     expect(router.back).not.toHaveBeenCalled();
   });
