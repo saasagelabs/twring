@@ -45,6 +45,7 @@ import {
 import type { CallView } from '@/call/controller';
 import { CAPTION_TAIL_CHARS, captionTail, readableReply } from '@/call/captions';
 import {
+  endedByLimit,
   INBOUND_STALE_MS,
   activityText,
   formatDuration,
@@ -85,6 +86,7 @@ import { RouteMenu } from '@/components/call/RouteMenu';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
 import { WordsSwitch } from '@/components/call/WordsSwitch';
 import { TranscriptToChat } from '@/components/call/TranscriptToChat';
+import { UsedUpBuy, UsedUpChoices, useUsedUp } from '@/components/call/UsedUp';
 import { playCallFeedback } from '@/platform/haptics';
 import { GhostButton } from '@/components/GhostButton';
 import { NoticeLine } from '@/components/NoticeLine';
@@ -683,14 +685,16 @@ function FinishedCall({
       .catch(() => undefined);
     return () => controller.abort();
   }, [endedCallId]);
+  const usedUp = useUsedUp(endedByLimit(call), failed?.code === 'MINUTES_USED_UP');
   const actions = finishedActions({
     needsSettings,
-    failed: failed !== undefined,
+    // Bought and there: the way on is the call again.
+    failed: failed !== undefined && !usedUp.ready,
     retryable: failed?.retryable === true,
     demo,
     demoRefused: failed?.code === 'DEMO_LIMIT_REACHED' || failed?.code === 'DEMO_UNAVAILABLE',
     lost: lostCall(call, view.connectedAt),
-    minutesUsedUp: failed?.code === 'MINUTES_USED_UP',
+    minutesUsedUp: usedUp.seePlans,
   });
   const run = (does: FinishedAction['does']) => {
     const fromFirstRun = demoFromFirstRun();
@@ -744,24 +748,38 @@ function FinishedCall({
             style={styles.outcomeContent}
           >
             <Text style={[type.support, styles.outcomeAgent]}>{title}</Text>
-            <View
-              style={styles.outcomeWave}
-              onLayout={(event) => setWaveWidth(event.nativeEvent.layout.width)}
+            {/* Out of minutes: the room goes to what can be bought. */}
+            {!endedByLimit(call) && (
+              <View
+                style={styles.outcomeWave}
+                onLayout={(event) => setWaveWidth(event.nativeEvent.layout.width)}
+              >
+                {waveWidth > 0 && (
+                  <Waveform
+                    color={palette.speaking}
+                    intensity={0}
+                    width={waveWidth}
+                    height={40}
+                    mode="flat"
+                  />
+                )}
+              </View>
+            )}
+            <Text
+              accessibilityRole="header"
+              style={[
+                type.display,
+                styles.outcomeTitle,
+                endedByLimit(call) && styles.outcomeTitleAlone,
+              ]}
             >
-              {waveWidth > 0 && (
-                <Waveform
-                  color={palette.speaking}
-                  intensity={0}
-                  width={waveWidth}
-                  height={40}
-                  mode="flat"
-                />
-              )}
-            </View>
-            <Text accessibilityRole="header" style={[type.display, styles.outcomeTitle]}>
               {lostCall(call, view.connectedAt)
                 ? 'Call lost'
-                : statusLabel(call, view.connectedAt) || 'Call ended'}
+                : usedUp.bought
+                  ? usedUp.ready
+                    ? 'All set'
+                    : 'Almost there'
+                  : statusLabel(call, view.connectedAt) || 'Call ended'}
             </Text>
             {duration !== undefined && (
               <Text
@@ -777,7 +795,9 @@ function FinishedCall({
               )}
             {failed !== undefined && (
               <>
-                <Text style={[type.body, styles.outcomeDetail]}>{failed.message}</Text>
+                <Text style={[type.body, styles.outcomeDetail]}>
+                  {(usedUp.bought ? usedUp.message?.text : usedUp.line) ?? failed.message}
+                </Text>
                 {hasReference(failed) && (
                   <Text
                     selectable
@@ -795,6 +815,7 @@ function FinishedCall({
               </>
             )}
           </View>
+          <UsedUpChoices usedUp={usedUp} />
           {(call.status === 'ENDED' || call.status === 'FAILED') &&
             call.callId !== undefined &&
             view.connectedAt !== undefined &&
@@ -828,6 +849,7 @@ function FinishedCall({
           )}
         </ScrollView>
         <View style={styles.actions}>
+          <UsedUpBuy usedUp={usedUp} />
           {actions.map((action) =>
             action.kind === 'primary' ? (
               <PrimaryButton
@@ -1017,6 +1039,7 @@ const styles = StyleSheet.create({
   outcomeAgent: { color: palette.textTertiary, textAlign: 'center' },
   outcomeWave: { width: '100%', height: 40, marginTop: 26, marginBottom: 22 },
   outcomeTitle: { color: palette.textPrimary, textAlign: 'center' },
+  outcomeTitleAlone: { marginTop: space.lg },
   outcomeDetail: { color: palette.textSecondary, textAlign: 'center', marginTop: 10 },
   outcomeCode: { color: palette.textTertiary, textAlign: 'center', marginTop: 10 },
   actions: { gap: 10, paddingBottom: space.xl },

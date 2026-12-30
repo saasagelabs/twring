@@ -151,6 +151,11 @@ vi.mock('@/components/call/CallWork', () => ({ CallWork: 'CallWork' }));
 vi.mock('@/components/call/RouteMenu', () => ({ RouteMenu: 'RouteMenu' }));
 vi.mock('@/components/call/RingMeWhenDone', () => ({ RingMeWhenDone: 'RingMeWhenDone' }));
 vi.mock('@/components/call/TranscriptToChat', () => ({ TranscriptToChat: 'TranscriptToChat' }));
+vi.mock('@/components/call/UsedUp', () => ({
+  UsedUpBuy: 'UsedUpBuy',
+  UsedUpChoices: 'UsedUpChoices',
+  useUsedUp: () => ({ choices: [], seePlans: false, bought: false, ready: false }),
+}));
 vi.mock('@/platform/haptics', () => ({ playCallFeedback: () => undefined }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/NoticeLine', () => ({ NoticeLine: 'NoticeLine' }));

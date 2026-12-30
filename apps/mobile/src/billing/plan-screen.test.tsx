@@ -46,6 +46,7 @@ vi.mock('@/billing/plan-copy', async () => import('./plan-copy'));
 vi.mock('@/billing/use-plan', () => ({
   usePlan: () => ({ plan: mocks.plan, loading: false, reload: vi.fn() }),
 }));
+vi.mock('@/billing/use-store', async () => import('./use-store'));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
