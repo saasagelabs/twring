@@ -128,12 +128,8 @@ describe('"About one minute left." edge cases (verifier, 2026-12-09)', () => {
     await call.plays();
     expect(call.agentSaw.some((a) => a.includes('and now'))).toBe(true);
     expect(call.agentSaw.some((a) => a.includes('one minute left'))).toBe(false);
-    // On the call screen as Twring's own line only (ADR-050), never as the agent's words.
-    const shown = call.transport.statuses.filter((m) => JSON.stringify(m).includes(LINE));
-    expect(shown.length).toBeLessThanOrEqual(1);
-    for (const message of shown) expect(message).toMatchObject({ type: 'agent_line' });
-    const sent = call.transport.reliableStatuses.filter((m) => JSON.stringify(m).includes(LINE));
-    expect(sent).toEqual([expect.objectContaining({ type: 'agent_line', text: LINE })]);
+    expect(JSON.stringify(call.transport.statuses)).not.toContain(LINE);
+    expect(JSON.stringify(call.transport.reliableStatuses)).not.toContain(LINE);
   });
 
   it('a barge-in cuts it, it is not said again, and the minutes still end the call on time', async () => {

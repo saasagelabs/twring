@@ -3524,11 +3524,15 @@ export class ConversationController {
     return generationId;
   }
 
-  /** Twring's line, on the call screen as it starts to play. An approval is on its own card. */
+  /**
+   * Twring's line, on the call screen as it starts to play. Not a line about something that is on the
+   * screen already (an approval, a failure, the minute left, an answer to read): it would hide that.
+   */
   private showCue(generationId: string, text: string | undefined): void {
-    if (this.cue?.generationId !== generationId || this.cue.kind === 'approval') return;
-    if (this.cue.shown === true || text === undefined) return;
-    this.cue.shown = true;
+    const { cue } = this;
+    if (cue?.generationId !== generationId || cue.shown === true || text === undefined) return;
+    if (cue.kind === 'approval' || cue.kind === 'reply_broken' || cue.kind === 'notice') return;
+    cue.shown = true;
     this.options.send({
       v: 1,
       type: 'agent_line',

@@ -5444,20 +5444,21 @@ describe('ConversationController an answer that breaks off', () => {
     const speech = new RecordingSpeech();
     const scheduler = new ManualScheduler();
     const logger = recordingLogger();
+    const sent: StatusMessage[] = [];
     const conversation = new ConversationController({
       callId: CALL_ID,
       adapter,
       speech,
       scheduler,
       logger,
-      send: () => undefined,
+      send: (message) => sent.push(message),
       wallClock: () => Date.UTC(2026, 10, 23, 12, 0, 0),
       agentName: 'Hermes',
     });
     conversation.userSpeechStarted();
     conversation.userTurn('tell me about the build');
     await flushMicrotasks();
-    return { adapter, speech, scheduler, logger, conversation, agent: adapter.channels[0]! };
+    return { adapter, speech, scheduler, logger, sent, conversation, agent: adapter.channels[0]! };
   }
 
   const broken = (speech: RecordingSpeech) =>
@@ -5478,6 +5479,9 @@ describe('ConversationController an answer that breaks off', () => {
     p.conversation.speechState('gen_1', 'finished');
     expect(broken(p.speech)).toEqual([`append gen_2 ${LINES.en.replyBroken}`]);
     expect(p.speech.calls).toContain('end gen_2');
+    // Its text stays on the call screen: the line does not take its place.
+    p.conversation.speechState('gen_2', 'playing');
+    expect(p.sent.some((message) => message.type === 'agent_line')).toBe(false);
     // Twring's own words: never sent to the agent.
     expect(p.adapter.channels).toHaveLength(1);
   });

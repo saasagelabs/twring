@@ -462,6 +462,7 @@ function ActiveCall({
                     key={`${words.id}:${windowWidth}:${fontScale}`}
                     text={words.text}
                     quoted={words.final ? 'whole' : 'open'}
+                    already={words.already}
                     label={`You: ${words.text}`}
                     onTextLayout={measured ? undefined : measureLine}
                     ink={palette.textTertiary}

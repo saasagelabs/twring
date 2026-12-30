@@ -62,7 +62,13 @@ export interface CallView {
   /** Latest proof that the gateway hears the phone's microphone. */
   inbound?: { peakDbfs: number; framesReceived: number; at: number };
   /** Latest caption of what the caller said; `final` once the turn is committed. */
-  caption?: { turnIndex: number; text: string; final: boolean };
+  caption?: {
+    turnIndex: number;
+    text: string;
+    final: boolean;
+    /** As `already` of `reply`. */
+    already?: string;
+  };
   /** What the agent is saying in reply, as it streams; `final` once the agent finished. */
   reply?: {
     turnId: string;
@@ -908,8 +914,16 @@ export class CallController {
         if (current !== undefined && message.turn_index < current.turnIndex) return;
         this.view = {
           ...this.view,
-          caption: { turnIndex: message.turn_index, text: message.text, final: message.final },
+          caption: {
+            turnIndex: message.turn_index,
+            text: message.text,
+            final: message.final,
+            ...(current?.turnIndex === message.turn_index &&
+              current.already !== undefined && { already: current.already }),
+          },
         };
+        // The caller is speaking: their words are the last thing said.
+        if (message.text.trim() !== '') delete this.view.line;
         break;
       }
       case 'floor': {
@@ -934,9 +948,7 @@ export class CallController {
         break;
       }
       case 'agent_text': {
-        // The same words again (the reply is only marked as done) do not end a line said since.
         const before = this.view.reply?.turnId === message.turn_id ? this.view.reply : undefined;
-        const same = before?.text === message.text;
         this.view = {
           ...this.view,
           reply: {
@@ -946,15 +958,16 @@ export class CallController {
             ...(before?.already !== undefined && { already: before.already }),
           },
         };
-        if (!same) delete this.view.line;
+        delete this.view.line;
         break;
       }
       case 'agent_line': {
-        const { reply } = this.view;
+        const { reply, caption } = this.view;
         this.view = {
           ...this.view,
           line: { id: message.line_id, text: message.text },
           ...(reply !== undefined && { reply: { ...reply, already: reply.text } }),
+          ...(caption !== undefined && { caption: { ...caption, already: caption.text } }),
         };
         break;
       }

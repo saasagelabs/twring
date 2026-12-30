@@ -60,6 +60,7 @@ export function callWords(
       id: `you:${view.caption.turnIndex}`,
       text: view.caption.text,
       final: view.caption.final,
+      ...(view.caption.already !== undefined && { already: view.caption.already }),
     };
   return undefined;
 }

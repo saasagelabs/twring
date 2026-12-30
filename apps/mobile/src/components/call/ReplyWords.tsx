@@ -57,7 +57,8 @@ export function ReplyWords({
     const started = new Reveal(CALL_LAG_MS, CALL_MAX_PER_MS);
     // Opened in the middle of an answer: what was already said is simply there.
     if (heard.length > ALREADY_SAID_CHARS) started.finish(heard);
-    else if (already !== '') started.finish(withoutEmptyLines(already));
+    else if (already !== '')
+      started.finish(`${quoted === undefined ? '' : '“'}${withoutEmptyLines(already)}`);
     return started;
   });
   const [said, setSaid] = useState(heard);

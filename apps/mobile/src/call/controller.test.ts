@@ -721,14 +721,20 @@ describe('CallController happy path', () => {
     reply('Let me check.');
     expect(ctx.controller.getView().line).toBeUndefined();
     line('gen_2', 'Still working.');
-    // The same words, only marked as done, are not new ones.
+    // The agent is done, with no more words: it is not working any more.
     reply('Let me check.', true);
-    expect(ctx.controller.getView().line?.id).toBe('gen_2');
+    expect(ctx.controller.getView().line).toBeUndefined();
     reply('Let me check. It is ten.', true);
     expect(ctx.controller.getView().line).toBeUndefined();
     // Seen before the line: it does not flow in again.
     expect(ctx.controller.getView().reply?.already).toBe('Let me check.');
-    line('gen_3', 'Okay, stopped.');
+    line('gen_3', 'Still working.');
+    const caption = (text: string) =>
+      emit({ v: 1, type: 'caption', call_id: CALL_ID, turn_index: 4, text, final: false });
+    caption('Wait');
+    expect(ctx.controller.getView().line).toBeUndefined();
+    line('gen_4', 'Okay, stopped.');
+    expect(ctx.controller.getView().caption).toMatchObject({ text: 'Wait', already: 'Wait' });
     emit({ v: 1, type: 'floor', call_id: CALL_ID, seq: 1, floor: 'user_speaking' });
     expect(ctx.controller.getView().line).toBeUndefined();
   });
