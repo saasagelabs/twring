@@ -95,7 +95,7 @@ ufw allow 80/tcp &amp;&amp; ufw allow 443/tcp &amp;&amp; ufw allow 7881/tcp &amp
 firewall-cmd --permanent --add-port={80,443,7881}/tcp --add-port=7882/udp &amp;&amp; firewall-cmd --reload</code></pre>
 
       <h2 id="audio">Call audio</h2>
-      <p>Call audio runs on 7881/tcp and 7882/udp and goes only between your server and the phones. HTTPS on 443 is needed too. The installer checks these ports from outside.</p>
+      <p>Call audio runs on 7881/tcp and 7882/udp and goes directly between your server and the phones. HTTPS on 443 is needed too. The installer checks these ports from outside.</p>
       <p><code>twring audio check</code> tells you whether phones can reach your audio. <code>twring audio check --full</code> also checks 7882/udp, and stops call audio for about 10 seconds while it does: don't run it during a call.</p>
       <p><strong>Ports closed when you installed?</strong> Then calls don't work, and opening the ports later is not enough. If the server is new, open them, run <code>twring uninstall</code> (it deletes everything on the server) and install again. To keep what you have, write to <a href="mailto:support@twring.com">support@twring.com</a>.</p>
 

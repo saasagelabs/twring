@@ -182,7 +182,7 @@ curl -fsSL https://twring.com/install.sh | sudo -E sh</code></pre>
 <p>One more thing to know: a machine links to one server at a time. Linking its agents to your own server replaces that machine's link to Twring's service.</p>
 
 <h2>Where your call audio goes</h2>
-<p>Call audio goes only between your server and the phones, over ports 7881 and 7882. Open both before you install: without them, rings and chats work but calls don't. <code>twring audio check</code> tells you whether phones can reach them.</p>
+<p>Call audio goes directly between your server and the phones, over ports 7881 and 7882. Open both before you install: without them, rings and chats work but calls don't. <code>twring audio check</code> tells you whether phones can reach them.</p>
 
 <h2>What stays on your server, and what Twring receives</h2>
 <p>Your agents, chats, files, people and phones, and your speech key stay on your server. Twring's ring service receives only:</p>
