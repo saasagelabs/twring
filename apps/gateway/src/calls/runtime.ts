@@ -856,6 +856,7 @@ export class CallRuntime {
         duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         callerActive: () => this.duckDetector?.callerActive() === true,
         callerVoiceMs: () => this.voiceEpisode.voiceMs(),
+        hearingBackAt: () => pipeline.hearingBackAt(),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
         // Queued like speech: a barge-in or the agent's first words drop it with the rest.

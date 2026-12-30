@@ -9,6 +9,7 @@ import type { SealedEnvelopeV1, SealedPayload } from '@twring/contracts';
 import { WebSocketServer } from 'ws';
 
 import { openIncoming } from './e2e/sealed';
+import type { E2eConfig } from './e2e/keys';
 import { pairedFixture } from './e2e/test-fixtures';
 import { UNPAIRED_LINE } from './e2e/post';
 import { AcpAdapter } from './adapters/acp';
@@ -1544,6 +1545,116 @@ describe("the computer's own messages into a private chat", () => {
     expect(lines[0]).toBe('This chat is private. Pair this computer again from your phone.');
     // Only the refused marked try went out: no plain retry, no sealed post.
     expect(t.calls).toHaveLength(1);
+  });
+
+  describe('once a phone wrote to it sealed, nothing goes out plain whatever the server says', () => {
+    const SECRET = 'The secret result.';
+    const fail = (status: number, code: string) =>
+      json(status, { error: { code, message: 'No.' } });
+    /** A computer that knows its chat is private. */
+    const known = async (change: Partial<E2eConfig> = {}) => {
+      const fixture = pairedFixture();
+      await fixture.store((e2e) => ({ ...e2e, private_agents: ['claude-code'], ...change }));
+      return { ...fixture, config: { ...fixture.config, e2e: fixture.e2e() } };
+    };
+    const lying: [string, () => Response][] = [
+      ['409 not_private', notPrivate],
+      ['400 bad_request', () => fail(400, 'bad_request')],
+      ['415', () => fail(415, 'unsupported_file_type')],
+      ['404', () => fail(404, 'not_found')],
+    ];
+    const result = (
+      fixture: Awaited<ReturnType<typeof known>>,
+      fetch: FetchFn,
+      extra: { surface?: 'call' | 'text'; scope?: string; messages?: boolean } = {},
+    ) => {
+      const ring = vi.fn(() => Promise.resolve(RING_EXIT.answered));
+      const lines: string[] = [];
+      const outcome = deliverBackgroundResult(
+        fixture.config,
+        'claude-code',
+        SECRET,
+        undefined,
+        {
+          turnId: 'turn-1',
+          surface: extra.surface ?? 'call',
+          ...(extra.scope !== undefined && { scope: extra.scope }),
+        },
+        {
+          hasOpenChannel: () => false,
+          supports: () => extra.messages !== false,
+          print: (line) => lines.push(line),
+          fetch,
+          ring,
+          store: fixture.store,
+        },
+      );
+      return { outcome, ring, lines };
+    };
+
+    it.each(lying)('a message is not sent after %s', async (_, answer) => {
+      const fixture = await known();
+      const t = scripted([answer(), json(201, {})]);
+      const lines: string[] = [];
+      const code = await sendMessage(
+        fixture.config,
+        { text: SECRET },
+        { fetch: t.fetch, print: (l) => lines.push(l), store: fixture.store, retryMs: [0] },
+      );
+      expect(code).toBe(MESSAGE_EXIT.error);
+      expect(t.calls).toHaveLength(1);
+      expect(t.calls[0]!.body as string).not.toContain(SECRET);
+      expect(lines).toHaveLength(1);
+      // Never sends the agent to a ring, whose reason is plain.
+      expect(lines[0]).toContain('private');
+      expect(lines[0]).not.toMatch(/\bring\b/i);
+    });
+
+    it.each(lying)('a finished result waits after %s, and never rings', async (_, answer) => {
+      const fixture = await known();
+      const t = scripted([answer(), json(201, {})]);
+      const { outcome, ring } = result(fixture, t.fetch);
+      expect(await outcome).toBe('retry');
+      expect(ring).not.toHaveBeenCalled();
+      expect(t.calls).toHaveLength(1);
+      expect(t.calls[0]!.body as string).not.toContain(SECRET);
+    });
+
+    it('a server that says every phone was removed gets nothing at all', async () => {
+      const fixture = await known({ devices: [] });
+      const t = scripted([json(201, {}), json(201, {})]);
+      const lines: string[] = [];
+      expect(
+        await sendMessage(
+          fixture.config,
+          { text: SECRET },
+          { fetch: t.fetch, print: (l) => lines.push(l), store: fixture.store, retryMs: [0] },
+        ),
+      ).toBe(MESSAGE_EXIT.error);
+      expect(lines).toEqual([UNPAIRED_LINE]);
+      expect(await result(fixture, t.fetch).outcome).toBe('retry');
+      expect(t.calls).toEqual([]);
+    });
+
+    it('a server that says it takes no messages gets no ring with the result either', async () => {
+      const fixture = await known();
+      const t = scripted([]);
+      const { outcome, ring } = result(fixture, t.fetch, { messages: false });
+      expect(await outcome).toBe('retry');
+      expect(ring).not.toHaveBeenCalled();
+      expect(t.calls).toEqual([]);
+    });
+
+    it('a team member’s own chat with the same agent is another chat: plain as before', async () => {
+      const fixture = await known();
+      const t = scripted([
+        notPrivate(),
+        json(201, { message_id: `msg_${'a'.repeat(20)}`, delivery: 'push' }),
+      ]);
+      const { outcome } = result(fixture, t.fetch, { surface: 'text', scope: 'a'.repeat(32) });
+      expect(await outcome).toBe('delivered');
+      expect(t.calls[1]!.body as string).toContain(SECRET);
+    });
   });
 
   it('a scheduled result into a private chat is sealed; unpaired, it stays in the result outbox', async () => {

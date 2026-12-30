@@ -20,8 +20,11 @@ import { SttBacklog } from './stt-backlog';
 import { SwitchedHearing, closeQuietly, errorOf, type SwitchedCall } from './switched-hearing';
 import type { SttCall, SttEvent, SttProvider, SttSession, VoiceError } from './types';
 
-/** Calls that may have a second listener at once. */
-export const MAX_DETECTING_CALLS = 6;
+/**
+ * Calls that may have a second listener at once. Each then uses two Deepgram Flux sessions of the 150
+ * a pay-as-you-go project may have open (2026-12-30), so 100 at most: the rest is for other calls.
+ */
+export const MAX_DETECTING_CALLS = 50;
 export const DETECTOR_OPEN_TIMEOUT_MS = 3_000;
 /** The shadow's listening window: this long, or this many turns long and clear enough to count. */
 export const DETECT_WINDOW_MS = 120_000;

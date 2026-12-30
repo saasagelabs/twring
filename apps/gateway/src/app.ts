@@ -840,6 +840,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         phoneHub?.closeUser(personId);
       },
       ...(purgePerson !== undefined && { purge: purgePerson }),
+      phoneRemoved: async (personId) => {
+        phoneHub?.closeUser(personId, 'check');
+        await liveCalls?.endCallsForUser(personId);
+      },
     });
     // A computer link opened from another address: always logged (connector_replaced) in
     // selfhost, and with chats on the owner also hears it in that computer's chat.

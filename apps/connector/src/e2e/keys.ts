@@ -4,6 +4,7 @@ import {
   e2eDeviceIdSchema,
   e2eDeviceKindSchema,
   generateSealKeyPair,
+  localAgentIdSchema,
   publicKeySchema,
 } from '@twring/contracts';
 import { z } from 'zod';
@@ -34,6 +35,8 @@ export type TrustedDevice = z.infer<typeof trustedDeviceSchema>;
  * computer trusted or had pending count, so the server cannot flush the list with made-up ids.
  */
 export const MAX_REVOKED_SEEN = 256;
+/** Most agents remembered as private, far above what one computer has; the newest are kept. */
+export const MAX_PRIVATE_AGENTS = 1000;
 
 export const e2eConfigSchema = z
   .object({
@@ -55,6 +58,11 @@ export const e2eConfigSchema = z
     seq: z.number().int().nonnegative(),
     /** Highest seq opened per sender device, so a restart does not reopen old replays. */
     seen: z.record(e2eDeviceIdSchema, z.number().int().nonnegative()).optional(),
+    /**
+     * Agents here whose chat a trusted phone has written to sealed: that chat is private, and stays so
+     * whatever the server says (nothing of it goes out plain). Only `private reset` clears it.
+     */
+    private_agents: z.array(localAgentIdSchema).max(MAX_PRIVATE_AGENTS).optional(),
   })
   // As above: fields from a newer connector are dropped on load, the key and lists are kept.
   .strip();

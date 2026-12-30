@@ -10,6 +10,8 @@ export interface RemovalHooks {
   revokeAccess?: (personId: string) => Promise<void>;
   /** The full Delete my data sequence (purge). */
   purge?: (personId: string, log: FastifyBaseLogger) => Promise<unknown>;
+  /** One of the person's phones was removed: ends what it may still have open. */
+  phoneRemoved?: (personId: string) => Promise<void>;
 }
 
 /**
@@ -24,6 +26,25 @@ export class PersonRemover {
 
   attach(hooks: RemovalHooks): void {
     this.hooks = hooks;
+  }
+
+  /**
+   * After a phone was removed: calls and chat sockets are the person's, not one phone's, so all of
+   * theirs end. Their other phones connect again at once; the removed one is refused.
+   * The phone is already gone, so a failure is logged, not answered as one.
+   */
+  async phoneRemoved(personId: string, log: FastifyBaseLogger): Promise<void> {
+    try {
+      await this.hooks.phoneRemoved?.(personId);
+    } catch (error) {
+      log.error(
+        {
+          event: 'phone_removed_cleanup_failed',
+          error: error instanceof Error ? error.name : 'unknown',
+        },
+        'phone cleanup failed',
+      );
+    }
   }
 
   async remove(

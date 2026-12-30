@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  APPROVAL_DETAIL_FEATURE,
   MAX_ACTIVITY_LABEL_CHARS,
   MAX_AGENT_DELTA_CHARS,
   NATIVE_PROTOCOL,
@@ -170,6 +171,7 @@ export class ChannelSession {
             message.surface ?? 'call',
             queued.seq,
             message.attachments,
+            message.app_features?.includes(APPROVAL_DETAIL_FEATURE) === true,
           );
         });
         return;
@@ -211,6 +213,7 @@ export class ChannelSession {
     surface: 'call' | 'text',
     firstSeq = 0,
     attachments?: TurnAttachment[],
+    approvalDetail = false,
   ): Promise<void> {
     const adapter = this.options.adapter;
     if (adapter === undefined || this.closed || this.cancelledEarly === turnId) return;
@@ -303,7 +306,11 @@ export class ChannelSession {
       for await (const event of adapter.sendTurn(
         surface === 'text' ? `${TEXT_TURN_TAG}\n${text}` : text,
         controller.signal,
-        { surface, ...(files !== undefined && { files: files.files }) },
+        {
+          surface,
+          ...(files !== undefined && { files: files.files }),
+          ...(approvalDetail && surface === 'text' && { approvalDetail }),
+        },
       )) {
         if (controller.signal.aborted) break;
         // An adapter learns it had to replace the session it was asked to continue while it opens
@@ -396,6 +403,7 @@ export class ChannelSession {
               action: event.action,
               title: event.title,
               ...(event.description !== undefined && { description: event.description }),
+              ...(event.detail !== undefined && { detail: event.detail }),
             });
             break;
         }

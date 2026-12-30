@@ -376,6 +376,38 @@ describe('channel session: work after a call', () => {
     t.adapter.queue.end();
   });
 
+  it.each([
+    [{ surface: 'text', app_features: ['approval_detail'] }, true],
+    [{ surface: 'text', app_features: ['choices'] }, undefined],
+    [{ surface: 'text' }, undefined],
+    [{ surface: 'call', app_features: ['approval_detail'] }, undefined],
+  ])('tells the agent whether the app opens long requests: %j', async (fields, expected) => {
+    const adapter = new ManualAdapter();
+    const sent: Record<string, unknown>[] = [];
+    const sendTurn = vi.spyOn(adapter, 'sendTurn');
+    const session = new ChannelSession({ adapter, send: (m) => sent.push(m) });
+    session.handle({ ...turn, ...fields });
+    await waitFor(() => sendTurn.mock.calls.length === 1);
+    expect((sendTurn.mock.calls[0] as unknown[])[2]).toEqual({
+      surface: fields.surface,
+      ...(expected && { approvalDetail: expected }),
+    });
+    adapter.queue.push({
+      type: 'approval.required',
+      id: 'apr_1',
+      action: 'run_command',
+      title: 'Run a command',
+      detail: 'the whole command',
+    });
+    await waitFor(() => sent.some((m) => m.type === 'approval.required'));
+    expect(sent.find((m) => m.type === 'approval.required')).toMatchObject({
+      title: 'Run a command',
+      detail: 'the whole command',
+    });
+    session.close();
+    adapter.queue.end();
+  });
+
   it('aborts a detached turn at the deadline', async () => {
     const t = running(50);
     await waitFor(() => t.signal !== undefined);

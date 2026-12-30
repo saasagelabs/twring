@@ -89,7 +89,7 @@ Twring observes tool/activity events. It does not receive the connected agent's 
 
 Approval response is relayed to the connected agent, which remains responsible for execution.
 
-- Agent-provided approval text is shown but never spoken, so the agent cannot phrase its own approval. Approval decisions are owner-scoped and accepted once; no answer before the timeout means deny.
+- Agent-provided approval text is shown but never spoken, so the agent cannot phrase its own approval. Approval decisions are owner-scoped and accepted once; no answer before the timeout means deny. A spoken yes counts only when it began after the caller had heard what is asked (ADR-029).
 
 ## 8. Speech/transcription privacy
 
@@ -136,7 +136,7 @@ Good analytics:
 - adapter_type;
 - error_code.
 
-Sentry breadcrumbs must avoid secrets/full transcript.
+Sentry breadcrumbs must avoid secrets/full transcript. A hard crash on iOS is reported by Sentry's native part, which never passes the app's scrubber, so its own trail of web requests (addresses and queries) is off since 1.1.1 (`enableNetworkBreadcrumbs: false`).
 
 The gateway never adds Sentry trace headers (`sentry-trace`, `baggage`, `traceparent`) to any outgoing request, so users' agents and providers never see Sentry keys or trace ids (ADR-054). Performance traces are off unless `SENTRY_TRACES_SAMPLE_RATE` is set, health checks are never traced, and every span is scrubbed: route templates only (never raw paths), provider host names only (a user's agent host shows as `external`), and no URLs, queries, headers, bodies, IP addresses or user agents.
 
@@ -334,7 +334,8 @@ need it, the audio service. The operator guide is https://twring.com/self-hostin
   claim another server's id.
 - A removed device gets `device_removed` (401); member-only actions return `forbidden` (403); the
   last admin cannot be removed (`last_admin`, 409). Removing a person revokes their connectors,
-  rings and devices, ends their live calls and closes their phone socket at once.
+  rings and devices, ends their live calls and closes their phone socket at once. Removing one phone
+  ends its person's live calls and chat sockets too: their other phones connect again at once.
 - Shared agents are opt-in (`twring link --shared`, or yes at the installer's question, default
   no): a shared agent runs as the linking login, so members can make it read files and use any
   tool that does not ask, as that login. The guide recommends a dedicated login with no SSH or

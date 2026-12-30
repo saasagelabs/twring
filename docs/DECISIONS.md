@@ -755,6 +755,18 @@ All of this is gateway-side (`conversation/presence.ts`, `ConversationController
 - **Amended by ADR-047 (2026-11-28):** "other adapters do not emit approvals" no longer holds for Hermes: a linked computer may also ask for an approval in the agent's chat outside a call.
 - **Amendment (2026-12-27, owner rule):** a request made during a typed turn, shown as a card in the chat, now rings too: it notifies at once and rings once only if still unanswered after 2 minutes with the chat off screen.
 
+**Amendment (2026-12-30): a spoken yes counts only once the caller heard what is asked.**
+
+- The question's action part (all but its last sentence, how to answer) must have played. The words must
+  begin at least 1.2 s after that: speech recognition notices a start late (ADR-015: 750 ms is the
+  median), so words that seem to begin right after it began before it. Without a known start, or when the question
+  could not be spoken, a yes never approves; the phone's buttons always do.
+- For 2 s after speech recognition reconnects a yes does not count for a question heard shortly before:
+  it is given the sound it missed then, and those words look new.
+- A yes that does not count is asked again, at most three times. Unclear words are asked again once, as
+  before. Asking again now says the whole question, so what is allowed is always named.
+- A no, a stop, the timeout and a tap work as before.
+
 ## ADR-030: A call continues the agent's conversation; work outlives the call (2026-10-08)
 
 **Status:** Accepted (owner-approved: "fix it", after a real Hermes call)
@@ -1140,6 +1152,10 @@ only Twring's app keys can do.
 ### Revisit when
 
 The relay needs a second region, or self-hosters ask for HTTPS on a port other than 443.
+
+**Amendment (2026-12-30):** removing one phone ends its person's live calls and closes their chat sockets
+with 4401. Neither knows which phone it is on, so all of that person's end; their other phones connect
+again at once, the removed one is refused, one whose connection was being set up meanwhile included. Before, a lost phone kept an open call and chat socket.
 
 ## ADR-035: Open-source layout (2026-11-03)
 
@@ -1581,6 +1597,18 @@ The server still sees file sizes, counts and timing (as ADR-044's threat model s
 reply from a computer that is gone for over a minute shows "Interrupted". Photos to a computer
 with an older connector fail with "update Twring on your computer". The Media screen shows
 ordinary-chat photos only.
+
+**Amendment (2026-12-30): the computer remembers that a chat is private.**
+
+- Once a trusted phone's sealed message opens, the computer saves that agent as private
+  (`e2e.private_agents` in its config). From then on nothing of the owner's chat with it goes out plain,
+  whatever the server answers: not after `not_private`, 400, 404 or 415, not when the server lists no
+  phone, and never as a ring's reason. A message is refused with a line that says why; a finished
+  result waits as it does for an unpaired computer.
+- A private chat cannot be made ordinary, so only an agent deleted and added again is affected. For that,
+  `private reset` on the computer clears it (phones pair again). The server's word never does.
+- A team member's own chat with a shared agent is another chat and is not affected.
+- Before the first sealed message a computer still learns from the server which kind of chat it is.
 
 ## ADR-046: Second-phone approval: commit, then reveal (2026-11-27)
 
@@ -2500,6 +2528,14 @@ the card at any time. The rule is that nobody can allow a command they could not
 Stop reading `control_commands`: every command waits its turn again. Nothing is stored for it. For long
 requests, stop saying `approval_detail` in `connector.ready`: computers go back to their own prompt.
 
+**Amendment (2026-12-30): agents that speak ACP (Gemini CLI and others) follow the same rule.**
+
+The connector cut their requests to 80 characters, and Allow worked. Now nothing is cut: up to 80
+characters is the card's title, up to 200 its description, and a longer one goes whole as `detail` in a
+typed turn whose app opens it. Anywhere else (a call, an older app, a private chat, over the limits) it is
+refused at once, and the owner is told once per turn that the agent needed an OK for something too long to
+show. The connector now says `approval_detail` in its hello.
+
 ## ADR-066: A Twring ID for support, and an optional username (2026-12-27)
 
 **Status:** accepted (owner approved, 2026-12-27)
@@ -2635,8 +2671,8 @@ itself, we need to know how many people this happens to and whether it can be to
 - **When it stops:** at the decision, after 120 s or 8 turns that count, and when the call or its first
   hearing session ends. One second listener per call, never reopened.
 - **Failure:** its opening is never waited for (3 s limit). Any failure ends the detection for that call
-  with one log line: no error for the call, no change to the hearing links' health (ADR-056). At most 6
-  calls at once. One 402 or 429, or 3 failures in 10 minutes, turns it off for all calls for 10 minutes,
+  with one log line: no error for the call, no change to the hearing links' health (ADR-056). At most 50
+  calls at once (6 until 2026-12-30). One 402 or 429, or 3 failures in 10 minutes, turns it off for all calls for 10 minutes,
   since real calls share the key.
 - **Measured:** language codes, word counts, confidence and milliseconds, never words
   (OBSERVABILITY_AND_SLOS.md). `detect_audio_s` stays out of billed usage and of people's minutes.
@@ -2644,7 +2680,11 @@ itself, we need to know how many people this happens to and whether it can be to
 ### Consequences
 
 - At most $0.0156 more per call for people who never chose a language or chose English, so
-  for nearly every English caller. The limit of 6 at once has to be looked at again before production.
+  for nearly every English caller.
+- **Limit raised from 6 to 50 calls (2026-12-30).** A call that listens along has two Flux sessions open
+  for as long as it lasts. Deepgram allows 150 at once for a pay-as-you-go project, so 50 such calls use
+  100 and leave 50 for calls without it. Production takes 25 calls at once now. To be looked at again
+  before production takes more than 50, or on another Deepgram plan.
 - The limits above are first guesses, except the two about the English model and the 80%, which come
   from recorded clips in synthetic voices. They are to be set from the shadow logs.
 

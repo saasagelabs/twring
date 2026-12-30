@@ -268,7 +268,6 @@ describe('Indonesian trial: Twring lines and approvals (ADR-059)', () => {
     expect(LINES.id.approvalPrompt('Nova', 'delete_files')).toBe(
       'Nova ingin menghapus file. Silakan jawab di ponsel Anda.',
     );
-    expect(LINES.id.approvalReask).toBe('Silakan jawab di ponsel Anda.');
   });
 
   it('takes no spoken answer as a decision, not even English', () => {

@@ -132,6 +132,18 @@ describe('phone socket with the Supabase authenticator', () => {
     expect(await status('/v1/me/socket', header)).toBe(503);
   });
 
+  it('refuses a connection checked before that person was closed, and only theirs', async () => {
+    const { hub, sign, status } = await setup({ authDelayMs: 100 });
+    const alice = { Authorization: `Bearer ${await sign(ALICE)}` };
+    const bob = { Authorization: `Bearer ${await sign(BOB)}` };
+    const [a, b] = [status('/v1/me/socket', alice), status('/v1/me/socket', bob)];
+    await tick(40);
+    hub.closeUser(ALICE, 'check');
+    expect(await Promise.all([a, b])).toEqual([401, 101]);
+    // The next one, checked afterwards, is as good as any.
+    expect(await status('/v1/me/socket', alice)).toBe(101);
+  });
+
   it("never delivers one user's frames to another, across reconnects and closeUser", async () => {
     const { hub, sign, open } = await setup();
     const aliceH = { Authorization: `Bearer ${await sign(ALICE)}` };

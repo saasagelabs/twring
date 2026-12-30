@@ -277,3 +277,15 @@ describe('NegotiationError after a call closes (TWRING-APP-C)', () => {
     expect(dropLateNegotiation(e)).toBe(e);
   });
 });
+
+describe('initSentry', () => {
+  it('keeps web addresses out of the reports iOS sends by itself after a hard crash', () => {
+    initSentry({
+      ok: true,
+      env: { SENTRY_DSN: 'https://example.invalid', CORD_ENV: 'development' },
+    } as MobileEnvResult);
+    expect(sentry.init).toHaveBeenCalledWith(
+      expect.objectContaining({ enableNetworkBreadcrumbs: false, sendDefaultPii: false }),
+    );
+  });
+});

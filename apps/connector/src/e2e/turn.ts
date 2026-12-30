@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
 import {
+  APPROVAL_DETAIL_FEATURE,
   APPROVAL_HOLD_MS,
   base64urlDecode,
   base64urlEncode,
@@ -35,7 +36,7 @@ import type { ResultOutbox } from '../outbox';
 import { openSealedFiles } from '../sealed-files';
 import { cleanName } from '../turn-files';
 import { UploadError, uploadFile } from '../upload';
-import type { E2eConfig } from './keys';
+import { MAX_PRIVATE_AGENTS, type E2eConfig } from './keys';
 import {
   openIncoming,
   openIncomingControl,
@@ -70,12 +71,6 @@ const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 /** `apv_` and 26 base32 characters: 130 random bits, made on this computer. */
 export function newApprovalId(): string {
   return `apv_${Array.from(randomBytes(26), (b) => BASE32[b & 31]).join('')}`;
-}
-
-/** Cuts to `max` UTF-16 units without leaving half a surrogate pair. */
-function cut(text: string, max: number): string {
-  const out = text.slice(0, max);
-  return /[\ud800-\udbff]$/.test(out) ? out.slice(0, -1) : out;
 }
 
 /**
@@ -131,22 +126,25 @@ export class FailureBudget {
   }
 }
 
+/** What every connector of this version supports, private chats or not. */
+const ALWAYS = [SCOPED_SESSIONS_FEATURE, APPROVAL_DETAIL_FEATURE] as const;
+
 /**
- * What this computer says it supports: `sealed_chat` (and `sealed_cancel`, Stop for a private
- * turn, and `devices_changed`, a prompt device sync) only once it trusts a phone.
+ * What this computer says it supports: `ALWAYS`, and `sealed_chat` (and `sealed_cancel`, Stop for
+ * a private turn, and `devices_changed`, a prompt device sync) only once it trusts a phone.
  */
 export function helloFeatures(e2e: E2eConfig | undefined): string[] {
   const phones = e2e?.devices.some((device) => device.kind === 'phone') ?? false;
   return phones
     ? [
-        SCOPED_SESSIONS_FEATURE,
+        ...ALWAYS,
         SEALED_CHAT_FEATURE,
         SEALED_CANCEL_FEATURE,
         DEVICES_CHANGED_FEATURE,
         SEALED_WORKING_FEATURE,
         SEALED_FILES_FEATURE,
       ]
-    : [SCOPED_SESSIONS_FEATURE];
+    : [...ALWAYS];
 }
 
 /**
@@ -320,7 +318,7 @@ export class PrivateChats {
         await this.reply(frame, async (send) => send({ text: '', notice: 'couldnt_open' }, true));
       return;
     }
-    const reserved = await this.reserveSeq(frame);
+    const reserved = await this.reserveSeq(frame, true);
     if (reserved === undefined) return;
     const { sender_device, sender_seq } = frame.sealed;
     // Another delivery of the same message took it while this one waited.
@@ -344,12 +342,26 @@ export class PrivateChats {
 
   /**
    * Reserves the next seq for a reply, trying again for longer than a stale lock lives. Undefined
-   * when it still failed; that is logged with the message id only.
+   * when it still failed; that is logged with the message id only. `opened`: a trusted phone wrote
+   * this message sealed, so the same write notes that the agent's chat is private.
    */
-  private async reserveSeq(frame: SealedMessageFrame): Promise<E2eConfig | undefined> {
+  private async reserveSeq(
+    frame: SealedMessageFrame,
+    opened = false,
+  ): Promise<E2eConfig | undefined> {
     const delays = this.options.seqRetryDelaysMs ?? SEQ_RETRY_DELAYS_MS;
     for (let attempt = 0; ; attempt++) {
-      const saved = await this.options.persist((current) => ({ ...current, seq: current.seq + 1 }));
+      const saved = await this.options.persist((current) => {
+        const known = current.private_agents ?? [];
+        return {
+          ...current,
+          seq: current.seq + 1,
+          ...(opened &&
+            !known.includes(frame.agent) && {
+              private_agents: [...known, frame.agent].slice(-MAX_PRIVATE_AGENTS),
+            }),
+        };
+      });
       if (saved !== undefined) return saved;
       const delay = delays[attempt];
       if (delay === undefined || this.options.signal?.aborted === true) break;
@@ -566,7 +578,7 @@ export class PrivateChats {
   /**
    * Seals the agent's approval request to every trusted phone (C3 #11) under a fresh seq of its
    * own, never a reply chunk. The server stores it but cannot read the title or description. If
-   * it cannot be sent now, it is denied at once.
+   * it cannot be sent now, or is too long to show whole, it is denied at once.
    */
   private async askApproval(
     frame: SealedMessageFrame,
@@ -575,15 +587,17 @@ export class PrivateChats {
   ): Promise<void> {
     if (adapter.decide === undefined) return;
     const deny = () => adapter.decide?.(event.id, 'deny');
+    if (
+      event.detail !== undefined ||
+      event.title.length > MAX_SEALED_APPROVAL_TITLE_CHARS ||
+      (event.description?.length ?? 0) > MAX_SEALED_APPROVAL_DESCRIPTION_CHARS
+    )
+      return deny();
     const saved = await this.options.persist((current) => ({ ...current, seq: current.seq + 1 }));
     if (saved === undefined) return deny();
     const expiresAt = (this.options.now ?? Date.now)() + APPROVAL_HOLD_MS;
     const id = newApprovalId();
     const expires_at = new Date(expiresAt).toISOString();
-    const description =
-      event.description === undefined
-        ? undefined
-        : cut(event.description, MAX_SEALED_APPROVAL_DESCRIPTION_CHARS);
     const out: SealedApprovalFrame = {
       type: 'sealed.approval',
       agent: frame.agent,
@@ -593,8 +607,8 @@ export class PrivateChats {
         {
           kind: 'approval',
           approval_id: id,
-          title: cut(event.title, MAX_SEALED_APPROVAL_TITLE_CHARS),
-          ...(description !== undefined && { description }),
+          title: event.title,
+          ...(event.description !== undefined && { description: event.description }),
           expires_at,
         },
         saved.seq,
