@@ -3,6 +3,11 @@ import type { Scheduler } from '../calls/scheduler';
 import {
   VOICE_CUT_GAP_MS,
   VOICE_CUT_MS,
+  VOICE_LOUD_DBFS,
+  VOICE_LOUD_MARGIN_DB,
+  VOICE_LOUD_MS,
+  VOICE_LOUD_THRESHOLD,
+  VOICE_LOUD_WINDOW_MS,
   VOICE_SPEECH_THRESHOLD,
   VOICE_SURE_LAG_MS,
   VOICE_SURE_MARGIN_DB,
@@ -45,10 +50,12 @@ export interface SustainedVoice {
   voiceMs: number;
   /** From the onset to now. */
   detectMs: number;
-  /** The speech probability on the frame that reported it, when known; the highest when `sure`. */
+  /** The speech probability on the frame that reported it, when known; the highest when `sure` or `loud`. */
   speechProb?: number;
   /** Reported early, at VOICE_SURE_MS, because the speech detector was sure (`setSure`). */
   sure?: true;
+  /** Reported on loud scraps the speech detector was not sure of (`setLoud`). */
+  loud?: true;
   /** The loudest frame since the onset, over the echo floor at it (with `setSure`). */
   marginDb?: number;
 }
@@ -64,6 +71,7 @@ interface CutCandidate {
   alive: boolean;
   reported: boolean;
   sureReported: boolean;
+  loudReported: boolean;
   peakDbfs: number;
   floorDbfs: number;
   /** The last loud frame that counted as speech. */
@@ -92,10 +100,19 @@ export class VoiceEpisodeTracker {
   private candidate: CutCandidate | undefined;
   private sustainedNow: SustainedVoice | undefined;
   private sure = false;
+  private loud = false;
+  /** With `setLoud`: the loud frames of the last VOICE_LOUD_WINDOW_MS, also from before an onset. */
+  private scraps: { at: number; peakDbfs: number; prob: number }[] = [];
 
   /** Report short pieces the speech detector is sure of too (Android loudspeaker hold). */
   setSure(on: boolean): void {
     this.sure = on;
+  }
+
+  /** Report loud scraps of a voice too (Android loudspeaker hold, SPEAKER_HOLD_LOUD). */
+  setLoud(on: boolean): void {
+    this.loud = on;
+    this.scraps = [];
   }
 
   /** The detector fired. A new onset while one is open extends it (and starts a new candidate). */
@@ -108,6 +125,7 @@ export class VoiceEpisodeTracker {
       alive: true,
       reported: false,
       sureReported: false,
+      loudReported: false,
       peakDbfs,
       floorDbfs,
       speechAt: undefined,
@@ -140,10 +158,15 @@ export class VoiceEpisodeTracker {
     speechProb?: number,
   ): VoiceEpisodeStats | undefined {
     this.sustainedNow = undefined;
+    if (this.loud && loud) {
+      this.scraps.push({ at: now, peakDbfs, prob: speechProb ?? 0 });
+      this.scraps = this.scraps.filter(({ at }) => now - at < VOICE_LOUD_WINDOW_MS);
+    }
     const open = this.open;
     if (open === undefined) return undefined;
     const speech = speechProb === undefined ? undefined : speechProb >= VOICE_SPEECH_THRESHOLD;
     this.cutFrame(now, peakDbfs, loud, speech, speechProb);
+    if (this.loud && loud) this.reportLoud(now);
     if (speechProb !== undefined) open.speechMax = Math.max(open.speechMax ?? 0, speechProb);
     if (loud) {
       if (speech === true) open.speechMs += FRAME_MS;
@@ -173,7 +196,8 @@ export class VoiceEpisodeTracker {
 
   /**
    * Set on the frame that held the voice over the bar for VOICE_CUT_MS, once per onset; with
-   * `setSure` also before that, once, on a short piece that is surely speech (`sure`).
+   * `setSure` also before that, once, on a short piece that is surely speech (`sure`); with
+   * `setLoud` also once on loud scraps, before either of them (`loud`).
    */
   sustained(): SustainedVoice | undefined {
     return this.sustainedNow;
@@ -234,6 +258,25 @@ export class VoiceEpisodeTracker {
       speechProb: round2(c.speechMax),
       sure: true,
       marginDb: round1(marginDb),
+    };
+  }
+
+  /** Loud scraps since just before the onset, one of them a little like speech. */
+  private reportLoud(now: number): void {
+    const c = this.candidate;
+    if (c === undefined || c.reported || c.sureReported || c.loudReported) return;
+    const bar = Math.max(VOICE_LOUD_DBFS, c.floorDbfs + VOICE_LOUD_MARGIN_DB);
+    const scraps = this.scraps.filter(({ peakDbfs }) => peakDbfs >= bar);
+    const speechProb = Math.max(...scraps.map(({ prob }) => prob));
+    const voiceMs = scraps.length * FRAME_MS;
+    if (voiceMs < VOICE_LOUD_MS || speechProb < VOICE_LOUD_THRESHOLD) return;
+    c.loudReported = true;
+    this.sustainedNow = {
+      voiceMs,
+      detectMs: now - c.onsetAt,
+      speechProb: round2(speechProb),
+      loud: true,
+      marginDb: round1(Math.max(...scraps.map(({ peakDbfs }) => peakDbfs)) - c.floorDbfs),
     };
   }
 

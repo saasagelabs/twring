@@ -74,6 +74,25 @@ export const VOICE_SURE_MS = 40;
 /** The VAD runs behind the audio: it may be sure this long after the piece's last loud frame. */
 export const VOICE_SURE_LAG_MS = 200;
 export const VOICE_SURE_MARGIN_DB = 12;
+/**
+ * The second trigger of the hold (SPEAKER_HOLD_LOUD, ADR-015): said over the agent, a voice can come
+ * out of that echo canceller in loud scraps no speech detector is sure of (0.3 to 0.6). This much
+ * sound within VOICE_LOUD_WINDOW_MS, each frame at VOICE_LOUD_DBFS or more and at least
+ * VOICE_LOUD_MARGIN_DB over the echo, holds the agent when one of them scored VOICE_LOUD_THRESHOLD.
+ * From one phone (moto g86, 2026-12-30).
+ */
+export const VOICE_LOUD_MS = 100;
+export const VOICE_LOUD_WINDOW_MS = 300;
+export const VOICE_LOUD_DBFS = -28;
+export const VOICE_LOUD_MARGIN_DB = 15;
+export const VOICE_LOUD_THRESHOLD = 0.3;
+/** Such a hold resumes this soon after the last loud frame while nothing in it was speech. */
+export const VOICE_HOLD_LOUD_MS = 1_500;
+/** ...and at the latest after this long: a noise that never goes quiet is not the caller. */
+export const VOICE_HOLD_LOUD_MAX_MS = 3_000;
+/** Such holds in a row, and in the whole call, that came to nothing; then only they are off. */
+export const VOICE_LOUD_STRIKES = 3;
+export const VOICE_LOUD_STRIKES_TOTAL = 6;
 /** On that route every pause resumes this long after the caller's last loud frame... */
 export const VOICE_HOLD_MS = 3_000;
 /**

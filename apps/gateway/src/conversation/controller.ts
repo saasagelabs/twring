@@ -33,10 +33,14 @@ import {
   SECOND_RECHECK_MS,
   SECOND_SETTLE_MS,
   VOICE_HOLD_CLEAR_MS,
+  VOICE_HOLD_LOUD_MAX_MS,
+  VOICE_HOLD_LOUD_MS,
   VOICE_HOLD_MAX_MS,
   VOICE_HOLD_MS,
   VOICE_HOLD_STRIKES,
   VOICE_HOLD_STRIKES_TOTAL,
+  VOICE_LOUD_STRIKES,
+  VOICE_LOUD_STRIKES_TOTAL,
   VOICE_PAUSE_FALSE_BUDGET,
   VOICE_PAUSE_MAX_MS,
   VOICE_RESUME_MS,
@@ -335,6 +339,10 @@ interface VoicePause {
   generationId: string;
   /** On an Android loudspeaker (ADR-015): the floor shows listening, and the times are longer. */
   hold: boolean;
+  /** A hold begun by loud scraps (SPEAKER_HOLD_LOUD): short until speech shows up in it. */
+  loud: boolean;
+  /** The voice was reported again in it, no longer only as loud scraps. */
+  spoke: boolean;
   at: number;
   /** The onset that started it. */
   onsetAt: number;
@@ -577,6 +585,8 @@ export interface ConversationOptions {
   onHoldDisabled?: () => void;
   /** Whether `secondHeard` may give a hold the caller's words (SPEAKER_HOLD_SECOND). Default off. */
   holdSecond?: SpeakerHold;
+  /** Whether loud scraps of a voice start a hold too (SPEAKER_HOLD_LOUD). Default off. */
+  holdLoud?: SpeakerHold;
   /**
    * The agent sent its first event of the call (the first proof it was reached). Once per call;
    * voice minutes count from here (ADR-057).
@@ -847,6 +857,10 @@ export class ConversationController {
   /** The same over the whole call, never reset (VOICE_HOLD_STRIKES_TOTAL). */
   private holdStrikesTotal = 0;
   private holdDisabled = false;
+  /** The same two counts for holds begun by loud scraps: at their limit only that trigger is off. */
+  private loudStrikes = 0;
+  private loudStrikesTotal = 0;
+  private loudDisabled = false;
   /** The second listener's latest turn, also outside holds, and when it was first reported. */
   private secondTurn: { index: number; at: number; startedAt: number; over: boolean } | undefined;
   private secondUsed: SecondUsed | undefined;
@@ -949,8 +963,10 @@ export class ConversationController {
     if (pause !== undefined && !pause.stt) {
       // STT heard the turn start: its words decide (barge-in, or resume on noise or echo).
       pause.stt = true;
-      pause.cancelResume?.();
-      pause.cancelResume = undefined;
+      if (!this.onlyLoud(pause)) {
+        pause.cancelResume?.();
+        pause.cancelResume = undefined;
+      }
       this.log('voice_pause_stt_started', {
         stt_ms: Math.round(this.options.scheduler.now() - pause.at),
       });
@@ -1055,16 +1071,21 @@ export class ConversationController {
    * heard the turn start without a word yet (Cartesia, about 200 ms in): that pauses too.
    *
    * On an Android loudspeaker (`setHold`) the pause is a hold: it also starts on a short piece that
-   * is surely speech (`sure`), and it lasts longer. `shadow` only logs those.
+   * is surely speech (`sure`), and it lasts longer. `shadow` only logs those. Loud scraps (`loud`)
+   * have a switch of their own (`holdLoud`) and need `setHold('on')`.
    */
   callerVoiceSustained(voice: SustainedVoice): void {
     if (this.closed) return;
     const hold = this.speakerHold === 'on' && !this.holdDisabled;
     const sure = voice.sure === true;
-    const shadow = sure && this.speakerHold === 'shadow';
+    const loud = voice.loud === true;
+    const holdLoud = this.options.holdLoud ?? 'off';
+    if (loud && (!hold || holdLoud === 'off' || this.loudDisabled)) return;
+    const shadow = loud ? holdLoud === 'shadow' : sure && this.speakerHold === 'shadow';
     if (sure && !hold && !shadow) return;
-    if (shadow && this.voicePause !== undefined) return;
+    if ((shadow || loud) && this.voicePause !== undefined) return;
     if (this.voicePause !== undefined) {
+      this.voicePause.spoke = true;
       this.holdVoicePause();
       return;
     }
@@ -1089,6 +1110,7 @@ export class ConversationController {
       ...(voice.speechProb !== undefined && { speech_prob: voice.speechProb }),
       ...(voice.marginDb !== undefined && { margin_db: voice.marginDb }),
       ...(sure && { sure: true }),
+      ...((sure || loud) && { trigger: loud ? 'loud' : 'sure' }),
     };
     if (shadow) {
       this.voiceDiag.wouldHold();
@@ -1101,16 +1123,20 @@ export class ConversationController {
     this.voicePause = {
       generationId,
       hold,
+      loud,
+      spoke: false,
       at: scheduler.now(),
       onsetAt: scheduler.now() - voice.detectMs,
       voiceMs: voice.voiceMs,
       stt: this.pendingBargeIn !== undefined,
       voiceEndedAt: undefined,
       cancelResume: undefined,
-      cancelCap: scheduler.setTimeout(
-        () => this.resumeVoicePause('cap'),
-        hold ? VOICE_HOLD_MAX_MS : VOICE_PAUSE_MAX_MS,
-      ),
+      cancelCap: loud
+        ? scheduler.setTimeout(() => this.loudCapOver(), VOICE_HOLD_LOUD_MAX_MS)
+        : scheduler.setTimeout(
+            () => this.resumeVoicePause('cap'),
+            hold ? VOICE_HOLD_MAX_MS : VOICE_PAUSE_MAX_MS,
+          ),
       mainWords: false,
       second: {
         spoke: false,
@@ -1141,9 +1167,32 @@ export class ConversationController {
     pause.cancelResume = undefined;
   }
 
+  /**
+   * A hold begun by loud scraps in which no speech came yet, by the low bar an ordinary one starts
+   * on: it ends early, and STT in a turn without words does not keep it.
+   */
+  private onlyLoud(pause: VoicePause): boolean {
+    if (!pause.loud || pause.spoke || this.secondSpoke(pause)) return false;
+    return !this.mayHaveSpokenSince(pause.onsetAt - FRAME_MS / 2);
+  }
+
+  /** A noise that never goes quiet does not keep a hold no speech came in; speech gets the full cap. */
+  private loudCapOver(): void {
+    const pause = this.voicePause;
+    if (pause === undefined) return;
+    if (this.onlyLoud(pause)) this.resumeVoicePause('cap');
+    else {
+      pause.cancelCap = this.options.scheduler.setTimeout(
+        () => this.resumeVoicePause('cap'),
+        VOICE_HOLD_MAX_MS - VOICE_HOLD_LOUD_MAX_MS,
+      );
+    }
+  }
+
   /** How long the caller must be quiet before the answer goes on. */
   private quietNeededMs(pause: VoicePause): number {
     if (!pause.hold) return VOICE_RESUME_MS;
+    if (this.onlyLoud(pause)) return VOICE_HOLD_LOUD_MS;
     return this.clearSpeechInHold(pause) || this.secondSpoke(pause)
       ? VOICE_HOLD_CLEAR_MS
       : VOICE_HOLD_MS;
@@ -1167,11 +1216,14 @@ export class ConversationController {
     if (loudAt !== undefined && loudAt > endedAt) {
       pause.voiceEndedAt = loudAt;
       this.resumeWhenQuiet(pause, reason);
+    } else if (pause.loud && pause.stt && !this.onlyLoud(pause)) {
+      // Speech showed up since the short wait began, and STT is in a turn: its words decide.
+      pause.cancelResume = undefined;
     } else if (
-      this.secondSpoke(pause) &&
+      (this.secondSpoke(pause) || pause.loud) &&
       this.options.scheduler.now() - endedAt < this.quietNeededMs(pause)
     ) {
-      // The second listener heard words since the wait began: it is the longer one now.
+      // Words of the second listener or speech since the wait began: it is the longer one now.
       this.resumeWhenQuiet(pause, reason);
     } else this.resumeVoicePause(reason);
   }
@@ -1179,12 +1231,13 @@ export class ConversationController {
   /**
    * The pause came to nothing (no word, noise, echo, a backchannel, or the cap): the answer plays
    * on from where it paused. All but a backchannel count against the call's budget (a hold: its
-   * strikes in a row).
+   * strikes in a row, one of loud scraps without speech its own).
    */
   private resumeVoicePause(reason: 'quiet' | 'cap' | 'discarded' | 'echo' | 'backchannel'): void {
     const pause = this.voicePause;
     if (pause === undefined || this.closed) return;
     if (reason !== 'echo' && reason !== 'backchannel' && this.secondDecides(pause, reason)) return;
+    const onlyLoud = this.onlyLoud(pause);
     this.clearVoicePause();
     this.options.speech.resume?.();
     this.voiceDiag.resumed();
@@ -1194,9 +1247,15 @@ export class ConversationController {
       const missed =
         (reason === 'quiet' || reason === 'discarded') &&
         (this.clearSpeechInHold(pause) || (this.secondSpoke(pause) && pause.second.latin));
-      this.holdStrikes += missed ? 0.5 : 1;
-      this.holdStrikesTotal += missed ? 0.5 : 1;
-    } else if (pause.hold) this.holdStrikes = 0;
+      const strike = missed ? 0.5 : 1;
+      if (onlyLoud) {
+        this.loudStrikes += strike;
+        this.loudStrikesTotal += strike;
+      } else {
+        this.holdStrikes += strike;
+        this.holdStrikesTotal += strike;
+      }
+    } else if (pause.hold) this.voiceInHold(pause);
     else if (unconfirmed) this.falseVoicePauses += 1;
     // The agent is audible again: what STT hears from here on may be echo.
     if (this.utterance !== undefined) this.utterance.inHold = false;
@@ -1210,8 +1269,14 @@ export class ConversationController {
         hold_strikes: this.holdStrikes,
         hold_strikes_total: this.holdStrikesTotal,
       }),
+      ...(pause.loud && {
+        trigger: 'loud',
+        loud_strikes: this.loudStrikes,
+        loud_strikes_total: this.loudStrikesTotal,
+      }),
     });
-    if (pause.hold) this.checkHoldStrikes();
+    if (onlyLoud) this.checkLoudStrikes();
+    else if (pause.hold) this.checkHoldStrikes();
     if (!pause.hold && unconfirmed && this.falseVoicePauses === VOICE_PAUSE_FALSE_BUDGET) {
       this.log('voice_pause_disabled', { false_voice_pauses: this.falseVoicePauses });
     }
@@ -1556,6 +1621,24 @@ export class ConversationController {
     this.options.onHoldDisabled?.();
   }
 
+  /** Too many holds begun by loud scraps came to nothing: only that trigger is off for this call. */
+  private checkLoudStrikes(): void {
+    const inARow = this.loudStrikes >= VOICE_LOUD_STRIKES;
+    if (this.loudDisabled || (!inARow && this.loudStrikesTotal < VOICE_LOUD_STRIKES_TOTAL)) return;
+    this.loudDisabled = true;
+    this.log('voice_hold_loud_disabled', {
+      reason: inARow ? 'in_a_row' : 'total',
+      loud_strikes: this.loudStrikes,
+      loud_strikes_total: this.loudStrikesTotal,
+    });
+  }
+
+  /** The hold was the caller's voice (a cut, "mm-hmm"): the strikes in a row start again. */
+  private voiceInHold(pause: VoicePause): void {
+    this.holdStrikes = 0;
+    if (pause.loud) this.loudStrikes = 0;
+  }
+
   /**
    * Playback was stopped outside the pause (a cut, a superseded answer, a lost voice): nothing is
    * left to resume.
@@ -1582,7 +1665,7 @@ export class ConversationController {
     if (pause === undefined || this.closed) return;
     // Counted from the caller's last loud frame, not from when the episode closed.
     pause.voiceEndedAt = this.options.scheduler.now() - stats.endQuietMs;
-    if (!pause.stt) this.resumeWhenQuiet(pause, 'quiet');
+    if (!pause.stt || this.onlyLoud(pause)) this.resumeWhenQuiet(pause, 'quiet');
   }
 
   /**
@@ -3452,7 +3535,7 @@ export class ConversationController {
     this.endDuck('barge_in');
     const source = pause === undefined ? 'stt' : 'voice';
     this.voiceDiag.bargeIn(source);
-    if (pause?.hold === true) this.holdStrikes = 0;
+    if (pause?.hold === true) this.voiceInHold(pause);
     this.log('barge_in', {
       turn_id: turn.id,
       generation_id: turn.generationId,
@@ -3462,6 +3545,7 @@ export class ConversationController {
         voice_ms: pause.voiceMs,
         pause_ms: Math.round(now - pause.at),
         ...(pause.hold && { hold: true }),
+        ...(pause.loud && { trigger: 'loud' }),
       }),
       ...(onsetAt !== undefined && { detect_ms: Math.round(startedAt - onsetAt) }),
       confirm_ms: Math.round(this.options.scheduler.now() - startedAt),

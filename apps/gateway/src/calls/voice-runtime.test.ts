@@ -1817,19 +1817,22 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     info: Info,
     speakerHold?: CallRuntimeOptions['speakerHold'],
     voiceTrace?: boolean,
-    probability: number | null = 0.98,
+    probability: number | null | (() => number) = 0.98,
     speakerHoldSecond?: CallRuntimeOptions['speakerHoldSecond'],
     hearing?: FakeSttProvider,
+    speakerHoldLoud?: CallRuntimeOptions['speakerHoldLoud'],
   ) {
     const detector: SpeechDetector = {
       push: () => undefined,
-      probability: () => probability ?? undefined,
+      probability: () =>
+        typeof probability === 'function' ? probability() : (probability ?? undefined),
       close: () => undefined,
     };
     const extra: Partial<CallRuntimeOptions> = {
       speechDetector: () => detector,
       ...(speakerHold !== undefined && { speakerHold }),
       ...(speakerHoldSecond !== undefined && { speakerHoldSecond }),
+      ...(speakerHoldLoud !== undefined && { speakerHoldLoud }),
       ...(voiceTrace !== undefined && { voiceTrace }),
     };
     const ctx = await started(extra, hearing);
@@ -2015,6 +2018,90 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     expect(shadow.count('voice_hold_shadow')).toBeGreaterThan(0);
     expect(shadow.published).toEqual(off.published);
     expect(shadow.clears).toBe(off.clears);
+  });
+
+  type Loud = CallRuntimeOptions['speakerHoldLoud'];
+  const scraps = (
+    info: Info,
+    loud: Loud,
+    score: number | (() => number) = 0.4,
+    hold: Loud = 'on',
+  ) => answering(info, hold, undefined, score, undefined, undefined, loud);
+
+  it('100 ms of loud scraps silence the agent for 1.5 s of quiet, 80 ms do not', async () => {
+    const short = await scraps(SPEAKER, 'on');
+    await short.caller(4, 8_000);
+    await short.caller(20, 0);
+    expect(short.count('voice_hold')).toBe(0);
+    const { transport, caller, count } = await scraps(SPEAKER, 'on');
+    await caller(5, 8_000);
+    expect(count('voice_hold')).toBe(1);
+    const before = transport.published.length;
+    await caller(73, 0);
+    expect(count('voice_resumed')).toBe(0);
+    expect(transport.published.length).toBe(before);
+    await caller(3, 0);
+    expect(count('voice_resumed')).toBe(1);
+    expect(transport.published.length).toBeGreaterThan(before);
+  });
+
+  it('a voice that comes through once the agent is silent keeps it silent for 3 s', async () => {
+    let score = 0.4;
+    const { caller, count } = await scraps(SPEAKER, 'on', () => score);
+    await caller(5, 8_000);
+    await caller(20, 0);
+    score = 0.8;
+    await caller(2, 8_000);
+    score = 0;
+    await caller(147, 0);
+    expect(count('voice_resumed')).toBe(0);
+    await caller(4, 0);
+    expect(count('voice_resumed')).toBe(1);
+  });
+
+  it('a route change or the end of the call during such a hold', async () => {
+    const { report, caller, count } = await scraps(SPEAKER, 'on');
+    await caller(5, 8_000);
+    report({ platform: 'android', route: 'earpiece' });
+    await caller(77, 0);
+    expect(count('voice_resumed')).toBe(1);
+    await caller(9, 8_000);
+    expect(count('voice_hold')).toBe(1);
+    const ended = await scraps(SPEAKER, 'on');
+    await ended.caller(5, 8_000);
+    await ended.runtime.end('hangup');
+    ended.scheduler.advance(20_000);
+    expect(ended.count('voice_resumed')).toBe(0);
+  });
+
+  it('loud scraps change nothing when off, in shadow, or on another phone or route', async () => {
+    const run = async (info: Info, loud: Loud, hold: Loud = 'on') => {
+      const ctx = await scraps(info, loud, 0.4, hold);
+      await ctx.caller(7, 8_000);
+      await ctx.caller(40, 0);
+      const { published, clearCount } = ctx.transport;
+      return { sound: [published, clearCount], lines: ctx.logger.names(), count: ctx.count };
+    };
+    for (const info of [
+      SPEAKER,
+      { platform: 'ios', route: 'speaker' },
+      { platform: 'android', route: 'earpiece' },
+      { platform: 'android', route: 'bluetooth' },
+    ] as const) {
+      const before = await run(info, undefined);
+      expect(before.count('voice_hold')).toBe(0);
+      expect((await run(info, 'off')).lines).toEqual(before.lines);
+      const shadow = await run(info, 'shadow');
+      expect(shadow.sound).toEqual(before.sound);
+      expect(shadow.count('voice_hold_shadow')).toBe(info === SPEAKER ? 1 : 0);
+      const on = await run(info, 'on');
+      expect(on.count('voice_hold')).toBe(info === SPEAKER ? 1 : 0);
+      if (info !== SPEAKER) expect([on.sound, on.lines]).toEqual([before.sound, before.lines]);
+      for (const hold of ['off', 'shadow'] as const) {
+        const without = await run(info, 'on', hold);
+        expect(without.lines).toEqual((await run(info, 'off', hold)).lines);
+      }
+    }
   });
 
   /** A hearing with a second listener beside it: `beside` is what the call takes of it. */

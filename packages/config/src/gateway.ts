@@ -444,6 +444,12 @@ export const gatewayEnvSchema = z
      */
     SPEAKER_HOLD_SECOND: z.enum(['off', 'shadow', 'on']).default('off'),
     /**
+     * Loud scraps of a voice, which is all some phones let through while the agent talks, start such
+     * a hold too; it ends after 1.5 s when no speech follows (ADR-015). Needs SPEAKER_HOLD=on.
+     * `shadow` only logs when it would have.
+     */
+    SPEAKER_HOLD_LOUD: z.enum(['off', 'shadow', 'on']).default('off'),
+    /**
      * Logs the loudness and speech score of each 20 ms of an Android loudspeaker call, numbers only
      * (ADR-015), to replay it through the echo bar. For a test server, never for people's calls.
      */

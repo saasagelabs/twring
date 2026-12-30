@@ -847,7 +847,7 @@ describe('ConversationController edge cases (verifier)', () => {
 
 /** A turn whose answer is playing out: `Part one ` spoken so far, the agent still answering. */
 async function speaking(
-  extra: Partial<Pick<ConversationOptions, 'onHoldDisabled' | 'holdSecond'>> = {},
+  extra: Partial<Pick<ConversationOptions, 'onHoldDisabled' | 'holdSecond' | 'holdLoud'>> = {},
 ) {
   const ctx = setup(undefined, undefined, undefined, extra);
   ctx.conversation.userTurn('tell me a story');
@@ -8033,6 +8033,329 @@ describe('ConversationController loudspeaker hold (ADR-015, 2026-12-30)', () => 
     const off = await holding('off');
     off.conversation.callerVoiceSustained(SURE);
     expect(off.count('pause')).toBe(0);
+  });
+});
+
+describe('ConversationController hold on loud scraps (ADR-015, SPEAKER_HOLD_LOUD)', () => {
+  type Mode = 'off' | 'shadow' | 'on';
+  const LOUD = {
+    voiceMs: 100,
+    detectMs: 60,
+    speechProb: 0.42,
+    loud: true as const,
+    marginDb: 18.2,
+  };
+  const SURE = { voiceMs: 40, detectMs: 20, speechProb: 0.99, sure: true as const, marginDb: 18.2 };
+  const ENDED = {
+    peakDbfs: -10,
+    floorDbfs: -40,
+    loudMs: 100,
+    spanMs: 100,
+    gaps: 0,
+    longestGapMs: 0,
+    endQuietMs: 700,
+  };
+  async function scraps(holdLoud?: Mode, hold: Mode = 'on') {
+    const ctx = await speaking(holdLoud === undefined ? {} : { holdLoud });
+    ctx.speech.played.set('gen_1', 2_000);
+    ctx.conversation.setHold(hold);
+    /** Loud speech at a score of 0.7 or more, and at 0.9 or more, since any moment. */
+    const heard = { sure: 0, clear: 0 };
+    Object.assign(ctx.speech, {
+      callerSpeechMs: (_since: number, minProb = 0.5) =>
+        minProb >= 0.9 ? heard.clear : minProb >= 0.7 ? heard.sure : 0,
+    });
+    const count = (call: string) => ctx.speech.calls.filter((c) => c === call).length;
+    const logged = (event: string) =>
+      ctx.logger.events.filter((e) => e.fields.event === event).map((e) => e.fields);
+    /** The voice went quiet 700 ms ago, and `ms` more pass. */
+    const quiet = (ms: number) => {
+      ctx.scheduler.advance(700);
+      ctx.conversation.callerVoiceEnded(ENDED);
+      ctx.scheduler.advance(ms);
+    };
+    const falseLoud = () => {
+      ctx.conversation.callerVoiceSustained(LOUD);
+      quiet(800);
+    };
+    const falseSure = () => {
+      ctx.conversation.callerVoiceSustained(SURE);
+      quiet(2_300);
+    };
+    return { ...ctx, heard, count, logged, quiet, falseLoud, falseSure };
+  }
+
+  it('silences the agent, and without speech in it goes on after 1.5 s of quiet', async () => {
+    const { conversation, count, logged, quiet, scheduler, floors } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(1);
+    expect(floors().at(-1)).toBe('listening');
+    expect(logged('voice_hold')).toEqual([
+      expect.objectContaining({
+        trigger: 'loud',
+        voice_ms: 100,
+        speech_prob: 0.42,
+        margin_db: 18.2,
+      }),
+    ]);
+    quiet(799);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    expect(logged('voice_resumed')).toEqual([
+      expect.objectContaining({
+        reason: 'quiet',
+        paused_ms: 1_500,
+        trigger: 'loud',
+        loud_strikes: 1,
+        loud_strikes_total: 1,
+        hold_strikes: 0,
+        hold_strikes_total: 0,
+      }),
+    ]);
+  });
+
+  it('STT in a turn without words does not keep such a hold, before or after the quiet', async () => {
+    for (const early of [true, false]) {
+      const { conversation, count, quiet, scheduler } = await scraps('on');
+      conversation.callerVoiceSustained(LOUD);
+      if (early) conversation.userSpeechStarted();
+      quiet(400);
+      if (!early) conversation.userSpeechStarted();
+      scheduler.advance(399);
+      expect(count('resume')).toBe(0);
+      scheduler.advance(1);
+      expect(count('resume')).toBe(1);
+    }
+  });
+
+  it('speech in it makes it an ordinary hold: 3 s, 4.5 s when clear', async () => {
+    for (const [sure, clear, rest] of [
+      [20, 0, 800],
+      [40, 0, 2_300],
+      [100, 100, 3_800],
+    ] as const) {
+      const { conversation, count, heard, quiet, scheduler } = await scraps('on');
+      conversation.callerVoiceSustained(LOUD);
+      Object.assign(heard, { sure, clear });
+      quiet(rest - 1);
+      expect(count('resume')).toBe(0);
+      scheduler.advance(1);
+      expect(count('resume')).toBe(1);
+    }
+  });
+
+  it('speech that shows up during the short wait still makes it the long one', async () => {
+    const { conversation, count, heard, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    quiet(500);
+    heard.sure = 40;
+    scheduler.advance(1_799);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+  });
+
+  it('with speech in it, an open turn of STT is waited for up to the 8 s cap', async () => {
+    const { conversation, count, heard, logged, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    conversation.userSpeechStarted();
+    quiet(100);
+    heard.sure = 40;
+    scheduler.advance(7_199);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(logged('voice_resumed')).toEqual([expect.objectContaining({ reason: 'cap' })]);
+  });
+
+  it('a sure piece during it makes it an ordinary hold too', async () => {
+    const { conversation, count, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    scheduler.advance(100);
+    conversation.callerVoiceSustained(SURE);
+    expect(count('pause')).toBe(1);
+    quiet(2_299);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+  });
+
+  it('3 in a row turn only this trigger off; the ordinary hold keeps all its strikes', async () => {
+    const { conversation, count, logged, falseLoud, falseSure } = await scraps('on');
+    for (let i = 0; i < 3; i += 1) falseLoud();
+    expect(logged('voice_hold_loud_disabled')).toEqual([
+      expect.objectContaining({ reason: 'in_a_row', loud_strikes: 3, loud_strikes_total: 3 }),
+    ]);
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(3);
+    falseSure();
+    falseSure();
+    expect(count('pause')).toBe(5);
+    expect(logged('voice_hold_disabled')).toEqual([]);
+    falseSure();
+    expect(logged('voice_hold_disabled')).toEqual([
+      expect.objectContaining({ hold_strikes: 3, hold_strikes_total: 3 }),
+    ]);
+  });
+
+  it('counts its own false alarms; a hold with speech in it is an ordinary one, whatever began it', async () => {
+    const { conversation, logged, heard, falseLoud, falseSure, quiet } = await scraps('on');
+    falseSure();
+    falseSure();
+    falseLoud();
+    expect(logged('voice_resumed').at(-1)).toMatchObject({ hold_strikes: 2, loud_strikes: 1 });
+    conversation.callerVoiceSustained(LOUD);
+    Object.assign(heard, { sure: 100, clear: 100 });
+    quiet(3_800);
+    // The caller clearly spoke and STT missed it: half.
+    expect(logged('voice_resumed').at(-1)).toMatchObject({ hold_strikes: 2.5, loud_strikes: 1 });
+    expect(logged('voice_hold_disabled')).toEqual([]);
+  });
+
+  it('a TV that begins them and scores as speech turns the hold off after 3, not after 6', async () => {
+    const { conversation, count, logged, heard, quiet } = await scraps('on');
+    heard.sure = 40;
+    for (let i = 0; i < 5; i += 1) {
+      conversation.callerVoiceSustained(LOUD);
+      quiet(2_300);
+    }
+    expect(count('pause')).toBe(3);
+    expect(logged('voice_hold_disabled')).toHaveLength(1);
+  });
+
+  it('a noise that never goes quiet ends it after 3 s; speech in it keeps the 8 s cap', async () => {
+    for (const [sure, cap] of [
+      [0, 3_000],
+      [40, 8_000],
+    ] as const) {
+      const { conversation, count, heard, logged, scheduler } = await scraps('on');
+      conversation.callerVoiceSustained(LOUD);
+      heard.sure = sure;
+      scheduler.advance(cap - 1);
+      expect(count('resume')).toBe(0);
+      scheduler.advance(1);
+      expect(logged('voice_resumed')).toEqual([
+        expect.objectContaining({ reason: 'cap', paused_ms: cap }),
+      ]);
+      scheduler.advance(20_000);
+      expect(count('resume')).toBe(1);
+    }
+  });
+
+  it('a barge-in out of one starts the row again; 6 in the call are the end of it', async () => {
+    const { adapter, conversation, speech, logged, falseLoud, scheduler } = await scraps('on');
+    for (let round = 1; round <= 3; round += 1) {
+      falseLoud();
+      falseLoud();
+      if (round === 3) break;
+      expect(logged('voice_hold_loud_disabled')).toEqual([]);
+      conversation.callerVoiceSustained(LOUD);
+      scheduler.advance(1_000);
+      conversation.userSpeechStarted();
+      conversation.userTurn('tell me something else instead');
+      expect(logged('barge_in')).toHaveLength(round);
+      expect(logged('barge_in').at(-1)).toMatchObject({ hold: true, trigger: 'loud' });
+      await flushMicrotasks();
+      adapter.channels[round]!.text('Another answer entirely ');
+      await flushMicrotasks();
+      conversation.speechState(`gen_${round + 1}`, 'playing');
+      speech.played.set(`gen_${round + 1}`, 2_000);
+    }
+    expect(logged('voice_hold_loud_disabled')).toEqual([
+      expect.objectContaining({ reason: 'total', loud_strikes: 2, loud_strikes_total: 6 }),
+    ]);
+  });
+
+  it('never in the first or last second of an answer', async () => {
+    const { conversation, speech, count, logged } = await scraps('on');
+    speech.played.set('gen_1', 999);
+    conversation.callerVoiceSustained(LOUD);
+    speech.played.set('gen_1', 2_000);
+    Object.assign(speech, { totalAudioMs: () => 2_999 });
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(0);
+    expect(logged('voice_pause_skipped').map((e) => e.reason)).toEqual([
+      'answer_start',
+      'answer_end',
+    ]);
+    Object.assign(speech, { totalAudioMs: () => 3_000 });
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(1);
+  });
+
+  it('never while an approval waits', async () => {
+    const { adapter, speech, conversation, count, scheduler, logged } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    adapter.channels[0]!.push({
+      type: 'approval.required',
+      approval_id: 'apr_1',
+      action: 'delete_files',
+      title: 'Delete files',
+    });
+    await flushMicrotasks();
+    expect(count('resume')).toBe(1); // the hold gives way to the question
+    conversation.speechState('gen_2', 'playing');
+    speech.played.set('gen_2', 2_000);
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(1);
+    scheduler.advance(10_000);
+    expect(logged('voice_resumed')).toEqual([]);
+  });
+
+  it('off, or without the hold itself, it does nothing at all', async () => {
+    for (const [loud, hold] of [
+      [undefined, 'on'],
+      ['off', 'on'],
+      ['on', 'off'],
+      ['on', 'shadow'],
+      ['shadow', 'shadow'],
+    ] as const) {
+      const { conversation, count, logger } = await scraps(loud, hold);
+      const lines = logger.events.length;
+      conversation.callerVoiceSustained(LOUD);
+      expect(count('pause')).toBe(0);
+      expect(logger.events).toHaveLength(lines);
+    }
+  });
+
+  it('shadow logs one line and leaves an ordinary hold as it is', async () => {
+    const { conversation, count, logged, quiet, scheduler } = await scraps('shadow');
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(0);
+    expect(logged('voice_hold_shadow')).toEqual([
+      expect.objectContaining({ trigger: 'loud', voice_ms: 100 }),
+    ]);
+    conversation.callerVoiceSustained(SURE);
+    conversation.callerVoiceSustained(LOUD);
+    expect(logged('voice_hold')).toEqual([expect.objectContaining({ trigger: 'sure' })]);
+    quiet(2_299);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    expect(logged('voice_hold_shadow')).toHaveLength(1);
+    expect(logged('voice_resumed')[0]).not.toHaveProperty('trigger');
+  });
+
+  it('a route change during it changes nothing of its end', async () => {
+    const { conversation, count, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    conversation.setHold('off');
+    quiet(799);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(1);
+  });
+
+  it('the end of the call during it leaves no timer that does anything', async () => {
+    const { conversation, count, logged, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    quiet(100);
+    conversation.close();
+    scheduler.advance(20_000);
+    expect(count('resume')).toBe(0);
+    expect(logged('voice_resumed')).toEqual([]);
   });
 });
 

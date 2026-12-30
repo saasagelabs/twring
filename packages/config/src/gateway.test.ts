@@ -321,6 +321,7 @@ describe('loadGatewayEnv', () => {
       SPEAKER_QUIET_DB: 0,
       SPEAKER_HOLD: 'off',
       SPEAKER_HOLD_SECOND: 'off',
+      SPEAKER_HOLD_LOUD: 'off',
       VOICE_TRACE: false,
       MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
@@ -597,7 +598,7 @@ describe('loadGatewayEnv', () => {
     for (const bad of ['-1', '19', 'loud']) expect(() => read(bad)).toThrow(ConfigError);
   });
 
-  it.each(['SPEAKER_HOLD', 'SPEAKER_HOLD_SECOND'] as const)(
+  it.each(['SPEAKER_HOLD', 'SPEAKER_HOLD_SECOND', 'SPEAKER_HOLD_LOUD'] as const)(
     'leaves %s off by default and takes only off, shadow and on (ADR-015)',
     (name) => {
       const read = (text: string) => loadGatewayEnv(gatewayEnvFixture({ [name]: text }))[name];

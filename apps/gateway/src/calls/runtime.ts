@@ -209,6 +209,8 @@ export interface CallRuntimeOptions {
   speakerHold?: SpeakerHold;
   /** What only the second listener heard in such a hold may be the caller's turn; absent is off. */
   speakerHoldSecond?: SpeakerHold;
+  /** Loud scraps of a voice the speech detector is not sure of start such a hold too; absent is off. */
+  speakerHoldLoud?: SpeakerHold;
   /** Logs the levels of an Android loudspeaker call (VOICE_TRACE), numbers only. */
   voiceTrace?: boolean;
   /** The microphone setup by Android model, `*` for the rest (ADR-075). */
@@ -568,6 +570,7 @@ export class CallRuntime {
   private setSpeakerHold(mode: SpeakerHold): void {
     this.speakerHold = mode;
     this.voiceEpisode.setSure(mode !== 'off');
+    this.voiceEpisode.setLoud(mode === 'on' && (this.options.speakerHoldLoud ?? 'off') !== 'off');
     this.duckDetector?.setSpeechGuard(mode === 'on');
     this.conversation?.setHold(mode);
   }
@@ -915,6 +918,7 @@ export class CallRuntime {
         this.setSpeakerHold('off');
       },
       holdSecond,
+      holdLoud: this.options.speakerHoldLoud ?? 'off',
       onAgentAnswered: () => this.agentAnswered(),
       ...(this.options.agentName !== undefined && { agentName: this.options.agentName }),
       ...(this.options.language !== undefined && { language: this.options.language }),
