@@ -778,7 +778,7 @@ function FinishedCall({
             {failed !== undefined && (
               <>
                 <Text style={[type.body, styles.outcomeDetail]}>{failed.message}</Text>
-                {!NO_REFERENCE.has(failed.code) && (
+                {hasReference(failed) && (
                   <Text
                     selectable
                     accessibilityLabel={`Reference code ${reference(failed)}`}
@@ -1040,7 +1040,14 @@ const NO_REFERENCE: ReadonlySet<string> = new Set([
   'SERVICE_BUSY',
   'DAILY_LIMIT_REACHED',
   'MINUTES_USED_UP',
+  'NETWORK_LOST',
 ]);
+
+/** A call that never reached the server (no internet) has nothing to look up either. */
+function hasReference(failed: { code: string; correlationId?: string }): boolean {
+  if (failed.code === 'CALL_SESSION_CREATE_FAILED') return failed.correlationId !== undefined;
+  return !NO_REFERENCE.has(failed.code);
+}
 
 /** The failure's code and server reference, for support. */
 function reference(failed: { code: string; correlationId?: string }): string {

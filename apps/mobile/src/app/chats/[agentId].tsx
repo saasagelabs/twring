@@ -356,7 +356,8 @@ export default function ChatScreen() {
   // With no network on this phone, the computer's cached Online/Offline is stale.
   const phoneOnline = usePhoneOnline();
   const loadSources = [agent, messagePage];
-  const failedLoad = loadNotice(loadSources, phoneOnline);
+  // An empty chat says why it is empty; over messages the header's line is enough.
+  const failedLoad = loadNotice(loadSources, phoneOnline || messages.length === 0);
   useReloadWhenOnline(phoneOnline, loadSources);
   // One notice at a time above the message box: the newest to arrive.
   const noticeKeys = [

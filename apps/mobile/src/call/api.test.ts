@@ -48,6 +48,21 @@ describe('call api', () => {
     expect(calls[0]?.init.body).toBe('{"agent_id":"agt_abcdefghij0123456789"}');
   });
 
+  it('names the app build, so the server sends the plan codes this build understands', async () => {
+    const calls: RequestInit[] = [];
+    const client = createCallApi({
+      baseUrl: 'https://api.cord.invalid',
+      requireSecureMedia: true,
+      appVersion: '1.2.0 (93) android',
+      fetch: (_url, init) => {
+        calls.push(init);
+        return Promise.resolve(jsonResponse(201, SESSION));
+      },
+    });
+    await client.create(signal());
+    expect(calls[0]?.headers).toMatchObject({ 'x-app-version': '1.2.0 (93) android' });
+  });
+
   it('refuses an insecure media URL when secure media is required', async () => {
     const insecure = { ...SESSION, livekit: { ...SESSION.livekit, url: 'ws://10.0.2.2:7880' } };
     await expect(api(() => jsonResponse(201, insecure)).client.create(signal())).rejects.toEqual(

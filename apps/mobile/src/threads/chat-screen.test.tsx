@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => {
     chat,
     consent,
     phoneOnline: true,
+    loadError: undefined as undefined | { message: string; retryable: boolean; network?: boolean },
     platform: { OS: 'android' },
     tasks: [] as unknown[],
     commands: [{ name: 'help', description: 'Show help' }],
@@ -223,7 +224,7 @@ vi.mock('@/hooks/useResource', () => ({
   useResource: () => ({
     data: mocks.agent,
     loading: false,
-    error: undefined,
+    error: mocks.loadError,
     reload: () => undefined,
   }),
 }));
@@ -339,6 +340,7 @@ beforeEach(() => {
   mocks.state = [];
   mocks.deleted = [];
   mocks.phoneOnline = true;
+  mocks.loadError = undefined;
   mocks.tasks = [];
   mocks.call = undefined;
   mocks.draft = '';
@@ -383,6 +385,16 @@ describe("the header follows the phone's own network", () => {
     expect(subtitle(all)).toBe('Waiting for network');
     expect(of(all, 'Avatar')[0].props.online).toBeUndefined();
     expect(of(all, 'CallButton')[0].props.disabled).toBe(true);
+  });
+
+  it('says why an empty chat is empty with no internet, and stays quiet over messages', () => {
+    mocks.phoneOnline = false;
+    mocks.loadError = { message: "Can't connect right now", retryable: true, network: true };
+    expect(of(render().all, 'ErrorNotice')).toHaveLength(1);
+
+    mocks.state = [];
+    setChat({ private: false, messages: [agentText('m1', 1, 'hello')] });
+    expect(of(render().all, 'ErrorNotice')).toHaveLength(0);
   });
 });
 

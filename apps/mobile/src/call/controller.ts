@@ -134,7 +134,7 @@ export const MAX_MIC_RESTARTS = 3;
 const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
   CALL_AUTH_FAILED: { message: 'Sign in again to place calls.', retryable: false },
   CALL_SESSION_CREATE_FAILED: {
-    message: "We couldn't start the call. Check your connection and try again.",
+    message: 'Check your internet and try again.',
     retryable: true,
   },
   CALL_CAPACITY_EXCEEDED: {
