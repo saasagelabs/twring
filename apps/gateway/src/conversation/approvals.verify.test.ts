@@ -12,8 +12,8 @@ import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/test
 
 import {
   APPROVAL_DENIED_LINE,
-  APPROVAL_REASK,
   APPROVAL_TIMEOUT_MS,
+  approvalQuestionEnd,
   approvalVoiceDecision,
 } from './approvals';
 import {
@@ -23,6 +23,7 @@ import {
   type ConversationOptions,
   type SpeechOutput,
 } from './controller';
+import { LINES } from './lines';
 import { GENERIC_PROGRESS_LINE_AFTER_MS, STOPPED_LINE } from './presence';
 
 // Verifier pass (ADR-029): timers, races, echo and agent-phrased approvals, voice rules.
@@ -214,6 +215,9 @@ function setup(
 const promptOf = (speech: PipelineLikeSpeech) =>
   [...speech.texts.entries()].find(([, text]) => text.includes('wants to'))?.[0];
 
+/** How often the question was asked: each time it names the action. */
+const asks = (speech: PipelineLikeSpeech) => speech.spoken().split('wants to').length - 1;
+
 describe('approvals: the prompt and the agent speech it interrupts', () => {
   it('a reply after the approval is still spoken when the prompt cut the agent mid-playout', async () => {
     const { adapter, speech, conversation, play, floors } = setup();
@@ -270,7 +274,7 @@ describe('approvals: Twring lines never silently replace the agent speaking', ()
 
 describe('approvals: who may answer', () => {
   it('an answer the owner started before the agent asked does not approve', async () => {
-    const { adapter, conversation, scheduler, of } = setup();
+    const { adapter, speech, conversation, scheduler, of, play } = setup();
     conversation.userTurn('clean up the build folder');
     await flushMicrotasks();
     const channel = adapter.channels[0]!;
@@ -287,6 +291,8 @@ describe('approvals: who may answer', () => {
     expect(adapter.decisions).toEqual([]);
     expect(of('approval_resolved')).toEqual([]);
     // A fresh answer after the prompt still counts.
+    play(speech.active!, 'playing');
+    play(speech.active!, 'finished');
     scheduler.advance(4_000);
     conversation.userSpeechStarted();
     conversation.userPartial('yes');
@@ -307,7 +313,7 @@ describe('approvals: who may answer', () => {
       conversation.userTurn(echo);
     }
     expect(adapter.decisions).toEqual([]);
-    expect(speech.spoken().split(APPROVAL_REASK)).toHaveLength(2);
+    expect(asks(speech)).toBe(2);
   });
 
   it("echo of the agent's own 'yes' never answers", async () => {
@@ -612,7 +618,7 @@ describe('approvals: voice rules', () => {
       expect(adapter.decisions).toEqual([]);
       expect(adapter.cancelled).toEqual([]);
       expect(of('approval_resolved')).toEqual([]);
-      expect(speech.spoken().split(APPROVAL_REASK)).toHaveLength(2);
+      expect(asks(speech)).toBe(2);
     },
   );
 
@@ -625,7 +631,7 @@ describe('approvals: voice rules', () => {
     expect(of('approval_resolved')).toEqual([]);
     expect(adapter.channels).toHaveLength(1);
     expect(logger.names()).toContain('turn_queued');
-    expect(speech.spoken()).not.toContain(APPROVAL_REASK);
+    expect(asks(speech)).toBe(1);
     channel.done();
     await flushMicrotasks();
     expect(adapter.channels).toHaveLength(2);
@@ -641,7 +647,7 @@ describe('approvals: voice rules', () => {
     expect(adapter.decisions).toEqual([]);
     expect(of('approval_resolved')).toEqual([]);
     expect(logger.names()).not.toContain('turn_queued');
-    expect(speech.spoken()).toContain(APPROVAL_REASK);
+    expect(asks(speech)).toBe(2);
   });
 
   it('floor-holding words still count as stop requests outside approval handling', () => {
@@ -663,7 +669,7 @@ describe('approvals: voice rules', () => {
     conversation.userTurn('hmm');
     conversation.userTurn('maybe');
     conversation.userTurn('perhaps');
-    expect(speech.spoken().split(APPROVAL_REASK)).toHaveLength(2);
+    expect(asks(speech)).toBe(2);
     expect(adapter.channels).toHaveLength(1);
     expect(adapter.decisions).toEqual([]);
   });
@@ -671,11 +677,13 @@ describe('approvals: voice rules', () => {
 
 describe('approvals: usage stays correct', () => {
   it('an approval adds no turns and the turn completes once', async () => {
-    const { conversation, play, speech, pending } = setup();
+    const { conversation, play, speech, scheduler, pending } = setup();
     const channel = await pending();
     const prompt = promptOf(speech)!;
     play(prompt, 'playing');
     play(prompt, 'finished');
+    scheduler.advance(1_500);
+    conversation.userSpeechStarted();
     conversation.userTurn('yes');
     channel.text('Done.');
     channel.done();
@@ -707,6 +715,118 @@ describe('approvals: echo safety has a cost', () => {
     expect(conversation.approvalStatus('apr_1')).toBe('pending');
     expect(logger.names()).toContain('echo_rejected');
     expect(logger.names().filter((name) => name === 'approval_reask_after_echo')).toHaveLength(1);
-    expect(speech.spoken().split(APPROVAL_REASK)).toHaveLength(2);
+    expect(asks(speech)).toBe(2);
+  });
+});
+
+describe('approvals: a spoken yes counts only once the caller heard what is asked (ADR-029)', () => {
+  const PROMPT = 'Hermes wants to run a command. Say yes or no, or tap on your phone.';
+  /** `ms` after now the caller says "yes", 200 ms long. */
+  const yes = (t: ReturnType<typeof setup>, ms = 0) => {
+    t.scheduler.advance(ms);
+    t.conversation.userSpeechStarted();
+    t.conversation.userPartial('yes');
+    t.scheduler.advance(200);
+    t.conversation.userTurn('yes');
+  };
+  /** The question plays for `ms`, its sound told in 100 ms steps. */
+  const playFor = (t: ReturnType<typeof setup>, ms: number) => {
+    const id = t.speech.active!;
+    t.play(id, 'playing');
+    for (let at = 100; at <= ms; at += 100) {
+      t.speech.played.set(id, at);
+      t.scheduler.advance(100);
+    }
+    return id;
+  };
+
+  it('before a sound of it: not approved, and asked again with the action', async () => {
+    const t = setup();
+    await t.pending();
+    yes(t, 300);
+    expect(t.adapter.decisions).toEqual([]);
+    expect(t.speech.texts.get(t.speech.active!)).toBe(PROMPT);
+    expect(asks(t.speech)).toBe(2);
+    expect(t.logger.events).toContainEqual(
+      expect.objectContaining({
+        fields: expect.objectContaining({
+          event: 'approval_answer_unheard',
+          reason_code: 'not_asked_yet',
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('halfway through what is asked: not approved', async () => {
+    const t = setup();
+    await t.pending();
+    playFor(t, 800);
+    yes(t);
+    expect(t.adapter.decisions).toEqual([]);
+    expect(asks(t.speech)).toBe(2);
+  });
+
+  it('right after what is asked it is too early: speech is noticed late, so it began before', async () => {
+    const t = setup();
+    await t.pending();
+    const id = playFor(t, 2_500);
+    t.play(id, 'finished');
+    const early = setup();
+    await early.pending();
+    early.play(early.speech.active!, 'playing');
+    early.play(early.speech.active!, 'finished');
+    yes(early, 700);
+    expect(early.adapter.decisions).toEqual([]);
+    yes(t, 1_100);
+    expect(t.adapter.decisions).toEqual([{ turnId: 'turn_1', id: 'apr_1', decision: 'approve' }]);
+  });
+
+  it('a question the voice could not say: a yes never approves, a no still refuses', async () => {
+    const t = setup();
+    await t.pending();
+    t.play(t.speech.active!, 'failed');
+    for (let i = 0; i < 6; i += 1) yes(t, 5_000);
+    expect(t.adapter.decisions).toEqual([]);
+    expect(asks(t.speech)).toBe(4); // once, and three times more
+    expect(t.conversation.approvalStatus('apr_1')).toBe('pending');
+    t.conversation.userTurn('no');
+    expect(t.adapter.decisions).toEqual([{ turnId: 'turn_1', id: 'apr_1', decision: 'deny' }]);
+  });
+
+  it('a yes whose start nobody knows never approves; a tap does', async () => {
+    const t = setup();
+    await t.pending();
+    t.play(t.speech.active!, 'playing');
+    t.play(t.speech.active!, 'finished');
+    t.scheduler.advance(5_000);
+    t.conversation.userTurn('yes');
+    expect(t.adapter.decisions).toEqual([]);
+    expect(t.conversation.resolveApproval('apr_1', 'approve', 'tap')).toBe(true);
+  });
+
+  it('words replayed when speech recognition came back may be older: not approved', async () => {
+    const t = setup();
+    const hearing: { backAt?: number } = {};
+    Object.assign(t.speech, { hearingBackAt: () => hearing.backAt });
+    await t.pending();
+    const id = t.speech.active!;
+    t.play(id, 'playing');
+    t.play(id, 'finished');
+    t.scheduler.advance(1_000);
+    hearing.backAt = t.scheduler.now();
+    yes(t, 100);
+    expect(t.adapter.decisions).toEqual([]);
+    yes(t, 3_000); // said live
+    expect(t.adapter.decisions).toEqual([{ turnId: 'turn_1', id: 'apr_1', decision: 'approve' }]);
+  });
+
+  it('every language says what is asked before how to answer', () => {
+    for (const [language, lines] of Object.entries(LINES)) {
+      const text = lines.approvalPrompt('Hermes', 'delete_files');
+      const end = approvalQuestionEnd(text);
+      expect(text.slice(0, end), language).toContain('Hermes');
+      expect(text.slice(end).trim().length, language).toBeGreaterThan(5);
+    }
+    expect(approvalQuestionEnd('Only one sentence.')).toBe('Only one sentence.'.length);
   });
 });

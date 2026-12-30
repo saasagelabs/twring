@@ -6,7 +6,6 @@ import { LINES, PHONE_ONLY_APPROVALS, SPOKEN_APPROVAL_WORDS, type LineLanguage }
 export const APPROVAL_TIMEOUT_MS = 120_000;
 export const MAX_APPROVAL_WORDS = 4;
 export const UNKNOWN_AGENT_NAME = 'Your agent';
-export const APPROVAL_REASK = LINES.en.approvalReask;
 export const APPROVAL_TIMEOUT_LINE = LINES.en.approvalTimeout;
 export const APPROVAL_DENIED_LINE = LINES.en.approvalDenied;
 export const APPROVAL_PHRASES: Record<ApprovalAction, string> = {
@@ -28,9 +27,19 @@ export function approvalPrompt(
  * For an approval that only the phone answers (ADR-069), once Twring's lines are English again: the
  * English lines would invite a spoken answer that does not count.
  */
-export const APPROVAL_PHONE_REASK = 'Please answer on your phone.';
 export function approvalPhonePrompt(agentName: string, action: ApprovalAction): string {
-  return `${agentName} wants to ${APPROVAL_PHRASES[action]}. ${APPROVAL_PHONE_REASK}`;
+  return `${agentName} wants to ${APPROVAL_PHRASES[action]}. Please answer on your phone.`;
+}
+
+/**
+ * Where a question's last sentence, how to answer, begins: a caller who heard up to here knows what
+ * is asked. Every language's question ends with that sentence. All of it when there is only one.
+ */
+export function approvalQuestionEnd(prompt: string): number {
+  const before = Math.max(
+    ...['.', '।', '。'].map((end) => prompt.lastIndexOf(end, prompt.length - 2)),
+  );
+  return before === -1 ? prompt.length : before + 1;
 }
 const YES = [
   'yes',

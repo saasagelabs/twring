@@ -78,12 +78,12 @@ import {
 } from './lines';
 import { SpeechTextFilter } from './speech-text';
 import {
-  APPROVAL_PHONE_REASK,
   APPROVAL_TIMEOUT_MS,
   MAX_APPROVAL_WORDS,
   UNKNOWN_AGENT_NAME,
   approvalPhonePrompt,
   approvalPrompt,
+  approvalQuestionEnd,
   approvalTitle,
   approvalVoiceDecision,
   cleanApprovalText,
@@ -101,6 +101,17 @@ export const AGENT_TIMEOUTS = {
 
 /** Visible reply text is sent to the phone at most this often while it streams. */
 const TEXT_UPDATE_MS = 150;
+/**
+ * How late speech recognition may say speech began: about 750 ms is the median (ADR-015), so more.
+ * The question's last sentence, how to answer, lasts longer: who hears it out never meets this.
+ */
+const SPEECH_START_LAG_MS = 1_200;
+/** The most missed sound speech recognition is given at once when it comes back (STT_BACKLOG_SAMPLES). */
+const HEARING_REPLAY_MS = 2_000;
+/** How often a playing approval question is checked for how far it got. */
+const QUESTION_WATCH_MS = 100;
+/** How often a question is asked again of a caller who answers before they heard what is asked. */
+const MAX_UNHEARD_REASKS = 3;
 /** Longest reply text shown on the phone; status packets are size-capped. */
 const MAX_VISIBLE_CHARS = 1500;
 /**
@@ -341,6 +352,8 @@ export interface SpeechOutput {
   pause?(): void;
   /** Plays held speech on from where it paused. */
   resume?(): void;
+  /** Scheduler time speech recognition last came back after a drop, and was given the sound it missed. */
+  hearingBackAt?(): number | undefined;
   /** Loud ms of the caller's voice since the latest onset (a duck that lifts under VOICE_CUT_MS was a click). */
   callerVoiceMs?(): number | undefined;
   /**
@@ -615,9 +628,12 @@ interface Turn {
 interface PendingApproval {
   id: string;
   cancelTimeout: () => void;
-  reasked: boolean;
+  /** How many times it was asked again. */
+  reasks: number;
   /** Wall time it was asked: an answer the owner started before then was not to this question. */
   askedAt: number;
+  /** Scheduler time the caller had first heard what is asked (not yet: a spoken yes does not count). */
+  heardAt?: number;
   /**
    * The language whose spoken answers count: the one it was asked in, or one the call switched to
    * since that takes none (ADR-069). It never goes back, so such an approval stays phone only.
@@ -2045,7 +2061,9 @@ export class ConversationController {
     if (state === 'playing') {
       const generation = this.generations.find((g) => g.id === generationId);
       if (generation !== undefined) generation.played = true;
+      this.watchQuestion(generationId);
     } else {
+      if (this.cue?.generationId === generationId) this.noteQuestionHeard(state === 'finished');
       this.generationEnded(generationId, state === 'finished');
     }
     if (this.cue?.generationId === generationId) {
@@ -2395,7 +2413,7 @@ export class ConversationController {
     turn.approval = {
       id: event.approval_id,
       cancelTimeout,
-      reasked: false,
+      reasks: 0,
       askedAt,
       language: this.language,
       prompt,
@@ -2472,10 +2490,14 @@ export class ConversationController {
       return;
     }
     let decision = approvalVoiceDecision(text, this.options.agentName, approval.language);
-    // A yes the owner began before this question existed answered something else (the agent's own
-    // "shall I go on?"): it must not approve what was asked meanwhile. A no is still a no.
-    if (decision === 'approve' && spokenFrom !== undefined && spokenFrom < approval.askedAt) {
-      this.log('approval_answer_predates', { turn_id: this.turn?.id });
+    // A yes begun before the caller had heard what is asked answered something else (the agent's own
+    // "shall I go on?") or nothing they know: it must not approve this. A no is still a no.
+    const unheard = decision === 'approve' && !this.answersHeardQuestion(approval, spokenFrom);
+    if (unheard) {
+      this.log('approval_answer_unheard', {
+        turn_id: turn.id,
+        reason_code: approval.heardAt === undefined ? 'not_asked_yet' : 'too_early',
+      });
       decision = undefined;
     }
     if (decision !== undefined) {
@@ -2503,23 +2525,60 @@ export class ConversationController {
       this.queueTurn(turn, text, spokenFrom ?? this.wallClock());
       return;
     }
-    this.reaskApproval(approval);
+    this.reaskApproval(approval, unheard);
   }
 
-  private reaskApproval(approval: PendingApproval): boolean {
-    if (!approval.reasked) {
-      approval.reasked = true;
-      this.cutCue('superseded');
-      this.speakCue(
-        () =>
-          this.phoneOnlyInEnglish(approval)
-            ? APPROVAL_PHONE_REASK
-            : LINES[this.language].approvalReask,
-        'approval',
-      );
-      return true;
-    }
-    return false;
+  /** Asks again, always naming the action: once, or more often for a caller who has not heard it. */
+  private reaskApproval(approval: PendingApproval, unheard = false): boolean {
+    const most = unheard ? MAX_UNHEARD_REASKS : 1;
+    if (approval.reasks >= most) return false;
+    approval.reasks += 1;
+    this.cutCue('superseded');
+    this.speakCue(approval.prompt, 'approval', this.turn);
+    return true;
+  }
+
+  /**
+   * Whether words that began at `spokenFrom` (wall time) came after the caller heard what is asked.
+   * The start of speech is noticed late, so words that seem to begin right after it began before it.
+   * After speech recognition reconnects it is given up to 2 s of older sound at once, whose words then
+   * seem new: they may be from before the question.
+   */
+  private answersHeardQuestion(approval: PendingApproval, spokenFrom: number | undefined): boolean {
+    this.noteQuestionHeard();
+    const { heardAt } = approval;
+    if (heardAt === undefined || spokenFrom === undefined) return false;
+    const { scheduler, speech } = this.options;
+    const began = scheduler.now() - (this.wallClock() - spokenFrom);
+    const back = speech.hearingBackAt?.();
+    const replayed =
+      back !== undefined && heardAt > back - HEARING_REPLAY_MS && began < back + HEARING_REPLAY_MS;
+    return !replayed && began >= heardAt + SPEECH_START_LAG_MS;
+  }
+
+  /** Notes that the approval question playing now has got past what is asked, once it has. */
+  private noteQuestionHeard(finished = false): void {
+    const approval = this.turn?.approval;
+    const { cue } = this;
+    if (approval === undefined || approval.heardAt !== undefined || cue?.kind !== 'approval')
+      return;
+    const text = this.generationText(cue.generationId);
+    const { speech, scheduler } = this.options;
+    const spoken = spokenChars(
+      text.length,
+      speech.playedMs(cue.generationId),
+      speech.totalAudioMs(cue.generationId),
+    );
+    if (finished || spoken >= approvalQuestionEnd(text)) approval.heardAt = scheduler.now();
+  }
+
+  /** Looks every 100 ms while the question plays, so that the time it was heard is right. */
+  private watchQuestion(generationId: string): void {
+    if (this.closed || this.cue?.generationId !== generationId || this.cue.kind !== 'approval')
+      return;
+    this.noteQuestionHeard();
+    if (this.turn?.approval === undefined || this.turn.approval.heardAt !== undefined) return;
+    this.options.scheduler.setTimeout(() => this.watchQuestion(generationId), QUESTION_WATCH_MS);
   }
 
   /** No spoken answer counts for it, though Twring's lines are English (again). */
@@ -3211,6 +3270,7 @@ export class ConversationController {
   private cutCue(reason: 'barge_in' | 'superseded' | 'call_ended'): void {
     const cue = this.cue;
     if (cue === undefined) return;
+    this.noteQuestionHeard();
     this.cue = undefined;
     const playedMs = this.options.speech.playedMs(cue.generationId);
     this.generationEnded(cue.generationId, false);

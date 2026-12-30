@@ -6,6 +6,7 @@ import {
   base64urlDecode,
   base64urlEncode,
   CAN_SEAL_HEADER,
+  CONNECTOR_CLI_NAME,
   errorResponseSchema,
   fileAad,
   MAX_FILE_BYTES,
@@ -23,10 +24,11 @@ import { ReplayWindow, sealOutgoing, type SealContext } from './sealed';
 import { CHUNK_CHARS, splitText } from './turn';
 
 export const UNPAIRED_LINE = 'This chat is private. Pair this computer again from your phone.';
+export const REFUSED_LINE = `This chat is private, but the server says it is not, so nothing was sent. If you added this agent again as an ordinary chat, run: node ${CONNECTOR_CLI_NAME}.mjs private reset (your phones then pair again)`;
 
 export class PrivatePostError extends Error {
   constructor(
-    readonly code: 'private_post_unpaired' | 'not_private' | 'cancelled',
+    readonly code: 'private_post_unpaired' | 'private_post_refused' | 'not_private' | 'cancelled',
     message: string,
   ) {
     super(message);
@@ -76,6 +78,28 @@ export function hasTrustedPhone(config: ConnectorConfig): boolean {
   return config.e2e?.devices.some((device) => device.kind === 'phone') === true;
 }
 
+/**
+ * Whether this computer knows the owner's chat with `agentId` is private: their phone wrote to it
+ * sealed. Then nothing goes out plain, whatever the server answers. A team member's chat with the
+ * same agent (`scope`) is another chat.
+ */
+export function isKnownPrivate(
+  e2e: E2eConfig | undefined,
+  agentId: string,
+  scope: string | undefined,
+): boolean {
+  return scope === undefined && e2e?.private_agents?.includes(agentId) === true;
+}
+
+/** Whether a message is sealed before anything is sent, so nothing plain reaches a private chat. */
+export function sealsFirst(
+  config: ConnectorConfig,
+  agentId: string,
+  scope: string | undefined,
+): boolean {
+  return hasTrustedPhone(config) || isKnownPrivate(config.e2e, agentId, scope);
+}
+
 export interface SealedPostOptions {
   /** Changes the saved private chat state under the cross-process lock (`updateE2e`). */
   store: (change: (current: E2eConfig) => E2eConfig) => Promise<E2eConfig | undefined>;
@@ -102,17 +126,19 @@ export interface SealedPostOptions {
  * Seals the computer's own message for a private chat (ADR-045): one seq reserved through the
  * store lock, the text cut in chunks the way a reply is, and each file sealed with its own key and
  * uploaded as an opaque blob. A file is listed only once the gateway answered with its id; one that
- * cannot be sent becomes a plain line in the sealed text. Nothing here logs, and neither a key nor
- * a file name reaches an error.
+ * cannot be sent becomes a plain line in the sealed text (with `strict` it throws). `private`: this
+ * computer knows the chat is private, so the caller must not fall back to a plain post. Nothing here
+ * logs, and neither a key nor a file name reaches an error.
  */
 export async function sealedPost(
   options: SealedPostOptions,
-): Promise<{ sealed: SealedEnvelopeV1[]; fileIds: string[] }> {
+): Promise<{ sealed: SealedEnvelopeV1[]; fileIds: string[]; private: boolean }> {
   const unpaired = () => new PrivatePostError('private_post_unpaired', UNPAIRED_LINE);
   // The seq is reserved first, so no file is uploaded for a computer with no phone to read it.
   const saved = await options.store((current) => ({ ...current, seq: current.seq + 1 }));
   if (saved === undefined || !saved.devices.some((device) => device.kind === 'phone'))
     throw unpaired();
+  const known = isKnownPrivate(saved, options.localAgent, options.sessionScope);
   const aad = fileAad({ accountId: options.config.connector_id, agentId: options.localAgent });
   const files: NonNullable<SealedPayload['files']> = [];
   const lines: string[] = [];
@@ -161,13 +187,15 @@ export async function sealedPost(
       if (options.signal?.aborted)
         throw new PrivatePostError('cancelled', 'Message sending cancelled.');
       // An ordinary chat or an old gateway: the caller sends the whole message plain instead.
-      if (error instanceof UploadError && isPlainFallbackCode(error.code))
+      if (error instanceof UploadError && isPlainFallbackCode(error.code)) {
+        if (known) throw new PrivatePostError('private_post_refused', REFUSED_LINE);
         throw new PrivatePostError(
           'not_private',
           error.code === 'not_private'
             ? 'This chat is not private.'
             : 'The server could not take a sealed file.',
         );
+      }
       if (options.strict === true)
         throw error instanceof UploadError
           ? error
@@ -203,5 +231,5 @@ export async function sealedPost(
       pieces.length > 1 ? { index, final: last } : undefined,
     );
   });
-  return { sealed, fileIds: files.map((file) => file.file_id) };
+  return { sealed, fileIds: files.map((file) => file.file_id), private: known };
 }

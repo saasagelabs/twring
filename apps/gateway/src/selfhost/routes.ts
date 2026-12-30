@@ -76,8 +76,8 @@ const personView = (p: PersonRecord) => ({ id: p.id, display_name: p.display_nam
 
 /**
  * Self-hosted server routes (`TWRING_MODE=selfhost` only): the server's identity, pairing a phone
- * with a code, and people and phones. Removing a phone never touches a live call: the next
- * request from that phone simply answers 401.
+ * with a code, and people and phones. Removing a phone also ends its person's live calls and chat
+ * connections; every later request from that phone answers 401.
  */
 export function registerSelfhostRoutes(app: FastifyInstance, options: SelfhostRoutesOptions): void {
   const { stores, identity, userFor } = options;
@@ -258,6 +258,7 @@ export function registerSelfhostRoutes(app: FastifyInstance, options: SelfhostRo
         return sendError(reply, 404, 'not_found', 'No such phone.');
       }
       request.log.info({ event: 'phone_removed', by: 'admin' }, 'phone removed');
+      await options.remover.phoneRemoved(target.id, request.log);
       return reply.code(204).send();
     },
   );
@@ -327,6 +328,7 @@ export function registerSelfhostRoutes(app: FastifyInstance, options: SelfhostRo
       return sendError(reply, 404, 'not_found', 'No such phone.');
     }
     request.log.info({ event: 'phone_removed', by: 'self' }, 'phone removed');
+    await options.remover.phoneRemoved(device.person_id, request.log);
     return reply.code(204).send();
   });
 }

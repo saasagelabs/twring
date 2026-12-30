@@ -2,13 +2,20 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-import { APPROVAL_HOLD_MS, MAX_FILE_BYTES, type ApprovalAction } from '@twring/contracts';
+import {
+  APPROVAL_HOLD_MS,
+  approvalDetailSchema,
+  MAX_FILE_BYTES,
+  MAX_NATIVE_MESSAGE_BYTES,
+  type ApprovalAction,
+} from '@twring/contracts';
 
 import {
   EventQueue,
   LocalAgentError,
   type LocalAgentAdapter,
   type LocalAgentEvent,
+  type LocalTurnOptions,
 } from '../events';
 import {
   isRecord,
@@ -64,6 +71,9 @@ interface Turn {
   cancelling: boolean;
   cancelTimer?: ReturnType<typeof setTimeout>;
   surface: 'call' | 'text';
+  approvalDetail: boolean;
+  /** The owner was told that a request was too long to show. */
+  toldTooLong: boolean;
   imageCount: number;
 }
 
@@ -101,13 +111,33 @@ function approvalAction(kind: string): ApprovalAction {
 const UNSAFE_APPROVAL_CHARS =
   // eslint-disable-next-line no-control-regex, no-misleading-character-class -- strips controls and invisible Unicode from agent text
   /[\x00-\x1f\x7f-\x9f\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]/gu;
-function approvalTitle(value: unknown, action: ApprovalAction): string {
-  const clean =
-    typeof value === 'string'
-      ? value.replace(UNSAFE_APPROVAL_CHARS, ' ').replace(/\s+/gu, ' ').trim()
-      : '';
-  const chars = Array.from(clean || APPROVAL_FALLBACK[action]);
-  return chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : chars.join('');
+/** The most a card's title and description hold (`approval.required`). */
+const MAX_CARD_TITLE = 80;
+const MAX_CARD_DESCRIPTION = 200;
+/** What the rest of an event may take of its frame, beside `detail`. */
+const EVENT_REST_BYTES = 3_072;
+export const TOO_LONG_LINE =
+  'I needed your OK for something too long to show here, so Twring refused it. You can do it at the computer.';
+
+/**
+ * What the card shows, never cut: nobody may allow what they could not read in full (ADR-065).
+ * Undefined when all of it cannot be shown.
+ */
+function approvalCard(
+  value: unknown,
+  action: ApprovalAction,
+  mayDetail: boolean,
+): { title: string; description?: string; detail?: string } | undefined {
+  const whole = typeof value === 'string' ? value : '';
+  const clean = whole.replace(UNSAFE_APPROVAL_CHARS, ' ').replace(/\s+/gu, ' ').trim();
+  const name = APPROVAL_FALLBACK[action];
+  if (clean.length <= MAX_CARD_TITLE) return { title: clean || name };
+  if (clean.length <= MAX_CARD_DESCRIPTION) return { title: name, description: clean };
+  // As the agent gave it: the phone makes control and invisible characters visible.
+  const fits =
+    approvalDetailSchema.safeParse(whole).success &&
+    Buffer.byteLength(JSON.stringify(whole)) <= MAX_NATIVE_MESSAGE_BYTES - EVENT_REST_BYTES;
+  return mayDetail && fits ? { title: name, detail: whole } : undefined;
 }
 
 export class AcpAdapter implements LocalAgentAdapter {
@@ -156,7 +186,7 @@ export class AcpAdapter implements LocalAgentAdapter {
   async *sendTurn(
     text: string,
     signal: AbortSignal,
-    options?: { surface?: 'call' | 'text'; files?: LocalFile[] },
+    options?: LocalTurnOptions,
   ): AsyncIterable<LocalAgentEvent> {
     if (this.turn !== null) throw new Error('a turn is already running');
     const sessionId = await this.ensureSession();
@@ -166,6 +196,9 @@ export class AcpAdapter implements LocalAgentAdapter {
       openTools: new Set(),
       cancelling: false,
       surface: options?.surface ?? 'call',
+      // A caller cannot read it.
+      approvalDetail: options?.approvalDetail === true && options.surface === 'text',
+      toldTooLong: false,
       imageCount: 0,
     };
     this.turn = turn;
@@ -490,6 +523,13 @@ export class AcpAdapter implements LocalAgentAdapter {
       return;
     }
     const action = approvalAction(kind);
+    const card = approvalCard(toolCall.title, action, turn.approvalDetail);
+    if (card === undefined) {
+      if (!turn.toldTooLong) turn.queue.push({ type: 'text', text: `\n\n${TOO_LONG_LINE}\n\n` });
+      turn.toldTooLong = true;
+      reply(outcome('deny'));
+      return;
+    }
     const approval = approvalId();
     const timer = setTimeout(
       () => finish('deny'),
@@ -506,7 +546,7 @@ export class AcpAdapter implements LocalAgentAdapter {
       type: 'approval.required',
       id: approval,
       action,
-      title: approvalTitle(toolCall.title, action),
+      ...card,
     });
   }
 
