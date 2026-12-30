@@ -24,11 +24,15 @@ import {
   DUCK_RELEASE_MS,
   BACKCHANNEL_WORDS,
   VOICE_CUT_MS,
+  VOICE_HOLD_MAX_MS,
+  VOICE_HOLD_MS,
+  VOICE_HOLD_STRIKES,
   VOICE_PAUSE_FALSE_BUDGET,
   VOICE_PAUSE_MAX_MS,
   VOICE_RESUME_MS,
   type CallerOnset,
   type DuckSnapshot,
+  type SpeakerHold,
 } from '../voice/duck';
 import { asksForEnglish, asksForTamil, writtenIn } from '../voice/language-decider';
 import {
@@ -272,7 +276,10 @@ function consistsOf(
   return true;
 }
 
-const BACKCHANNEL_PHRASES = BACKCHANNEL_WORDS.map((w) => echoWords(w));
+// Longest first: "mm-hmm" must not be read as "mm" followed by a stray "hmm".
+const BACKCHANNEL_PHRASES = BACKCHANNEL_WORDS.map((w) => echoWords(w)).sort(
+  (a, b) => b.length - a.length,
+);
 
 /** `words` only acknowledge ("yeah", "okay got it"), asking nothing. */
 function isBackchannel(words: readonly string[]): boolean {
@@ -312,6 +319,10 @@ export function isCheckIn(
 /** A voice pause in progress (ADR-015): the turn's speech waits, nothing cancelled. */
 interface VoicePause {
   generationId: string;
+  /** On an Android loudspeaker (ADR-015): the floor shows listening, and the times are longer. */
+  hold: boolean;
+  /** Silence after the caller's voice before the answer goes on. */
+  resumeMs: number;
   at: number;
   voiceMs: number;
   /** STT is in a turn it heard start: only its words (or the cap) end the pause. */
@@ -345,6 +356,8 @@ export interface SpeechOutput {
   pause?(): void;
   /** Plays held speech on from where it paused. */
   resume?(): void;
+  /** Scheduler time of the caller's last loud frame, with or without an onset (none fire in a pause). */
+  callerLoudAt?(): number | undefined;
   /** Loud ms of the caller's voice since the latest onset (a duck that lifts under VOICE_CUT_MS was a click). */
   callerVoiceMs?(): number | undefined;
   /**
@@ -411,6 +424,11 @@ interface Utterance {
    * how long ago it ended, judged at commit as a shadow check, never dropped (issue 80).
    */
   afterTail?: { text: string; sinceEndMs: number };
+  /**
+   * It started, or the caller was loud during it, once a hold had kept the agent silent for longer
+   * than its echo lasts: its words are the caller's, even when the agent said the same.
+   */
+  inHold?: boolean;
   /** Its speech start cancelled the agent's pending hang-up: an echo drop schedules it again. */
   cancelledHangup?: boolean;
 }
@@ -715,6 +733,9 @@ export class ConversationController {
   private voicePause: VoicePause | undefined;
   /** Voice pauses that resumed unconfirmed. At VOICE_PAUSE_FALSE_BUDGET the call stops pausing. */
   private falseVoicePauses = 0;
+  private speakerHold: SpeakerHold = 'off';
+  /** Holds in a row that came to nothing. At VOICE_HOLD_STRIKES the call stops holding. */
+  private holdStrikes = 0;
   /** Caller voice episodes and what came of them (diagnostics only). */
   private readonly voiceDiag: CallerVoiceDiagnostics;
   private heldShort: HeldShortTurn | undefined;
@@ -827,6 +848,9 @@ export class ConversationController {
         echoLogged: false,
         cut: false,
       };
+      if (pause?.hold === true && this.options.scheduler.now() - pause.at >= ECHO_TAIL_MS) {
+        utterance.inHold = true;
+      }
       if (utterance.audibleStart) this.extendSpans(utterance);
       else if (this.lastFinished !== undefined) {
         const sinceEndMs = this.options.scheduler.now() - this.lastFinished.endedAt;
@@ -902,14 +926,23 @@ export class ConversationController {
    * for STT. Nothing is cancelled. STT's first word that is not echo turns it into the barge-in;
    * with no word it resumes VOICE_RESUME_MS after the caller's voice ends. STT may already have
    * heard the turn start without a word yet (Cartesia, about 200 ms in): that pauses too.
+   *
+   * On an Android loudspeaker (`setHold`) the pause is a hold: it also starts on a short piece that
+   * is surely speech (`sure`), and it lasts longer. `shadow` only logs those.
    */
   callerVoiceSustained(voice: SustainedVoice): void {
     if (this.closed) return;
+    const hold = this.speakerHold === 'on' && this.holdStrikes < VOICE_HOLD_STRIKES;
+    const sure = voice.sure === true;
+    const shadow = sure && this.speakerHold === 'shadow';
+    if (sure && !hold && !shadow) return;
+    if (shadow && this.voicePause !== undefined) return;
     if (this.voicePause !== undefined) {
       this.holdVoicePause();
       return;
     }
-    if (this.falseVoicePauses >= VOICE_PAUSE_FALSE_BUDGET) return;
+    // Holds have their own limit.
+    if (!hold && !shadow && this.falseVoicePauses >= VOICE_PAUSE_FALSE_BUDGET) return;
     // Never Twring's own lines, cues or approval prompts.
     if (this.cue !== undefined || this.turn?.approval !== undefined) return;
     const { scheduler, speech } = this.options;
@@ -917,9 +950,22 @@ export class ConversationController {
       this.duckSkipReason(true) ?? (speech.pause === undefined ? 'unsupported' : undefined);
     const generationId = this.turn?.generationId;
     if (skip !== undefined || generationId === undefined) {
-      if (skip !== undefined) {
+      if (skip !== undefined && !shadow) {
         this.log('voice_pause_skipped', { reason: skip, voice_ms: voice.voiceMs });
       }
+      return;
+    }
+    const heard = {
+      generation_id: generationId,
+      voice_ms: voice.voiceMs,
+      detect_ms: voice.detectMs,
+      ...(voice.speechProb !== undefined && { speech_prob: voice.speechProb }),
+      ...(voice.marginDb !== undefined && { margin_db: voice.marginDb }),
+      ...(sure && { sure: true }),
+    };
+    if (shadow) {
+      this.voiceDiag.wouldHold();
+      this.log('voice_hold_shadow', heard);
       return;
     }
     // The duck gives way to the pause: not a false duck.
@@ -927,20 +973,26 @@ export class ConversationController {
     speech.pause?.();
     this.voicePause = {
       generationId,
+      hold,
+      resumeMs: hold ? VOICE_HOLD_MS : VOICE_RESUME_MS,
       at: scheduler.now(),
       voiceMs: voice.voiceMs,
       stt: this.pendingBargeIn !== undefined,
       voiceEndedAt: undefined,
       cancelResume: undefined,
-      cancelCap: scheduler.setTimeout(() => this.resumeVoicePause('cap'), VOICE_PAUSE_MAX_MS),
+      cancelCap: scheduler.setTimeout(
+        () => this.resumeVoicePause('cap'),
+        hold ? VOICE_HOLD_MAX_MS : VOICE_PAUSE_MAX_MS,
+      ),
     };
     this.voiceDiag.paused();
-    this.log('voice_paused', {
-      generation_id: generationId,
-      voice_ms: voice.voiceMs,
-      detect_ms: voice.detectMs,
-      ...(voice.speechProb !== undefined && { speech_prob: voice.speechProb }),
-    });
+    this.log(hold ? 'voice_hold' : 'voice_paused', heard);
+    this.updateFloor();
+  }
+
+  /** Whether the phone now plays the agent on an Android loudspeaker with SPEAKER_HOLD set. */
+  setHold(mode: SpeakerHold): void {
+    this.speakerHold = mode;
   }
 
   /** The caller is loud again: no resume until their voice ends again. */
@@ -952,20 +1004,28 @@ export class ConversationController {
     pause.cancelResume = undefined;
   }
 
-  /** Resumes VOICE_RESUME_MS after the caller's voice ended, unless they talk again. */
+  /** Resumes `resumeMs` after the caller's voice ended, unless they talk again. */
   private resumeWhenQuiet(pause: VoicePause, reason: 'quiet' | 'discarded'): void {
     if (pause.voiceEndedAt === undefined) return; // still talking: their end of speech starts it
     const quietMs = this.options.scheduler.now() - pause.voiceEndedAt;
     pause.cancelResume?.();
     pause.cancelResume = this.options.scheduler.setTimeout(
-      () => this.resumeVoicePause(reason),
-      Math.max(0, VOICE_RESUME_MS - quietMs),
+      () => {
+        // The agent is silent, so no onset fires for what the caller said since: ask for it.
+        const loudAt = pause.hold ? this.options.speech.callerLoudAt?.() : undefined;
+        if (loudAt !== undefined && loudAt > (pause.voiceEndedAt ?? 0)) {
+          pause.voiceEndedAt = loudAt;
+          this.resumeWhenQuiet(pause, reason);
+        } else this.resumeVoicePause(reason);
+      },
+      Math.max(0, pause.resumeMs - quietMs),
     );
   }
 
   /**
    * The pause came to nothing (no word, noise, echo, a backchannel, or the cap): the answer plays
-   * on from where it paused. All but a backchannel count against the call's budget.
+   * on from where it paused. All but a backchannel count against the call's budget (a hold: its
+   * strikes in a row).
    */
   private resumeVoicePause(reason: 'quiet' | 'cap' | 'discarded' | 'echo' | 'backchannel'): void {
     const pause = this.voicePause;
@@ -974,16 +1034,24 @@ export class ConversationController {
     this.options.speech.resume?.();
     this.voiceDiag.resumed();
     const unconfirmed = reason !== 'backchannel';
-    if (unconfirmed) this.falseVoicePauses += 1;
+    if (pause.hold) this.holdStrikes = unconfirmed ? this.holdStrikes + 1 : 0;
+    else if (unconfirmed) this.falseVoicePauses += 1;
+    // The agent is audible again: what STT hears from here on may be echo.
+    if (this.utterance !== undefined) this.utterance.inHold = false;
     this.log('voice_resumed', {
       generation_id: pause.generationId,
       reason,
       paused_ms: Math.round(this.options.scheduler.now() - pause.at),
       false_voice_pauses: this.falseVoicePauses,
+      ...(pause.hold && { hold: true, hold_strikes: this.holdStrikes }),
     });
-    if (unconfirmed && this.falseVoicePauses === VOICE_PAUSE_FALSE_BUDGET) {
+    if (pause.hold && this.holdStrikes === VOICE_HOLD_STRIKES) {
+      this.log('voice_hold_disabled', { hold_strikes: this.holdStrikes });
+    }
+    if (!pause.hold && unconfirmed && this.falseVoicePauses === VOICE_PAUSE_FALSE_BUDGET) {
       this.log('voice_pause_disabled', { false_voice_pauses: this.falseVoicePauses });
     }
+    this.updateFloor();
   }
 
   /**
@@ -991,7 +1059,7 @@ export class ConversationController {
    * left to resume.
    */
   playbackStopped(): void {
-    this.clearVoicePause();
+    if (this.clearVoicePause()?.hold === true) this.updateFloor();
   }
 
   /** Drops the pause's timers and state (no resume). */
@@ -1157,7 +1225,7 @@ export class ConversationController {
     const tail = newWords(utterance.lastWords, words);
     utterance.lastWords = words;
     if (utterance.real || tail.length === 0) return;
-    if (utterance.audibleStart) {
+    if (this.mayBeEcho(utterance)) {
       const verdict = judgeTail(tail, this.extendSpans(utterance));
       if (verdict.echo) {
         this.endDuck('echo');
@@ -1373,6 +1441,7 @@ export class ConversationController {
     this.generationEnded(turn.generationId, false);
     this.clearGeneration(turn);
     this.options.speech.cancel('superseded');
+    this.updateFloor();
   }
 
   /**
@@ -1464,6 +1533,16 @@ export class ConversationController {
     }
   }
 
+  /** Only speech that started over the agent's voice, and not in the silence of a hold. */
+  private mayBeEcho(utterance: Utterance | undefined): utterance is Utterance {
+    const pause = this.voicePause;
+    if (utterance !== undefined && pause?.hold === true) {
+      const loudAt = this.options.speech.callerLoudAt?.();
+      if (loudAt !== undefined && loudAt - pause.at >= ECHO_TAIL_MS) utterance.inHold = true;
+    }
+    return utterance?.audibleStart === true && utterance.inHold !== true;
+  }
+
   private judgeEcho(
     text: string,
     utterance: Utterance,
@@ -1483,7 +1562,7 @@ export class ConversationController {
   /** Whether `userTurn` would drop these finished words as the agent's own voice, asked just before. */
   isOwnVoice(text: string): boolean {
     const { utterance } = this;
-    return utterance?.audibleStart === true && this.judgeEcho(text, utterance).echo;
+    return this.mayBeEcho(utterance) && this.judgeEcho(text, utterance).echo;
   }
 
   /** A committed user turn: sent to the agent exactly once, superseding any turn in progress. */
@@ -1504,7 +1583,7 @@ export class ConversationController {
         would_drop: verdict.echo && afterTail.sinceEndMs <= ECHO_AFTER_TAIL_SHADOW_MS,
       });
     }
-    if (utterance?.audibleStart === true) {
+    if (this.mayBeEcho(utterance)) {
       // An utterance that started over the agent's voice can be echo: it is, if nothing is left once
       // the leading run of the agent's audible words is stripped (never proved real by a partial),
       // or if it follows those words allowing for a misheard one (judgeCommit, even if proved real:
@@ -2844,6 +2923,7 @@ export class ConversationController {
     this.endDuck('barge_in');
     const source = pause === undefined ? 'stt' : 'voice';
     this.voiceDiag.bargeIn(source);
+    if (pause?.hold === true) this.holdStrikes = 0;
     this.log('barge_in', {
       turn_id: turn.id,
       generation_id: turn.generationId,
@@ -2851,6 +2931,7 @@ export class ConversationController {
       ...(pause !== undefined && {
         voice_ms: pause.voiceMs,
         pause_ms: Math.round(now - pause.at),
+        ...(pause.hold && { hold: true }),
       }),
       ...(onsetAt !== undefined && { detect_ms: Math.round(startedAt - onsetAt) }),
       confirm_ms: Math.round(this.options.scheduler.now() - startedAt),
@@ -3576,7 +3657,11 @@ export class ConversationController {
   private updateFloor(): void {
     const turn = this.turn;
     const next: Floor =
-      turn === undefined || this.callerHasFloor || turn.yielded || this.heldShort !== undefined
+      turn === undefined ||
+      this.callerHasFloor ||
+      turn.yielded ||
+      this.heldShort !== undefined ||
+      this.voicePause?.hold === true
         ? { floor: this.callerHasFloor ? 'user_speaking' : 'listening' }
         : turn.speaking
           ? { floor: 'agent_speaking', turn_id: turn.id }

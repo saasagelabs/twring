@@ -319,6 +319,7 @@ describe('loadGatewayEnv', () => {
       PRESENCE_ACK: 'on',
       PRESENCE_HEARD: 'on',
       SPEAKER_QUIET_DB: 0,
+      SPEAKER_HOLD: 'off',
       MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
       AGENT_TESTS_ENABLED: true,
@@ -592,6 +593,14 @@ describe('loadGatewayEnv', () => {
     expect(read('')).toBe(0);
     expect(read('6')).toBe(6);
     for (const bad of ['-1', '19', 'loud']) expect(() => read(bad)).toThrow(ConfigError);
+  });
+
+  it('leaves the loudspeaker hold off by default and takes only off, shadow and on (ADR-015)', () => {
+    const read = (text: string) =>
+      loadGatewayEnv(gatewayEnvFixture({ SPEAKER_HOLD: text })).SPEAKER_HOLD;
+    expect(read('')).toBe('off');
+    for (const mode of ['off', 'shadow', 'on']) expect(read(mode)).toBe(mode);
+    expect(() => read('true')).toThrow(ConfigError);
   });
 
   it('reads the microphone setup per phone model and refuses an unknown one', () => {

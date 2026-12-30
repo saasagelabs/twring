@@ -59,6 +59,24 @@ export const VOICE_PAUSE_MAX_MS = 6_000;
 /** Unconfirmed voice pauses per call; past this, voice pauses are off for the call. */
 export const VOICE_PAUSE_FALSE_BUDGET = 3;
 /**
+ * Loudspeaker hold (ADR-015, 2026-12-30), only while an Android phone plays the agent on its
+ * loudspeaker (SPEAKER_HOLD): the phone's echo canceller leaves 20 to 140 ms of each word said over
+ * the agent, never VOICE_CUT_MS. VOICE_SURE_MS of loud speech since an onset, at least
+ * VOICE_SURE_MARGIN_DB over the echo, holds the agent once the VAD is this sure of it.
+ */
+export type SpeakerHold = 'off' | 'shadow' | 'on';
+export const VOICE_SURE_THRESHOLD = 0.95;
+export const VOICE_SURE_MS = 40;
+/** The VAD runs behind the audio: it may be sure this long after the piece's last loud frame. */
+export const VOICE_SURE_LAG_MS = 200;
+export const VOICE_SURE_MARGIN_DB = 12;
+/** On that route every pause resumes this long after the caller's last loud frame... */
+export const VOICE_HOLD_MS = 3_000;
+/** ...and after this long whatever STT is doing. */
+export const VOICE_HOLD_MAX_MS = 8_000;
+/** Holds in a row that came to nothing; then the call is back to the ordinary voice pause. */
+export const VOICE_HOLD_STRIKES = 3;
+/**
  * Words that only acknowledge ("yeah", "mm-hmm"): said over a paused answer they resume it
  * instead of interrupting. Answer words ("yes", "sure", "right") are left out: they may answer
  * the agent's question.
@@ -136,6 +154,7 @@ export class DuckDetector {
   private readonly recent: { peak: number; loud: boolean }[] = [];
   private fired = false;
   private lastLoud = false;
+  private loudAt: number | undefined;
   private quietRun = 0;
   private frozen = false;
   /** Last time a full WARM_FRAMES of agent audio had gone out within WARM_WINDOW_MS. */
@@ -165,12 +184,26 @@ export class DuckDetector {
     return this.lastLoud;
   }
 
+  /** When a caller frame was last over the bar. */
+  lastLoudAt(): number | undefined {
+    return this.loudAt;
+  }
+
+  /**
+   * The agent goes on after a pause: still armed, however long it was. Past REARM_GRACE_MS the
+   * detector would warm up again and learn a caller who speaks at the resume as echo.
+   */
+  keepArmed(now: number): void {
+    if (this.warmAt !== undefined) this.warmAt = now;
+  }
+
   /** One caller frame. Returns the onset when the caller's voice just rose over the echo. */
   callerFrame(now: number, peakDbfs: number): CallerOnset | undefined {
     const floorDbfs = this.floorDbfs();
     const threshold = Math.max(MIN_ONSET_DBFS, floorDbfs + MARGIN_DB);
     const loud = peakDbfs > threshold;
     this.lastLoud = loud;
+    if (loud) this.loudAt = now;
     this.recent.push({ peak: peakDbfs, loud });
     if (this.recent.length > SNAPSHOT_FRAMES) this.recent.shift();
     if (this.fired) {

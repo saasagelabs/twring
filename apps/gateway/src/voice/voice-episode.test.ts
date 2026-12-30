@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ManualScheduler } from '../calls/testing';
-import { CallerVoiceDiagnostics, VoiceEpisodeTracker } from './voice-episode';
+import { CallerVoiceDiagnostics, VoiceEpisodeTracker, type SustainedVoice } from './voice-episode';
 
 /** Feeds `frames` 20 ms frames from `start`; returns the episode if one ended, and the next time. */
 function feed(
@@ -239,5 +239,89 @@ describe('VoiceEpisodeTracker speech gate (2026-12-06)', () => {
     const stats = tracker.close();
     expect(stats).not.toHaveProperty('speechMax');
     expect(stats?.speechMs).toBe(0);
+  });
+});
+
+describe('VoiceEpisodeTracker short pieces that are surely speech (setSure, 2026-12-30)', () => {
+  /** Frames of [count, loud, speech probability, peak]. The echo floor is -40. */
+  function run(pattern: [number, boolean, number | undefined, number?][], sure = true, peak = -20) {
+    const tracker = new VoiceEpisodeTracker();
+    tracker.setSure(sure);
+    tracker.onset(0, peak, -40);
+    let t = 0;
+    const hits: SustainedVoice[] = [];
+    for (const [frames, loud, prob, framePeak = peak] of pattern) {
+      for (let i = 0; i < frames; i += 1) {
+        tracker.frame(t, framePeak, loud, prob);
+        const s = tracker.sustained();
+        if (s !== undefined) hits.push(s);
+        t += 20;
+      }
+    }
+    return hits;
+  }
+
+  it('40 ms at 0.95 reports once, 20 ms does not', () => {
+    expect(
+      run([
+        [2, true, 0.95],
+        [30, false, 0.99],
+      ]),
+    ).toEqual([{ voiceMs: 40, detectMs: 20, speechProb: 0.95, sure: true, marginDb: 20 }]);
+    expect(
+      run([
+        [1, true, 1],
+        [30, false, 1],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('the detector may be sure up to 200 ms after the last loud frame, not 260 ms', () => {
+    const late = (quietFrames: number) =>
+      run([
+        [2, true, 0.6],
+        [quietFrames, false, 0.6],
+        [1, false, 0.95],
+        [10, false, 0.1],
+      ]);
+    expect(late(9)).toMatchObject([{ voiceMs: 40, detectMs: 220, speechProb: 0.95 }]);
+    expect(late(12)).toEqual([]);
+  });
+
+  it('sure on the first loud frame is enough once 40 ms came; 0.94 never is', () => {
+    expect(
+      run([
+        [1, true, 0.96],
+        [1, true, 0.6],
+      ]),
+    ).toMatchObject([{ voiceMs: 40, speechProb: 0.96 }]);
+    expect(run([[8, true, 0.94]])).toEqual([]);
+  });
+
+  it('frames the detector calls not speech do not count', () => {
+    expect(
+      run([
+        [6, true, 0.4],
+        [1, true, 0.97],
+        [20, false, 0.2],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('needs 12 dB over the echo floor', () => {
+    expect(run([[4, true, 0.99]], true, -29)).toEqual([]);
+    expect(run([[4, true, 0.99]], true, -28)).toMatchObject([{ marginDb: 12 }]);
+  });
+
+  it('a voice that goes on also reports at 200 ms, with the margin', () => {
+    expect(run([[12, true, 0.98]])).toEqual([
+      { voiceMs: 40, detectMs: 20, speechProb: 0.98, sure: true, marginDb: 20 },
+      { voiceMs: 200, detectMs: 180, speechProb: 0.98, marginDb: 20 },
+    ]);
+  });
+
+  it('is off unless asked for, and never without a speech detector', () => {
+    expect(run([[8, true, 0.99]], false)).toEqual([]);
+    expect(run([[8, true, undefined]])).toEqual([]);
   });
 });

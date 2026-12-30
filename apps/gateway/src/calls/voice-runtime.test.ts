@@ -1797,3 +1797,138 @@ describe('CallRuntime voice pause speech gate (ADR-015, 2026-12-06)', () => {
     expect(paused).not.toHaveProperty('speech_prob');
   });
 });
+
+describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
+  const frameOf = (value: number) => new Int16Array(SAMPLES_PER_FRAME).fill(value);
+  /** Frames numbered by level: frame i carries 300 * (i + 1). */
+  const numbered = (from: number, count: number) => {
+    const samples = new Int16Array(count * SAMPLES_PER_FRAME);
+    for (let i = 0; i < count; i += 1) {
+      samples.fill(300 * (from + i + 1), i * SAMPLES_PER_FRAME, (i + 1) * SAMPLES_PER_FRAME);
+    }
+    return new Uint8Array(samples.buffer);
+  };
+  type Info = { platform?: 'android' | 'ios'; route: 'speaker' | 'earpiece' | 'bluetooth' };
+  const SPEAKER: Info = { platform: 'android', route: 'speaker' };
+
+  async function answering(info: Info, speakerHold?: CallRuntimeOptions['speakerHold']) {
+    const detector: SpeechDetector = {
+      push: () => undefined,
+      probability: () => 0.98,
+      close: () => undefined,
+    };
+    const ctx = await started({
+      speechDetector: () => detector,
+      ...(speakerHold !== undefined && { speakerHold }),
+    });
+    const report = (next: Info) =>
+      ctx.transport.emit({ type: 'device_info', info: { v: 1, type: 'device_info', ...next } });
+    /** Caller frames in real time. */
+    const caller = async (frames: number, value: number) => {
+      for (let i = 0; i < frames; i += 1) {
+        ctx.transport.frame(frameOf(value));
+        ctx.scheduler.advance(20);
+      }
+      await flushMicrotasks();
+    };
+    /** What is left of a short word after the phone's echo canceller: 40 ms since its onset. */
+    const word = () => caller(4, 8_000);
+    const count = (event: string) => ctx.logger.names().filter((n) => n === event).length;
+    report(info);
+    ctx.stt.send({ type: 'turn_ended', turnIndex: 0, text: 'long' });
+    await flushMicrotasks();
+    ctx.tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(0, 80) });
+    await flushMicrotasks();
+    return { ...ctx, report, caller, word, count };
+  }
+
+  it('one short word silences the agent; it goes on 3 s later, nothing skipped or doubled', async () => {
+    const { transport, tts, caller, word, count } = await answering(SPEAKER, 'on');
+    await word();
+    expect(count('voice_hold')).toBe(1);
+    const before = transport.published.length;
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 20) });
+    await caller(148, 0);
+    expect(transport.published.length).toBe(before);
+    await caller(3, 0);
+    expect(count('voice_resumed')).toBe(1);
+    const gains = [1 / 3, 2 / 3];
+    const played = transport.published
+      .slice(before)
+      .map((f, k) => Math.round(f.at(-1)! / (300 * (gains[k] ?? 1))) - 1);
+    expect(played).toEqual(Array.from({ length: 30 }, (_, k) => 70 + k));
+  });
+
+  it('a second word later in the hold keeps the agent listening for 3 s more', async () => {
+    const { caller, word, count } = await answering(SPEAKER, 'on');
+    await word();
+    await caller(100, 0);
+    await caller(2, 8_000);
+    await caller(147, 0);
+    expect(count('voice_resumed')).toBe(0);
+    await caller(4, 0);
+    expect(count('voice_resumed')).toBe(1);
+  });
+
+  it('is still armed right after the agent goes on', async () => {
+    const { tts, caller, word, count } = await answering(SPEAKER, 'on');
+    await word();
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 20) });
+    await caller(151, 0);
+    expect(count('voice_resumed')).toBe(1);
+    await word();
+    expect(count('voice_hold')).toBe(2);
+  });
+
+  it('never on an iPhone, the earpiece, Bluetooth, an unknown phone, or when it is off', async () => {
+    for (const [info, mode] of [
+      [{ platform: 'ios', route: 'speaker' }, 'on'],
+      [{ platform: 'android', route: 'earpiece' }, 'on'],
+      [{ platform: 'android', route: 'bluetooth' }, 'on'],
+      [{ route: 'speaker' }, 'on'],
+      [SPEAKER, 'off'],
+      [SPEAKER, undefined],
+    ] as const) {
+      const { caller, word, count } = await answering(info, mode);
+      await word();
+      expect(count('voice_hold') + count('voice_hold_shadow') + count('voice_paused')).toBe(0);
+      expect(count('barge_in_ducked')).toBe(1);
+      // A voice of 200 ms pauses for 1 s, as before.
+      await caller(8, 8_000);
+      expect(count('voice_paused')).toBe(1);
+      await caller(51, 0);
+      expect(count('voice_resumed')).toBe(1);
+    }
+  });
+
+  it('follows a route change in the middle of the call, also past the capped reports', async () => {
+    const { tts, report, caller, word, count } = await answering(SPEAKER, 'on');
+    for (let i = 0; i < 60; i += 1) report(SPEAKER);
+    report({ platform: 'android', route: 'earpiece' });
+    await word();
+    expect(count('voice_hold')).toBe(0);
+    await caller(20, 0); // the detector re-arms
+    report(SPEAKER);
+    tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 60) });
+    await flushMicrotasks();
+    await word();
+    expect(count('voice_hold')).toBe(1);
+  });
+
+  it('shadow changes no audio', async () => {
+    const run = async (mode: 'off' | 'shadow') => {
+      const { transport, tts, caller, word, count } = await answering(SPEAKER, mode);
+      await word();
+      await caller(40, 0);
+      tts.send({ type: 'audio', generationId: 'gen_1', bytes: numbered(80, 20) });
+      await caller(12, 8_000);
+      await caller(80, 0);
+      return { published: transport.published, clears: transport.clearCount, count };
+    };
+    const off = await run('off');
+    const shadow = await run('shadow');
+    expect(shadow.count('voice_hold_shadow')).toBeGreaterThan(0);
+    expect(shadow.published).toEqual(off.published);
+    expect(shadow.clears).toBe(off.clears);
+  });
+});

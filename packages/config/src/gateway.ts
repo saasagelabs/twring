@@ -433,6 +433,11 @@ export const gatewayEnvSchema = z
      */
     SPEAKER_QUIET_DB: z.coerce.number().min(0).max(18).default(0),
     /**
+     * One short word silences the agent on an Android loudspeaker, and it listens for 3 s before it
+     * goes on (ADR-015). `shadow` only logs when it would have.
+     */
+    SPEAKER_HOLD: z.enum(['off', 'shadow', 'on']).default('off'),
+    /**
      * The microphone setup per Android model (ADR-075): `moto g86 power 5G=vr;*=vc_nogain`, names as
      * in `call_route`, `*` for every other phone. A phone uses it from its next start.
      */

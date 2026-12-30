@@ -66,6 +66,7 @@ export interface CallRegistryOptions {
         | 'SHORT_TURN_HOLD_MS'
         | 'MIC_PROFILES'
         | 'SPEAKER_QUIET_DB'
+        | 'SPEAKER_HOLD'
       >
     > &
     RateEnv;
@@ -802,6 +803,7 @@ export class CallRegistry {
       acknowledge: env.PRESENCE_ACK !== 'off',
       heardLine: env.PRESENCE_HEARD !== 'off',
       speakerQuietDb: env.SPEAKER_QUIET_DB ?? 0,
+      speakerHold: env.SPEAKER_HOLD ?? 'off',
       ...(env.MIC_PROFILES !== undefined && { micProfiles: env.MIC_PROFILES }),
       sharedAgent: agent?.sessionScope !== undefined,
       ...(env.SHORT_TURN_HOLD_MS !== undefined && { shortTurnHoldMs: env.SHORT_TURN_HOLD_MS }),

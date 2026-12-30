@@ -26,7 +26,13 @@ import { SttAudioCapture } from '../audio/capture';
 import { ConversationController } from '../conversation/controller';
 import type { LineLanguage } from '../conversation/lines';
 import { toSafeError } from '../redact';
-import { DUCK_GAIN, DuckDetector, UNDUCK_RAMP_FRAMES, applyGain } from '../voice/duck';
+import {
+  DUCK_GAIN,
+  DuckDetector,
+  UNDUCK_RAMP_FRAMES,
+  applyGain,
+  type SpeakerHold,
+} from '../voice/duck';
 import { VoiceEpisodeTracker } from '../voice/voice-episode';
 import { VoicePipeline } from '../voice/pipeline';
 import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice/types';
@@ -198,6 +204,8 @@ export interface CallRuntimeOptions {
   heardLine?: boolean;
   /** How many dB quieter the agent plays on an Android loudspeaker (ADR-015); 0 or absent is off. */
   speakerQuietDb?: number;
+  /** One short word silences the agent on an Android loudspeaker (ADR-015); absent is off. */
+  speakerHold?: SpeakerHold;
   /** The microphone setup by Android model, `*` for the rest (ADR-075). */
   micProfiles?: ReadonlyMap<string, MicProfile>;
   /** Self-hosted: the agent runs on the computer of its owner, who is not this caller. */
@@ -308,6 +316,8 @@ export class CallRuntime {
   private firstCallerFrameLogged = false;
   private firstDevice: DeviceInfoMessage | undefined;
   private lastRoute: string | undefined;
+  /** `speakerHold` while the phone plays the agent on an Android loudspeaker, else off. */
+  private speakerHold: SpeakerHold = 'off';
   private deviceReports = 0;
   private windowFrames = 0;
   private windowPeak = SILENCE_DBFS;
@@ -551,11 +561,12 @@ export class CallRuntime {
    */
   private onDeviceInfo(info: DeviceInfoMessage): void {
     // Before the cap on reports: that is for the log, the level always follows the phone.
-    const quietDb =
-      info.platform === 'android' && info.route === 'speaker'
-        ? (this.options.speakerQuietDb ?? 0)
-        : 0;
+    const loudspeaker = info.platform === 'android' && info.route === 'speaker';
+    const quietDb = loudspeaker ? (this.options.speakerQuietDb ?? 0) : 0;
     this.routeGainTarget = 10 ** (-quietDb / 20);
+    this.speakerHold = loudspeaker ? (this.options.speakerHold ?? 'off') : 'off';
+    this.voiceEpisode.setSure(this.speakerHold !== 'off');
+    this.conversation?.setHold(this.speakerHold);
     if (this.deviceReports >= MAX_DEVICE_REPORTS) return;
     this.deviceReports += 1;
     if (this.firstDevice === undefined) {
@@ -767,9 +778,10 @@ export class CallRuntime {
         this.duckDetector.lastFrameLoud(),
         this.speechDetector?.probability(),
       );
-      if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
+      // The pause first: ended on the same frame (the episode cap), it must still see its end.
       const sustained = this.voiceEpisode.sustained();
       if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
+      if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
       if (wasActive && !this.duckDetector.callerActive()) this.conversation?.callerQuiet();
     }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
@@ -893,6 +905,7 @@ export class CallRuntime {
         unduck: (falseOnset) => this.unduckOutput(falseOnset),
         duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         callerActive: () => this.duckDetector?.callerActive() === true,
+        callerLoudAt: () => this.duckDetector?.lastLoudAt(),
         callerVoiceMs: () => this.voiceEpisode.voiceMs(),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
@@ -903,6 +916,7 @@ export class CallRuntime {
     });
     this.voice = pipeline;
     this.conversation = conversation;
+    conversation.setHold(this.speakerHold);
     this.languageDetect = voice.stt.attachCall?.({
       callId,
       agentAudible: () => conversation.agentIsAudible(),
@@ -1241,6 +1255,7 @@ export class CallRuntime {
     this.paused = false;
     this.gain = 0;
     this.gainTarget = 1;
+    this.duckDetector?.keepArmed(this.options.scheduler.now());
     this.rampFrom = 0;
     void this.pump();
   }

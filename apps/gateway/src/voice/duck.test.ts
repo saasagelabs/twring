@@ -200,3 +200,32 @@ describe('applyGain', () => {
     expect(Array.from(flat)).toEqual([32767, -32768]);
   });
 });
+
+describe('DuckDetector.keepArmed (loudspeaker hold, 2026-12-30)', () => {
+  function afterPause(keep: boolean) {
+    const detector = new DuckDetector();
+    const { t } = play(detector, 0, 60, -50);
+    const resume = t + 3_000;
+    if (keep) detector.keepArmed(resume);
+    return play(detector, resume, 5, -10).onsets;
+  }
+
+  it('a caller who speaks as the agent goes on after 3 s is heard, not learned as echo', () => {
+    expect(afterPause(true)).toHaveLength(1);
+    expect(afterPause(false)).toEqual([]);
+  });
+
+  it('does not arm a detector that never measured the echo', () => {
+    const detector = new DuckDetector();
+    detector.keepArmed(0);
+    expect(play(detector, 0, 20, -5).onsets).toEqual([]);
+  });
+
+  it('remembers when the caller was last loud, with or without an onset', () => {
+    const detector = new DuckDetector();
+    expect(detector.lastLoudAt()).toBeUndefined();
+    detector.callerFrame(100, -10);
+    detector.callerFrame(120, -60);
+    expect(detector.lastLoudAt()).toBe(100);
+  });
+});
