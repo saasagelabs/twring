@@ -9,7 +9,8 @@
 #                                 let people you add use them)
 #   twring register               register this server again with the ring service (after a move)
 #   twring audio check [--full]   can phones reach call audio (--full: also 7882/udp)
-#   twring update                 newest version of your track, with automatic roll back
+#   twring update                 newest version of your track, with Caddy, LiveKit and this
+#                                 command, with automatic roll back
 #   twring backup [file]          encrypted backup of everything (asks for a passphrase)
 #   twring restore <file>         bring a backup back
 #   twring logs                   the server's recent logs
@@ -22,6 +23,7 @@ ROOT="${TWRING_ROOT:-/opt/twring}"
 BIN_DIR="${TWRING_BIN_DIR:-/usr/local/bin}"
 VERSIONS_URL="https://twring.com/selfhost/versions.json"
 CONNECT_URL="https://twring.com/downloads/twring-connect.mjs"
+KIT_URL="https://twring.com/selfhost/kit.tar.gz"
 REPO="ghcr.io/saasagelabs/twring"
 VOLUME="twring_twring-data"
 YES=no
@@ -613,8 +615,9 @@ link_hint() {
   fi
 }
 
-# What an update cut off by a power loss left behind.
-STARTS=yes
+# What an update cut off by a power loss left behind. (Handed on when update_command starts the
+# newer command.)
+STARTS=${TWRING_UPDATE_STARTS:-yes}
 finish_cut_update() {
   if [ ! -f "$ROOT/rollback/data.tar" ]; then
     rm -f "$ROOT/rollback/restoring"
@@ -646,6 +649,92 @@ finish_cut_update() {
   say "The version it installed does not start. A copy of the data from before it is kept, unencrypted, in $aside: delete it once all is well."
 }
 
+# The published kit (the templates and this command), checked, in $WORK/kit.
+get_kit() {
+  kit_digest=$(json_digest kit)
+  [ -n "$kit_digest" ] || die "The published version list has no installer kit. Nothing was changed."
+  new_work
+  fetch "$KIT_URL" -o "$WORK/kit.tar.gz" || die "Could not download the installer kit. Nothing was changed."
+  [ "sha256:$(file_sha256 "$WORK/kit.tar.gz")" = "$kit_digest" ] ||
+    die "The installer kit does not match its published checksum. Nothing was changed. Try again in a minute."
+  mkdir "$WORK/kit"
+  tar -xzf "$WORK/kit.tar.gz" -C "$WORK/kit" || die "The installer kit could not be opened. Nothing was changed."
+}
+
+# This command first: a newer one may know steps this one does not. Hands the update over to it.
+# It stays if the server is rolled back: it works with older versions too.
+update_command() {
+  cmp -s "$WORK/kit/twring" "$BIN_DIR/twring" && return 0
+  # Beside the old one, so the swap is a rename: the shell running this file keeps the old one.
+  if ! { cp "$WORK/kit/twring" "$BIN_DIR/twring.new" && chmod 755 "$BIN_DIR/twring.new" &&
+    mv -f "$BIN_DIR/twring.new" "$BIN_DIR/twring"; } 2>/dev/null; then
+    rm -f "$BIN_DIR/twring.new" 2>/dev/null || true
+    say "Could not renew the twring command in $BIN_DIR. Going on with the one here."
+    return 0
+  fi
+  say "Renewed the twring command."
+  # exec runs no EXIT trap.
+  cleanup
+  TWRING_UPDATE_STARTS=$STARTS exec sh "$BIN_DIR/twring" update
+}
+
+# The image $1 in the compose file $2, when its line is as the installer writes it: a version and
+# its digest.
+pinned() {
+  sed -n "s|^ *image: \($1:v\{0,1\}[0-9][0-9.]*@sha256:[0-9a-f]\{64\}\) *\$|\1|p" "$2" | head -n 1
+}
+
+# Whether version $1 is newer than $2, compared as numbers.
+newer() {
+  printf '%s %s\n' "$1" "$2" | awk '{
+    split($1, a, "."); split($2, b, ".")
+    for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit !(a[i] + 0 > b[i] + 0)
+    exit 1
+  }'
+}
+
+tag_of() {
+  tag=${1#*:}
+  tag=${tag%@*}
+  printf '%s' "${tag#v}"
+}
+
+# Caddy and LiveKit as the kit pins them, into $WORK/images.sed. An image the owner chose
+# themselves (no digest, or a newer version) stays.
+CADDY_CHANGES=no
+other_images() {
+  : >"$WORK/images.sed"
+  for name in caddy livekit/livekit-server; do
+    now=$(pinned "$name" "$ROOT/compose.yml")
+    next=$(pinned "$name" "$WORK/kit/compose.own.yml")
+    if [ -z "$now" ] || [ -z "$next" ] || [ "$now" = "$next" ]; then continue; fi
+    if newer "$(tag_of "$now")" "$(tag_of "$next")"; then continue; fi
+    say "Downloading $name $(tag_of "$next")..."
+    # Docker itself refuses content that does not match the digest.
+    docker pull "$next" >/dev/null || die "Could not download $name. Nothing was changed."
+    printf 's|image: %s|image: %s|\n' "$now" "$next" >>"$WORK/images.sed"
+    [ "$name" != caddy ] || CADDY_CHANGES=yes
+  done
+}
+
+# Whether Caddy takes connections. The server's own ready check does not go through it.
+wait_caddy() {
+  tries=$(($1 / 2))
+  while [ "$tries" -gt 0 ]; do
+    if dc exec -T twring node -e "const s=require('node:net').connect(443,'caddy',()=>process.exit(0));s.on('error',()=>process.exit(1));s.setTimeout(3000,()=>process.exit(1))" >/dev/null 2>&1 </dev/null; then
+      return 0
+    fi
+    tries=$((tries - 1))
+    sleep 2
+  done
+  return 1
+}
+
+update_ready() {
+  wait_ready 60 || return 1
+  [ "$CADDY_CHANGES" = no ] || wait_caddy 30
+}
+
 cmd_update() {
   finish_cut_update
   version=${TWRING_VERSION_OVERRIDE:-$TWRING_VERSION}
@@ -656,7 +745,10 @@ cmd_update() {
   digest=$(json_digest "$version")
   [ -n "$digest" ] || die "Version $version is not published."
   new_image="$REPO@$digest"
-  if [ "$new_image" = "$TWRING_IMAGE" ]; then
+  get_kit
+  update_command
+  other_images
+  if [ "$new_image" = "$TWRING_IMAGE" ] && [ ! -s "$WORK/images.sed" ]; then
     [ "$STARTS" = yes ] || die "Twring $version is the newest, but it does not start. See: twring logs"
     say "Twring is up to date ($version)."
     link_hint
@@ -685,13 +777,14 @@ cmd_update() {
   sync
   RECOVER=rollback
 
-  sed "s|image: '$TWRING_IMAGE'|image: '$new_image'|" "$ROOT/rollback/compose.yml" >"$ROOT/compose.yml.new"
+  sed -e "s|image: '$TWRING_IMAGE'|image: '$new_image'|" -f "$WORK/images.sed" \
+    "$ROOT/rollback/compose.yml" >"$ROOT/compose.yml.new"
   mv "$ROOT/compose.yml.new" "$ROOT/compose.yml"
   sed "s|^TWRING_IMAGE=.*|TWRING_IMAGE='$new_image'|" "$ROOT/rollback/install.conf" >"$ROOT/install.conf.new"
   chmod 600 "$ROOT/install.conf.new"
   mv "$ROOT/install.conf.new" "$ROOT/install.conf"
   dc up -d >/dev/null 2>&1 || true
-  if wait_ready 60; then
+  if update_ready; then
     RECOVER=none
     # The copy is only for going back; it holds the data unencrypted, so it goes now.
     rm -f "$ROOT/rollback/data.tar"
@@ -781,6 +874,6 @@ case $command in
   stop) load && dc stop && say "Twring is stopped." ;;
   register) load && whole_data && cmd_register ;;
   uninstall) load && cmd_uninstall "$@" ;;
-  '' | help | --help | -h) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  '' | help | --help | -h) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "Unknown command $command. Run twring help." ;;
 esac

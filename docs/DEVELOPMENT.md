@@ -307,6 +307,8 @@ The rules are validated by `@twring/config`:
 
 GitHub Actions runs everything. Public repositories get the Linux and macOS runners free, private ones do not. App builds never run on pull requests: collect the day's app changes and build each platform at most once a day.
 
+Every action in a workflow is pinned to a full commit with its version beside it, because a tag can be moved to other code; `pnpm lint` fails on one that is not. To update one, take the commit of the new release tag.
+
 | Workflow | Runs on | What it does | Output |
 | --- | --- | --- | --- |
 | `verify.yml` | every pull request to `main` | frozen install, audit, format, lint, typecheck, unit and integration tests, gateway build plus HTTP smoke test, expo-doctor | None |

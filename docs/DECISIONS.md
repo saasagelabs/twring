@@ -3003,8 +3003,8 @@ the Agents screen from `GET /v1/me/notice`.
 
 - The app's line does not know the version a server is held to. One held to an exact version, or to an
   older major, still hears of a newer release, and `twring update` stays on what was chosen.
-- `twring update` replaces the server image, not the `twring` command, so a server installed before this
-  gets the app's line after its next update but not the line in `twring status`.
+- A server whose `twring` command is older than ADR-078 gets the app's line after its next update, but
+  the line in `twring status` only once its command was renewed.
 
 ### Rollback
 
@@ -3326,3 +3326,37 @@ the first message shows the note there.
 ### Migration / rollback
 
 Set `PRESENCE_GREETING=off` in `gateway.env` and restart the gateway; `PRESENCE_CUES=off` turns it off too.
+
+## ADR-078: `twring update` renews everything Twring installed (2026-12-31)
+
+**Status:** Accepted for 1.2.0.
+
+### Context
+
+On a self-hosted server `twring update` replaced the Twring image only. Caddy, LiveKit and the `twring`
+command itself stayed as they were on the day of the install.
+
+### Decision
+
+- `twring update` downloads the installer kit and checks it against its digest in `versions.json`, as the
+  installer does. If the kit's `twring` command is another one, it takes its place and does the update.
+  Any later change to an install can so be a step in that command.
+- Caddy and LiveKit move to the versions and digests in the kit's `compose.own.yml`. Only a line as the
+  installer wrote it changes, and never to an older version: an image the owner chose stays.
+- They are part of the same roll back. When Caddy changes, it must also take connections for the update to
+  count as good. The renewed command stays after a roll back.
+- On a machine that has Twring already, the installer renews the `twring` command and nothing else. That is
+  the one step for servers installed before this.
+- A new Caddy or LiveKit version ships together with a new Twring image version: the notice of ADR-071 looks
+  at image versions only. CI checks that the pinned Caddy accepts our Caddyfile.
+
+### Known limits
+
+- `compose.yml` and the `Caddyfile` are not rewritten from the templates: owners may have changed them.
+- Whoever controls twring.com can change what `twring update` runs as root, as with the installer. The
+  update stays something the owner starts.
+
+### Rollback
+
+Publish a kit with the previous `twring` command and image lines. Servers that updated keep the newer Caddy
+and LiveKit.

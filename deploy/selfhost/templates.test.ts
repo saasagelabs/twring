@@ -90,10 +90,13 @@ describe('compose.own.yml (own audio)', () => {
     expect(Object.keys(own.services).sort()).toEqual(['caddy', 'livekit', 'twring']);
   });
 
-  it('pins the gateway image by digest and the others by version', () => {
+  // The form `twring update` looks for (`pinned` in the twring command).
+  it('pins every image by digest, Caddy and LiveKit with their version', () => {
     expect(own.services.twring!.image).toBe(IMAGE);
-    expect(own.services.caddy!.image).toMatch(/^caddy:\d+\.\d+\.\d+/);
-    expect(own.services.livekit!.image).toMatch(/^livekit\/livekit-server:v\d+\.\d+\.\d+/);
+    expect(own.services.caddy!.image).toMatch(/^caddy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
+    expect(own.services.livekit!.image).toMatch(
+      /^livekit\/livekit-server:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/,
+    );
   });
 
   it('publishes 80/443 on Caddy and 7881/tcp, 7882/udp on LiveKit only', () => {

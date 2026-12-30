@@ -18,7 +18,7 @@
 #
 # It never installs Docker, never pipes another remote script, verifies the image digest, keeps
 # every secret out of the terminal and out of command lines, and never touches an existing
-# install (it offers `twring update` instead).
+# install: there it only renews the twring command, and points to `twring update`.
 #
 # Everything runs inside main, called on the last line: a download cut short runs nothing, and
 # no command started by the installer can read the rest of the script from stdin.
@@ -324,6 +324,51 @@ check_web_ports() {
   fi
 }
 
+# The templates and the twring command: the published kit, checked, unless --local-kit asks for
+# the kit beside this script, and then only from a folder (and files) only root can change.
+get_kit() {
+  KIT=""
+  if [ "$LOCAL_KIT" = yes ]; then
+    case $0 in */install.sh | install.sh) ;; *) die "--local-kit needs install.sh run as a file, not piped." ;; esac
+    dir=$(dirname "$0")
+    root_only "$dir" || die "--local-kit: $dir is not root's alone (others can change it). Nothing was installed."
+    for name in compose.own.yml compose.twring.yml Caddyfile.tmpl livekit.yaml.tmpl twring; do
+      [ -f "$dir/$name" ] || die "--local-kit: $dir/$name is missing."
+      root_only "$dir/$name" || die "--local-kit: $dir/$name is not root's alone (others can change it). Nothing was installed."
+    done
+    KIT=$dir
+  fi
+  if [ -z "$KIT" ]; then
+    KIT_DIGEST=$(json_digest kit)
+    [ -n "$KIT_DIGEST" ] || die "The published version list has no installer kit."
+    fetch "$KIT_URL" -o "$WORK/kit.tar.gz" || die "Could not download the installer kit."
+    [ "sha256:$(file_sha256 "$WORK/kit.tar.gz")" = "$KIT_DIGEST" ] ||
+      die "The installer kit does not match its published checksum. Nothing was installed."
+    mkdir "$WORK/kit"
+    tar -xzf "$WORK/kit.tar.gz" -C "$WORK/kit"
+    KIT="$WORK/kit"
+  fi
+}
+
+# Puts the kit's twring command in place, in one step.
+put_command() {
+  mkdir -p "$BIN_DIR" &&
+    cp "$KIT/twring" "$BIN_DIR/twring.new" &&
+    chmod 755 "$BIN_DIR/twring.new" &&
+    mv "$BIN_DIR/twring.new" "$BIN_DIR/twring"
+}
+
+# On a machine that has Twring already: only the command, so `twring update` knows every step.
+renew_command() (
+  WORK=$(mktemp -d) || die "Could not make a temporary folder."
+  trap 'rm -rf "$WORK"' EXIT
+  VERSIONS=$(fetch "$VERSIONS_URL") || die "Could not reach twring.com to renew the twring command."
+  get_kit
+  if cmp -s "$KIT/twring" "$BIN_DIR/twring"; then exit 0; fi
+  put_command || die "Could not write $BIN_DIR/twring."
+  say "Renewed the twring command."
+)
+
 main() {
   for arg in "$@"; do
     case $arg in
@@ -352,7 +397,8 @@ main() {
   # --- 2a. Never touch an existing install ------------------------------------------------------
 
   if [ -f "$ROOT/twring.env" ]; then
-    say "Twring is already installed here ($ROOT). Nothing was changed."
+    say "Twring is already installed here ($ROOT). The server and its data were not changed."
+    renew_command || true
     say "To move to the newest version, run: twring update"
     exit 0
   fi
@@ -408,29 +454,7 @@ main() {
   [ -n "$DIGEST" ] || die "Version $TWRING_VERSION is not published. Leave TWRING_VERSION unset for the newest."
   IMAGE="$REPO@$DIGEST"
 
-  # The templates and the twring command: the published kit, checked, unless --local-kit asks for
-  # the kit beside this script, and then only from a folder (and files) only root can change.
-  KIT=""
-  if [ "$LOCAL_KIT" = yes ]; then
-    case $0 in */install.sh | install.sh) ;; *) die "--local-kit needs install.sh run as a file, not piped." ;; esac
-    dir=$(dirname "$0")
-    root_only "$dir" || die "--local-kit: $dir is not root's alone (others can change it). Nothing was installed."
-    for name in compose.own.yml compose.twring.yml Caddyfile.tmpl livekit.yaml.tmpl twring; do
-      [ -f "$dir/$name" ] || die "--local-kit: $dir/$name is missing."
-      root_only "$dir/$name" || die "--local-kit: $dir/$name is not root's alone (others can change it). Nothing was installed."
-    done
-    KIT=$dir
-  fi
-  if [ -z "$KIT" ]; then
-    KIT_DIGEST=$(json_digest kit)
-    [ -n "$KIT_DIGEST" ] || die "The published version list has no installer kit."
-    fetch "$KIT_URL" -o "$WORK/kit.tar.gz" || die "Could not download the installer kit."
-    [ "sha256:$(file_sha256 "$WORK/kit.tar.gz")" = "$KIT_DIGEST" ] ||
-      die "The installer kit does not match its published checksum. Nothing was installed."
-    mkdir "$WORK/kit"
-    tar -xzf "$WORK/kit.tar.gz" -C "$WORK/kit"
-    KIT="$WORK/kit"
-  fi
+  get_kit
 
   say "Downloading Twring $TWRING_VERSION ($DIGEST)..."
   docker pull "$IMAGE" >/dev/null || die "Could not download the Twring image."
@@ -632,10 +656,7 @@ main() {
 
   # --- 12. The twring command (before starting, so every later step and recovery can use it) --
 
-  mkdir -p "$BIN_DIR"
-  cp "$KIT/twring" "$BIN_DIR/twring.new"
-  chmod 755 "$BIN_DIR/twring.new"
-  mv "$BIN_DIR/twring.new" "$BIN_DIR/twring"
+  put_command
   say "Installed the twring command ($BIN_DIR/twring)."
   # From here the install exists (twring start, twring uninstall), so it keeps its registration.
   INSTALLED=yes

@@ -403,8 +403,8 @@ need it, the audio service. The operator guide is https://twring.com/self-hostin
 
 ### Installer
 
-- The Twring image is pinned by digest. Caddy and LiveKit are pinned by tag until the first VPS
-  smoke test records their digests.
+- The Twring image is pinned by digest. Caddy and LiveKit are pinned by version and digest.
+  `twring update` renews all three and the `twring` command from the checked kit (ADR-078).
 - `install.sh` never installs Docker and never pipes another remote script; it uses
   `curl --proto '=https' --tlsv1.2`, digest-pinned images and a kit checked against
   `selfhost/versions.json`, and is safe under `curl | sh` (everything runs from `main`).

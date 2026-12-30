@@ -63,7 +63,7 @@ jobs:
       EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID }}
       EXPO_PUBLIC_SENTRY_DSN: ${{ secrets.EXPO_PUBLIC_SENTRY_DSN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/heads/${{ inputs.from }}
           persist-credentials: false
@@ -79,10 +79,10 @@ jobs:
           IOS_STAGING_APPSTORE_PROFILE_BASE64: ${{ secrets.IOS_STAGING_APPSTORE_PROFILE_BASE64 }}
           IOS_STAGING_APPSTORE_NSE_PROFILE_BASE64: ${{ secrets.IOS_STAGING_APPSTORE_NSE_PROFILE_BASE64 }}
         run: bash apps/mobile/scripts/ios-testflight.sh check-env
-      - uses: maxim-lobanov/setup-xcode@v1.6.0
+      - uses: maxim-lobanov/setup-xcode@60606e260d2fc5762a71e64e74b2174e8ea3c8bd # v1.6.0
         with:
           xcode-version: '27.1'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - name: Enable pnpm (corepack)
@@ -91,7 +91,7 @@ jobs:
           echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
           xcodebuild -version
       - name: Cache pnpm store and pods
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ${{ env.PNPM_STORE }}
@@ -129,7 +129,7 @@ jobs:
         run: bash apps/mobile/scripts/ios-testflight.sh upload
       - name: Keep logs and symbols
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-testflight-${{ inputs.app }}-logs-and-symbols
           retention-days: 14

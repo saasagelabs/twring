@@ -207,6 +207,30 @@ describe.skipIf(!canRun)('install.sh', { timeout: 60_000 }, () => {
     expect(b.docker()).toHaveLength(0);
   });
 
+  it('on an existing install renews only the twring command, from the checked kit', () => {
+    const b = box();
+    mkdirSync(b.root, { recursive: true });
+    mkdirSync(b.binDir, { recursive: true });
+    writeFileSync(`${b.root}/twring.env`, 'TWRING_ADMIN_TOKEN=keep-me\n');
+    writeFileSync(`${b.binDir}/twring`, 'an older command');
+    const kept = (env: Record<string, string>) => {
+      const { status, out } = b.run(INSTALL, ['--yes'], env);
+      expect(status).toBe(0);
+      expect(out).toContain('twring update');
+      expect(readFileSync(`${b.binDir}/twring`, 'utf8')).toBe('an older command');
+    };
+    kept({ STUB_VERSIONS: '' });
+    kept({ STUB_VERSIONS: versions(OLD, { kit: NEW }) });
+
+    const { status, out } = b.run(INSTALL, ['--yes']);
+    expect(status).toBe(0);
+    expect(out).toContain('Renewed the twring command');
+    expect(sha(`${b.binDir}/twring`)).toBe(sha(TWRING));
+    expect(readFileSync(`${b.root}/twring.env`, 'utf8')).toBe('TWRING_ADMIN_TOKEN=keep-me\n');
+    expect(b.docker()).toHaveLength(0);
+    expect(b.run(INSTALL, ['--yes']).out).not.toContain('Renewed');
+  });
+
   it('stops when the pulled image does not match the published digest', () => {
     const b = box();
     const { status, out } = b.run(INSTALL, ['--yes'], { ...BASE_ENV, STUB_DIGEST_MISMATCH: '1' });
@@ -926,6 +950,8 @@ describe.skipIf(!canRun)('agent linking as a person, not root', { timeout: 60_00
 function installed() {
   const b = box();
   mkdirSync(b.root, { recursive: true });
+  mkdirSync(b.binDir, { recursive: true });
+  copyFileSync(TWRING, `${b.binDir}/twring`);
   writeFileSync(`${b.root}/twring.env`, 'TWRING_ADMIN_TOKEN=x\n');
   writeFileSync(
     `${b.root}/install.conf`,
@@ -1226,6 +1252,124 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(status).toBe(0);
     expect(out).toContain('up to date');
     expect(b.docker().some((c) => c.args[0] === 'pull')).toBe(false);
+  });
+
+  describe('update and the rest of the kit', () => {
+    const kitImage = (name: string) =>
+      new RegExp(`image: (${name}:\\S+)`).exec(readFileSync(`${HERE}compose.own.yml`, 'utf8'))![1]!;
+    const CADDY = kitImage('caddy');
+    const LIVEKIT = kitImage('livekit/livekit-server');
+    const old = (name: string) => `${name}@sha256:${'e'.repeat(64)}`;
+    const compose = (b: ReturnType<typeof installed>) =>
+      readFileSync(`${b.root}/compose.yml`, 'utf8');
+    /** A server whose compose file also has these Caddy and LiveKit images. */
+    const withImages = (caddy: string, livekit: string) => {
+      const b = installed();
+      writeFileSync(
+        `${b.root}/compose.yml`,
+        `${compose(b)}  caddy:\n    image: ${caddy}\n  livekit:\n    image: ${livekit}\n`,
+      );
+      return b;
+    };
+    const pulls = (b: ReturnType<typeof installed>) =>
+      b
+        .docker()
+        .filter((c) => c.args[0] === 'pull')
+        .map((c) => c.args[1]);
+
+    it('brings Caddy and LiveKit to the versions of the kit, also when Twring is the newest', () => {
+      for (const latest of [NEW, OLD]) {
+        const b = withImages(old('caddy:2.9.10'), old('livekit/livekit-server:v1.9.0'));
+        const { status, out } = b.run(TWRING, ['update'], { STUB_VERSIONS: versions(latest) });
+        expect(out).toContain('Updated to latest');
+        expect(status).toBe(0);
+        expect(compose(b)).toBe(
+          `services:\n  twring:\n    image: '${REPO}@${latest}'\n  caddy:\n    image: ${CADDY}\n  livekit:\n    image: ${LIVEKIT}\n`,
+        );
+        expect(pulls(b)).toEqual(expect.arrayContaining([CADDY, LIVEKIT]));
+        expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+        const again = b.run(TWRING, ['update'], { STUB_VERSIONS: versions(latest) });
+        expect(again.out).toContain('up to date');
+      }
+    });
+
+    it('leaves an image the owner chose: a newer version, or one without a digest', () => {
+      const b = withImages(old('caddy:99.0.0'), 'livekit/livekit-server:v1.9.0');
+      const before = compose(b);
+      const { status, out } = b.run(TWRING, ['update']);
+      expect(status).toBe(0);
+      expect(out).toContain('up to date');
+      expect(compose(b)).toBe(before);
+      expect(pulls(b)).toEqual([]);
+    });
+
+    it('goes back to the old Caddy when the new one takes no connections', () => {
+      const b = withImages(old('caddy:2.9.10'), LIVEKIT);
+      const before = compose(b);
+      const { status, out } = b.run(TWRING, ['update'], {
+        STUB_VERSIONS: versions(NEW),
+        STUB_CADDY_BAD: CADDY,
+      });
+      expect(status).toBe(1);
+      expect(out).toContain('Rolled back');
+      expect(compose(b)).toBe(before);
+    });
+
+    it('changes nothing when an image cannot be downloaded', () => {
+      const b = withImages(old('caddy:2.9.10'), LIVEKIT);
+      const before = compose(b);
+      const { status, out } = b.run(TWRING, ['update'], {
+        STUB_VERSIONS: versions(NEW),
+        STUB_PULL_FAIL: 'caddy',
+      });
+      expect(status).toBe(1);
+      expect(out).toContain('Could not download caddy');
+      expect(compose(b)).toBe(before);
+      expect(b.docker().some((c) => c.args.includes('stop'))).toBe(false);
+    });
+
+    it('renews the twring command first, and the new one does the update', () => {
+      const b = installed();
+      const command = `${b.binDir}/twring`;
+      writeFileSync(command, `${readFileSync(TWRING, 'utf8')}# an older command\n`);
+      const { status, out } = b.run(command, ['update'], { STUB_VERSIONS: versions(NEW) });
+      expect(status).toBe(0);
+      expect(out.match(/Renewed the twring command/g)).toHaveLength(1);
+      expect(out.match(/Updated to latest/g)).toHaveLength(1);
+      expect(sha(command)).toBe(sha(TWRING));
+      expect(compose(b)).toContain(NEW);
+      // Nothing of the downloads is left behind.
+      expect(readdirSync(b.dir).filter((name) => name.startsWith('tmp.'))).toEqual([]);
+    });
+
+    it('a kit that does not match its checksum, or is not there, changes nothing', () => {
+      for (const env of [
+        { STUB_VERSIONS: versions(NEW, { kit: OLD }), STUB_KIT: kitPath },
+        { STUB_VERSIONS: versions(NEW), STUB_KIT: '' },
+      ]) {
+        const b = installed();
+        writeFileSync(`${b.binDir}/twring`, 'an older command');
+        const before = compose(b);
+        const { status, out } = b.run(TWRING, ['update'], env);
+        expect(status).toBe(1);
+        expect(out).toContain('Nothing was changed');
+        expect(compose(b)).toBe(before);
+        expect(readFileSync(`${b.binDir}/twring`, 'utf8')).toBe('an older command');
+        expect(b.docker()).toHaveLength(0);
+      }
+    });
+
+    it('a version that does not start is still said after the command was renewed', () => {
+      const b = installed();
+      writeFileSync(`${b.binDir}/twring`, 'an older command');
+      cutOff(b, true);
+      const { status, out } = b.run(TWRING, ['update'], {
+        STUB_VERSIONS: versions(NEW),
+        STUB_READY_BAD: NEW.replace('sha256:', ''),
+      });
+      expect(status).toBe(1);
+      expect(out).toContain('it does not start');
+    });
   });
 
   it('a successful update removes the plaintext data copy', () => {

@@ -22,8 +22,8 @@ jobs:
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - name: Enable pnpm (corepack)
@@ -33,7 +33,7 @@ jobs:
           pnpm --version
           echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
       - name: Cache pnpm store
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ env.PNPM_STORE }}
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -48,6 +48,14 @@ jobs:
         run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
+      # The Caddy that self-hosted servers get from `twring update` must accept their Caddyfile.
+      - name: Self-host Caddyfile with the pinned Caddy
+        run: |
+          set -euo pipefail
+          image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' deploy/selfhost/compose.own.yml)
+          sed 's/{{ADDRESS}}/127-0-0-1.sslip.io/g' deploy/selfhost/Caddyfile.tmpl > "$RUNNER_TEMP/Caddyfile"
+          docker run --rm --network none -v "$RUNNER_TEMP/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            "$image" caddy validate --config /etc/caddy/Caddyfile
       - name: Unit tests
         run: pnpm test
       - name: Integration tests
