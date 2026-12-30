@@ -40,6 +40,8 @@ import {
   VOICE_PAUSE_FALSE_BUDGET,
   VOICE_PAUSE_MAX_MS,
   VOICE_RESUME_MS,
+  VOICE_SURE_MS,
+  VOICE_SURE_THRESHOLD,
   type CallerOnset,
   type DuckSnapshot,
   type SpeakerHold,
@@ -352,6 +354,8 @@ interface VoicePause {
 interface SecondInHold {
   /** Real words, in any letters: the caller spoke. */
   spoke: boolean;
+  /** Real words in Latin letters: garbled echo can come out in others. */
+  latin: boolean;
   /** Real words in its turn going on now. */
   open: boolean;
   /** Its finished turns that may be the caller's turn. */
@@ -743,6 +747,8 @@ interface PendingApproval {
   reasked: boolean;
   /** Wall time it was asked: an answer the owner started before then was not to this question. */
   askedAt: number;
+  /** The same on the scheduler's clock. */
+  askedFrom: number;
   /**
    * The language whose spoken answers count: the one it was asked in, or one the call switched to
    * since that takes none (ADR-069). It never goes back, so such an approval stays phone only.
@@ -1080,7 +1086,14 @@ export class ConversationController {
         hold ? VOICE_HOLD_MAX_MS : VOICE_PAUSE_MAX_MS,
       ),
       mainWords: false,
-      second: { spoke: false, open: false, turns: [], cancelSettle: undefined, logged: new Set() },
+      second: {
+        spoke: false,
+        latin: false,
+        open: false,
+        turns: [],
+        cancelSettle: undefined,
+        logged: new Set(),
+      },
     };
     this.voiceDiag.paused();
     if (hold) this.log('voice_hold', { ...heard, stt_open: this.voicePause.stt });
@@ -1154,7 +1167,7 @@ export class ConversationController {
       // Quiet after the caller clearly spoke: a voice STT missed, not a false alarm.
       const missed =
         (reason === 'quiet' || reason === 'discarded') &&
-        (this.clearSpeechInHold(pause) || this.secondSpoke(pause));
+        (this.clearSpeechInHold(pause) || (this.secondSpoke(pause) && pause.second.latin));
       this.holdStrikes += missed ? 0.5 : 1;
       this.holdStrikesTotal += missed ? 0.5 : 1;
     } else if (pause.hold) this.holdStrikes = 0;
@@ -1213,6 +1226,7 @@ export class ConversationController {
         // Only "yeah", "okay" is no reason to wait longer.
         const real = words.length > 0 && !isBackchannel(words);
         second.open = real && !ended;
+        if (real && ignored === undefined) second.latin = true;
         if (real && !second.spoke) {
           second.spoke = true;
           this.log('voice_hold_second', {
@@ -1265,7 +1279,13 @@ export class ConversationController {
   ): 'began_before' | 'echo' | 'other_script' | undefined {
     if (words.length === 0) return undefined;
     if (startedAt < pause.onsetAt - SECOND_BEFORE_ONSET_MS) return 'began_before';
-    // Judged as speech over the agent whenever it came: STT's own turn is no measure for it.
+    if (this.isAgentEcho(text)) return 'echo';
+    // The many-language model writes accented English in other letters: no agent gets that.
+    return OTHER_SCRIPT.test(text) ? 'other_script' : undefined;
+  }
+
+  /** Judged as speech over the agent, whenever it began: STT's utterance is no measure for it. */
+  private isAgentEcho(text: string): boolean {
     const said = {
       audibleStart: true,
       real: false,
@@ -1273,9 +1293,7 @@ export class ConversationController {
       echoLogged: false,
       cut: false,
     };
-    if (this.judgeEcho(text, said).echo) return 'echo';
-    // The many-language model writes accented English in other letters: no agent gets that.
-    return OTHER_SCRIPT.test(text) ? 'other_script' : undefined;
+    return this.judgeEcho(text, said).echo;
   }
 
   private logOnce(pause: VoicePause, event: string, reason: string, words?: number): void {
@@ -1390,13 +1408,14 @@ export class ConversationController {
   }
 
   /**
-   * STT's `text` may repeat what was sent from the second listener. `sent` is how many of its words
-   * were; `spoke`: the caller clearly spoke since. Undefined when it is a turn like any other.
+   * STT's `text` may repeat what was sent from the second listener. `rest` is what is new in it;
+   * `spoke`: the caller may have spoken since, by the low bar a hold starts on (what is said over the
+   * new answer is cut short too). Undefined when it is a turn like any other.
    */
   private lateCopy(
     text: string,
     utterance: Utterance | undefined,
-  ): { used: SecondUsed; words: string[]; sent: number; spoke: boolean } | undefined {
+  ): { used: SecondUsed; words: number; sent: number; rest: string; spoke: boolean } | undefined {
     const used = this.secondUsed;
     if (used === undefined || this.fromSecond) return undefined;
     const late =
@@ -1405,8 +1424,55 @@ export class ConversationController {
         : utterance.afterSecond === true;
     if (!late) return undefined;
     const words = splitWords(text);
-    const spoke = this.clearSpeechSince(used.heardUntil);
-    return { used, words, sent: alreadySent(used.words, words), spoke };
+    const sent = alreadySent(used.words, words);
+    const rest = words.slice(sent).join(' ');
+    return {
+      used,
+      words: words.length,
+      sent,
+      rest,
+      spoke: this.mayHaveSpokenSince(used.heardUntil),
+    };
+  }
+
+  /** Any piece of a voice since then, by the bar a hold starts on. True without a speech detector. */
+  private mayHaveSpokenSince(since: number): boolean {
+    const spokeMs = this.options.speech.callerSpeechMs?.(since, VOICE_SURE_THRESHOLD);
+    return spokeMs === undefined || spokeMs >= VOICE_SURE_MS;
+  }
+
+  /** Why nothing of a late copy goes on. Words that only stop the agent do, however weak. */
+  private nothingNew(
+    copy: { sent: number; rest: string; spoke: boolean },
+    text: string,
+    utterance: Utterance | undefined,
+  ): 'no_new_speech' | 'same_words' | undefined {
+    const { rest, spoke } = copy;
+    const { agentName } = this.options;
+    if (rest !== '') {
+      const stops =
+        isStopRequest(rest, agentName) || isFloorControl(echoWords(rest), this.language);
+      return spoke || stops ? undefined : 'no_new_speech';
+    }
+    if (!spoke) return 'no_new_speech';
+    // Said again. "One second" with nothing to cut would go to the agent: then it stays a copy.
+    const again =
+      isStopRequest(text, agentName) ||
+      (isFloorControl(echoWords(text), this.language) && this.cutsSpeech(utterance));
+    return again ? undefined : 'same_words';
+  }
+
+  /** The utterance cut the agent's speech, or would on its first word. */
+  private cutsSpeech(utterance: Utterance | undefined): boolean {
+    if (utterance?.audibleStart !== true) return false;
+    const { turn } = this;
+    return (
+      utterance.cut ||
+      (this.pendingBargeIn !== undefined &&
+        turn?.generationId !== undefined &&
+        !turn.muted &&
+        !this.speechUnheard(turn))
+    );
   }
 
   /**
@@ -1416,27 +1482,35 @@ export class ConversationController {
   private withoutSent(text: string, utterance: Utterance | undefined): string | undefined {
     const copy = this.lateCopy(text, utterance);
     if (copy === undefined) return text;
-    const { used, words, sent, spoke } = copy;
+    const { used, words, sent, rest } = copy;
     used.mainOpen = false;
     const approval = this.turn?.approval;
-    const dropped = !spoke
-      ? 'no_new_speech'
-      : sent >= words.length
-        ? 'same_words'
-        : approval !== undefined && sent > 0
-          ? 'approval'
-          : undefined;
-    if (dropped === undefined && sent === 0) return text;
-    const kept = dropped === undefined ? words.slice(sent) : [];
-    this.log(dropped === undefined ? 'second_late_trimmed' : 'second_late_dropped', {
-      reason_code: dropped ?? 'new_words',
-      late_ms: Math.round(this.options.scheduler.now() - used.at),
-      words: words.length,
-      words_kept: kept.length,
-    });
-    if (dropped === undefined) return kept.join(' ');
-    // Said before the question: it answers nothing, and what is left of it does not either.
-    if (approval !== undefined && sent > 0) this.reaskApproval(approval);
+    const dropped =
+      // Words from before the question answer nothing: with no start of its own, partly sent, or
+      // with no voice since it was asked, they may be that.
+      approval !== undefined &&
+      (utterance === undefined || sent > 0 || !this.mayHaveSpokenSince(approval.askedFrom))
+        ? 'approval'
+        : // The turn has no utterance to be judged by: it was open when the words were used.
+          utterance === undefined && rest !== '' && this.isAgentEcho(rest)
+          ? 'echo'
+          : this.nothingNew(copy, text, utterance);
+    if (dropped !== undefined || (sent > 0 && rest !== '')) {
+      this.log(dropped === undefined ? 'second_late_trimmed' : 'second_late_dropped', {
+        reason_code: dropped ?? 'new_words',
+        late_ms: Math.round(this.options.scheduler.now() - used.at),
+        words,
+        words_kept: dropped === undefined ? words - sent : 0,
+      });
+    }
+    if (dropped === undefined) {
+      const kept = rest === '' ? text : rest;
+      // "One second" at the end of such a turn only takes the floor, as in any other.
+      if (utterance === undefined && isFloorControl(echoWords(kept), this.language))
+        this.startUtterance();
+      return kept;
+    }
+    if (approval !== undefined) this.reaskApproval(approval);
     this.dropEchoCommit(text, utterance);
     return undefined;
   }
@@ -1624,7 +1698,7 @@ export class ConversationController {
     if (this.closed || utterance === undefined) return;
     // Late words of a sentence already sent must not cut the answer to it.
     const copy = this.lateCopy(text, utterance);
-    if (copy !== undefined && (!copy.spoke || copy.sent >= copy.words.length)) return;
+    if (copy !== undefined && this.nothingNew(copy, text, utterance) !== undefined) return;
     const words = echoWords(text);
     if (this.voicePause !== undefined && words.length > 0) this.voicePause.mainWords = true;
     const tail = newWords(utterance.lastWords, words);
@@ -1991,10 +2065,10 @@ export class ConversationController {
   /** A committed user turn: sent to the agent exactly once, superseding any turn in progress. */
   userTurn(heard: string): void {
     if (this.closed) return;
+    const text = this.withoutSent(heard, this.utterance);
+    if (text === undefined) return;
     const utterance = this.utterance;
     this.utterance = undefined;
-    const text = this.withoutSent(heard, utterance);
-    if (text === undefined) return;
     const afterTail = utterance?.afterTail;
     if (afterTail !== undefined) {
       // Issue 80: speech that began just after an answer played out is always the caller's. It is
@@ -2974,6 +3048,7 @@ export class ConversationController {
       cancelTimeout,
       reasked: false,
       askedAt,
+      askedFrom: this.options.scheduler.now(),
       language: this.language,
       prompt,
       message,

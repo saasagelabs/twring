@@ -8055,12 +8055,19 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
     const { conversation, scheduler, speech, logger, adapter } = ctx;
     speech.played.set('gen_1', 2_000);
     conversation.setHold(hold);
-    const spoken: { at: number; ms: number }[] = [];
+    const spoken: { at: number; ms: number; prob: number }[] = [];
+    const detector = { on: true };
     Object.assign(speech, {
-      callerSpeechMs: (since: number) =>
-        spoken.filter(({ at }) => at >= since).reduce((sum, { ms }) => sum + ms, 0),
+      callerSpeechMs: (since: number, minProb = 0.5) =>
+        detector.on
+          ? spoken
+              .filter(({ at, prob }) => at >= since && prob >= minProb)
+              .reduce((sum, { ms }) => sum + ms, 0)
+          : undefined,
     });
-    const say = (ms = 300) => void spoken.push({ at: scheduler.now() - 1, ms });
+    const say = (ms = 300, prob = 0.98) => void spoken.push({ at: scheduler.now() - 1, ms, prob });
+    /** What the phone's echo canceller leaves of a short word said over the agent. */
+    const weakly = () => say(40, 0.86);
     let index = -1;
     const start = () => {
       index += 1;
@@ -8104,7 +8111,21 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
       turn(text);
       scheduler.advance(1_500);
     };
-    return { ...ctx, say, start, partial, end, turn, count, logged, asked, main, committed };
+    return {
+      ...ctx,
+      detector,
+      say,
+      weakly,
+      start,
+      partial,
+      end,
+      turn,
+      count,
+      logged,
+      asked,
+      main,
+      committed,
+    };
   }
 
   it('sends what only it heard 1.5 s after its last turn, long before the cap', async () => {
@@ -8362,6 +8383,174 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
       expect(await t.asked()).toEqual([SAID, 'What time is it']);
     });
 
+    it('"stop" and "no" over the new answer cut it, however weak', async () => {
+      for (const [word, weak, sent] of [
+        ['stop', true, 1],
+        ['stop', false, 1], // not a trace of it left for our detector
+        ['one second', false, 1],
+        ['no', true, 2],
+      ] as const) {
+        const t = await after();
+        if (weak) t.weakly();
+        t.conversation.userSpeechStarted();
+        t.conversation.userPartial(word);
+        expect(t.count('cancel barge_in')).toBe(2);
+        t.conversation.userTurn(word);
+        t.scheduler.advance(1_500); // a short word waits for more
+        expect(await t.asked()).toHaveLength(sent);
+        expect(t.logged('floor_control')).toHaveLength(sent === 1 ? 1 : 0);
+        expect(t.logged('second_late_dropped')).toEqual([]);
+      }
+    });
+
+    it('the same in a new hold: the word is the cut, not a hold that goes on', async () => {
+      for (const word of ['stop', 'no']) {
+        const t = await after();
+        t.conversation.callerVoiceSustained(SURE);
+        t.weakly();
+        t.scheduler.advance(500);
+        t.conversation.userSpeechStarted();
+        t.conversation.userPartial(word);
+        expect(t.logged('barge_in')).toHaveLength(2);
+        t.turn('stop it now please'); // the second listener's no longer count
+        t.conversation.userTurn(word);
+        t.scheduler.advance(10_000);
+        expect(t.count('resume')).toBe(0);
+        expect(t.logged('second_turn_committed')).toHaveLength(1);
+        expect((await t.asked()).length).toBe(word === 'no' ? 2 : 1);
+      }
+    });
+
+    it('a new request goes on when little of it is left for our detector', async () => {
+      const t = await after();
+      t.weakly();
+      t.main('Book a table for two');
+      expect(t.count('cancel barge_in')).toBe(2);
+      expect(await t.asked()).toEqual([SAID, 'Book a table for two']);
+    });
+
+    it('a detector that failed since says nothing against new words', async () => {
+      const t = await after();
+      t.detector.on = false;
+      t.main(SAID);
+      expect(await t.asked()).toEqual([SAID]);
+      t.main('Book a table for two');
+      expect(await t.asked()).toEqual([SAID, 'Book a table for two']);
+    });
+
+    it('a stop said again cuts again; other words said again stay a copy', async () => {
+      for (const [word, cuts] of [
+        ['Stop.', 2],
+        ['One second.', 2],
+        ['No.', 1],
+      ] as const) {
+        const t = await listening();
+        t.committed(`${word} What about tomorrow then`);
+        await flushMicrotasks();
+        t.adapter.channels[1]!.text('Another answer entirely ');
+        await flushMicrotasks();
+        t.conversation.speechState('gen_2', 'playing');
+        t.speech.played.set('gen_2', 2_000);
+        t.main(word); // its late copy
+        expect(t.count('cancel barge_in')).toBe(1);
+        t.weakly();
+        t.main(word);
+        expect(t.count('cancel barge_in')).toBe(cuts);
+        t.scheduler.advance(5_000);
+        expect(await t.asked()).toHaveLength(1);
+      }
+    });
+
+    it('"one second" said again into silence is no request', async () => {
+      const t = await listening();
+      t.committed('One second.');
+      t.weakly();
+      t.main('One second.');
+      t.scheduler.advance(5_000);
+      expect(await t.asked()).toEqual([]);
+    });
+
+    describe('in a turn that was open at the time', () => {
+      async function open() {
+        const t = await listening();
+        t.conversation.callerVoiceSustained(SURE);
+        t.conversation.userSpeechStarted();
+        t.say();
+        t.turn(SAID);
+        t.scheduler.advance(1_500);
+        expect(await t.asked()).toEqual([SAID]);
+        return t;
+      }
+
+      it('a "yes" never approves what was asked meanwhile: it is asked again', async () => {
+        const t = await open();
+        t.adapter.channels[1]!.push({
+          type: 'approval.required',
+          approval_id: 'apr_1',
+          action: 'delete_files',
+          title: 'Delete files',
+        });
+        await flushMicrotasks();
+        t.say();
+        t.conversation.userTurn('yes');
+        expect(t.adapter.approvalDecisions).toEqual([]);
+        expect(t.logged('second_late_dropped')).toEqual([
+          expect.objectContaining({ reason_code: 'approval' }),
+        ]);
+        expect(t.speech.calls.join(' ')).toContain(LINES.en.approvalReask);
+        t.conversation.close();
+      });
+
+      it('the new answer’s echo is dropped, alone or after the words', async () => {
+        for (const text of ['Another answer entirely', `${SAID} another answer entirely`]) {
+          const t = await open();
+          t.adapter.channels[1]!.text('Another answer entirely ');
+          await flushMicrotasks();
+          t.conversation.speechState('gen_2', 'playing');
+          t.speech.played.set('gen_2', 2_000);
+          t.say();
+          t.conversation.userTurn(text);
+          expect(await t.asked()).toEqual([SAID]);
+          expect(t.logged('second_late_dropped')).toEqual([
+            expect.objectContaining({ reason_code: 'echo' }),
+          ]);
+        }
+      });
+
+      it('"one second" over the new answer only takes the floor', async () => {
+        const t = await open();
+        t.adapter.channels[1]!.text('Another answer entirely ');
+        await flushMicrotasks();
+        t.conversation.speechState('gen_2', 'playing');
+        t.speech.played.set('gen_2', 2_000);
+        t.conversation.userTurn('One second.');
+        expect(t.count('cancel barge_in')).toBe(2);
+        expect(await t.asked()).toEqual([SAID]);
+      });
+    });
+
+    it('a "yes" with no voice since the question never approves', async () => {
+      const t = await listening();
+      t.committed(SAID);
+      await flushMicrotasks();
+      t.weakly(); // before the question
+      t.scheduler.advance(100);
+      t.adapter.channels[1]!.push({
+        type: 'approval.required',
+        approval_id: 'apr_1',
+        action: 'delete_files',
+        title: 'Delete files',
+      });
+      await flushMicrotasks();
+      t.main('yes');
+      expect(t.adapter.approvalDecisions).toEqual([]);
+      expect(t.speech.calls.join(' ')).toContain(LINES.en.approvalReask);
+      t.weakly();
+      t.main('yes');
+      expect(t.adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
+      t.conversation.close();
+    });
+
     it('6 s later it is a turn like any other', async () => {
       const t = await after();
       t.scheduler.advance(6_001);
@@ -8401,15 +8590,29 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
       t.main('yes do that yes');
       expect(t.adapter.approvalDecisions).toEqual([]);
       expect(t.logged('second_late_dropped').map((f) => f.reason_code)).toEqual([
-        'no_new_speech',
+        'approval',
         'approval',
       ]);
       expect(t.speech.calls.join(' ')).toContain(LINES.en.approvalReask);
       t.scheduler.advance(6_001);
+      t.say();
       t.main('yes');
       expect(t.adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
       t.conversation.close();
     });
+  });
+
+  it('words in other letters make the hold wait, but are a whole strike', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.conversation.callerVoiceEnded(ENDED);
+    t.turn('வாட் அபௌட் டுமாரோ');
+    t.scheduler.advance(3_799);
+    expect(t.count('resume')).toBe(0);
+    t.scheduler.advance(1);
+    expect(t.logged('voice_resumed')).toEqual([
+      expect.objectContaining({ reason: 'quiet', hold_strikes: 1 }),
+    ]);
   });
 
   it('gone in the middle of a hold: what it finished still counts, and nothing hangs', async () => {
