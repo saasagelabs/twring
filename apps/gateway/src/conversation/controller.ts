@@ -24,6 +24,7 @@ import {
   DUCK_RELEASE_MS,
   BACKCHANNEL_WORDS,
   VOICE_CUT_MS,
+  HOLD_SPEECH_MS,
   VOICE_HOLD_MAX_MS,
   VOICE_HOLD_MS,
   VOICE_HOLD_STRIKES,
@@ -358,6 +359,8 @@ export interface SpeechOutput {
   resume?(): void;
   /** Scheduler time of the caller's last loud frame, with or without an onset (none fire in a pause). */
   callerLoudAt?(): number | undefined;
+  /** How much of the caller's audio since then was loud and scored as speech, in ms. */
+  callerSpeechMs?(since: number): number;
   /** Loud ms of the caller's voice since the latest onset (a duck that lifts under VOICE_CUT_MS was a click). */
   callerVoiceMs?(): number | undefined;
   /**
@@ -848,9 +851,6 @@ export class ConversationController {
         echoLogged: false,
         cut: false,
       };
-      if (pause?.hold === true && this.options.scheduler.now() - pause.at >= ECHO_TAIL_MS) {
-        utterance.inHold = true;
-      }
       if (utterance.audibleStart) this.extendSpans(utterance);
       else if (this.lastFinished !== undefined) {
         const sinceEndMs = this.options.scheduler.now() - this.lastFinished.endedAt;
@@ -1034,8 +1034,12 @@ export class ConversationController {
     this.options.speech.resume?.();
     this.voiceDiag.resumed();
     const unconfirmed = reason !== 'backchannel';
-    if (pause.hold) this.holdStrikes = unconfirmed ? this.holdStrikes + 1 : 0;
-    else if (unconfirmed) this.falseVoicePauses += 1;
+    const strikesBefore = this.holdStrikes;
+    if (pause.hold) {
+      // The caller went on in the silence: a voice STT missed, not a false alarm.
+      const strike = this.spokeInHold(pause) ? 0.5 : 1;
+      this.holdStrikes = unconfirmed ? this.holdStrikes + strike : 0;
+    } else if (unconfirmed) this.falseVoicePauses += 1;
     // The agent is audible again: what STT hears from here on may be echo.
     if (this.utterance !== undefined) this.utterance.inHold = false;
     this.log('voice_resumed', {
@@ -1045,7 +1049,7 @@ export class ConversationController {
       false_voice_pauses: this.falseVoicePauses,
       ...(pause.hold && { hold: true, hold_strikes: this.holdStrikes }),
     });
-    if (pause.hold && this.holdStrikes === VOICE_HOLD_STRIKES) {
+    if (strikesBefore < VOICE_HOLD_STRIKES && this.holdStrikes >= VOICE_HOLD_STRIKES) {
       this.log('voice_hold_disabled', { hold_strikes: this.holdStrikes });
     }
     if (!pause.hold && unconfirmed && this.falseVoicePauses === VOICE_PAUSE_FALSE_BUDGET) {
@@ -1533,12 +1537,17 @@ export class ConversationController {
     }
   }
 
+  /** The caller spoke while nothing of the agent was left in the air: no echo can be that. */
+  private spokeInHold(pause: VoicePause): boolean {
+    const spokeMs = this.options.speech.callerSpeechMs?.(pause.at + ECHO_TAIL_MS) ?? 0;
+    return spokeMs >= HOLD_SPEECH_MS;
+  }
+
   /** Only speech that started over the agent's voice, and not in the silence of a hold. */
   private mayBeEcho(utterance: Utterance | undefined): utterance is Utterance {
     const pause = this.voicePause;
     if (utterance !== undefined && pause?.hold === true) {
-      const loudAt = this.options.speech.callerLoudAt?.();
-      if (loudAt !== undefined && loudAt - pause.at >= ECHO_TAIL_MS) utterance.inHold = true;
+      if (this.spokeInHold(pause)) utterance.inHold = true;
     }
     return utterance?.audibleStart === true && utterance.inHold !== true;
   }

@@ -572,6 +572,7 @@ export class CallRuntime {
     this.routeGainTarget = 10 ** (-quietDb / 20);
     this.speakerHold = loudspeaker ? (this.options.speakerHold ?? 'off') : 'off';
     this.voiceEpisode.setSure(this.speakerHold !== 'off');
+    this.duckDetector?.setSpeechGuard(this.speakerHold === 'on');
     if (!loudspeaker) this.flushTrace();
     else if (this.options.voiceTrace === true) this.voiceTrace ??= new VoiceTrace();
     this.conversation?.setHold(this.speakerHold);
@@ -779,7 +780,7 @@ export class CallRuntime {
     });
     if (trace !== undefined) this.log('voice_trace', { ...trace });
     const wasActive = this.duckDetector?.callerActive() === true;
-    const onset = this.duckDetector?.callerFrame(now, peak);
+    const onset = this.duckDetector?.callerFrame(now, peak, this.speechDetector?.probability());
     if (onset !== undefined) {
       this.duckOnsetPeak = onset.peakDbfs;
       this.voiceEpisode.onset(now, onset.peakDbfs, onset.floorDbfs);
@@ -920,6 +921,7 @@ export class CallRuntime {
         duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         callerActive: () => this.duckDetector?.callerActive() === true,
         callerLoudAt: () => this.duckDetector?.lastLoudAt(),
+        callerSpeechMs: (since) => this.duckDetector?.speechMsSince(since) ?? 0,
         callerVoiceMs: () => this.voiceEpisode.voiceMs(),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
@@ -942,6 +944,7 @@ export class CallRuntime {
       }),
     });
     this.duckDetector = new DuckDetector();
+    this.duckDetector.setSpeechGuard(this.speakerHold === 'on');
     this.speechDetector = this.options.speechDetector?.({
       onError: (error) =>
         logger.warn(

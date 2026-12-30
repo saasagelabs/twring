@@ -65,7 +65,11 @@ export const VOICE_PAUSE_FALSE_BUDGET = 3;
  * VOICE_SURE_MARGIN_DB over the echo, holds the agent once the VAD is this sure of it.
  */
 export type SpeakerHold = 'off' | 'shadow' | 'on';
-export const VOICE_SURE_THRESHOLD = 0.95;
+/**
+ * Measured on a moto g86 at full volume (2026-12-30): the agent's own echo scored at most 0.38 past
+ * an answer's first second, what was left of a "wait" said over it 0.84 to 0.88.
+ */
+export const VOICE_SURE_THRESHOLD = 0.7;
 export const VOICE_SURE_MS = 40;
 /** The VAD runs behind the audio: it may be sure this long after the piece's last loud frame. */
 export const VOICE_SURE_LAG_MS = 200;
@@ -74,8 +78,14 @@ export const VOICE_SURE_MARGIN_DB = 12;
 export const VOICE_HOLD_MS = 3_000;
 /** ...and after this long whatever STT is doing. */
 export const VOICE_HOLD_MAX_MS = 8_000;
-/** Holds in a row that came to nothing; then the call is back to the ordinary voice pause. */
+/**
+ * Holds in a row that came to nothing; then the call is back to the ordinary voice pause. One in
+ * which the caller went on speaking while the agent was silent was no false alarm (STT only missed
+ * the words): it counts half.
+ */
 export const VOICE_HOLD_STRIKES = 3;
+/** This much of the caller's speech in a hold, once the agent's echo is gone, proves a voice. */
+export const HOLD_SPEECH_MS = 100;
 /**
  * Words that only acknowledge ("yeah", "mm-hmm"): said over a paused answer they resume it
  * instead of interrupting. Answer words ("yes", "sure", "right") are left out: they may answer
@@ -121,6 +131,14 @@ const MAX_RISE_DB = 2;
 const REARM_GRACE_MS = 2_000;
 /** After an onset, the caller must go quiet this long before another one can fire. */
 const QUIET_RESET_FRAMES = 300 / FRAME_MS;
+/**
+ * Speech guard: a frame is echo evidence only if nothing scored as speech from this long before it...
+ */
+const GUARD_AFTER_SPEECH_MS = 500;
+/** ...to this long after it (the VAD runs behind the audio). */
+const GUARD_LAG_MS = 200;
+/** How far back `speechMsSince` can look: longer than any hold. */
+const SPEECH_KEEP_MS = 10_000;
 
 export interface CallerOnset {
   peakDbfs: number;
@@ -157,6 +175,16 @@ export class DuckDetector {
   private loudAt: number | undefined;
   private quietRun = 0;
   private frozen = false;
+  /** Set: the caller's voice never raises the floor (`setSpeechGuard`). */
+  private guard = false;
+  /** Guarded frames still waiting to be sure they were not the start of speech. */
+  private pending: { at: number; peak: number; armed: boolean }[] = [];
+  /** When a frame last scored as speech, loud or not. */
+  private speechAt: number | undefined;
+  /** The latest onset scored as speech: a voice, whatever STT made of it. */
+  private onsetSpeech = false;
+  /** Times of the loud frames that scored as speech, newest last. */
+  private readonly loudSpeech: number[] = [];
   /** Last time a full WARM_FRAMES of agent audio had gone out within WARM_WINDOW_MS. */
   private warmAt: number | undefined;
 
@@ -172,6 +200,21 @@ export class DuckDetector {
    */
   setFrozen(frozen: boolean): void {
     this.frozen = frozen;
+  }
+
+  /**
+   * On: what scores as speech is the caller and never echo evidence. Without it each word said over
+   * the agent raised the bar for the next one (-48 to -30 dBFS within 6 s, staging 2026-12-30), so a
+   * caller had to get louder with every try.
+   */
+  setSpeechGuard(on: boolean): void {
+    this.guard = on;
+    this.pending = [];
+  }
+
+  /** How much of the caller's audio since `since` was over the bar and scored as speech. */
+  speechMsSince(since: number): number {
+    return this.loudSpeech.filter((at) => at >= since).length * FRAME_MS;
   }
 
   /** The caller is still loud since the last onset (not yet quiet for 300 ms). */
@@ -197,13 +240,27 @@ export class DuckDetector {
     if (this.warmAt !== undefined) this.warmAt = now;
   }
 
-  /** One caller frame. Returns the onset when the caller's voice just rose over the echo. */
-  callerFrame(now: number, peakDbfs: number): CallerOnset | undefined {
+  /**
+   * One caller frame, with the speech detector's latest probability when there is one. Returns the
+   * onset when the caller's voice just rose over the echo.
+   */
+  callerFrame(now: number, peakDbfs: number, speechProb = 0): CallerOnset | undefined {
+    const speech = speechProb >= VOICE_SPEECH_THRESHOLD;
+    if (speech) {
+      this.speechAt = now;
+      this.pending = [];
+      if (this.fired) this.onsetSpeech = true;
+    }
+    this.settlePending(now);
     const floorDbfs = this.floorDbfs();
     const threshold = Math.max(MIN_ONSET_DBFS, floorDbfs + MARGIN_DB);
     const loud = peakDbfs > threshold;
     this.lastLoud = loud;
     if (loud) this.loudAt = now;
+    if (loud && speech) {
+      this.loudSpeech.push(now);
+      while ((this.loudSpeech[0] ?? now) < now - SPEECH_KEEP_MS) this.loudSpeech.shift();
+    }
     this.recent.push({ peak: peakDbfs, loud });
     if (this.recent.length > SNAPSHOT_FRAMES) this.recent.shift();
     if (this.fired) {
@@ -226,6 +283,7 @@ export class DuckDetector {
     if (this.loudRun < ONSET_FRAMES) return undefined;
     this.loudRun = 0;
     this.fired = true;
+    this.onsetSpeech = speech;
     this.quietRun = 0;
     return { peakDbfs, floorDbfs };
   }
@@ -254,6 +312,7 @@ export class DuckDetector {
    * (the agent or the phone getting louder) could never be learned and would duck again.
    */
   learnEcho(peakDbfs: number): void {
+    if (this.guard && this.onsetSpeech) return;
     this.remember(peakDbfs);
   }
 
@@ -261,9 +320,27 @@ export class DuckDetector {
     if (this.frozen) return;
     const last = this.agentFrames[this.agentFrames.length - 1];
     if (last === undefined || now - last > ECHO_RECENT_MS) return;
+    if (this.guard) {
+      if (this.speechAt === undefined || now - this.speechAt > GUARD_AFTER_SPEECH_MS) {
+        this.pending.push({ at: now, peak: peakDbfs, armed });
+      }
+      return;
+    }
     // Warming up, any level is echo (loud speakerphone echo sets the bar at once). Armed, the floor
     // climbs at most MAX_RISE_DB a frame.
     this.remember(armed ? Math.min(peakDbfs, this.floorDbfs() + MAX_RISE_DB) : peakDbfs);
+  }
+
+  /** Frames no speech followed: they were echo. */
+  private settlePending(now: number): void {
+    for (
+      let next = this.pending[0];
+      next !== undefined && now - next.at >= GUARD_LAG_MS;
+      next = this.pending[0]
+    ) {
+      this.pending.shift();
+      this.remember(next.armed ? Math.min(next.peak, this.floorDbfs() + MAX_RISE_DB) : next.peak);
+    }
   }
 
   private floorDbfs(): number {

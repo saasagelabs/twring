@@ -261,13 +261,13 @@ describe('VoiceEpisodeTracker short pieces that are surely speech (setSure, 2026
     return hits;
   }
 
-  it('40 ms at 0.95 reports once, 20 ms does not', () => {
+  it('40 ms at 0.7 reports once, 20 ms does not', () => {
     expect(
       run([
-        [2, true, 0.95],
+        [2, true, 0.7],
         [30, false, 0.99],
       ]),
-    ).toEqual([{ voiceMs: 40, detectMs: 20, speechProb: 0.95, sure: true, marginDb: 20 }]);
+    ).toEqual([{ voiceMs: 40, detectMs: 20, speechProb: 0.7, sure: true, marginDb: 20 }]);
     expect(
       run([
         [1, true, 1],
@@ -288,14 +288,14 @@ describe('VoiceEpisodeTracker short pieces that are surely speech (setSure, 2026
     expect(late(12)).toEqual([]);
   });
 
-  it('sure on the first loud frame is enough once 40 ms came; 0.94 never is', () => {
+  it('sure on the first loud frame is enough once 40 ms came; 0.69 never is', () => {
     expect(
       run([
         [1, true, 0.96],
         [1, true, 0.6],
       ]),
     ).toMatchObject([{ voiceMs: 40, speechProb: 0.96 }]);
-    expect(run([[8, true, 0.94]])).toEqual([]);
+    expect(run([[8, true, 0.69]])).toEqual([]);
   });
 
   it('frames the detector calls not speech do not count', () => {

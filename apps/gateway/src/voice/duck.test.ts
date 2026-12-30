@@ -229,3 +229,81 @@ describe('DuckDetector.keepArmed (loudspeaker hold, 2026-12-30)', () => {
     expect(detector.lastLoudAt()).toBe(100);
   });
 });
+
+describe('DuckDetector speech guard (loudspeaker hold, 2026-12-30)', () => {
+  /** Agent frames with the caller at each [peak, speech] given, one per 20 ms. */
+  function feed(detector: DuckDetector, start: number, frames: [number, number][]) {
+    const floors: number[] = [];
+    let t = start;
+    for (const [peak, speech] of frames) {
+      detector.agentFrame(t);
+      const onset = detector.callerFrame(t, peak, speech);
+      if (onset) floors.push(onset.floorDbfs);
+      t += 20;
+    }
+    return { floors, t };
+  }
+  const times = <T>(n: number, value: T) => Array.from({ length: n }, () => value);
+  /** What the phone leaves of a "wait": it swells, is loud for 100 ms and fades (moto g86). */
+  const WORD: [number, number][] = [
+    [-39, 0.05],
+    [-29, 0.2],
+    [-24, 0.39],
+    [-21, 0.84],
+    [-27, 0.87],
+    [-25, 0.88],
+    [-33, 0.84],
+    [-37, 0.83],
+    [-41, 0.83],
+    ...times<[number, number]>(5, [-45, 0.6]),
+    ...times<[number, number]>(20, [-47, 0.05]),
+  ];
+  const ECHO = times<[number, number]>(100, [-46, 0.03]);
+
+  /** The same word 4 times within 3 s, each a false duck that learns its level if it may. */
+  function repeated(guard: boolean) {
+    const detector = new DuckDetector();
+    detector.setSpeechGuard(guard);
+    let { t } = feed(detector, 0, ECHO);
+    const bars: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const word = feed(detector, t, WORD);
+      t = word.t;
+      bars.push(...word.floors);
+      if (word.floors.length > 0) detector.learnEcho(-21);
+    }
+    return bars;
+  }
+
+  it('saying it again is as easy as the first time; without the guard the bar climbs', () => {
+    expect(repeated(true)).toEqual([-46, -46, -46, -46]);
+    const without = repeated(false);
+    expect(without.length).toBeLessThan(4);
+  });
+
+  it('still learns echo that grows, and a false onset that was no speech', () => {
+    const detector = new DuckDetector();
+    detector.setSpeechGuard(true);
+    let { t } = feed(detector, 0, ECHO);
+    ({ t } = feed(detector, t, times<[number, number]>(40, [-37, 0.1])));
+    expect(detector.snapshot(t).floorDbfs).toBe(-37);
+    const thump = feed(detector, t, times<[number, number]>(4, [-15, 0.1]));
+    expect(thump.floors).toEqual([-37]);
+    detector.learnEcho(-15);
+    expect(detector.snapshot(thump.t).floorDbfs).toBe(-15);
+  });
+
+  it('counts the loud speech since a time, not noise or quiet speech', () => {
+    const detector = new DuckDetector();
+    detector.setSpeechGuard(true);
+    feed(detector, 0, [
+      [-10, 0.9],
+      [-10, 0.2],
+      [-80, 0.9],
+      [-10, 0.9],
+      [-10, 0.9],
+    ]);
+    expect(detector.speechMsSince(0)).toBe(60);
+    expect(detector.speechMsSince(60)).toBe(40);
+  });
+});

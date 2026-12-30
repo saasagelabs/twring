@@ -7697,6 +7697,11 @@ describe('ConversationController loudspeaker hold (ADR-015, 2026-12-30)', () => 
 
   it('a word the agent also said is the caller once its echo is gone, and echo before that', async () => {
     const late = await holding();
+    const from = late.scheduler.now();
+    // Speech from 1 s into the hold on.
+    Object.assign(late.speech, {
+      callerSpeechMs: (since: number) => (since >= from + 1_000 ? 100 : 400),
+    });
     late.conversation.callerVoiceSustained(SURE);
     late.scheduler.advance(1_000);
     late.conversation.userSpeechStarted();
@@ -7718,16 +7723,40 @@ describe('ConversationController loudspeaker hold (ADR-015, 2026-12-30)', () => 
 
   it('a turn STT began early counts as the caller too, once they were loud after the echo', async () => {
     const { speech, conversation, scheduler, logged } = await holding();
-    let loudAt = scheduler.now();
-    Object.assign(speech, { callerLoudAt: () => loudAt });
+    let spokeMs = 0;
+    Object.assign(speech, { callerSpeechMs: () => spokeMs });
     conversation.callerVoiceSustained(SURE);
     scheduler.advance(200);
     conversation.userSpeechStarted();
     scheduler.advance(1_300);
-    loudAt = scheduler.now();
+    spokeMs = 100;
     conversation.userPartial('part one');
     expect(speech.calls.at(-1)).toBe('cancel barge_in');
     expect(logged('echo_rejected')).toEqual([]);
+  });
+
+  it('a noise in the hold is not the caller: the words of the agent stay echo', async () => {
+    const { speech, conversation, scheduler, logged } = await holding();
+    // A cough 1.2 s in: loud, 80 ms of it scored as speech at most.
+    Object.assign(speech, { callerLoudAt: () => scheduler.now(), callerSpeechMs: () => 80 });
+    conversation.callerVoiceSustained(SURE);
+    scheduler.advance(1_500);
+    conversation.userSpeechStarted();
+    conversation.userPartial('part one');
+    expect(speech.calls).not.toContain('cancel barge_in');
+    expect(logged('echo_rejected')).toHaveLength(1);
+  });
+
+  it('a caller STT did not hear counts half: 6 such holds in a row, not 3', async () => {
+    const { speech, logged, falseHold } = await holding();
+    Object.assign(speech, { callerSpeechMs: () => 300 });
+    for (let i = 0; i < 5; i += 1) falseHold();
+    expect(logged('voice_hold')).toHaveLength(5);
+    expect(logged('voice_hold_disabled')).toEqual([]);
+    falseHold();
+    expect(logged('voice_hold_disabled')).toEqual([expect.objectContaining({ hold_strikes: 3 })]);
+    falseHold();
+    expect(logged('voice_hold')).toHaveLength(6);
   });
 
   it('once the agent goes on, what STT hears may be its echo again', async () => {
