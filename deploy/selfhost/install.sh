@@ -344,8 +344,9 @@ get_kit() {
     fetch "$KIT_URL" -o "$WORK/kit.tar.gz" || die "Could not download the installer kit."
     [ "sha256:$(file_sha256 "$WORK/kit.tar.gz")" = "$KIT_DIGEST" ] ||
       die "The installer kit does not match its published checksum. Nothing was installed."
-    mkdir "$WORK/kit"
-    tar -xzf "$WORK/kit.tar.gz" -C "$WORK/kit"
+    # Said here, not left to set -e: renew_command runs with it off.
+    { mkdir "$WORK/kit" && tar -xzf "$WORK/kit.tar.gz" -C "$WORK/kit"; } ||
+      die "The installer kit could not be opened. Nothing was installed."
     KIT="$WORK/kit"
   fi
 }
@@ -355,6 +356,7 @@ put_command() {
   mkdir -p "$BIN_DIR" &&
     cp "$KIT/twring" "$BIN_DIR/twring.new" &&
     chmod 755 "$BIN_DIR/twring.new" &&
+    sync &&
     mv "$BIN_DIR/twring.new" "$BIN_DIR/twring"
 }
 

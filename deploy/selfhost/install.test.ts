@@ -1312,6 +1312,7 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
       });
       expect(status).toBe(1);
       expect(out).toContain('Rolled back');
+      expect(out).toContain('remove @sha256');
       expect(compose(b)).toBe(before);
     });
 
@@ -1342,6 +1343,53 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
       expect(readdirSync(b.dir).filter((name) => name.startsWith('tmp.'))).toEqual([]);
     });
 
+    it('a kit with an older command, or a damaged one, never replaces this one', () => {
+      const kit = (command?: string) => {
+        const b = installed();
+        const dir = `${b.dir}/kit`;
+        mkdirSync(dir);
+        for (const name of KIT_FILES) copyFileSync(join(HERE, name), join(dir, name));
+        if (command !== undefined) writeFileSync(`${dir}/twring`, command);
+        b.run('-c', [`cd kit && tar -czf ../kit.tar.gz ${KIT_FILES.join(' ')}`]);
+        // Cut short: tar unpacks a part of it, then fails.
+        const file = `${b.dir}/kit.tar.gz`;
+        if (command === undefined) {
+          const whole = readFileSync(file);
+          writeFileSync(file, whole.subarray(0, whole.length - 2000));
+        }
+        const env = {
+          STUB_KIT: file,
+          STUB_VERSIONS: versions(NEW, { kit: `sha256:${sha(file)}` }),
+        };
+        return { b, env };
+      };
+      const older = kit('#!/bin/sh\necho an older command\n');
+      const { status } = older.b.run(TWRING, ['update'], older.env);
+      expect(status).toBe(0);
+      expect(compose(older.b)).toContain(NEW);
+      expect(sha(`${older.b.binDir}/twring`)).toBe(sha(TWRING));
+
+      const { b, env } = kit();
+      writeFileSync(`${b.binDir}/twring`, 'a command');
+      expect(b.run(INSTALL, ['--yes'], env).out).toContain('could not be opened');
+      expect(b.run(TWRING, ['update'], env).status).toBe(1);
+      expect(readFileSync(`${b.binDir}/twring`, 'utf8')).toBe('a command');
+      expect(compose(b)).toContain(OLD);
+    });
+
+    it('a cut-off update that left a Caddy that does not work is not called good', () => {
+      const b = withImages(old('caddy:2.9.10'), LIVEKIT);
+      cutOff(b, true);
+      writeFileSync(`${b.root}/compose.yml`, compose(b).replace(old('caddy:2.9.10'), CADDY));
+      const { status, out } = b.run(TWRING, ['update'], {
+        STUB_VERSIONS: versions(NEW),
+        STUB_CADDY_BAD: CADDY,
+      });
+      expect(status).toBe(1);
+      expect(out).toContain('Caddy took no connections');
+      expect(existsSync(`${b.root}/rollback/data-before-update.tar`)).toBe(true);
+    });
+
     it('a kit that does not match its checksum, or is not there, changes nothing', () => {
       for (const env of [
         { STUB_VERSIONS: versions(NEW, { kit: OLD }), STUB_KIT: kitPath },
@@ -1352,7 +1400,7 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
         const before = compose(b);
         const { status, out } = b.run(TWRING, ['update'], env);
         expect(status).toBe(1);
-        expect(out).toContain('Nothing was changed');
+        expect(out).toContain('The update was not started');
         expect(compose(b)).toBe(before);
         expect(readFileSync(`${b.binDir}/twring`, 'utf8')).toBe('an older command');
         expect(b.docker()).toHaveLength(0);

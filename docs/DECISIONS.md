@@ -3327,7 +3327,7 @@ the first message shows the note there.
 
 Set `PRESENCE_GREETING=off` in `gateway.env` and restart the gateway; `PRESENCE_CUES=off` turns it off too.
 
-## ADR-078: `twring update` renews everything Twring installed (2026-12-31)
+## ADR-078: `twring update` renews everything Twring installed (2026-12-30)
 
 **Status:** Accepted for 1.2.0.
 
@@ -3347,16 +3347,19 @@ command itself stayed as they were on the day of the install.
   count as good. The renewed command stays after a roll back.
 - On a machine that has Twring already, the installer renews the `twring` command and nothing else. That is
   the one step for servers installed before this.
-- A new Caddy or LiveKit version ships together with a new Twring image version: the notice of ADR-071 looks
-  at image versions only. CI checks that the pinned Caddy accepts our Caddyfile.
+- The command carries a number (`COMMAND`). One with a lower number, or none, never takes its place, so a
+  site published from an older branch cannot undo this.
+- A new Caddy or LiveKit version goes out with the site deploy that publishes its kit. Publish a new Twring
+  image version with it: the notice of ADR-071 looks at image versions only. CI checks that the pinned Caddy accepts our Caddyfile.
 
 ### Known limits
 
 - `compose.yml` and the `Caddyfile` are not rewritten from the templates: owners may have changed them.
+- LiveKit has no check of its own after its image changes: test a call before a kit with a new one goes out.
 - Whoever controls twring.com can change what `twring update` runs as root, as with the installer. The
   update stays something the owner starts.
 
 ### Rollback
 
-Publish a kit with the previous `twring` command and image lines. Servers that updated keep the newer Caddy
-and LiveKit.
+Publish a kit whose `twring` command has a higher number and no longer does these steps. Servers that updated
+keep the newer Caddy and LiveKit.
