@@ -82,17 +82,7 @@ const STALE = [
   /paid (yearly )?in the app/i,
   /told in the app and by email/i,
 ];
-const PRICES = new Set([
-  '$0',
-  '$7.99',
-  '$8.99',
-  '$9.99',
-  '$19.99',
-  'Rs 800',
-  'Rs 900',
-  'Rs 1,000',
-  'Rs 2,000',
-]);
+const PRICES = new Set(['$0', '$7.99', '$8.99', '$9.99', '$19.99']);
 const textFiles = (dir) =>
   readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
@@ -109,6 +99,11 @@ for (const file of [
   // A placeholder such as SELLER_NAME_TBD must be filled in before the page ships.
   const placeholder = text.match(/\b[A-Z][A-Z_]*_TBD\b/);
   if (placeholder) fail(`${file}: still says ${placeholder[0]}; fill it in before merging.`);
+  // Prices are global (owner, 31 Dec 2026): US dollars only, no country's own price or tax.
+  if (/\.(html|txt)$/.test(file)) {
+    const local = text.match(/\bRs\.? ?[0-9]|₹|\brupees?\b|\bGST\b/i);
+    if (local) fail(`${file}: shows "${local[0]}"; prices are in US dollars only.`);
+  }
   // The guide's knowledge picks its price text by phase; today's phase is still free on purpose.
   const phased = file.replace(/\\/g, '/').endsWith('guide/knowledge.ts');
   for (const pattern of phased ? [] : STALE) {
@@ -117,7 +112,7 @@ for (const file of [
   }
 }
 const pricing = readFileSync(path.join(SITE, 'pricing', 'index.html'), 'utf8');
-for (const [price] of pricing.matchAll(/(\$|Rs |₹)\s?[0-9][0-9,]*(\.[0-9]+)?/g)) {
+for (const [price] of pricing.matchAll(/(\$)\s?[0-9][0-9,]*(\.[0-9]+)?/g)) {
   if (!PRICES.has(price)) fail(`pricing/index.html: ${price} is not an approved price.`);
 }
 
