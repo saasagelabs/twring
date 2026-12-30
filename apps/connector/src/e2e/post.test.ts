@@ -227,6 +227,35 @@ describe('sealedPost', () => {
     ).rejects.toMatchObject({ code: 'not_private' });
   });
 
+  it('in a chat known to be private a refused file is never for a plain upload, and the server is not asked', async () => {
+    const fixture = pairedFixture();
+    await fixture.store((e2e) => ({ ...e2e, private_agents: [AGENT] }));
+    const dir = await tempDir();
+    const [notes, plan] = ['notes.txt', 'plan.docx'].map((n) => join(dir, n));
+    await writeFile(notes!, 'plain notes');
+    await writeFile(plan!, 'the document itself');
+    let calls = 0;
+    const post = (path: string) =>
+      sealedPost({
+        store: fixture.store,
+        config: fixture.config,
+        localAgent: AGENT,
+        text: 'hi',
+        paths: [path],
+        server: 'https://api.twring.com',
+        token: baseConfig.token,
+        fetch: () => {
+          calls += 1;
+          const error = { code: 'not_private', message: 'x', request_id: 'r' };
+          return Promise.resolve(new Response(JSON.stringify({ error }), { status: 409 }));
+        },
+      }).catch((e: unknown) => e);
+    expect(await post(plan!)).toMatchObject({ code: 'private_office_file' });
+    expect(calls).toBe(0);
+    expect(await post(notes!)).toMatchObject({ code: 'private_post_refused' });
+    expect(calls).toBe(1);
+  });
+
   it('throws private_post_unpaired with no trusted phone and uploads nothing', async () => {
     const fixture = pairedFixture();
     await fixture.store((current) => ({ ...current, devices: [] }));

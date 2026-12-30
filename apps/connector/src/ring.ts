@@ -21,10 +21,12 @@ import type { LocalAgentConfig } from './agents';
 import { apiUrl, checkServerUrl, configDir, type ConnectorConfig } from './config';
 import {
   CAN_SEAL,
-  hasTrustedPhone,
+  isKnownPrivate,
   isSealRequired,
   PrivatePostError,
   sealedPost,
+  REFUSED_LINE,
+  sealsFirst,
   shouldSendPlain,
   UNPAIRED_LINE,
 } from './e2e/post';
@@ -116,6 +118,8 @@ export async function deliverBackgroundResult(
     let sealed = false;
     /** Sealing was tried (or is not possible): a plain post is final, never sealed afterwards. */
     let sealTried = false;
+    /** This computer knows the chat is private: never plain, whatever the server says. */
+    let known = false;
     const seal = async (): Promise<boolean> => {
       sealTried = true;
       try {
@@ -128,11 +132,13 @@ export async function deliverBackgroundResult(
           paths: [],
           server,
           token: config.token,
+          sessionScope: turn.scope,
           ...(deps.signal !== undefined && { signal: deps.signal }),
         });
         body = JSON.stringify({ ...fields, sealed: post.sealed });
         idempotencyKey = `${turn.turnId}:sealed`;
         sealed = true;
+        known ||= post.private;
       } catch (error) {
         if (!(error instanceof PrivatePostError)) throw error;
         if (error.code === 'not_private') return true;
@@ -140,7 +146,7 @@ export async function deliverBackgroundResult(
         deps.print(
           error.code === 'cancelled'
             ? 'background result not delivered: connector stopped'
-            : 'private_post_unpaired',
+            : error.code,
         );
         return false;
       }
@@ -149,11 +155,9 @@ export async function deliverBackgroundResult(
     // A computer with a trusted phone seals first, so nothing plain reaches a private chat.
     // The saved list, not this copy's: a phone paired after the service started counts.
     const fresh = deps.store === undefined ? undefined : await deps.store((current) => current);
-    if (
-      hasTrustedPhone(fresh === undefined ? config : { ...config, e2e: fresh }) &&
-      !(await seal())
-    )
-      return 'retry';
+    const current = fresh === undefined ? config : { ...config, e2e: fresh };
+    known = isKnownPrivate(current.e2e, agentId, turn.scope);
+    if (sealsFirst(current, agentId, turn.scope) && !(await seal())) return 'retry';
     for (let attempt = 0; attempt <= DELIVERY_RETRY_MS.length; attempt++) {
       let response: Response | undefined;
       try {
@@ -188,6 +192,10 @@ export async function deliverBackgroundResult(
         return parsed.success ? 'delivered' : 'dropped';
       }
       if (sealed && (await shouldSendPlain(response))) {
+        if (known) {
+          deps.print(`background result not delivered yet: ${REFUSED_LINE}`);
+          return 'retry';
+        }
         // An ordinary chat, or a gateway too old for sealed posts: plain, exactly as before.
         body = JSON.stringify({ ...fields, text });
         idempotencyKey = turn.turnId;
@@ -205,6 +213,11 @@ export async function deliverBackgroundResult(
         attempt--;
         continue;
       }
+      if (response?.status === 404 && known) {
+        // Never as a ring: its reason is plain.
+        deps.print('background result not delivered yet: chat is private');
+        return 'retry';
+      }
       if (response?.status === 404) break;
       if (response !== undefined && response.status !== 429 && response.status < 500) {
         deps.print(`background result not delivered: HTTP ${response.status}`);
@@ -220,6 +233,10 @@ export async function deliverBackgroundResult(
         return 'dropped';
       }
     }
+  }
+  if (isKnownPrivate(config.e2e, agentId, turn.scope)) {
+    deps.print('background result not delivered yet: chat is private');
+    return 'retry';
   }
   // A ring would reach the computer's owner, not the person this result is for.
   if (turn.surface === 'text' || turn.scope !== undefined) {
@@ -407,6 +424,7 @@ export async function sendMessage(
   let sealedBody: string | undefined;
   /** Sealing was tried (or is not possible): a plain post is final, never sealed afterwards. */
   let sealTried = false;
+  let known = false;
   const seal = async (): Promise<number | undefined> => {
     sealTried = true;
     try {
@@ -419,8 +437,10 @@ export async function sendMessage(
         paths: [],
         server,
         token: config.token,
+        sessionScope: scope,
         ...(deps.signal !== undefined && { signal: deps.signal }),
       });
+      known = post.private;
       sealedBody = JSON.stringify({
         local_agent: agent.id,
         sealed: post.sealed,
@@ -431,12 +451,12 @@ export async function sendMessage(
     } catch (error) {
       if (!(error instanceof PrivatePostError)) throw error;
       if (error.code === 'not_private') return undefined;
-      deps.print(error.code === 'cancelled' ? error.message : UNPAIRED_LINE);
+      deps.print(error.code === 'private_post_unpaired' ? UNPAIRED_LINE : error.message);
       return MESSAGE_EXIT.error;
     }
   };
   // A computer with a trusted phone seals first, so nothing plain reaches a private chat.
-  if (hasTrustedPhone(config)) {
+  if (sealsFirst(config, agent.id, scope)) {
     const failed = await seal();
     if (failed !== undefined) return failed;
   }
@@ -475,6 +495,10 @@ export async function sendMessage(
       }
     }
     if (sealedBody !== undefined && (await shouldSendPlain(response))) {
+      if (known) {
+        deps.print(REFUSED_LINE);
+        return MESSAGE_EXIT.error;
+      }
       // An ordinary chat, or a gateway too old for sealed posts: plain, exactly as before.
       sealedBody = undefined;
       attempt--;
@@ -491,6 +515,11 @@ export async function sendMessage(
       return MESSAGE_EXIT.sent;
     }
     if (response?.status === 404) {
+      if (known) {
+        // Not "use ring instead": a ring's reason is plain.
+        deps.print('Not sent. This chat is private, and the server could not take it sealed.');
+        return MESSAGE_EXIT.error;
+      }
       deps.print(
         "This Twring server can't take messages yet, or this agent isn't saved there. Use ring instead.",
       );

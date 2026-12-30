@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
 
 import { newCallIds } from '../calls/ids';
 import { startConnectorGateway, type ConnectorGateway } from '../connectors/harness';
@@ -205,7 +206,7 @@ describe.each([
 });
 
 describe('a phone removed during its live call (Review Focus 2)', () => {
-  it('keeps the call going; the next request from that phone is 401 device_removed', async () => {
+  it('the call ends; the next request from that phone is 401 device_removed', async () => {
     const g = await gateway({ calls: { allowance: { callSeconds: 0, calls: 5 } } });
     const { admin, member } = await people(g);
     const memberId = member.person.id;
@@ -223,8 +224,8 @@ describe('a phone removed during its live call (Review Focus 2)', () => {
     });
     expect(removed.statusCode).toBe(204);
 
-    expect(g.calls!.registry.hasLiveCall(memberId)).toBe(true);
-    expect(g.calls!.registry.activeCount).toBe(1);
+    expect(g.calls!.registry.hasLiveCall(memberId)).toBe(false);
+    expect(g.calls!.registry.activeCount).toBe(0);
     const next = await g.send('GET', '/v1/people', { headers: bearer(member.device.token) });
     expect(next.statusCode).toBe(401);
     expect(next.json()).toMatchObject({ error: { code: 'device_removed' } });
@@ -286,5 +287,88 @@ describe('ring push registration in self-hosted mode', () => {
     });
     expect(put.statusCode).toBe(404);
     expect((await g.send('DELETE', '/v1/me/devices/dev-1', { headers })).statusCode).toBe(404);
+  });
+});
+
+describe('removing one phone of a person', () => {
+  it.each(['an admin', 'the person'])(
+    'by %s ends their live call and its chat socket; their other phone connects again',
+    async (by) => {
+      const g = await gateway({ threads: {}, calls: { allowance: { callSeconds: 0, calls: 5 } } });
+      const { admin, member } = await people(g);
+      const memberId = member.person.id;
+      const lost = member.device;
+      const { device, token } = await g.selfhost!.stores.devices.create({
+        personId: memberId,
+        name: 'iPhone',
+        platform: 'ios',
+        sealPublicKey: 'A'.repeat(43),
+      });
+      const socketUrl = new URL('/v1/me/socket', g.socketUrl).toString();
+      const open = async (bearerToken: string) => {
+        const ws = new WebSocket(socketUrl, { headers: bearer(bearerToken) });
+        const closed = new Promise<number>((resolve) => ws.once('close', resolve));
+        const status = await new Promise<number>((resolve) => {
+          ws.once('open', () => resolve(101));
+          ws.once('unexpected-response', (_request, response) => resolve(response.statusCode ?? 0));
+          ws.on('error', () => undefined);
+        });
+        return { ws, closed, status };
+      };
+      const lostSocket = await open(lost.token);
+      const keptSocket = await open(token);
+      expect([lostSocket.status, keptSocket.status]).toEqual([101, 101]);
+      const { connectorId } = await g.connect(memberId);
+      const agentId = await g.createAgent(memberId, connectorId);
+      const call = () =>
+        g.send('POST', '/v1/calls', { headers: bearer(token), body: { agent_id: agentId } });
+      expect((await call()).statusCode).toBe(201);
+
+      const removed =
+        by === 'an admin'
+          ? await g.send('DELETE', `/v1/people/${memberId}/devices/${lost.id}`, {
+              headers: bearer(admin.device.token),
+            })
+          : await g.send('DELETE', `/v1/me/paired-devices/${lost.id}`, { headers: bearer(token) });
+      expect(removed.statusCode).toBe(204);
+
+      expect(g.calls!.registry.hasLiveCall(memberId)).toBe(false);
+      // 4401: the app signs in again at once (after 4403 it would stay away).
+      expect(await Promise.all([lostSocket.closed, keptSocket.closed])).toEqual([4401, 4401]);
+      expect((await open(lost.token)).status).toBe(401);
+      const again = await open(token);
+      expect(again.status).toBe(101);
+      again.ws.terminate();
+      expect((await call()).statusCode).toBe(201);
+      expect((await g.selfhost!.stores.devices.get(device.id))?.removed_at).toBeUndefined();
+    },
+  );
+
+  it('answers 204 even when ending the call failed: the phone is already gone', async () => {
+    const g = await gateway({ calls: { allowance: { callSeconds: 0, calls: 5 } } });
+    const { member } = await people(g);
+    vi.spyOn(g.calls!.registry, 'endCallsForUser').mockRejectedValue(new Error('no media server'));
+    const phone = bearer(member.device.token);
+    const removed = await g.send('DELETE', `/v1/me/paired-devices/${member.device.id}`, {
+      headers: phone,
+    });
+    expect(removed.statusCode).toBe(204);
+    expect((await g.send('GET', '/v1/people', { headers: phone })).statusCode).toBe(401);
+  });
+
+  it('nobody else is touched, and a refused removal ends nothing', async () => {
+    const closeUser = vi.spyOn(PhoneSocketHub.prototype, 'closeUser');
+    const g = await gateway({ threads: {} });
+    const { admin, member } = await people(g);
+    const refused = await g.send('DELETE', `/v1/me/paired-devices/${admin.device.id}`, {
+      headers: bearer(member.device.token),
+    });
+    expect(refused.statusCode).toBe(404);
+    expect(closeUser).not.toHaveBeenCalled();
+    await g.send('DELETE', `/v1/me/paired-devices/${member.device.id}`, {
+      headers: bearer(member.device.token),
+    });
+    expect(closeUser.mock.calls).toEqual([[member.person.id, 'check']]);
+    closeUser.mockRestore();
   });
 });

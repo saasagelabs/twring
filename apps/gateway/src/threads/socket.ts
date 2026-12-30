@@ -58,6 +58,10 @@ export class PhoneSocketHub {
   private readonly pingTimer: ReturnType<typeof setInterval>;
   private readonly probes = new Map<string, Promise<boolean>>();
 
+  /** Counts `closeUser` calls, and which one last closed each person (removals only, so few). */
+  private closings = 0;
+  private readonly closedAt = new Map<string, number>();
+
   constructor(private readonly options: PhoneSocketOptions) {
     this.limiter = new FixedWindowLimiter(
       options.ipRatePerMinute ?? options.ratePerMinute * 10,
@@ -83,6 +87,7 @@ export class PhoneSocketHub {
       rejectUpgrade(socket, 401, 'Unauthorized');
       return;
     }
+    const since = this.closings;
     let authenticated: Promise<string | { id: string }>;
     try {
       authenticated = this.options.auth.authenticateHeaders(request.headers);
@@ -95,6 +100,11 @@ export class PhoneSocketHub {
       (user) => {
         if (socket.destroyed) return;
         const userId = typeof user === 'string' ? user : user.id;
+        // Checked before the account or phone was removed: that answer no longer counts.
+        if ((this.closedAt.get(userId) ?? 0) > since) {
+          rejectUpgrade(socket, 401, 'Unauthorized');
+          return;
+        }
         if (!this.userLimiter.tryAcquire(userId)) {
           rejectUpgrade(socket, 429, 'Too Many Requests');
           return;
@@ -301,13 +311,20 @@ export class PhoneSocketHub {
     );
   }
 
-  closeUser(userId: string): void {
+  /**
+   * Closes every socket of `userId`. `deleted` (their data or they are gone) tells their phones to stay
+   * away; `check` makes each sign in again at once, so a phone that was removed is refused then.
+   */
+  closeUser(userId: string, why: 'deleted' | 'check' = 'deleted'): void {
+    this.closings += 1;
+    this.closedAt.set(userId, this.closings);
     const entries = this.users.get(userId) ?? [];
     // Forgotten at once: nothing more is published to them while they finish closing.
     this.users.delete(userId);
     for (const connection of entries) {
       clearTimeout(connection.expires);
-      connection.ws.close(4403, 'Account data deleted');
+      if (why === 'deleted') connection.ws.close(4403, 'Account data deleted');
+      else connection.ws.close(4401, 'Sign in again');
     }
   }
 

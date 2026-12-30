@@ -637,6 +637,11 @@ export class VoicePipeline {
     return this.onsetAt;
   }
 
+  /** Scheduler time STT last reconnected; it was given the backlog of the gap then. */
+  hearingBackAt(): number | undefined {
+    return this.reconnectedAt.stt;
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;

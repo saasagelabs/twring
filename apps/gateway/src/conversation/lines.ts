@@ -37,7 +37,6 @@ export interface Lines {
   /** Said once in place of the code a reply shows but does not read out (the call screen has it). */
   codeOnScreen: string;
   approvalPrompt: (agentName: string, action: ApprovalAction) => string;
-  approvalReask: string;
   approvalTimeout: string;
   approvalDenied: string;
 }
@@ -190,7 +189,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: "I've left the code on screen.",
     approvalPrompt: (agent, action) =>
       `${agent} wants to ${EN_PHRASES[action]}. Say yes or no, or tap on your phone.`,
-    approvalReask: 'Please say yes or no, or tap on your phone.',
     approvalTimeout: 'No answer, so I said no.',
     approvalDenied: 'Okay, I said no.',
   },
@@ -218,7 +216,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'He dejado el código en la pantalla.',
     approvalPrompt: (agent, action) =>
       `${agent} quiere ${ES_PHRASES[action]}. Di sí o no, o toca en tu teléfono.`,
-    approvalReask: 'Por favor, di sí o no, o toca en tu teléfono.',
     approvalTimeout: 'No hubo respuesta, así que dije que no.',
     approvalDenied: 'De acuerdo, dije que no.',
   },
@@ -244,7 +241,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'कोड स्क्रीन पर छोड़ दिया है।',
     approvalPrompt: (agent, action) =>
       `${agent} को ${HI_PHRASES[action]} की अनुमति चाहिए। हाँ या ना बोलिए, या फ़ोन पर टैप कीजिए।`,
-    approvalReask: 'कृपया हाँ या ना बोलिए, या फ़ोन पर टैप कीजिए।',
     approvalTimeout: 'कोई जवाब नहीं आया, इसलिए मैंने मना कर दिया।',
     approvalDenied: 'ठीक है, मैंने मना कर दिया।',
   },
@@ -274,7 +270,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: "J'ai laissé le code à l'écran.",
     approvalPrompt: (agent, action) =>
       `${agent} veut ${FR_PHRASES[action]}. Répondez sur votre téléphone.`,
-    approvalReask: 'Merci de répondre sur votre téléphone.',
     approvalTimeout: "Pas de réponse, alors j'ai refusé.",
     approvalDenied: "D'accord, j'ai refusé.",
   },
@@ -304,7 +299,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'Den Code habe ich auf dem Bildschirm gelassen.',
     approvalPrompt: (agent, action) =>
       `${agent} möchte ${DE_PHRASES[action]}. Bitte antworten Sie auf Ihrem Telefon.`,
-    approvalReask: 'Bitte antworten Sie auf Ihrem Telefon.',
     approvalTimeout: 'Keine Antwort, also habe ich abgelehnt.',
     approvalDenied: 'Okay, ich habe abgelehnt.',
   },
@@ -333,7 +327,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'Код можно посмотреть на экране.',
     approvalPrompt: (agent, action) =>
       `${agent} хочет ${RU_PHRASES[action]}. Ответьте на телефоне.`,
-    approvalReask: 'Пожалуйста, ответьте на телефоне.',
     approvalTimeout: 'Ответа не было, поэтому запрос отклонён.',
     approvalDenied: 'Хорошо, запрос отклонён.',
   },
@@ -362,7 +355,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'Deixei o código na tela.',
     approvalPrompt: (agent, action) =>
       `${agent} quer ${PT_PHRASES[action]}. Responda no seu telefone.`,
-    approvalReask: 'Por favor, responda no seu telefone.',
     approvalTimeout: 'Sem resposta, então eu recusei.',
     approvalDenied: 'Certo, eu recusei.',
   },
@@ -391,7 +383,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'コードは画面に表示しています。',
     approvalPrompt: (agent, action) =>
       `${agent}が${JA_PHRASES[action]}許可を求めています。スマートフォンで答えてください。`,
-    approvalReask: 'スマートフォンで答えてください。',
     approvalTimeout: '応答がなかったので、拒否しました。',
     approvalDenied: 'はい、拒否しました。',
   },
@@ -420,7 +411,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'Ho lasciato il codice sullo schermo.',
     approvalPrompt: (agent, action) =>
       `${agent} vuole ${IT_PHRASES[action]}. Rispondi sul telefono.`,
-    approvalReask: 'Per favore, rispondi sul telefono.',
     approvalTimeout: 'Nessuna risposta, quindi ho rifiutato.',
     approvalDenied: 'Va bene, ho rifiutato.',
   },
@@ -448,7 +438,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'De code staat op het scherm.',
     approvalPrompt: (agent, action) =>
       `${agent} wil ${NL_PHRASES[action]}. Antwoord op je telefoon.`,
-    approvalReask: 'Antwoord alsjeblieft op je telefoon.',
     approvalTimeout: 'Geen antwoord, dus ik heb geweigerd.',
     approvalDenied: 'Oké, ik heb geweigerd.',
   },
@@ -475,7 +464,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'Kodenya saya tampilkan di layar.',
     approvalPrompt: (agent, action) =>
       `${agent} ingin ${ID_PHRASES[action]}. Silakan jawab di ponsel Anda.`,
-    approvalReask: 'Silakan jawab di ponsel Anda.',
     approvalTimeout: 'Tidak ada jawaban, jadi saya menolaknya.',
     approvalDenied: 'Baik, saya menolaknya.',
   },
@@ -510,7 +498,6 @@ export const LINES: Record<LineLanguage, Lines> = {
     codeOnScreen: 'குறியீட்டைத் திரையில் காட்டியுள்ளேன்.',
     approvalPrompt: (agent, action) =>
       `${agent} ${TA_PHRASES[action]} அனுமதி கேட்கிறது. உங்கள் ஃபோனில் பதில் சொல்லுங்கள்.`,
-    approvalReask: 'தயவுசெய்து உங்கள் ஃபோனில் பதில் சொல்லுங்கள்.',
     approvalTimeout: 'பதில் வராததால், வேண்டாம் என்று சொல்லிவிட்டேன்.',
     approvalDenied: 'சரி, வேண்டாம் என்று சொல்லிவிட்டேன்.',
   },

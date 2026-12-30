@@ -31,8 +31,6 @@ import { ECHO_FINISHED_TAIL_MS, ECHO_TAIL_MS, echoWords } from './echo';
 import { LINES } from './lines';
 import {
   APPROVAL_DENIED_LINE,
-  APPROVAL_PHONE_REASK,
-  APPROVAL_REASK,
   APPROVAL_TIMEOUT_LINE,
   APPROVAL_TIMEOUT_MS,
   approvalPhonePrompt,
@@ -239,7 +237,7 @@ function setup(
     scheduler,
     logger,
     send: (message) => sent.push(message),
-    wallClock: () => Date.UTC(2026, 8, 26, 12, 0, 0),
+    wallClock: () => Date.UTC(2026, 8, 26, 12, 0, 0) + scheduler.now(),
     ...(onAgentUnusable === undefined ? {} : { onAgentUnusable }),
     ...(timeouts === undefined ? {} : { timeouts }),
     ...extra,
@@ -252,6 +250,21 @@ function setup(
     sent.filter((m): m is Extract<StatusMessage, { type: T }> => m.type === type);
   return { adapter, speech, scheduler, logger, sent, conversation, floors, of };
 }
+
+/** The approval question (the last line begun) plays out, and 1.5 s pass. */
+function hearQuestion(t: Pick<ReturnType<typeof setup>, 'conversation' | 'scheduler' | 'speech'>) {
+  const id = t.speech.calls
+    .filter((call) => call.startsWith('begin '))
+    .at(-1)!
+    .slice(6);
+  t.conversation.speechState(id, 'playing');
+  t.conversation.speechState(id, 'finished');
+  t.scheduler.advance(1_500);
+}
+
+/** How often the question was asked. */
+const asks = (speech: RecordingSpeech, question: string) =>
+  speech.calls.filter((line) => line.includes(question)).length;
 
 describe('live approvals', () => {
   it.each([
@@ -291,8 +304,10 @@ describe('live approvals', () => {
       'Hermes wants to delete files. Say yes or no, or tap on your phone.',
     );
     expect(speech.calls.join(' ')).not.toContain('secret files');
+    hearQuestion({ conversation, scheduler, speech });
     scheduler.advance(5_000);
     expect(speech.calls.join(' ')).not.toContain('Still working');
+    conversation.userSpeechStarted();
     conversation.userTurn('Hermes, go ahead');
     expect(adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
     expect(sent).toContainEqual(
@@ -341,7 +356,7 @@ describe('live approvals', () => {
     await flushMicrotasks();
     conversation.userTurn('maybe later');
     conversation.userTurn('what is that');
-    expect(speech.calls.filter((line) => line.includes(APPROVAL_REASK))).toHaveLength(1);
+    expect(asks(speech, 'wants to run a command. Say yes or no')).toBe(2);
     expect(adapter.channels).toHaveLength(1);
     conversation.userTurn('no');
     expect(adapter.approvalDecisions).toEqual([{ id: 'apr_2', decision: 'deny' }]);
@@ -3221,7 +3236,8 @@ describe('ConversationController short normal turn hold (ADR-017 amendment)', ()
   });
 
   it('accepts a pending approval answer immediately', async () => {
-    const { adapter, conversation, logger } = setup(undefined, undefined, undefined, hold);
+    const t = setup(undefined, undefined, undefined, hold);
+    const { adapter, conversation, logger } = t;
     conversation.userTurn('Please do it');
     adapter.channels[0]!.push({
       type: 'approval.required',
@@ -3230,6 +3246,8 @@ describe('ConversationController short normal turn hold (ADR-017 amendment)', ()
       title: 'Run command',
     });
     await flushMicrotasks();
+    hearQuestion(t);
+    conversation.userSpeechStarted();
     conversation.userTurn('yes');
     expect(adapter.approvalDecisions).toEqual([{ id: 'apr_short_hold', decision: 'approve' }]);
     expect(logger.names()).not.toContain('short_turn_held');
@@ -5270,7 +5288,7 @@ describe('ConversationController in the owner’s language', () => {
       scheduler,
       logger: recordingLogger(),
       send: () => undefined,
-      wallClock: () => Date.UTC(2026, 8, 26, 12, 0, 0),
+      wallClock: () => Date.UTC(2026, 8, 26, 12, 0, 0) + scheduler.now(),
       presenceCues: true,
       acknowledge: true,
       agentName: 'Hermes',
@@ -5289,6 +5307,8 @@ describe('ConversationController in the owner’s language', () => {
     });
     await flushMicrotasks();
     expect(speech.calls.join(' ')).toContain(LINES.hi.approvalPrompt('Hermes', 'delete_files'));
+    hearQuestion({ conversation, scheduler, speech });
+    conversation.userSpeechStarted();
     conversation.userTurn('हाँ जी');
     expect(adapter.approvalDecisions).toEqual([{ id: 'apr_hi', decision: 'approve' }]);
     conversation.close();
@@ -7457,7 +7477,7 @@ describe('an approval when the call switches to Tamil (ADR-069)', () => {
     const { conversation, adapter, speech } = await ask('after');
     for (const said of ['yes', 'no', 'yes please']) conversation.userTurn(said);
     expect(adapter.approvalDecisions).toEqual([]);
-    expect(speech.calls.join(' ')).toContain(LINES.ta.approvalReask);
+    expect(asks(speech, LINES.ta.approvalPrompt('Hermes', 'delete_files'))).toBe(1);
     expect(conversation.resolveApproval('apr_1', 'deny', 'tap')).toBe(true);
     conversation.close();
   });
@@ -7479,8 +7499,7 @@ describe('an approval when the call switches to Tamil (ADR-069)', () => {
       conversation.userTurn('yes');
       conversation.userTurn('no');
       expect(adapter.approvalDecisions).toEqual([]);
-      expect(speech.calls.at(-2)).toContain(APPROVAL_PHONE_REASK);
-      expect(speech.calls.join(' ')).not.toContain(LINES.en.approvalReask);
+      expect(speech.calls.at(-2)).toContain(approvalPhonePrompt('Hermes', 'delete_files'));
       expect(conversation.resolveApproval('apr_1', 'approve', 'tap')).toBe(true);
       conversation.close();
     },
@@ -7500,6 +7519,8 @@ describe('an approval when the call switches to Tamil (ADR-069)', () => {
     });
     await flushMicrotasks();
     expect(t.speech.calls.join(' ')).toContain(LINES.en.approvalPrompt('Hermes', 'delete_files'));
+    hearQuestion(t);
+    t.conversation.userSpeechStarted();
     t.conversation.userTurn('yes');
     expect(t.adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
     t.conversation.close();
@@ -7510,7 +7531,7 @@ describe('an approval when the call switches to Tamil (ADR-069)', () => {
     expect(speech.calls.join(' ')).toContain(LINES.ta.approvalPrompt('Hermes', 'delete_files'));
     for (const said of ['yes', 'no', 'ஆமாம்', 'வேண்டாம்']) conversation.userTurn(said);
     expect(adapter.approvalDecisions).toEqual([]);
-    expect(speech.calls.join(' ')).toContain(LINES.ta.approvalReask);
+    expect(asks(speech, LINES.ta.approvalPrompt('Hermes', 'delete_files'))).toBe(2);
     expect(conversation.resolveApproval('apr_1', 'approve', 'tap')).toBe(true);
     conversation.close();
   });
@@ -8878,7 +8899,7 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
         expect(t.logged('second_late_dropped')).toEqual([
           expect.objectContaining({ reason_code: 'approval' }),
         ]);
-        expect(t.speech.calls.join(' ')).toContain(LINES.en.approvalReask);
+        expect(asks(t.speech, 'wants to delete files. Say yes or no')).toBe(2);
         t.conversation.close();
       });
 
@@ -8925,7 +8946,8 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
       await flushMicrotasks();
       t.main('yes');
       expect(t.adapter.approvalDecisions).toEqual([]);
-      expect(t.speech.calls.join(' ')).toContain(LINES.en.approvalReask);
+      expect(asks(t.speech, 'wants to delete files. Say yes or no')).toBe(2);
+      hearQuestion(t);
       t.weakly();
       t.main('yes');
       expect(t.adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
@@ -8974,7 +8996,8 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
         'approval',
         'approval',
       ]);
-      expect(t.speech.calls.join(' ')).toContain(LINES.en.approvalReask);
+      expect(asks(t.speech, 'wants to delete files. Say yes or no')).toBe(2);
+      hearQuestion(t);
       t.scheduler.advance(6_001);
       t.say();
       t.main('yes');

@@ -990,6 +990,7 @@ export class CallRuntime {
             ? undefined
             : this.duckDetector?.speechMsSince(since, minProb),
         callerVoiceMs: () => this.voiceEpisode.voiceMs(),
+        hearingBackAt: () => pipeline.hearingBackAt(),
         playedMs: (id) => pipeline.playedMs(id),
         totalAudioMs: (id) => pipeline.totalAudioMs(id),
         // Queued like speech: a barge-in or the agent's first words drop it with the rest.

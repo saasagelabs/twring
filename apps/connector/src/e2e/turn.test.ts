@@ -1,4 +1,5 @@
 import {
+  APPROVAL_DETAIL_FEATURE,
   base64urlEncode,
   deviceIdFor,
   generateSealKeyPair,
@@ -18,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 
 import { LocalAgentError, type LocalAgentAdapter, type LocalAgentEvent } from '../events';
 import { ResultOutbox } from '../outbox';
-import { ensureDeviceKey, type E2eConfig, type TrustedDevice } from './keys';
+import { e2eConfigSchema, ensureDeviceKey, type E2eConfig, type TrustedDevice } from './keys';
 import { openIncoming, ReplayWindow, sealOutgoing, type SealContext } from './sealed';
 import { baseConfig } from './test-fixtures';
 import {
@@ -205,6 +206,16 @@ describe('forged messages', () => {
 });
 
 describe('private turns', () => {
+  it('a sealed message from a trusted phone makes the chat private for good; a forged one does not', async () => {
+    const run = fakeRun();
+    await run.receive(run.sealedFromStranger());
+    expect(run.e2e().private_agents).toBeUndefined();
+    await run.receive(run.sealedFromPhone({ text: 'hi' }));
+    await run.receive(run.sealedFromPhone({ text: 'again' }));
+    expect(run.e2e().private_agents).toEqual([AGENT]);
+    expect(e2eConfigSchema.parse(run.e2e()).private_agents).toEqual([AGENT]);
+  });
+
   it('gives the agent the opened text with the phone-built quote', async () => {
     const run = fakeRun();
     await run.receive(
@@ -449,7 +460,11 @@ describe('private turns', () => {
 
 describe('helloFeatures', () => {
   it('does not announce sealed_chat without a trusted phone', () => {
-    expect(helloFeatures(undefined)).toEqual([SCOPED_SESSIONS_FEATURE, OFFICE_FILES_FEATURE]);
+    expect(helloFeatures(undefined)).toEqual([
+      SCOPED_SESSIONS_FEATURE,
+      OFFICE_FILES_FEATURE,
+      APPROVAL_DETAIL_FEATURE,
+    ]);
     expect(helloFeatures(ensureDeviceKey(baseConfig).config.e2e)).not.toContain(
       SEALED_CHAT_FEATURE,
     );
@@ -474,6 +489,7 @@ describe('helloFeatures', () => {
     ).toEqual([
       SCOPED_SESSIONS_FEATURE,
       OFFICE_FILES_FEATURE,
+      APPROVAL_DETAIL_FEATURE,
       SEALED_CHAT_FEATURE,
       SEALED_CANCEL_FEATURE,
       DEVICES_CHANGED_FEATURE,

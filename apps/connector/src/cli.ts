@@ -73,10 +73,11 @@ import { ensureDeviceKey } from './e2e/keys';
 import { askSameNumber, pairPhone } from './e2e/pair';
 import {
   CAN_SEAL,
-  hasTrustedPhone,
   isSealRequired,
   PrivatePostError,
   sealedPost,
+  REFUSED_LINE,
+  sealsFirst,
   shouldSendPlain,
 } from './e2e/post';
 import { updateConfig, updateE2e, withCommandFields } from './e2e/store';
@@ -599,13 +600,20 @@ function run(config: ConnectorConfig): Promise<number> {
     pool,
     onBackgroundResult: (agentId, text, sessionRef, turn) => {
       const deliver = () =>
-        deliverBackgroundResult(config, agentId, text, sessionRef, turn, {
-          store: persistE2e,
-          hasOpenChannel: (id, scope) => client.hasOpenChannel(id, scope),
-          supports: (feature) => client.supports(feature),
-          signal: client.stopSignal,
-          print: log,
-        });
+        deliverBackgroundResult(
+          { ...config, ...(e2e !== undefined && { e2e }) },
+          agentId,
+          text,
+          sessionRef,
+          turn,
+          {
+            store: persistE2e,
+            hasOpenChannel: (id, scope) => client.hasOpenChannel(id, scope),
+            supports: (feature) => client.supports(feature),
+            signal: client.stopSignal,
+            print: log,
+          },
+        );
       // Twring unreachable (the link is down too): held, and sent again once it is back.
       void deliver().then((result) => {
         if (result === 'retry') outbox.hold(turn.turnId, deliver);
@@ -995,12 +1003,14 @@ async function messageCommand(
           `${idempotencyKey}:sealed`,
           false,
         );
-        return outcome === 'plain' ? 'plain' : 'sent';
+        if (outcome !== 'plain') return 'sent';
+        if (sealed.private) throw new PrivatePostError('private_post_refused', REFUSED_LINE);
+        return 'plain';
       };
       // A computer with a trusted phone seals first, so no plain byte reaches a private chat.
       let sent = false;
       let sealAttempted = false;
-      if (hasTrustedPhone(config)) {
+      if (sealsFirst(config, agent.id, envSessionScope())) {
         sealAttempted = true;
         try {
           sent = (await sealAndPost()) === 'sent';

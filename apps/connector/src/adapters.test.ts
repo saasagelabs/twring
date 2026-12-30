@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { APPROVAL_HOLD_MS } from '@twring/contracts';
 
-import { ACP_APPROVAL_TIMEOUT_MS, AcpAdapter } from './adapters/acp';
+import { ACP_APPROVAL_TIMEOUT_MS, AcpAdapter, TOO_LONG_LINE } from './adapters/acp';
 import { ClaudeCodeAdapter, isSignInFailure, READ_ONLY_TOOLS } from './adapters/claude-code';
 import { CLAUDE_ERROR_LINES, CLAUDE_ERROR_RESULT } from './adapters/claude-errors.fixture';
 import { CodexAdapter } from './adapters/codex';
@@ -792,6 +792,89 @@ describe('acp adapter', () => {
     },
   );
 
+  describe('a request too long for its card (ADR-065)', () => {
+    const LONG = `rsync -a ${'some/folder '.repeat(20)}&& rm -rf "$HOME"`;
+    /** What the agent hears and the owner is asked for a permission request titled `title`. */
+    async function ask(
+      title: string,
+      options: { surface: 'call' | 'text'; approvalDetail?: boolean },
+      times = 1,
+    ) {
+      const { adapter, spawned } = ready();
+      const events: LocalAgentEvent[] = [];
+      const done = (async () => {
+        for await (const event of adapter.sendTurn('go', new AbortController().signal, options)) {
+          events.push(event);
+          if (event.type === 'approval.required') adapter.decide(event.id, 'approve');
+        }
+      })();
+      const child = await spawned[0]!;
+      const prompt = await handshake(child);
+      const answers: unknown[] = [];
+      for (let id = 91; id < 91 + times; id += 1) {
+        child.out({
+          jsonrpc: '2.0',
+          id,
+          method: 'session/request_permission',
+          params: {
+            toolCall: { kind: 'execute', title },
+            options: [
+              { optionId: 'yes', kind: 'allow_once' },
+              { optionId: 'no', kind: 'reject_once' },
+            ],
+          },
+        });
+        const { result } = await child.next((m) => m.id === id);
+        answers.push((result as { outcome: { optionId: string } }).outcome.optionId);
+      }
+      child.out({ jsonrpc: '2.0', id: prompt.id, result: { stopReason: 'end_turn' } });
+      await done;
+      adapter.close();
+      return { answers, asked: events.filter((e) => e.type === 'approval.required'), events };
+    }
+
+    it.each([
+      ['on a call', { surface: 'call' }],
+      ['on a call, whatever the app can do', { surface: 'call', approvalDetail: true }],
+      ['in a chat of an app that cannot open it', { surface: 'text' }],
+    ] as const)('%s it is refused, never asked, and the owner is told once', async (_, options) => {
+      const { answers, asked, events } = await ask(LONG, options, 2);
+      expect(answers).toEqual(['no', 'no']);
+      expect(asked).toEqual([]);
+      expect(events).toEqual([{ type: 'text', text: `\n\n${TOO_LONG_LINE}\n\n` }]);
+    });
+
+    it('in a chat that can open it, all of it goes beside the card, exactly as given', async () => {
+      const raw = `${LONG}\n\u202e# done`;
+      const { answers, asked } = await ask(raw, { surface: 'text', approvalDetail: true });
+      expect(answers).toEqual(['yes']);
+      expect(asked).toEqual([
+        expect.objectContaining({ title: 'Run a command', detail: raw, action: 'run_command' }),
+      ]);
+      expect(asked[0]).not.toHaveProperty('description');
+    });
+
+    it('one that fits the description is shown there whole', async () => {
+      for (const length of [81, 200]) {
+        const { asked } = await ask('y'.repeat(length), { surface: 'call' });
+        expect(asked).toEqual([
+          expect.objectContaining({ title: 'Run a command', description: 'y'.repeat(length) }),
+        ]);
+      }
+      expect((await ask('y'.repeat(201), { surface: 'call' })).asked).toEqual([]);
+    });
+
+    it.each([
+      ['over 20,000 characters', 'z'.repeat(20_001)],
+      ['over 48,000 bytes', '界'.repeat(16_001)],
+      ['too large for its frame once escaped', '\u0001'.repeat(10_000) + 'z'.repeat(9_000)],
+    ])('%s it is refused, not cut', async (_, title) => {
+      const { answers, asked } = await ask(title, { surface: 'text', approvalDetail: true });
+      expect(answers).toEqual(['no']);
+      expect(asked).toEqual([]);
+    });
+  });
+
   it('rejects a second pending request and rejects the first on cancel', async () => {
     const { adapter, spawned } = ready();
     const abort = new AbortController();
@@ -800,14 +883,14 @@ describe('acp adapter', () => {
     const child = await spawned[0]!;
     const prompt = await handshake(child);
     const params = {
-      toolCall: { kind: 'delete', title: 'x'.repeat(100) },
+      toolCall: { kind: 'delete', title: 'x'.repeat(80) },
       options: [{ optionId: 'no', kind: 'reject_once' }],
     };
     child.out({ jsonrpc: '2.0', id: 91, method: 'session/request_permission', params });
     expect((await first).value).toMatchObject({
       type: 'approval.required',
       action: 'delete_files',
-      title: `${'x'.repeat(79)}…`,
+      title: 'x'.repeat(80),
     });
     child.out({ jsonrpc: '2.0', id: 92, method: 'session/request_permission', params });
     expect((await child.next((m) => m.id === 92)).result).toEqual({

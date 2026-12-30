@@ -18,7 +18,16 @@ export type LocalAgentEvent =
       action: ApprovalAction;
       title: string;
       description?: string;
+      /** The whole request, when it does not fit the card. Only when the turn was sent `approvalDetail`. */
+      detail?: string;
     };
+
+export interface LocalTurnOptions {
+  surface?: 'call' | 'text';
+  files?: LocalFile[];
+  /** The owner's app can open a request too long for its card and read all of it (ADR-065). */
+  approvalDetail?: boolean;
+}
 
 /**
  * One agent on this computer, for one call. `sendTurn` streams the agent's answer to `text` and
@@ -29,7 +38,7 @@ export interface LocalAgentAdapter {
   sendTurn(
     text: string,
     signal: AbortSignal,
-    options?: { surface?: 'call' | 'text'; files?: LocalFile[] },
+    options?: LocalTurnOptions,
   ): AsyncIterable<LocalAgentEvent>;
   close(): void;
   decide?(approvalId: string, decision: 'approve' | 'deny'): void;

@@ -32,7 +32,9 @@ const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 const messageId = () =>
   `msg_${Array.from({ length: 20 }, () => BASE32[Math.floor(Math.random() * 32)]).join('')}`;
 
-function harness(options: { approvals?: number; down?: boolean } = {}) {
+function harness(
+  options: { approvals?: number; down?: boolean; event?: Record<string, string> } = {},
+) {
   let t = Date.parse('2026-11-25T10:00:00.000Z');
   const phoneKeys = generateSealKeyPair();
   const phone: TrustedDevice = {
@@ -75,6 +77,7 @@ function harness(options: { approvals?: number; down?: boolean } = {}) {
           action: 'other',
           title: TITLE,
           description: DESCRIPTION,
+          ...options.event,
         };
         yield { type: 'text', text: `${await answer} ` };
       }
@@ -187,6 +190,17 @@ describe('sealed approvals in private turns (C3 #11)', () => {
     expect(run.decided).toEqual([{ id: 'tool-0', decision: 'approve' }]);
     expect(run.logs.join('\n')).not.toContain('SECRET');
     expect(run.logs.join('\n')).not.toMatch(/approve/);
+  });
+
+  it.each([
+    ['title', { title: 'x'.repeat(141) }],
+    ['description', { description: 'x'.repeat(501) }],
+    ['full text', { detail: 'the whole command' }],
+  ])('a request whose %s the phone could not show whole is denied, never cut', async (_, event) => {
+    const run = harness({ event });
+    await run.chats.receive(run.message());
+    expect(run.approvals()).toEqual([]);
+    expect(run.decided).toEqual([{ id: 'tool-0', decision: 'deny' }]);
   });
 
   it('uses a fresh seq for the request, never a reply seq', async () => {
