@@ -438,6 +438,11 @@ export const gatewayEnvSchema = z
      */
     SPEAKER_HOLD: z.enum(['off', 'shadow', 'on']).default('off'),
     /**
+     * Logs the loudness and speech score of each 20 ms of an Android loudspeaker call, numbers only
+     * (ADR-015), to replay it through the echo bar. For a test server, never for people's calls.
+     */
+    VOICE_TRACE: envBoolean.default(false),
+    /**
      * The microphone setup per Android model (ADR-075): `moto g86 power 5G=vr;*=vc_nogain`, names as
      * in `call_route`, `*` for every other phone. A phone uses it from its next start.
      */

@@ -34,6 +34,7 @@ import {
   type SpeakerHold,
 } from '../voice/duck';
 import { VoiceEpisodeTracker } from '../voice/voice-episode';
+import { VoiceTrace } from '../voice/voice-trace';
 import { VoicePipeline } from '../voice/pipeline';
 import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice/types';
 
@@ -206,6 +207,8 @@ export interface CallRuntimeOptions {
   speakerQuietDb?: number;
   /** One short word silences the agent on an Android loudspeaker (ADR-015); absent is off. */
   speakerHold?: SpeakerHold;
+  /** Logs the levels of an Android loudspeaker call (VOICE_TRACE), numbers only. */
+  voiceTrace?: boolean;
   /** The microphone setup by Android model, `*` for the rest (ADR-075). */
   micProfiles?: ReadonlyMap<string, MicProfile>;
   /** Self-hosted: the agent runs on the computer of its owner, who is not this caller. */
@@ -318,6 +321,8 @@ export class CallRuntime {
   private lastRoute: string | undefined;
   /** `speakerHold` while the phone plays the agent on an Android loudspeaker, else off. */
   private speakerHold: SpeakerHold = 'off';
+  /** Set while the phone is on an Android loudspeaker and VOICE_TRACE is on. */
+  private voiceTrace: VoiceTrace | undefined;
   private deviceReports = 0;
   private windowFrames = 0;
   private windowPeak = SILENCE_DBFS;
@@ -483,6 +488,7 @@ export class CallRuntime {
     this.output.length = 0;
     this.echo.clear();
     this.speechDetector?.close();
+    this.flushTrace();
     const episode = this.voiceEpisode.close();
     if (episode !== undefined) this.conversation?.callerVoiceEnded(episode);
     this.conversation?.close();
@@ -566,6 +572,8 @@ export class CallRuntime {
     this.routeGainTarget = 10 ** (-quietDb / 20);
     this.speakerHold = loudspeaker ? (this.options.speakerHold ?? 'off') : 'off';
     this.voiceEpisode.setSure(this.speakerHold !== 'off');
+    if (!loudspeaker) this.flushTrace();
+    else if (this.options.voiceTrace === true) this.voiceTrace ??= new VoiceTrace();
     this.conversation?.setHold(this.speakerHold);
     if (this.deviceReports >= MAX_DEVICE_REPORTS) return;
     this.deviceReports += 1;
@@ -764,6 +772,12 @@ export class CallRuntime {
     this.voice?.pushCallerAudio(samples);
     this.speechDetector?.push(samples);
     const now = this.options.scheduler.now();
+    const trace = this.voiceTrace?.callerFrame({
+      peakDbfs: peak,
+      speech: this.speechDetector?.probability(),
+      output: this.paused ? 2 : this.gainTarget < 1 ? 1 : 0,
+    });
+    if (trace !== undefined) this.log('voice_trace', { ...trace });
     const wasActive = this.duckDetector?.callerActive() === true;
     const onset = this.duckDetector?.callerFrame(now, peak);
     if (onset !== undefined) {
@@ -1196,6 +1210,7 @@ export class CallRuntime {
     if (detector === undefined) return;
     const now = this.options.scheduler.now();
     detector.agentFrame(now);
+    this.voiceTrace?.agentFrame();
     this.recentFrames.push({ frame, at: now });
     while (this.recentFrames.length > DUCK_REPLAY_MS / FRAME_MS) this.recentFrames.shift();
   }
@@ -1331,6 +1346,12 @@ export class CallRuntime {
         silent_ms: Math.round(now - this.callerSilentSince),
       });
     }
+  }
+
+  private flushTrace(): void {
+    const rest = this.voiceTrace?.flush();
+    this.voiceTrace = undefined;
+    if (rest !== undefined) this.log('voice_trace', { ...rest });
   }
 
   private log(event: string, fields: Record<string, unknown> = {}): void {

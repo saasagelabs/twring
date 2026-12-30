@@ -320,6 +320,7 @@ describe('loadGatewayEnv', () => {
       PRESENCE_HEARD: 'on',
       SPEAKER_QUIET_DB: 0,
       SPEAKER_HOLD: 'off',
+      VOICE_TRACE: false,
       MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
       AGENT_TESTS_ENABLED: true,

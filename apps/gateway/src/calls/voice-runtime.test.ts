@@ -1811,7 +1811,11 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
   type Info = { platform?: 'android' | 'ios'; route: 'speaker' | 'earpiece' | 'bluetooth' };
   const SPEAKER: Info = { platform: 'android', route: 'speaker' };
 
-  async function answering(info: Info, speakerHold?: CallRuntimeOptions['speakerHold']) {
+  async function answering(
+    info: Info,
+    speakerHold?: CallRuntimeOptions['speakerHold'],
+    voiceTrace?: boolean,
+  ) {
     const detector: SpeechDetector = {
       push: () => undefined,
       probability: () => 0.98,
@@ -1820,6 +1824,7 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     const ctx = await started({
       speechDetector: () => detector,
       ...(speakerHold !== undefined && { speakerHold }),
+      ...(voiceTrace !== undefined && { voiceTrace }),
     });
     const report = (next: Info) =>
       ctx.transport.emit({ type: 'device_info', info: { v: 1, type: 'device_info', ...next } });
@@ -1841,6 +1846,22 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     await flushMicrotasks();
     return { ...ctx, report, caller, word, count };
   }
+
+  it('traces levels only on an Android loudspeaker, only when asked, and ends with the route', async () => {
+    const on = await answering(SPEAKER, 'off', true);
+    await on.caller(100, 8_000);
+    expect(on.count('voice_trace')).toBeGreaterThanOrEqual(1);
+    on.report({ platform: 'android', route: 'earpiece' });
+    const lines = on.count('voice_trace');
+    await on.caller(200, 8_000);
+    expect(on.count('voice_trace')).toBe(lines);
+    const off = await answering(SPEAKER, 'off');
+    await off.caller(200, 8_000);
+    expect(off.count('voice_trace')).toBe(0);
+    const iphone = await answering({ platform: 'ios', route: 'speaker' }, 'off', true);
+    await iphone.caller(200, 8_000);
+    expect(iphone.count('voice_trace')).toBe(0);
+  });
 
   it('one short word silences the agent; it goes on 3 s later, nothing skipped or doubled', async () => {
     const { transport, tts, caller, word, count } = await answering(SPEAKER, 'on');
