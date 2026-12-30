@@ -144,6 +144,7 @@ Anyone can run Twring on their own server. On a self-hosted server, the person w
 - **Notification contents:** sealed on the server for the receiving phone. Twring passes them on and cannot read them.
 - **Call audio:** only for servers that use Twring's audio service (common in cloud sandboxes). The audio passes through it, encrypted in transit, and is never stored. Twring keeps daily call minutes and a record of each call (its time and length) for 90 days.
 - **Access logs:** the ring service's web server keeps access logs with the IP addresses of servers and phones that contact it, for 30 days, to keep it secure and working.
+- **Crash reports from the app:** the Twring app is the same whichever server you use. When it crashes or something goes wrong in it, it sends Twring a report (through Sentry): what went wrong, the phone's model and system version, the app version, and the last screens and call steps. It carries no messages, call audio, transcripts, sign-in tokens or email addresses, and your user id only in hashed form. Reports are deleted after 30 days.
 
 **How long, and how to delete it:** Twring keeps these while the server is registered; per-call records are deleted after 90 days. Running `twring uninstall` on the server deletes the server's registration, its phones, counts and call records from Twring. You can also write to {{CONTACT_EMAIL}} with the server's address or the email given at install and we delete them within 30 days.
 
