@@ -96,6 +96,19 @@ export const HOLD_SPEECH_MS = 100;
 /** Speech in a hold is clearly the caller's at this probability, also over the agent's echo. */
 export const HOLD_CLEAR_THRESHOLD = 0.9;
 /**
+ * The second listener in a hold (SPEAKER_HOLD_SECOND): its turn may have begun this long before the
+ * onset; an older one is not what was said over the agent. These four times are first guesses.
+ */
+export const SECOND_BEFORE_ONSET_MS = 1_000;
+/** Its last turn is this long over, the caller quiet since: what it heard is the caller's turn. */
+export const SECOND_SETTLE_MS = 1_500;
+/** The agent was to go on while it is still in a sentence: looked at again after this long. */
+export const SECOND_RECHECK_MS = 300;
+/** The call's own hearing may still report the same words this long after they were used. */
+export const SECOND_LATE_MS = 6_000;
+/** Its finished turns kept in one hold, the latest. */
+export const MAX_SECOND_TURNS = 6;
+/**
  * Words that only acknowledge ("yeah", "mm-hmm"): said over a paused answer they resume it
  * instead of interrupting. Answer words ("yes", "sure", "right") are left out: they may answer
  * the agent's question.

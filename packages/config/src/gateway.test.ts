@@ -320,6 +320,7 @@ describe('loadGatewayEnv', () => {
       PRESENCE_HEARD: 'on',
       SPEAKER_QUIET_DB: 0,
       SPEAKER_HOLD: 'off',
+      SPEAKER_HOLD_SECOND: 'off',
       VOICE_TRACE: false,
       MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
@@ -596,13 +597,15 @@ describe('loadGatewayEnv', () => {
     for (const bad of ['-1', '19', 'loud']) expect(() => read(bad)).toThrow(ConfigError);
   });
 
-  it('leaves the loudspeaker hold off by default and takes only off, shadow and on (ADR-015)', () => {
-    const read = (text: string) =>
-      loadGatewayEnv(gatewayEnvFixture({ SPEAKER_HOLD: text })).SPEAKER_HOLD;
-    expect(read('')).toBe('off');
-    for (const mode of ['off', 'shadow', 'on']) expect(read(mode)).toBe(mode);
-    expect(() => read('true')).toThrow(ConfigError);
-  });
+  it.each(['SPEAKER_HOLD', 'SPEAKER_HOLD_SECOND'] as const)(
+    'leaves %s off by default and takes only off, shadow and on (ADR-015)',
+    (name) => {
+      const read = (text: string) => loadGatewayEnv(gatewayEnvFixture({ [name]: text }))[name];
+      expect(read('')).toBe('off');
+      for (const mode of ['off', 'shadow', 'on']) expect(read(mode)).toBe(mode);
+      expect(() => read('true')).toThrow(ConfigError);
+    },
+  );
 
   it('reads the microphone setup per phone model and refuses an unknown one', () => {
     const read = (text: string) =>

@@ -27,6 +27,11 @@ import {
   VOICE_CUT_MS,
   HOLD_CLEAR_THRESHOLD,
   HOLD_SPEECH_MS,
+  MAX_SECOND_TURNS,
+  SECOND_BEFORE_ONSET_MS,
+  SECOND_LATE_MS,
+  SECOND_RECHECK_MS,
+  SECOND_SETTLE_MS,
   VOICE_HOLD_CLEAR_MS,
   VOICE_HOLD_MAX_MS,
   VOICE_HOLD_MS,
@@ -39,7 +44,9 @@ import {
   type DuckSnapshot,
   type SpeakerHold,
 } from '../voice/duck';
+import { splitWords, wordsOf } from '../voice/english-ear';
 import { asksForEnglish, asksForTamil, writtenIn } from '../voice/language-decider';
+import type { SttEvent } from '../voice/types';
 import {
   CallerVoiceDiagnostics,
   type EpisodeDuckOutcome,
@@ -336,6 +343,55 @@ interface VoicePause {
   voiceEndedAt: number | undefined;
   cancelResume: (() => void) | undefined;
   cancelCap: () => void;
+  /** STT had words in it: the second listener's no longer count. */
+  mainWords: boolean;
+  second: SecondInHold;
+}
+
+/** What the second listener heard in a hold (SPEAKER_HOLD_SECOND). */
+interface SecondInHold {
+  /** Real words, in any letters: the caller spoke. */
+  spoke: boolean;
+  /** Real words in its turn going on now. */
+  open: boolean;
+  /** Its finished turns that may be the caller's turn. */
+  turns: SecondTurn[];
+  cancelSettle: (() => void) | undefined;
+  /** Lines logged once a hold. */
+  logged: Set<string>;
+}
+
+interface SecondTurn {
+  text: string;
+  words: number;
+  /** Wall clock. */
+  startedAt: number;
+  endedAt: number;
+  confidence: number | undefined;
+}
+
+/** The second listener's words that were used: STT may still report the same ones. */
+interface SecondUsed {
+  at: number;
+  /** The end of the last turn used: speech since then was not in it. */
+  heardUntil: number;
+  words: string[];
+  /** STT was in a turn then: its end is judged whenever it comes. */
+  mainOpen: boolean;
+}
+
+/** A letter that is not Latin. */
+const OTHER_SCRIPT = /[^\P{L}\p{Script=Latin}]/u;
+
+/**
+ * How many of `words`, from the first, were already sent as `sent`. A new sentence that only shares a
+ * word or two with it is no copy: most of what is taken off must be words that were sent.
+ */
+function alreadySent(sent: readonly string[], words: readonly string[]): number {
+  const same = wordsOf(sent, words);
+  const known = new Set(sent.flatMap((word) => echoWords(word)));
+  const taken = words.slice(0, same).flatMap((word) => echoWords(word));
+  return taken.filter((word) => known.has(word)).length * 2 >= taken.length ? same : 0;
 }
 
 /** The speech half of the voice pipeline, as the conversation drives it. */
@@ -443,6 +499,8 @@ interface Utterance {
   inHold?: boolean;
   /** Its speech start cancelled the agent's pending hang-up: an echo drop schedules it again. */
   cancelledHangup?: boolean;
+  /** It started so soon after the second listener's words were used that it may repeat them. */
+  afterSecond?: boolean;
 }
 
 /** A turn starting this soon after an answer played out is logged with how much it repeats it. */
@@ -487,6 +545,8 @@ export interface ConversationOptions {
   onAgentHangup?: () => void;
   /** Holds came to nothing too often (`setHold`): there are no more in this call. */
   onHoldDisabled?: () => void;
+  /** Whether `secondHeard` may give a hold the caller's words (SPEAKER_HOLD_SECOND). Default off. */
+  holdSecond?: SpeakerHold;
   /**
    * The agent sent its first event of the call (the first proof it was reached). Once per call;
    * voice minutes count from here (ADR-057).
@@ -755,6 +815,11 @@ export class ConversationController {
   /** The same over the whole call, never reset (VOICE_HOLD_STRIKES_TOTAL). */
   private holdStrikesTotal = 0;
   private holdDisabled = false;
+  /** The second listener's latest turn, also outside holds, and when it was first reported. */
+  private secondTurn: { index: number; at: number; startedAt: number; over: boolean } | undefined;
+  private secondUsed: SecondUsed | undefined;
+  /** The words being taken as a turn are the second listener's. */
+  private fromSecond = false;
   /** Caller voice episodes and what came of them (diagnostics only). */
   private readonly voiceDiag: CallerVoiceDiagnostics;
   private heldShort: HeldShortTurn | undefined;
@@ -858,6 +923,18 @@ export class ConversationController {
         stt_ms: Math.round(this.options.scheduler.now() - pause.at),
       });
     }
+    const used = this.secondUsed;
+    if (used !== undefined) used.mainOpen = false; // that turn is over
+    const utterance = this.startUtterance();
+    if (cancelledHangup) utterance.cancelledHangup = true;
+    if (used !== undefined && this.options.scheduler.now() <= used.at + SECOND_LATE_MS)
+      utterance.afterSecond = true;
+    this.updateFloor();
+  }
+
+  /** The caller is talking from here on, over the agent's speech if there is any. */
+  private startUtterance(): Utterance {
+    const pause = this.voicePause;
     this.userSpeaking = true;
     if (this.utterance === undefined) {
       const utterance: Utterance = {
@@ -879,7 +956,6 @@ export class ConversationController {
       }
       this.utterance = utterance;
     }
-    if (cancelledHangup) this.utterance.cancelledHangup = true;
     const turn = this.turn;
     if (
       this.pendingBargeIn === undefined &&
@@ -890,7 +966,7 @@ export class ConversationController {
         onsetAt: this.options.speech.callerOnsetAt(),
       };
     }
-    this.updateFloor();
+    return this.utterance;
   }
 
   /**
@@ -1003,9 +1079,12 @@ export class ConversationController {
         () => this.resumeVoicePause('cap'),
         hold ? VOICE_HOLD_MAX_MS : VOICE_PAUSE_MAX_MS,
       ),
+      mainWords: false,
+      second: { spoke: false, open: false, turns: [], cancelSettle: undefined, logged: new Set() },
     };
     this.voiceDiag.paused();
-    this.log(hold ? 'voice_hold' : 'voice_paused', heard);
+    if (hold) this.log('voice_hold', { ...heard, stt_open: this.voicePause.stt });
+    else this.log('voice_paused', heard);
     this.updateFloor();
   }
 
@@ -1026,7 +1105,9 @@ export class ConversationController {
   /** How long the caller must be quiet before the answer goes on. */
   private quietNeededMs(pause: VoicePause): number {
     if (!pause.hold) return VOICE_RESUME_MS;
-    return this.clearSpeechInHold(pause) ? VOICE_HOLD_CLEAR_MS : VOICE_HOLD_MS;
+    return this.clearSpeechInHold(pause) || this.secondSpoke(pause)
+      ? VOICE_HOLD_CLEAR_MS
+      : VOICE_HOLD_MS;
   }
 
   /** Resumes `quietNeededMs` after the caller's voice ended, unless they talk again. */
@@ -1035,16 +1116,25 @@ export class ConversationController {
     const quietMs = this.options.scheduler.now() - pause.voiceEndedAt;
     pause.cancelResume?.();
     pause.cancelResume = this.options.scheduler.setTimeout(
-      () => {
-        // The agent is silent, so no onset fires for what the caller said since: ask for it.
-        const loudAt = pause.hold ? this.options.speech.callerLoudAt?.() : undefined;
-        if (loudAt !== undefined && loudAt > (pause.voiceEndedAt ?? 0)) {
-          pause.voiceEndedAt = loudAt;
-          this.resumeWhenQuiet(pause, reason);
-        } else this.resumeVoicePause(reason);
-      },
+      () => this.quietOver(pause, reason),
       Math.max(0, this.quietNeededMs(pause) - quietMs),
     );
+  }
+
+  private quietOver(pause: VoicePause, reason: 'quiet' | 'discarded'): void {
+    // The agent is silent, so no onset fires for what the caller said since: ask for it.
+    const loudAt = pause.hold ? this.options.speech.callerLoudAt?.() : undefined;
+    const endedAt = pause.voiceEndedAt ?? 0;
+    if (loudAt !== undefined && loudAt > endedAt) {
+      pause.voiceEndedAt = loudAt;
+      this.resumeWhenQuiet(pause, reason);
+    } else if (
+      this.secondSpoke(pause) &&
+      this.options.scheduler.now() - endedAt < this.quietNeededMs(pause)
+    ) {
+      // The second listener heard words since the wait began: it is the longer one now.
+      this.resumeWhenQuiet(pause, reason);
+    } else this.resumeVoicePause(reason);
   }
 
   /**
@@ -1055,6 +1145,7 @@ export class ConversationController {
   private resumeVoicePause(reason: 'quiet' | 'cap' | 'discarded' | 'echo' | 'backchannel'): void {
     const pause = this.voicePause;
     if (pause === undefined || this.closed) return;
+    if (reason !== 'echo' && reason !== 'backchannel' && this.secondDecides(pause, reason)) return;
     this.clearVoicePause();
     this.options.speech.resume?.();
     this.voiceDiag.resumed();
@@ -1062,7 +1153,8 @@ export class ConversationController {
     if (pause.hold && unconfirmed) {
       // Quiet after the caller clearly spoke: a voice STT missed, not a false alarm.
       const missed =
-        (reason === 'quiet' || reason === 'discarded') && this.clearSpeechInHold(pause);
+        (reason === 'quiet' || reason === 'discarded') &&
+        (this.clearSpeechInHold(pause) || this.secondSpoke(pause));
       this.holdStrikes += missed ? 0.5 : 1;
       this.holdStrikesTotal += missed ? 0.5 : 1;
     } else if (pause.hold) this.holdStrikes = 0;
@@ -1085,6 +1177,268 @@ export class ConversationController {
       this.log('voice_pause_disabled', { false_voice_pauses: this.falseVoicePauses });
     }
     this.updateFloor();
+  }
+
+  /**
+   * What the second listener of language detection hears (ADR-015, SPEAKER_HOLD_SECOND): STT has
+   * missed whole sentences said over the agent that it heard. In a hold only, and until STT has words
+   * itself, its words make the hold wait longer, and its finished turns may become the caller's turn
+   * (`secondDecides`). Nothing else of the call ever hears of them.
+   */
+  secondHeard(event: Exclude<SttEvent, { type: 'error' }>): void {
+    if (this.closed || (this.options.holdSecond ?? 'off') === 'off') return;
+    const now = this.options.scheduler.now();
+    if (this.secondTurn === undefined || event.turnIndex > this.secondTurn.index) {
+      const { turnIndex: index } = event;
+      this.secondTurn = { index, at: now, startedAt: this.wallClock(), over: false };
+    }
+    const turn = this.secondTurn;
+    if (event.turnIndex < turn.index || turn.over) return;
+    const ended = event.type === 'turn_ended';
+    turn.over = ended || event.type === 'speech_discarded';
+    const pause = this.voicePause;
+    if (pause === undefined) return;
+    const { second } = pause;
+    if (!this.secondMayCount(pause)) {
+      if (pause.hold && pause.mainWords && 'text' in event)
+        this.logOnce(pause, 'second_ignored', 'main_words', echoWords(event.text).length);
+      return;
+    }
+    second.open = false;
+    if (ended || event.type === 'partial') {
+      const words = echoWords(event.text);
+      const ignored = this.secondIgnored(pause, turn.at, event.text, words);
+      if (ignored !== undefined) this.logOnce(pause, 'second_ignored', ignored, words.length);
+      if (ignored === undefined || ignored === 'other_script') {
+        // Only "yeah", "okay" is no reason to wait longer.
+        const real = words.length > 0 && !isBackchannel(words);
+        second.open = real && !ended;
+        if (real && !second.spoke) {
+          second.spoke = true;
+          this.log('voice_hold_second', {
+            phase: ended ? 'turn' : 'partial',
+            words: words.length,
+            since_hold_ms: Math.round(now - pause.at),
+            began_ms: Math.round(turn.at - pause.onsetAt),
+          });
+        }
+      }
+      if (ended && ignored === undefined && words.length > 0) {
+        const heard: SecondTurn = {
+          text: event.text.trim(),
+          words: words.length,
+          startedAt: turn.startedAt,
+          endedAt: now,
+          confidence: event.confidence?.mean,
+        };
+        second.turns = [...second.turns.slice(1 - MAX_SECOND_TURNS), heard];
+      }
+    }
+    this.settleSecond(pause);
+  }
+
+  /** The second listener is gone: what it finished in a hold still counts. */
+  secondGone(): void {
+    this.secondTurn = undefined;
+    const pause = this.voicePause;
+    if (pause === undefined) return;
+    pause.second.open = false;
+    if (this.secondMayCount(pause)) this.settleSecond(pause);
+  }
+
+  /** A hold on a loudspeaker of now, in which STT has given no word. */
+  private secondMayCount(pause: VoicePause): boolean {
+    return !this.closed && pause.hold && this.speakerHold === 'on' && !pause.mainWords;
+  }
+
+  /** The second listener heard the caller say real words in this hold (never in shadow). */
+  private secondSpoke(pause: VoicePause): boolean {
+    return this.options.holdSecond === 'on' && this.speakerHold === 'on' && pause.second.spoke;
+  }
+
+  /** Why these words of the second listener are not the caller's in this hold, if they are not. */
+  private secondIgnored(
+    pause: VoicePause,
+    startedAt: number,
+    text: string,
+    words: readonly string[],
+  ): 'began_before' | 'echo' | 'other_script' | undefined {
+    if (words.length === 0) return undefined;
+    if (startedAt < pause.onsetAt - SECOND_BEFORE_ONSET_MS) return 'began_before';
+    // Judged as speech over the agent whenever it came: STT's own turn is no measure for it.
+    const said = {
+      audibleStart: true,
+      real: false,
+      spans: new Map(),
+      echoLogged: false,
+      cut: false,
+    };
+    if (this.judgeEcho(text, said).echo) return 'echo';
+    // The many-language model writes accented English in other letters: no agent gets that.
+    return OTHER_SCRIPT.test(text) ? 'other_script' : undefined;
+  }
+
+  private logOnce(pause: VoicePause, event: string, reason: string, words?: number): void {
+    const key = `${event} ${reason}`;
+    if (pause.second.logged.has(key)) return;
+    pause.second.logged.add(key);
+    this.log(event, { reason_code: reason, ...(words !== undefined && { words }) });
+  }
+
+  /** (Re)starts the wait after the second listener's last finished turn, once it is in no other. */
+  private settleSecond(pause: VoicePause): void {
+    const { second } = pause;
+    second.cancelSettle?.();
+    second.cancelSettle = undefined;
+    const last = second.turns.at(-1);
+    if (last === undefined || this.secondTurn?.over === false) return;
+    second.cancelSettle = this.options.scheduler.setTimeout(
+      () => {
+        second.cancelSettle = undefined;
+        // The caller said more, which it has not finished hearing: a new turn starts the wait again.
+        if (this.voicePause !== pause || this.clearSpeechSince(last.endedAt)) return;
+        this.secondDecides(pause, 'second_done');
+      },
+      Math.max(0, last.endedAt + SECOND_SETTLE_MS - this.options.scheduler.now()),
+    );
+  }
+
+  /**
+   * The hold is about to end without a word from STT, or the second listener is done. Two witnesses
+   * make its turns the caller's: it heard them, and our own speech detector heard the caller clearly.
+   * True when the hold must not resume now: it was cut, or waits for the sentence going on.
+   */
+  private secondDecides(
+    pause: VoicePause,
+    reason: 'quiet' | 'discarded' | 'cap' | 'second_done',
+  ): boolean {
+    const { second } = pause;
+    if (!second.spoke && second.turns.length === 0) return false;
+    if (!this.secondMayCount(pause)) return false;
+    const on = this.options.holdSecond === 'on';
+    if (on && second.open && (reason === 'quiet' || reason === 'discarded')) {
+      pause.cancelResume?.();
+      pause.cancelResume = this.options.scheduler.setTimeout(
+        () => this.quietOver(pause, reason),
+        SECOND_RECHECK_MS,
+      );
+      return true;
+    }
+    const words = second.turns.reduce((sum, turn) => sum + turn.words, 0);
+    const unused =
+      second.turns.length === 0
+        ? 'no_turn'
+        : this.turn?.approval !== undefined
+          ? 'approval'
+          : this.clearSpeechInHold(pause)
+            ? undefined
+            : 'not_clear';
+    if (unused !== undefined) {
+      if (reason !== 'second_done') this.logOnce(pause, 'second_turn_unused', unused, words);
+      return false;
+    }
+    const now = this.options.scheduler.now();
+    const sure = second.turns.filter((turn) => turn.confidence !== undefined);
+    const sureWords = sure.reduce((sum, turn) => sum + turn.words, 0);
+    const fields = {
+      generation_id: pause.generationId,
+      reason,
+      turns: second.turns.length,
+      words,
+      hold_ms: Math.round(now - pause.at),
+      since_last_ms: Math.round(now - second.turns.at(-1)!.endedAt),
+      main: pause.stt ? 'open' : 'silent',
+      ...(sureWords > 0 && {
+        conf_mean: round2(
+          sure.reduce((sum, turn) => sum + turn.confidence! * turn.words, 0) / sureWords,
+        ),
+      }),
+    };
+    if (!on) {
+      if (!second.logged.has('shadow')) this.log('second_turn_shadow', fields);
+      second.logged.add('shadow');
+      return false;
+    }
+    this.log('second_turn_committed', fields);
+    this.commitSecond(second);
+    return this.voicePause !== pause;
+  }
+
+  /** The second listener's turns are the caller's turn, by the same rules as STT's (`userTurn`). */
+  private commitSecond(second: SecondInHold): void {
+    const { turns } = second;
+    second.turns = [];
+    const text = keepRecent(turns.map((turn) => turn.text).join(' '), MAX_MERGED_TURN_CHARS);
+    const at = this.options.scheduler.now();
+    const before = this.secondUsed;
+    const recent = before !== undefined && at <= before.at + SECOND_LATE_MS ? before.words : [];
+    const mainOpen = this.userSpeaking;
+    this.speechStartedAt ??= turns[0]!.startedAt;
+    this.startUtterance().real = true;
+    this.fromSecond = true;
+    try {
+      this.userTurn(text);
+    } finally {
+      this.fromSecond = false;
+      this.secondUsed = {
+        at,
+        heardUntil: turns.at(-1)!.endedAt,
+        words: [...recent, ...splitWords(text)],
+        mainOpen,
+      };
+    }
+  }
+
+  /**
+   * STT's `text` may repeat what was sent from the second listener. `sent` is how many of its words
+   * were; `spoke`: the caller clearly spoke since. Undefined when it is a turn like any other.
+   */
+  private lateCopy(
+    text: string,
+    utterance: Utterance | undefined,
+  ): { used: SecondUsed; words: string[]; sent: number; spoke: boolean } | undefined {
+    const used = this.secondUsed;
+    if (used === undefined || this.fromSecond) return undefined;
+    const late =
+      utterance === undefined
+        ? used.mainOpen || this.options.scheduler.now() <= used.at + SECOND_LATE_MS
+        : utterance.afterSecond === true;
+    if (!late) return undefined;
+    const words = splitWords(text);
+    const spoke = this.clearSpeechSince(used.heardUntil);
+    return { used, words, sent: alreadySent(used.words, words), spoke };
+  }
+
+  /**
+   * The part of STT's finished turn the agent was not sent yet (never the same request twice):
+   * undefined when there is none, and then the turn was dropped as noise.
+   */
+  private withoutSent(text: string, utterance: Utterance | undefined): string | undefined {
+    const copy = this.lateCopy(text, utterance);
+    if (copy === undefined) return text;
+    const { used, words, sent, spoke } = copy;
+    used.mainOpen = false;
+    const approval = this.turn?.approval;
+    const dropped = !spoke
+      ? 'no_new_speech'
+      : sent >= words.length
+        ? 'same_words'
+        : approval !== undefined && sent > 0
+          ? 'approval'
+          : undefined;
+    if (dropped === undefined && sent === 0) return text;
+    const kept = dropped === undefined ? words.slice(sent) : [];
+    this.log(dropped === undefined ? 'second_late_trimmed' : 'second_late_dropped', {
+      reason_code: dropped ?? 'new_words',
+      late_ms: Math.round(this.options.scheduler.now() - used.at),
+      words: words.length,
+      words_kept: kept.length,
+    });
+    if (dropped === undefined) return kept.join(' ');
+    // Said before the question: it answers nothing, and what is left of it does not either.
+    if (approval !== undefined && sent > 0) this.reaskApproval(approval);
+    this.dropEchoCommit(text, utterance);
+    return undefined;
   }
 
   /** Too many holds came to nothing: no more of them in this call. */
@@ -1115,6 +1469,7 @@ export class ConversationController {
     this.voicePause = undefined;
     pause.cancelCap();
     pause.cancelResume?.();
+    pause.second.cancelSettle?.();
     return pause;
   }
 
@@ -1267,7 +1622,11 @@ export class ConversationController {
   userPartial(text: string): void {
     const utterance = this.utterance;
     if (this.closed || utterance === undefined) return;
+    // Late words of a sentence already sent must not cut the answer to it.
+    const copy = this.lateCopy(text, utterance);
+    if (copy !== undefined && (!copy.spoke || copy.sent >= copy.words.length)) return;
     const words = echoWords(text);
+    if (this.voicePause !== undefined && words.length > 0) this.voicePause.mainWords = true;
     const tail = newWords(utterance.lastWords, words);
     utterance.lastWords = words;
     if (utterance.real || tail.length === 0) return;
@@ -1559,7 +1918,7 @@ export class ConversationController {
    * A commit judged echo: dropped as if it were noise, re-asking a pending approval it answered and
    * restoring a hang-up its speech start cancelled (echo of the agent's goodbye).
    */
-  private dropEchoCommit(text: string, utterance: Utterance): void {
+  private dropEchoCommit(text: string, utterance: Utterance | undefined): void {
     const approval = this.turn?.approval;
     if (
       approval !== undefined &&
@@ -1570,7 +1929,7 @@ export class ConversationController {
     }
     this.userSpeechDiscarded();
     if (
-      utterance.cancelledHangup === true &&
+      utterance?.cancelledHangup === true &&
       !this.closed &&
       this.turn === undefined &&
       this.cancelHangup === undefined
@@ -1582,7 +1941,10 @@ export class ConversationController {
   /** The caller clearly spoke since the onset that started the hold, over the agent or after it. */
   private clearSpeechInHold(pause: VoicePause): boolean {
     // Half a frame early: the clock was read again after the onset's frame came in.
-    const since = pause.onsetAt - FRAME_MS / 2;
+    return this.clearSpeechSince(pause.onsetAt - FRAME_MS / 2);
+  }
+
+  private clearSpeechSince(since: number): boolean {
     const spokeMs = this.options.speech.callerSpeechMs?.(since, HOLD_CLEAR_THRESHOLD) ?? 0;
     return spokeMs >= HOLD_SPEECH_MS;
   }
@@ -1627,10 +1989,12 @@ export class ConversationController {
   }
 
   /** A committed user turn: sent to the agent exactly once, superseding any turn in progress. */
-  userTurn(text: string): void {
+  userTurn(heard: string): void {
     if (this.closed) return;
     const utterance = this.utterance;
     this.utterance = undefined;
+    const text = this.withoutSent(heard, utterance);
+    if (text === undefined) return;
     const afterTail = utterance?.afterTail;
     if (afterTail !== undefined) {
       // Issue 80: speech that began just after an answer played out is always the caller's. It is
@@ -2990,6 +3354,7 @@ export class ConversationController {
       turn_id: turn.id,
       generation_id: turn.generationId,
       source,
+      ...(this.fromSecond && { heard_by: 'second' }),
       ...(pause !== undefined && {
         voice_ms: pause.voiceMs,
         pause_ms: Math.round(now - pause.at),

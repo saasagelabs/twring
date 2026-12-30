@@ -561,6 +561,7 @@ class Detection {
       this.failWith(event.error, 'session');
       return;
     }
+    this.tellCall(() => this.call.besideHeard?.(event));
     const turn = this.decider.detector(event, () => this.call.agentAudible());
     if (this.route !== undefined) {
       this.route.beside(event);
@@ -715,6 +716,7 @@ class Detection {
    */
   private release(): void {
     this.done = true;
+    this.tellCall(() => this.call.besideGone?.());
     if (this.adopted === undefined) this.leave();
     for (const cancel of this.timers) cancel();
     this.timers.clear();
@@ -726,6 +728,16 @@ class Detection {
     const session = this.session;
     this.session = undefined;
     if (session !== undefined) closeQuietly(session);
+  }
+
+  /** Live only: the shadow listens and nothing more. Whatever the call does with it is its own. */
+  private tellCall(tell: () => void): void {
+    if (this.route === undefined) return;
+    try {
+      tell();
+    } catch {
+      // The detection goes on.
+    }
   }
 
   private after(ms: number, work: () => void): () => void {

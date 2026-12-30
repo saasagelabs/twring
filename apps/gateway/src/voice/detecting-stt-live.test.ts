@@ -52,6 +52,8 @@ async function setup(
     undo?: () => boolean;
     ownVoice?: (text: string) => boolean;
     gate?: LanguageDetectGate;
+    /** Listens to the second listener too, and may throw. */
+    beside?: (event: SttEvent | 'gone') => void;
   } = {},
 ) {
   const scheduler = new ManualScheduler();
@@ -79,6 +81,10 @@ async function setup(
   const usage = stt.attachCall!({
     callId: 'call_a',
     agentAudible: () => audible.now,
+    ...(options.beside !== undefined && {
+      besideHeard: options.beside,
+      besideGone: () => options.beside?.('gone'),
+    }),
     ownVoice: (text) => options.ownVoice?.(text) ?? audible.now,
     undoLanguage: () => {
       const undone = options.undo?.() ?? true;
@@ -409,6 +415,62 @@ describe('the English turn that waits', () => {
     // The shadow has decided; the live call goes on listening.
     expect(shadow.named('lang_decision')).toMatchObject([{ type: 'english' }]);
     expect(live.named('lang_decision')).toEqual([]);
+  });
+});
+
+describe('what the call hears of the second listener (ADR-015 loudspeaker hold)', () => {
+  const track = () => {
+    const heard: string[] = [];
+    const beside = (event: SttEvent | 'gone') =>
+      void heard.push(event === 'gone' || event.type === 'error' ? 'gone' : event.type);
+    return { heard, beside };
+  };
+
+  it('every event, until it is the call’s own hearing', async () => {
+    const { heard, beside } = track();
+    const t = await setup({ beside });
+    t.hears.start(0);
+    t.hears.partial(0, TAMIL);
+    expect(heard).toEqual(['speech_started', 'partial']);
+    t.hears.end(0, TAMIL); // switches the call
+    expect(heard.slice(2)).toEqual(['turn_ended', 'gone']);
+    t.hears.start(1);
+    t.hears.end(1, TAMIL);
+    expect(heard).toHaveLength(4);
+    expect(t.short().at(-1)).toBe(`turn_ended 1 ${TAMIL}`);
+  });
+
+  it('its end once, however it ends', async () => {
+    for (const end of ['error', 'close', 'abort'] as const) {
+      const { heard, beside } = track();
+      const t = await setup({ beside });
+      if (end === 'error') t.listener.send({ type: 'error', error: DROP });
+      else if (end === 'close') await t.session.close();
+      else t.controller.abort();
+      expect(heard).toEqual(['gone']);
+    }
+  });
+
+  it('a call that throws at it loses neither the listening nor the switch', async () => {
+    const t = await setup({
+      beside: () => {
+        throw new Error('boom');
+      },
+    });
+    t.hears.start(0);
+    t.hears.end(0, TAMIL);
+    expect(t.order).toEqual(['hearing ta', 'onLanguage ta', 'turn']);
+    expect(t.named('lang_detect_off')).toEqual([]);
+  });
+
+  it('nothing in shadow, which only listens (ADR-068)', async () => {
+    const { heard, beside } = track();
+    const t = await setup({ live: false, beside });
+    t.hears.start(0);
+    t.hears.end(0, TAMIL);
+    await t.session.close();
+    expect(t.named('lang_turn')).toHaveLength(1);
+    expect(heard).toEqual([]);
   });
 });
 

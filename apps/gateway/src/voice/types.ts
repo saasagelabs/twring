@@ -130,6 +130,13 @@ export interface SttCall {
   undoLanguage?(): boolean;
   /** Whether these finished words are the agent's own voice, picked up by the caller's phone. */
   ownVoice?(text: string): boolean;
+  /**
+   * What the second listener hears beside the call's hearing (ADR-015 loudspeaker hold), live
+   * detection only (ADR-068). Its turns are numbered on their own.
+   */
+  besideHeard?(event: Exclude<SttEvent, { type: 'error' }>): void;
+  /** That second listener is gone, or is the call's hearing now; a new one numbers from the start. */
+  besideGone?(): void;
 }
 
 export interface SttProvider {

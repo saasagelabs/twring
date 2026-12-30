@@ -8,6 +8,7 @@ import type { SpeechDetector } from '../voice/speech-detector';
 import { SAMPLES_PER_FRAME } from '../audio/pcm';
 import { createDeepgramTts } from '../voice/deepgram-tts';
 import { FakeSttProvider, FakeTtsProvider, fakeSocketFactory } from '../voice/testing';
+import type { SttCall } from '../voice/types';
 
 import { builtInAgentFactory } from './agents';
 import { CALL_TIMEOUTS } from './limits';
@@ -35,11 +36,11 @@ const speechBytes = (value = 1000) => {
 function setup(
   ownKeyProviders?: CallRuntimeOptions['ownKeyProviders'],
   extra: Partial<CallRuntimeOptions> = {},
+  stt = new FakeSttProvider(),
 ) {
   const transport = new FakeTransport();
   const scheduler = new ManualScheduler();
   const logger = recordingLogger();
-  const stt = new FakeSttProvider();
   const tts = new FakeTtsProvider();
   const ended: { reason: EndReason; failed: boolean }[] = [];
   const runtime = new CallRuntime({
@@ -84,8 +85,8 @@ function holdFirstPublish(transport: FakeTransport): () => void {
 /** A factory that hands the runtime this exact adapter. */
 const withAgent = (agent: TwringAgentAdapter) => () => Promise.resolve(agent);
 
-async function started(extra: Partial<CallRuntimeOptions> = {}) {
-  const ctx = setup(undefined, extra);
+async function started(extra: Partial<CallRuntimeOptions> = {}, stt?: FakeSttProvider) {
+  const ctx = setup(undefined, extra, stt);
   await ctx.runtime.start();
   ctx.transport.emit({ type: 'caller_joined' });
   return ctx;
@@ -1817,17 +1818,21 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     speakerHold?: CallRuntimeOptions['speakerHold'],
     voiceTrace?: boolean,
     probability: number | null = 0.98,
+    speakerHoldSecond?: CallRuntimeOptions['speakerHoldSecond'],
+    hearing?: FakeSttProvider,
   ) {
     const detector: SpeechDetector = {
       push: () => undefined,
       probability: () => probability ?? undefined,
       close: () => undefined,
     };
-    const ctx = await started({
+    const extra: Partial<CallRuntimeOptions> = {
       speechDetector: () => detector,
       ...(speakerHold !== undefined && { speakerHold }),
+      ...(speakerHoldSecond !== undefined && { speakerHoldSecond }),
       ...(voiceTrace !== undefined && { voiceTrace }),
-    });
+    };
+    const ctx = await started(extra, hearing);
     const report = (next: Info) =>
       ctx.transport.emit({ type: 'device_info', info: { v: 1, type: 'device_info', ...next } });
     /** Caller frames in real time. */
@@ -2010,5 +2015,54 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     expect(shadow.count('voice_hold_shadow')).toBeGreaterThan(0);
     expect(shadow.published).toEqual(off.published);
     expect(shadow.clears).toBe(off.clears);
+  });
+
+  /** A hearing with a second listener beside it: `beside` is what the call takes of it. */
+  async function withSecond(
+    info: Info,
+    speakerHold: CallRuntimeOptions['speakerHold'],
+    speakerHoldSecond?: CallRuntimeOptions['speakerHoldSecond'],
+  ) {
+    const attached: SttCall[] = [];
+    const stt = Object.assign(new FakeSttProvider(), {
+      attachCall: (call: SttCall) => {
+        attached.push(call);
+        return { detectAudioMs: () => undefined };
+      },
+    });
+    const ctx = await answering(info, speakerHold, undefined, 0.98, speakerHoldSecond, stt);
+    const [call] = attached;
+    await ctx.caller(12, 8_000); // a hold on the loudspeaker, a pause elsewhere
+    call?.besideHeard?.({ type: 'speech_started', turnIndex: 0 });
+    call?.besideHeard?.({ type: 'turn_ended', turnIndex: 0, text: 'what about tomorrow then' });
+    await ctx.caller(76, 0);
+    return { ...ctx, call };
+  }
+
+  it('words only the second listener heard become the turn 1.5 s after them', async () => {
+    const t = await withSecond(SPEAKER, 'on', 'on');
+    expect(t.count('voice_hold')).toBe(1);
+    expect(t.count('second_turn_committed')).toBe(1);
+    expect(t.count('barge_in')).toBe(1);
+    t.call?.besideGone?.();
+    await t.runtime.end('hangup');
+  });
+
+  it('never without the switch, without the hold, or on another route', async () => {
+    for (const [info, hold, second] of [
+      [SPEAKER, 'on', undefined],
+      [SPEAKER, 'on', 'off'],
+      [SPEAKER, 'off', 'on'],
+      [{ platform: 'ios', route: 'speaker' }, 'on', 'on'],
+      [{ platform: 'android', route: 'earpiece' }, 'on', 'on'],
+      [{ platform: 'android', route: 'bluetooth' }, 'on', 'on'],
+    ] as const) {
+      const t = await withSecond(info, hold, second);
+      expect(t.call?.besideHeard === undefined).toBe(second !== 'on');
+      expect(t.count('voice_hold') + t.count('voice_paused')).toBe(1);
+      expect(t.logger.names().filter((name) => name.includes('second'))).toEqual([]);
+      expect(t.count('barge_in')).toBe(0);
+      await t.runtime.end('hangup');
+    }
   });
 });

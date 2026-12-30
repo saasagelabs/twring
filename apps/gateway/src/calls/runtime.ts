@@ -207,6 +207,8 @@ export interface CallRuntimeOptions {
   speakerQuietDb?: number;
   /** One short word silences the agent on an Android loudspeaker (ADR-015); absent is off. */
   speakerHold?: SpeakerHold;
+  /** What only the second listener heard in such a hold may be the caller's turn; absent is off. */
+  speakerHoldSecond?: SpeakerHold;
   /** Logs the levels of an Android loudspeaker call (VOICE_TRACE), numbers only. */
   voiceTrace?: boolean;
   /** The microphone setup by Android model, `*` for the rest (ADR-075). */
@@ -887,6 +889,7 @@ export class CallRuntime {
         void this.end(this.keyRefused(error.code, which) ?? 'voice_failed');
       },
     });
+    const holdSecond = this.options.speakerHoldSecond ?? 'off';
     const conversation = new ConversationController({
       callId,
       turnIdPrefix: callId.replace(/^call_/, 'turn_'),
@@ -911,6 +914,7 @@ export class CallRuntime {
         this.holdDisabled = true;
         this.setSpeakerHold('off');
       },
+      holdSecond,
       onAgentAnswered: () => this.agentAnswered(),
       ...(this.options.agentName !== undefined && { agentName: this.options.agentName }),
       ...(this.options.language !== undefined && { language: this.options.language }),
@@ -956,6 +960,10 @@ export class CallRuntime {
           this.switchLanguage(language, conversation, pipeline),
         undoLanguage: () => this.undoLanguage(conversation, pipeline),
         ownVoice: (text: string) => conversation.isOwnVoice(text),
+      }),
+      ...(holdSecond !== 'off' && {
+        besideHeard: (event) => conversation.secondHeard(event),
+        besideGone: () => conversation.secondGone(),
       }),
     });
     this.duckDetector = new DuckDetector();

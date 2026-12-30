@@ -235,6 +235,11 @@ Decided 2026-10-07: `com.twring.app` (owner).
     - **Echo:** 1 s into a hold (`ECHO_TAIL_MS`) nothing of the agent is left in the air. With at least 100 ms of loud speech after that (`HOLD_SPEECH_MS`; a noise is not enough), what STT heard is never dropped as echo, even in the agent's own words. A call without a speech detector cannot measure that: there, a turn STT heard start 1 s or more into the hold is never echo.
     - **Limit:** a hold that resumes by quiet, the cap, noise or echo is a strike; a cut or a backchannel sets the count back to 0. After 3 strikes in a row (`VOICE_HOLD_STRIKES`), or 6 in the whole call (`VOICE_HOLD_STRIKES_TOTAL`, which nothing sets back), the hold is off for the rest of the call: it is back to the 200 ms and 1 s rule with its own budget (holds never use that budget), and the echo floor learns from every frame again. A hold that ends by quiet after clear speech (the same 100 ms at 0.9) counts half: STT missed the words, the hold was right. The cap always counts as one.
     - **Still armed:** the duck detector stays armed across a pause of any length (`keepArmed`). Its 2 s of grace ran out during a 3 s hold, and it would have learned a caller who speaks as the agent goes on as echo.
+    - **Second listener (2026-12-30, on trial):** `SPEAKER_HOLD_SECOND` (`off` by default, `shadow` or `on`; needs `SPEAKER_HOLD=on` and `LANGUAGE_DETECT=live`, and opens nothing itself). In one of the owner's holds the call's own hearing gave no word in 8 s while language detection's second listener (ADR-068) heard all 10, and the agent talked on over a lost sentence. Why the own hearing is late or deaf there is unknown: both get the same audio, and nothing on our side explains it (`stt_open` on `voice_hold` now shows whether it was in a turn without words).
+      - **Two witnesses:** the second listener's finished turns become the caller's turn when the call's own hearing had no word in the hold and our speech detector heard the caller clearly (the same 100 ms at 0.9). They never do when they are the agent's own words, began more than 1 s before the onset (`SECOND_BEFORE_ONSET_MS`) or have letters that are not Latin (the many-language model writes accented English in Tamil letters). From there every rule of a normal turn applies: "wait" only takes the floor, one or two words wait 1.5 s, "mm-hmm" goes on, a working agent is waited for.
+      - **When:** 1.5 s after its last turn ended (`SECOND_SETTLE_MS`), if it is in no new one and the caller has not clearly spoken since; else when the hold would have ended. Real words from it make the quiet wait 4.5 s, and a sentence it is still in keeps the hold on, checked every 300 ms (`SECOND_RECHECK_MS`), never past the 8 s cap. A hold that then ends by quiet counts half.
+      - **Never sent twice:** the own hearing may still report the same words. A turn of its that starts within 6 s (`SECOND_LATE_MS`), or was open at the time, is dropped when the caller has not clearly spoken since or it says nothing new; else only its new words go on. Until then it does not cut the new answer. It never answers an approval asked meanwhile: that is asked again.
+      - **Limits:** the four times are first guesses, to be set from the shadow logs. A copy that starts later than 6 s, with no turn open before, is a new turn. For those 6 s a new turn said too quietly for the 100 ms at 0.9 is dropped. The phone shows no caption for such a turn; the transcript has it.
     - **`shadow`** logs each hold that would have started and changes no audio. Earpiece, Bluetooth, wired and iPhone calls are never held.
     - **Cost:** a cough or another talker near the phone costs about 3 s of silence, 4.5 s when it is clear speech and 8 s at the most, 3 times in a row or 6 times a call (twice that for clear speech, which counts half).
   - **Clicks (2026-12-05):** a false duck whose caller voice was loud for under 200 ms since its onset is a click: it is released as before but does not count toward `DUCK_FALSE_BUDGET` and its level is not learned as echo. On the same call two clicks (40 and 160 ms) used up the budget and turned ducking off.
@@ -2700,7 +2705,8 @@ itself, we need to know how many people this happens to and whether it can be to
 - `LANGUAGE_DETECT` is `off` (unset) or `shadow`. `shadow` is refused in production, and both `shadow` and
   `live` (ADR-069) on self-hosted servers.
 - In shadow, a second Deepgram session (`flux-general-multi-v1.5`, no language hint) hears the same
-  audio beside the call's normal hearing. The call only ever gets the normal hearing's events. Nothing
+  audio beside the call's normal hearing. The call only ever gets the normal hearing's events (in
+  live mode there is one exception, the loudspeaker hold of ADR-015 with `SPEAKER_HOLD_SECOND`). Nothing
   is switched, saved or shown: what a live switch would have done is one log line.
 - **Who:** a person with no saved language, or with English saved (since 2026-12-28, ADR-069; before, that
   counted as choosing), heard on Twring's main Deepgram key by the English model, on a call to a saved agent. Never on an own key, xAI, the demo line
@@ -2731,7 +2737,8 @@ itself, we need to know how many people this happens to and whether it can be to
 ### Open before production
 
 - A second listener hears the same sound at Deepgram, which already handles it (training opted out, as
-  for all calls). Whether the privacy page must say so is not decided.
+  for all calls). Whether the privacy page must say so is not decided. With `SPEAKER_HOLD_SECOND=on` its
+  words can also reach the agent (ADR-015), which the same decision has to cover.
 - Deepgram's limit on sessions at once: the second session takes from the same one as real calls.
 - Real voices, and how well the two models' turns line up in time on real calls.
 
@@ -2767,6 +2774,8 @@ Waiting for a second sentence would mean a first answer to nonsense.
   one the English model never heard goes to the agent with the last, unless the agent was already asked
   with English words for a later one. The two-witness rule of
   ADR-068 stays for the log only.
+- **Not in a loudspeaker hold** (ADR-015): the held answer counts as audible, so nothing said in a hold
+  switches the call, and what the hold took from the second listener is not sent again at a later switch.
 - **Hearing:** the second listener's open session becomes the call's, told to expect `en` and `ta`. The
   English session stays open beside it, to the end of the call or until it takes the hearing back. The
   many-language session's end-of-turn confidence is 0.7 in live mode, before and after the switch.

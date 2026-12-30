@@ -67,6 +67,7 @@ export interface CallRegistryOptions {
         | 'MIC_PROFILES'
         | 'SPEAKER_QUIET_DB'
         | 'SPEAKER_HOLD'
+        | 'SPEAKER_HOLD_SECOND'
         | 'VOICE_TRACE'
       >
     > &
@@ -805,6 +806,7 @@ export class CallRegistry {
       heardLine: env.PRESENCE_HEARD !== 'off',
       speakerQuietDb: env.SPEAKER_QUIET_DB ?? 0,
       speakerHold: env.SPEAKER_HOLD ?? 'off',
+      speakerHoldSecond: env.SPEAKER_HOLD_SECOND ?? 'off',
       voiceTrace: env.VOICE_TRACE === true,
       ...(env.MIC_PROFILES !== undefined && { micProfiles: env.MIC_PROFILES }),
       sharedAgent: agent?.sessionScope !== undefined,

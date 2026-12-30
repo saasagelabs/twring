@@ -438,6 +438,12 @@ export const gatewayEnvSchema = z
      */
     SPEAKER_HOLD: z.enum(['off', 'shadow', 'on']).default('off'),
     /**
+     * In such a hold, words only the second listener of language detection heard become the caller's
+     * turn when the call's own hearing gave none (ADR-015). Needs SPEAKER_HOLD=on and
+     * LANGUAGE_DETECT=live. `shadow` only logs when it would have.
+     */
+    SPEAKER_HOLD_SECOND: z.enum(['off', 'shadow', 'on']).default('off'),
+    /**
      * Logs the loudness and speech score of each 20 ms of an Android loudspeaker call, numbers only
      * (ADR-015), to replay it through the echo bar. For a test server, never for people's calls.
      */
