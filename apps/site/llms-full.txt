@@ -50,7 +50,7 @@ AI apps rings only
 [Codex](https://twring.com/codex/)
 [Hermes](https://twring.com/hermes/)
 
-Call a connected agent on your computer or server. It can call you back.
+Call a connected agent on your computer or server. It can call you back. [Connect your agent](https://twring.com/agents/)
 
 ### Rings and messages
 
@@ -210,9 +210,9 @@ New to this? Start with [how to call your AI agent from your phone](https://twri
 
 ### How each agent rings you
 
-#### Claude Code and Codex: ask them
+#### Claude Code and Codex: hang up while they work
 
-In a Twring call or chat, these agents are told how to ring your phone. So just ask: "Run the full test suite and ring me when it's done." It rings with a short reason when it's finished. Hang up mid-task and it keeps going, and its answer lands in your Twring chat.
+Ask for something that takes a while on a Twring call, then hang up. Your agent keeps going, its answer lands in your Twring chat, and your phone rings with the first sentence. Prefer a message? Change it in Twring's ring settings.
 
 #### Claude Code: rings by itself when it's waiting on you
 
@@ -273,7 +273,7 @@ No. Your agent rings you through the Twring app, so there's no phone number to r
 Yes. On iPhone and Android the ring fills the screen, even when the phone is locked, as long as notifications are on for Twring.
 
 **Which agents can ring me?**
-Claude Code and Codex ring you when you ask them to in a Twring call or chat. Claude Code and Codex can also ring by themselves, through a hook you add once. Hermes rings you when a scheduled job delivers to Twring. Claude, ChatGPT, Grok Bot and other AI apps can ring you once you add Twring to them.
+Claude Code and Codex ring you when they finish something you asked for on a call and then hung up. They can also ring you from your terminal, through a hook you add once. Hermes rings you when a scheduled job delivers to Twring. Claude, ChatGPT, Grok Bot and other AI apps can ring you once you add Twring to them.
 
 **Can I approve a permission request by answering?**
 It depends on the agent. Hermes sends its approval requests to your phone, and you answer by voice or tap. A Claude Code prompt stays in your terminal: the ring tells you it's waiting, and you can talk it through on the call. Twring never approves or runs an agent's tools itself.
@@ -290,118 +290,155 @@ Yes. Answering a ring counts like any call: from 1 February 2027 it uses your vo
 
 Source: https://twring.com/claude-code/
 
+[All agents](https://twring.com/agents/) · Checked on 30 December 2026
+
 ## Talk to Claude Code by voice, from your phone.
 
-Twring calls the Claude Code you already run on your computer. Press Call, say what you need, and hear its answer as it streams in. When a job is done or it needs your OK, it can ring your phone.
+Twring calls the Claude Code you already run on your computer. Press Call, say what you need, and hear its answer as it streams in. When a job is done or it needs you, it can ring your phone.
 
 [Get Twring](https://twring.com/join/)
 
-### Which way of talking do you want?
+Connect itAt a glanceEditing filesRingsCompareFixesQuestions
 
-People mean four different things by "talk to Claude Code", and each has a different answer.
+### Connect Claude Code to your phone
 
-- Talk with it in Anthropic's apps. Since 15 December 2026, Claude Code has voice calls, in beta on Pro, Max, Ultra and Team plans: click Talk to Claude on the web or in Claude Desktop, or tap the voice mode icon in a cloud session in the Claude phone app. Claude answers out loud and passes your requests to the session. Permission prompts still appear on screen. On the phone it works with cloud sessions, not the Claude Code running on your computer. ([Anthropic's changelog](https://claude.com/changelog/voice-conversations-in-claude-code), 15 December 2026, and [help center](https://support.claude.com/en/articles/11101966-use-voice-mode).)
+You need Claude Code installed and signed in on your computer, and [Node.js](https://nodejs.org/) 20 or newer, the free program that runs the link.
 
-- Speak instead of typing, in the terminal. Claude Code has built-in voice dictation. Run `/voice`, then hold a key while you speak or tap once to start, and your words appear in the prompt. It needs a Claude.ai account and a microphone on the computer, and it turns speech into text only: Claude's answers stay on screen. ([Anthropic's docs](https://code.claude.com/docs/en/voice-dictation), as of December 2026.)
+- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android it's an app file from twring.com, not from Google Play. Sign in with the email you joined with.
 
-- Type to it from your phone. Remote Control connects the Claude app on iOS or Android to a Claude Code session on your computer. You start it with `claude remote-control` or `/remote-control`, then pick the session in the app's Code tab. Your computer has to stay on, and Claude can send push notifications when a task finishes or needs a decision, including permission prompts you can answer in the app. ([Anthropic's docs](https://code.claude.com/docs/en/remote-control), as of December 2026.)
+- Tap Connect Agent. Choose On my computer or server.
 
-- Talk with the Claude Code on your computer, from your phone. This is what Twring does: a live call with the Claude Code running in your own folder, where you talk and it talks back, with your hands and eyes free.
+- Link your computer. Pick whichever is easier:
+- Send a message. Paste the short message the app gives you into Claude Code, and approve the command it runs to connect itself.
+- Scan a code. Tap Scan a code on my computer, open a terminal in your project folder, run the command the app shows, and scan the code it prints.
 
-If typing on your phone is fine, Remote Control is official, free with your plan, and lets you drive the exact session open in your terminal. If your work runs in Anthropic's cloud sessions, Claude Code's own voice calls may be all you need. Twring is for talking to the Claude Code on your own computer while you're away from it: walking, driving, cooking, or just thinking out loud. [All the Claude Code voice options, compared](https://twring.com/alternatives/claude-code-voice-mode/).
+- Press Call. Claude Code is now in your list of agents.
 
-### Set it up
+Connect in the folder you want Claude Code to work in. Each call starts Claude Code there, with your project's own instructions.
 
-- [Get Twring](https://twring.com/join/) and install Twring. On iPhone it comes through TestFlight, Apple's app for early releases. On Android it's an APK from twring.com, not from Google Play.
+#### Keep it connected
 
-- Sign in with Google, or Apple on iPhone, using the email you joined with.
+Claude Code can only answer while your computer is on, awake and running the small program from twring.com that you just connected. To have that program start with the computer and run in the background, open a terminal in the folder where you downloaded it and run:
 
-- In the app, tap Connect Agent, On my computer or server. Then either:
-- paste the short message it gives you into Claude Code, and approve the command Claude Code runs to connect itself, or
-- tap Scan a code on my computer, run the command it shows in your project folder, and scan the code it prints.
+`node twring-connect.mjs setup`
 
-Both download the Twring connector from twring.com. It needs [Node.js](https://nodejs.org/) 20 or newer, the free program that runs it.
+To check that Claude Code answers, without making a call:
 
-- Claude Code appears in the app. Press Call.
+`node twring-connect.mjs doctor`
 
-Connect in the folder you want Claude Code to work in. Each call starts Claude Code there, as you, with your project's instructions.
+### At a glance
+
+Your phone | iPhone or Android
+
+Where Claude Code runs | On your own computer or server, in the folder you connected
+
+What it can do on a call | Read and search your files and the web. Editing is off until you turn it on. It can't run commands on a call
+
+When it starts speaking | As the answer streams in, word by word
+
+Rings your phone | Yes: when it finishes after you hang up, or when it needs permission or is waiting for you
+
+Permission prompts | Stay in your terminal. Twring never answers them for you
+
+Whose usage | Your own Claude plan
+
+Phone number | None needed. It's an internet call
 
 ### What a call is like
 
-- Your words reach Claude Code as a message, in that folder, with its own model, memory, project instructions and tools.
+- It's your Claude Code. Your words reach it as a message, with its own model and your project's instructions.
 
-- Twring speaks the answer as it streams in. Talk over it at any time: it lowers its voice as you start and stops for you, while a cough or a tap on the phone doesn't stop it. Say "stop" and Twring cancels the current turn.
+- Talk over it. It stops for you, while a cough or a tap on the phone doesn't stop it. Say "stop" and Twring cancels the current turn.
 
-- Calls and typed chats with Claude Code sit side by side in the app, so you can switch to typing when you're somewhere quiet.
+- Hang up if it's slow. It keeps working, and its answer lands in your Twring chat.
 
-- The usage counts on your own Claude plan, as if you had typed. Twring doesn't swap in another model.
+- Type when it's noisy. Calls and typed chats sit side by side, in one conversation.
 
-### It reads, unless you let it edit
+#### Things to say
 
-On a call, Claude Code can read and search your files and the web, but not change anything. That's a safe default for a phone call, where you can't see a diff before it lands. To let it edit, add `--claude-allow-edits` to the connect command. Only do that in a folder where you're comfortable reviewing changes later, ideally one tracked by git.
+- "Find why the login test fails and tell me in two sentences."
 
-Twring never runs Claude Code's tools itself. It only carries your words in and Claude Code's answer out.
+- "Where do we check that someone is signed in?"
 
-### Let it ring you
+- "Read the error in the last log and give me your best guess."
 
-In a Twring call or chat, Claude Code is told how to ring your phone. Ask it to call you when a long job is done, and it rings you with a short reason. If you hang up while it's still working, it keeps going, and its answer lands in your Twring chat.
+- "Run through the plan for the new settings page, and I'll stop you when I disagree."
 
-To have Claude Code ring you by itself when it needs permission or is waiting for you, add the Twring hook: [make Claude Code ring your phone when it needs you](https://twring.com/blog/claude-code-call-me-when-done/). [How rings work](https://twring.com/agent-calls-you/) covers quiet hours, limits and declining with a reply.
+Ask for the short version. Long answers with code are hard to listen to, and the details are in the chat afterwards.
 
-### Speak like it's a call, not a prompt
+### Let it edit files, or keep it read-only
 
-- Ask for the short version. Long answers with code are hard to listen to. Ask "what's the gist?" and read the details in the chat later.
+On a call, Claude Code can read and search but not change anything. That's a safe start, because you can't see a change before it lands. It also can't run commands or tests on a call, or use other tools you've connected to it. Start those jobs in your terminal and let it ring you. To let it edit, add `--claude-allow-edits` to the end of the connect command. Only do that in a folder tracked by git, so you can review what it did.
 
-- Give it real work. "Find why the login test fails and tell me" works well by voice. Claude Code goes away, reads, and comes back with an answer.
+### Let Claude Code ring you
 
-- Hang up if it's slow. It keeps going, and its answer lands in your Twring chat.
+There are three ways, from simplest to most automatic. Each ring shows a short reason and fills the screen, even on a locked phone.
 
-- Teach it names. If Twring keeps mishearing a project or a person, the agent can add them to a word list for later calls.
+- Hang up while it works. Ask for something that takes a while, then hang up. When the answer is ready, your phone rings with its first sentence. Prefer a message? Change it in Twring's ring settings.
 
-### What you need
+- Ring when it's stuck. This adds a hook, a small command Claude Code runs by itself when it needs your permission or is waiting for you. Run it in the folder where you downloaded `twring-connect.mjs`:
 
-- A place. Join with your email on the join page. It has a [Free plan](https://twring.com/pricing/).
+`node twring-connect.mjs hooks install claude`
 
-- Your computer on and awake, with the Twring connector running. If the computer sleeps, Claude Code shows as offline in the app. The connector can be set up to run in the background and start with the computer.
+Add `--message` to get a chat message instead of a ring. [The full guide](https://twring.com/blog/claude-code-call-me-when-done/).
 
-- Node.js 20 or newer on that computer, and Claude Code already signed in.
+- From any Claude Code session. Add Twring as a tool, then type `/mcp` in Claude Code to sign in with the account you use on your phone:
 
-- An internet connection on both ends. No phone number or phone plan is involved: it's an internet call.
+`claude mcp add --transport http twring https://api.twring.com/mcp`
 
-### If it doesn't work
+After that, tell it "run the tests and ring me when you're done" in the terminal, and walk away. [What it can and can't see](https://twring.com/connector/).
 
-- Claude Code doesn't answer: check that the computer is awake and the connector is running. If it stays offline, tap Connect another agent, On my computer or server, and link again.
+[How rings work](https://twring.com/agent-calls-you/) covers quiet hours, limits and declining with a reply.
 
-- It can't hear you: allow the microphone for Twring in your phone's settings, and try the speaker button to switch between phone, speaker and Bluetooth.
+### Every way to talk to Claude Code
 
-- It says it can't change a file: that's the read-only default. Reconnect with `--claude-allow-edits` if you want edits.
+| What you do | Works from your phone | Talks back
 
-The [support page](https://twring.com/support/) covers more, and a person reads every email to support@twring.com.
+[Voice calls](https://claude.com/changelog/voice-conversations-in-claude-code) (Anthropic, beta) | Talk to Claude on the web, in Claude Desktop, or in a cloud session in the Claude app. Pro, Max, Ultra and Team plans | Yes, for cloud sessions, not the Claude Code on your computer | Yes
 
-Twring also works with [Codex](https://twring.com/codex/) and [Hermes](https://twring.com/hermes/), and any agent you can reach at its own web address. AI apps like Claude and ChatGPT can [ring and message you](https://twring.com/connector/) too.
+[/voice](https://code.claude.com/docs/en/voice-dictation) (Anthropic) | Dictate your prompt in the terminal instead of typing | No, it uses the computer's microphone | No, answers stay on screen
+
+[Remote Control](https://code.claude.com/docs/en/remote-control) (Anthropic) | Type to the session open on your computer from the Claude app, and answer its permission prompts. Paid Claude plans | Yes, iOS and Android | Answers appear as text
+
+Twring | Call the Claude Code on your own computer, and let it ring you | Yes, iPhone and Android | Yes, and you can talk over it
+
+Which one? If typing on your phone is fine, Remote Control is official and drives the exact session you have open. If your work runs in Anthropic's cloud, its own voice calls may be all you need. Choose Twring to talk with the Claude Code on your own computer while your hands or eyes are busy, or to have it ring you. [More voice options, compared](https://twring.com/alternatives/claude-code-voice-mode/).
+
+### If something doesn't work
+
+- Claude Code shows as offline. Check that the computer is awake and online, and that the program is running. Still offline? Tap Connect another agent, On my computer or server, and link again.
+
+- It can't hear you. Allow the microphone for Twring in your phone's settings. On a call, the audio button switches between phone, speaker and Bluetooth.
+
+- The code ran out. Get a new code in the app and run the new command.
+
+- It says it can't change a file. That's the read-only default. See how to let it edit.
+
+- It didn't ring. [Go through each check in order](https://twring.com/support/phone-did-not-ring/): notifications, quiet hours, same account, and the limit of 6 rings an hour for each agent.
+
+Still stuck? See [support](https://twring.com/support/). A person reads every email to support@twring.com.
+
+Use more than one agent? You can connect [Codex](https://twring.com/codex/) and [Hermes](https://twring.com/hermes/) to the same app. [See every agent](https://twring.com/agents/).
 
 ### Questions
 
-**Does Twring replace Claude Code's model?**
-No. Twring only handles the voice: it turns your speech into text for Claude Code, and its reply into speech for you. Claude Code does the thinking with its own model, memory and tools. Twring never runs its tools.
-
-**Does it use my own Claude plan?**
-Yes. Twring runs the Claude Code that is signed in on your computer, so its usage counts on your own Claude plan, as if you had typed.
-
-**Can I talk to the same session I have open in my terminal?**
-Not directly. Twring starts Claude Code in the folder you connected and keeps one ongoing Twring conversation across your calls and chats. To drive the exact session open in your terminal, use Anthropic's [Remote Control](https://code.claude.com/docs/en/remote-control).
+**Does Claude Code have a voice mode?**
+Yes, two kinds. Since 15 December 2026, Claude Code has voice calls on the web, in Claude Desktop and, for cloud sessions, in the Claude phone app, in beta on Pro, Max, Ultra and Team plans. In the terminal, /voice is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone with the Claude Code on your own computer, Twring calls it and speaks its answers.
 
 **Does Claude Code's own /voice command work from my phone?**
-No. /voice dictation needs a microphone on the computer running Claude Code and turns your speech into text only, and in the Claude phone app, Anthropic's voice calls are for cloud sessions, not the Claude Code on your computer. Twring is a phone call with spoken answers.
+No. /voice needs a microphone on the computer running Claude Code, and it turns your speech into text only.
 
-**Does Claude Code have a voice mode?**
-Yes, two kinds. Since 15 December 2026, Claude Code has voice calls on the web and in Claude Desktop, and the Claude phone app now has them for cloud sessions, in beta on Pro, Max, Ultra and Team plans. In the terminal, `/voice` is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers.
-
-**Can Claude Code talk back to me?**
-Yes, in a voice call (beta since 15 December 2026) on the web, in Claude Desktop, or in the Claude phone app for cloud sessions. In the terminal, Claude Code answers in text. On a Twring call from your phone, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time.
+**Can I talk to the same session I have open in my terminal?**
+Not directly. Twring starts Claude Code in the folder you connected and keeps one ongoing Twring conversation across your calls and chats. To drive the exact session open in your terminal, use Anthropic's Remote Control. [Twring vs Remote Control](https://twring.com/vs/claude-code-remote-control/) compares them.
 
 **Can I approve Claude Code's permission prompts from my phone?**
-With Anthropic's [Remote Control](https://code.claude.com/docs/en/remote-control), yes: Claude can push a notification when an action needs you, and you answer it in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools.
+With Anthropic's Remote Control, yes: you answer the prompt in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools.
+
+**Does it use my own Claude plan?**
+Yes. Twring runs the Claude Code that is signed in on your computer, so its usage counts on your own Claude plan, as if you had typed. Twring doesn't swap in another model.
+
+**Does it work on Windows, Mac and Linux?**
+Yes. The program that links your computer runs on all three. It needs Node.js 20 or newer, and Claude Code installed and signed in.
 
 **Can I use it while driving?**
 A Twring call works like any other call on your phone, with Bluetooth if you like. Follow your local rules about phones while driving, and keep Claude Code read-only if you can't check its work.
@@ -418,88 +455,156 @@ Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a
 
 Source: https://twring.com/codex/
 
+[All agents](https://twring.com/agents/) · Checked on 30 December 2026
+
 ## Codex on your phone: call it, talk to it, and let it ring you.
 
-Twring is a phone app for controlling the Codex you already run on your computer, by voice. Press Call, say what you need, and hear its answer. When a job is done, it can ring your phone. It works on iPhone and Android.
+Twring is a phone app for talking to the Codex you already run on your computer. Press Call, say what you need, and hear its answer. When a job is done, it can ring your phone. It works on iPhone and Android.
 
 [Get Twring](https://twring.com/join/)
 
-### Two ways to talk to Codex by voice
+Connect itAt a glanceAll the waysWriting filesRingsFixesQuestions
 
-- OpenAI's ChatGPT Voice. OpenAI's [voice docs](https://learn.chatgpt.com/docs/features/voice) describe a live spoken conversation that can start Codex tasks, check progress and change direction. It's in the ChatGPT desktop app on Plus, Pro, Business, Edu and Enterprise plans, and in Codex on iOS after you pair your phone with a desktop host. With [Codex in the ChatGPT app](https://learn.chatgpt.com/docs/mobile) you can also approve requested commands and review changes from your phone. (As of 24 November 2026.) The Codex CLI is getting this too: since [Codex CLI 0.171.0](https://github.com/openai/codex/releases/tag/rust-v0.171.0) (20 November 2026), `/rc` or `/remote` in the terminal turns on remote control and shows a pairing code for adding a device, according to OpenAI's release notes. OpenAI's mobile guide still describes setting up from the ChatGPT desktop app.
+### Connect Codex to your phone
 
-- Twring. A phone app that calls the Codex CLI already running in your terminal, from an iPhone or Android phone, and lets Codex ring you.
+You need the Codex CLI installed and signed in on your computer, and [Node.js](https://nodejs.org/) 20 or newer, the free program that runs the link.
 
-If you use the ChatGPT desktop app, have an iPhone and a paid plan, try OpenAI's first. Pick Twring if you want to talk to the Codex CLI rather than type, want voice on Android, or want Codex to ring you like a phone call.
+- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android it's an app file from twring.com, not from Google Play. Sign in with the email you joined with.
 
-### Set it up
+- Tap Connect Agent. Choose On my computer or server.
 
-- [Get Twring](https://twring.com/join/) and install Twring: on iPhone through TestFlight, on Android as an APK from twring.com (not Google Play).
+- Link your computer. Pick whichever is easier:
+- Send a message. Paste the short message the app gives you into Codex, and approve the command it runs to connect itself.
+- Scan a code. Tap Scan a code on my computer, open a terminal in your project folder, run the command the app shows, and scan the code it prints.
 
-- In the app, tap Connect Agent, On my computer or server. Then either:
-- paste the short message it gives you into Codex, and approve the command Codex runs to connect itself, or
-- tap Scan a code on my computer, run the command it shows in your project folder, and scan the code it prints.
+- Press Call. Codex is now in your list of agents.
 
-Both download the Twring connector from twring.com. It needs [Node.js](https://nodejs.org/) 20 or newer, the free program that runs it.
+Connect in the folder you want Codex to work in. Every call starts there, with your project's own instructions.
 
-- Codex appears in the app. Press Call.
+#### Keep it connected
+
+Codex can only answer while your computer is on, awake and running the small program from twring.com that you just connected. To have that program start with the computer and run in the background, open a terminal in the folder where you downloaded it and run:
+
+`node twring-connect.mjs setup`
+
+To check that Codex answers, without making a call:
+
+`node twring-connect.mjs doctor`
+
+### At a glance
+
+Your phone | iPhone or Android
+
+Where Codex runs | On your own Mac, Windows or Linux computer or server, in the folder you connected
+
+What it can do on a call | Read your files and run commands that only read. Writing in the folder is off until you turn it on
+
+When it starts speaking | When the whole answer is ready. Codex doesn't send it word by word
+
+Rings your phone | Yes: when it finishes after you hang up, or after every turn
+
+Approving commands | Not in Twring. Use OpenAI's ChatGPT app for that
+
+Whose usage | Your own Codex account
+
+Phone number | None needed. It's an internet call
+
+### Every way to use Codex from your phone
+
+| What it's for | Phones | Needs
+
+[Codex in the ChatGPT app](https://learn.chatgpt.com/docs/mobile) (OpenAI) | Type to Codex, approve commands, and review changed files | iOS and Android | The cloud, or a Mac or Windows PC with the ChatGPT desktop app
+
+[ChatGPT Voice](https://learn.chatgpt.com/docs/features/voice) (OpenAI) | Talk to start Codex tasks, check progress and change direction | iOS, after pairing with a computer; also in the desktop app | A Plus, Pro, Business, Edu or Enterprise plan
+
+[/remote in the Codex CLI](https://github.com/openai/codex/releases/tag/rust-v0.171.0) (OpenAI) | Turn on remote control from the terminal and pair a device with a code | See OpenAI's release notes | Codex CLI 0.171.0 or newer
+
+Twring | Call the Codex CLI, hear its answer, and let it ring you | iPhone and Android | The Codex CLI on Mac, Windows or Linux, and Node.js
+
+Which one? To read diffs and approve commands, use OpenAI's app. If you have an iPhone, the ChatGPT desktop app and a paid plan, try ChatGPT Voice first. Choose Twring to talk to the Codex CLI, to talk to Codex from Android, or to have Codex ring you like a phone call. You can use both. [A closer comparison](https://twring.com/vs/codex-chatgpt-mobile/).
 
 ### What a call is like
 
-- Your words reach Codex as a message, in the folder you connected, with its own model, instructions and tools. The usage counts on your own account.
+- It's your Codex. Your words reach it as a message, with its own model, instructions and tools.
 
-- Codex sends its answer whole, not word by word, so Twring starts speaking when the answer is complete. On a longer task Twring may say a short line so the call isn't silent.
+- No long silence. On a longer task, Twring may say a short line so you know the call is still on.
 
-- Talk over Codex at any time and it stops speaking. Calls and typed chats with Codex sit side by side in the app, and every call continues the same Twring conversation.
+- Talk over it. It stops speaking as soon as you do.
 
-### Read-only, unless you let it write
+- Hang up if it's slow. It keeps working, and its answer lands in your Twring chat. Every call and typed message continues the same conversation.
 
-On a call, Codex works in a read-only sandbox: it can read your files but not change them. To let it write in that folder, add `--codex-sandbox workspace-write` to the command. Twring never runs Codex's tools; whatever Codex does stays under its own sandbox and settings.
+#### Things to say
 
-### Let Codex ring you when it's done
+- "Why is the build slow? Give me the main reason."
 
-In a Twring call or chat, Codex is told how to ring your phone. Ask "ring me when the build finishes" and it rings full screen, even on a locked phone, with a short reason. If you hang up while it's still working, it keeps going, and its answer lands in your Twring chat.
+- "Look at the last three commits and tell me what's risky."
 
-To have Codex ring you after every turn it finishes, run this in the connector's folder:
+- "Which files would you change to add a dark theme?"
+
+Codex answers in one go, so small questions feel most like a conversation. For big ones, hang up and let it ring you with the answer.
+
+### Let it write files, or keep it read-only
+
+On a call, Codex works in its read-only sandbox: it can read your files but not change them. A test or build that needs to write files won't run there. To let it write in your project folder, add this to the end of the connect command:
+
+`--codex-sandbox workspace-write`
+
+Only do that in a folder tracked by git, so you can review what it did. Whatever Codex does stays under its own sandbox and settings.
+
+### Let Codex ring you
+
+Each ring shows a short reason and fills the screen, even on a locked phone.
+
+- Hang up while it works. Ask for something that takes a while, then hang up. When the answer is ready, your phone rings with its first sentence. Prefer a message? Change it in Twring's ring settings.
+
+- After every turn in your terminal. Run this in the folder where you downloaded `twring-connect.mjs`:
 
 `node twring-connect.mjs hooks install codex --on-turn-complete`
 
-It uses Codex's own `notify` setting in `~/.codex/config.toml`, and the start of Codex's reply becomes the ring's reason. Because it fires after every turn, it's off until you turn it on. Add `--message` to get a message in your Twring chat instead of a ring. [How rings work](https://twring.com/agent-calls-you/) covers quiet hours, limits and declining with a reply. Other options are in [Codex notifications on your phone, compared](https://twring.com/blog/codex-notifications-on-your-phone/).
+It uses Codex's own `notify` setting in `~/.codex/config.toml`, and the start of Codex's reply becomes the reason. That can be a lot of rings, so add `--message` to get a chat message instead.
 
-### What you need
+[How rings work](https://twring.com/agent-calls-you/) covers quiet hours, limits and declining with a reply. Other options are in [Codex notifications on your phone, compared](https://twring.com/blog/codex-notifications-on-your-phone/).
 
-- A place: join with your email on the join page. Twring has a [Free plan](https://twring.com/pricing/).
+### If something doesn't work
 
-- Codex signed in on your computer, and Node.js 20 or newer.
+- Codex shows as offline. Check that the computer is awake and online, and that the program is running. Still offline? Tap Connect another agent, On my computer or server, and link again.
 
-- The computer on and awake, with the connector running. If it sleeps, Codex shows as offline in the app.
+- It can't hear you. Allow the microphone for Twring in your phone's settings. On a call, the audio button switches between phone, speaker and Bluetooth.
 
-If Codex doesn't answer, check the computer first, then see [support](https://twring.com/support/).
+- The code ran out. Get a new code in the app and run the new command.
 
-Twring also works with [Claude Code](https://twring.com/claude-code/) and [Hermes](https://twring.com/hermes/), and any agent you can reach at its own web address. AI apps like Claude and ChatGPT can [ring and message you](https://twring.com/connector/) too.
+- It says it can't change a file. That's the read-only default. See how to let it write.
+
+- It's quiet for a while. Codex is still working. Hang up if you like: the answer comes to your chat.
+
+- It didn't ring. [Go through each check in order](https://twring.com/support/phone-did-not-ring/): notifications, quiet hours, same account, and the limit of 6 rings an hour for each agent.
+
+Still stuck? See [support](https://twring.com/support/). A person reads every email to support@twring.com.
+
+Use more than one agent? You can connect [Claude Code](https://twring.com/claude-code/) and [Hermes](https://twring.com/hermes/) to the same app. [See every agent](https://twring.com/agents/).
 
 ### Questions
 
-**Does Twring replace Codex's model?**
-No. Twring only handles the voice: it turns your speech into text for Codex, and its reply into speech for you. Codex does the thinking with its own model and tools. Twring never runs its tools.
+**Is there a Codex mobile app?**
+Yes: Codex is part of OpenAI's ChatGPT app on iOS and Android. It lets you start tasks, approve commands and review changes, in the cloud or on a connected Mac or Windows PC. Twring is a separate phone app for talking to the Codex CLI on your own computer, and for letting it ring you. [Twring vs Codex in the ChatGPT app](https://twring.com/vs/codex-chatgpt-mobile/) compares them.
 
-**Does it use my own account?**
-Yes. Twring runs the Codex that is signed in on your computer, so its usage counts on your own account, as if you had typed.
+**Can I use Codex on Android?**
+Yes. OpenAI's ChatGPT app on Android can control Codex on a connected computer, and Twring on Android can call the Codex CLI. As of 30 December 2026, OpenAI's voice guide lists ChatGPT Voice for Codex on desktop and iOS only.
+
+**Does Twring work with Codex on Linux?**
+Yes. Twring calls the Codex CLI, so it works wherever that and Node.js 20 or newer run: Linux, Mac or Windows, including a server you reach only through a terminal.
 
 **Why does Codex pause before answering on a call?**
 Codex reports its answer when it is finished rather than word by word, so Twring can only start speaking once the whole answer is ready. Short questions come back quickly; long tasks take as long as they take in the terminal.
 
 **Can I approve Codex's actions by voice with Twring?**
-Twring runs Codex in a read-only sandbox by default, or a workspace-write sandbox if you choose, so it doesn't stop to ask. To approve individual actions from your phone, use Codex in OpenAI's ChatGPT app.
+No. Twring runs Codex in a read-only sandbox by default, or one that can write in your project folder if you choose, so it doesn't stop to ask. To approve individual actions from your phone, use Codex in OpenAI's ChatGPT app.
 
 **Can Codex ring me when it finishes?**
-Yes. Ask it to in a Twring call or chat, and it rings you with a short reason when the job is done. Or turn on a ring after every turn it finishes, with one command on your computer.
+Yes. Hang up while Codex is still working on what you asked, and your phone rings when its answer is ready. For the Codex you use in your terminal, one command turns on a ring after every turn it finishes.
 
-**Does Twring work with Codex on Android?**
-Yes. Twring runs on iPhone and Android and calls the Codex CLI on your computer, so the phone you use doesn't matter.
-
-**Is there a Codex mobile app?**
-Yes: OpenAI's ChatGPT app on iOS and Android lets you start Codex tasks, approve commands and review changes, in Codex Cloud or on a connected Mac or Windows PC. Twring is a separate phone app that calls the Codex CLI running on your own computer, on iPhone or Android, and lets Codex ring you. [Twring vs Codex in the ChatGPT app](https://twring.com/vs/codex-chatgpt-mobile/) compares them.
+**Does it use my own account?**
+Yes. Twring runs the Codex that is signed in on your computer, so its usage counts on your own account, as if you had typed. Twring doesn't swap in another model and never runs Codex's tools.
 
 **Are my calls recorded?**
 No. Twring listens only while a call is on, and never records or keeps your audio. The [privacy notice](https://twring.com/privacy) lists everything it does keep.
@@ -513,103 +618,172 @@ Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a
 
 Source: https://twring.com/hermes/
 
-## Call your Hermes. Hermes calls you.
+[All agents](https://twring.com/agents/) · Checked on 30 December 2026
 
-Twring is in the [Hermes plugin catalog](https://hermes-agent.nousresearch.com/marketplace/twring). Install it, and you can talk to your own Hermes in a live call from your phone, answer its approval questions from your phone, and get a ring or a message when it needs you.
+## Call your Hermes agent. Let it call you.
+
+With the Twring plugin, you talk to your own Hermes in a live call from iPhone or Android, approve its commands by voice or tap, and get a ring when it needs you.
 
 [Get Twring](https://twring.com/join/)
 
-### Set it up
+Connect itAt a glanceApprovalsRingsCompareCommandsFixesQuestions
 
-- [Get Twring](https://twring.com/join/) and install Twring on your iPhone or Android phone.
+### Connect Hermes to your phone
 
-- On the computer or server where Hermes runs:
+You need Hermes 0.23.1 or newer on your computer or server. Twring is in the [Hermes plugin catalog](https://hermes-agent.nousresearch.com/marketplace/twring), so there is nothing else to download there.
 
-`hermes plugins install twring
-hermes twring link`
+- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android it's an app file from twring.com, not from Google Play. Sign in with the email you joined with.
 
-In the app, tap Connect Agent, On my computer or server, Scan a code on my computer, and scan the code it shows.
+- Add the plugin. On the computer or server where Hermes runs:
 
-- Start the Hermes gateway, so your phone can reach Hermes:
+`hermes plugins install twring`
+
+`hermes twring link`
+
+It asks whether to approve Hermes's commands from your phone. Press Enter for yes.
+
+- Scan the code. In the app, tap Connect Agent, On my computer or server, Scan a code on my computer, and scan the code Hermes shows. No camera handy? Type the code.
+
+- Start the Hermes gateway, the part of Hermes that talks to phones and chat apps, and leave it running:
 
 `hermes gateway`
 
-Hermes appears in the app. Press Call.
-
-### What happens on a call
-
-- Your words reach Hermes as a message, with its own model, memory, tools and permissions. Twring speaks its answer as it streams in.
-
-- Talk over Hermes at any time: its voice stops at once. Ask something new and it stops the old run and answers you. Hang up and it keeps working.
-
-- Typed messages and spoken turns reach the same Hermes conversation.
-
-### Approvals by voice or tap
-
-When Hermes needs your OK for a risky command, the request appears on your phone, wherever Hermes asked: the terminal, Telegram, a scheduled job or a call. Say yes or no, or tap. The answer goes through Hermes's own approval system, and silence means no.
-
-`hermes twring link` asks whether to approve from your phone (press Enter for yes). A very long command, a Hermes chat you set to private in Twring, or a Twring server that can't be reached goes back to Hermes's own prompt at the computer. Up to three approvals wait on your phone at once; more wait at the computer. An approval still waiting when you hang up a call is denied.
-
-### Hermes rings or messages you from anywhere
-
-From any chat, the terminal or a scheduled job, Hermes can send a message to your Twring chat or ring your phone when it is waiting on you, has finished something long, or hit a problem. If the ring can't get through (quiet hours, Do Not Disturb, the hourly limit), the news is still in your Twring chat. If Hermes asks for your OK at the computer and nobody answers for a minute, your phone rings once. A scheduled job that stops on an error tells you too.
-
-### It rings you
-
-Deliver any Hermes scheduled job to `twring`. Its result lands in your Twring chat, and your phone rings with its first sentence. Set `TWRING_RING_ON_DELIVERY=false` to get a notification instead of a ring.
-
-Hang up while Hermes is still working, and the rest of its answer reaches your chat, with a ring if your Twring settings allow. [How rings work](https://twring.com/agent-calls-you/) covers quiet hours, limits and declining with a reply.
-
-### Hermes's own voice, agentring or Twring?
-
-Hermes already talks: in Nous Research's own Hermes app, in a Discord voice channel, in the terminal, and with voice notes in Telegram. agentring is another phone app that works with Hermes. Here is how the three compare.
-
-| Hermes's own voice | agentring | Twring
-
-Where you talk | Nous Research's Hermes app on iPhone (live voice), a Discord voice channel, the terminal, or voice notes in Telegram | The agentring app on Android or iPhone | The Twring app on Android or iPhone
-
-Who speaks on a call | Hermes, with the speech services you choose (free defaults need no key) | A realtime voice AI (Gemini Live by default), which asks Hermes for help | Hermes. Twring turns your speech into text and reads Hermes's reply as it streams in
-
-Hermes rings your phone | Not described. The Hermes app sends notifications you can reply to or approve from; an optional Hermes skill places phone calls through Twilio, Bland.ai or Vapi | Yes, like a real call, even when the phone is locked | Yes, full screen, even when the phone is locked, from any chat, the terminal or a scheduled job
-
-Setup | The Hermes app (iOS 26 or newer), connected over home Wi-Fi, Tailscale, HTTPS or SSH; or your own Discord bot through the Hermes gateway | `agentring connect hermes`, with an agentring.io account or your own relay | `hermes plugins install twring`, then `hermes twring link`
-
-Price | Free, plus any paid speech service you pick | Hosted free plan with 10 call minutes a month; free without limits on your own relay | Free plan with 15 voice minutes a month; Plus and Pro from 1 February 2027, free with a daily limit until then
-
-- Hermes's own voice suits you if you want Nous Research's own app on a recent iPhone, or already run Hermes in Discord or at the terminal, and don't need Hermes to ring you.
-
-- agentring suits you if you want a voice AI to talk things through and check with Hermes, or want to run its relay yourself.
-
-- Twring suits you if you want Hermes itself on a live call from Android or iPhone, Hermes's approval questions on your phone, and rings when its jobs end.
-
-Hermes facts are from its [voice mode guide](https://hermesagent.com/docs/user-guide/features/voice-mode), [telephony skill](https://hermesagent.com/docs/user-guide/skills/optional/productivity/productivity-telephony) and [App Store listing](https://apps.apple.com/app/id6807440627), and agentring facts from its [README](https://github.com/mutonby/agentring), checked on 21 December 2026. Products change quickly, so check before you decide. [Twring vs agentring](https://twring.com/vs/agentring/) goes deeper.
-
-### Handy commands
-
-- `hermes twring status` shows whether this computer is linked.
-
-- `hermes twring approvals on`, `off` or `status` turns approving from your phone on or off, or shows which is set.
-
-- `hermes twring unlink` forgets the link on this computer. Then delete Hermes in the app too.
-
-- `hermes twring link --server https://your-twring-server` links to [your own Twring server](https://twring.com/self-hosting/) instead.
+- Press Call. Hermes is now in your list of agents.
 
 Already run Hermes through Twring's computer program, `twring-connect.mjs`? Stop it before linking the plugin. Otherwise the app shows two "Hermes" agents.
 
-The [Hermes guide](https://twring.com/blog/hermes-agent-phone-call/) walks through setup and scheduled jobs in more detail, and the [plugin's README](https://github.com/saasagelabs/twring/tree/main/integrations/hermes) lists exactly what it sends to Twring.
+### At a glance
 
-Twring also works with [Claude Code](https://twring.com/claude-code/) and [Codex](https://twring.com/codex/), and any agent you can reach at its own web address. AI apps like Claude and ChatGPT can [ring and message you](https://twring.com/connector/) too.
+Your phone | iPhone or Android
+
+Where Hermes runs | On your own computer or server, while `hermes gateway` is running
+
+What it can do on a call | Everything it normally can, under its own permissions
+
+When it starts speaking | As the answer streams in, word by word
+
+Rings your phone | Yes: from any chat, the terminal or a scheduled job
+
+Approving commands | By voice or tap on your phone. Silence means no
+
+Whose model | Your own Hermes, with the model you chose
+
+Phone number | None needed. It's an internet call
+
+### What a call is like
+
+- It's your Hermes. Your words reach it as a message, with its own model, memory, tools and permissions.
+
+- Talk over it. Its voice stops at once. Ask something new and it stops the old work and answers you.
+
+- Hang up if it's slow. It keeps working, and the rest of its answer reaches your chat, with a ring if your Twring settings allow.
+
+- Type or talk. Both reach the same Hermes conversation. You can attach up to five photos, PDFs or text files to a message.
+
+#### Things to say
+
+- "What's on today, and what needs me first?"
+
+- "Research three hotels near the venue and message me the list."
+
+- "Every weekday at eight, send my morning summary to Twring."
+
+- "Ring me if the server goes down again."
+
+### Approve Hermes's commands from your phone
+
+When Hermes needs your OK for a risky command, the request appears on your phone, wherever Hermes asked: the terminal, Telegram, a scheduled job or a call. Say yes or no, or tap. The answer goes through Hermes's own approval system, and silence means no.
+
+- Turn it on or off any time with `hermes twring approvals on` or `hermes twring approvals off`.
+
+- Some requests stay at the computer: a command over 500 characters, a chat you set to private in Twring, or a moment when Twring can't be reached.
+
+- Up to three wait on your phone at once. One still waiting when you hang up a call is denied.
+
+[More on approving by voice](https://twring.com/blog/approve-agent-actions-by-voice/).
+
+### Let Hermes ring you
+
+Each ring shows a short reason and fills the screen, even on a locked phone. Hermes can ring you when:
+
+- You ask. From any chat, the terminal or a scheduled job: "ring me when it's done".
+
+- A scheduled job finishes. Set the job to deliver to `twring`. The result lands in your chat and your phone rings with its first sentence. For a notification instead, set `TWRING_RING_ON_DELIVERY=false`.
+
+- It's waiting for your OK at the computer and nobody answers for a minute.
+
+- A scheduled job stops on an error.
+
+If a ring can't get through (quiet hours, Do Not Disturb, the hourly limit), the news is still in your Twring chat. [How rings work](https://twring.com/agent-calls-you/).
+
+### Every way to talk to Hermes from your phone
+
+| How you talk | Rings your phone | Setup
+
+[Hermes Mobile](https://hermesagent.com/mobile) (Nous Research) | Chat and live voice in the official app, on iPhone and Android | Its store pages describe notifications you can reply to or approve from, not rings | Hermes Cloud, or your own Hermes over home Wi-Fi, Tailscale, HTTPS or SSH
+
+[Discord or Telegram](https://hermesagent.com/docs/user-guide/features/voice-mode) | A Discord voice channel, or spoken replies in Telegram | Not described | Your own bot, through the Hermes gateway
+
+[/call-me](https://hermes-agent.nousresearch.com/marketplace/call-me) plugin | Text Hermes in its app. On a call it reads Hermes's text and sends back your answer as text | Yes, with an incoming-call screen | Its phone app, then its Hermes plugin
+
+[agentring](https://github.com/mutonby/agentring) | A realtime voice AI talks to you and asks Hermes for help | Yes, like a real call | An agentring.io account or your own relay
+
+Twring | A live call with Hermes itself, or typed chat | Yes, full screen, even on a locked phone | The Twring plugin, or your own Twring server
+
+Which one? For chat, files and managing Hermes from your phone, start with the official app: connecting it to your own Hermes is free. Choose Twring if you want Hermes to ring you, want its approval questions by voice, or also use Claude Code or Codex. You can use both. [Twring vs agentring](https://twring.com/vs/agentring/) goes deeper.
+
+### Handy commands
+
+Command | What it does
+
+`hermes twring status` | Shows whether this computer is linked
+
+`hermes twring approvals status` | Shows whether approvals go to your phone
+
+`hermes twring files on` | Lets Hermes send photos, PDFs and text files to your chat. Off to start with
+
+`hermes twring unlink` | Forgets the link on this computer. Then delete Hermes in the app too
+
+`hermes twring link --server https://your-twring-server` | Links to [your own Twring server](https://twring.com/self-hosting/) instead
+
+### If something doesn't work
+
+- Hermes shows as offline. Check that the computer is awake and `hermes gateway` is still running, then run `hermes twring status`.
+
+- You see two Hermes agents. The older computer program is still running next to the plugin. Stop it, then delete the extra one in the app.
+
+- A command isn't on your phone. It may be too long to show, or approvals may be off. Look for Hermes's own prompt at the computer.
+
+- It can't hear you. Allow the microphone for Twring in your phone's settings. On a call, the audio button switches between phone, speaker and Bluetooth.
+
+- It didn't ring. [Go through each check in order](https://twring.com/support/phone-did-not-ring/): notifications, quiet hours, same account, and the limit of 6 rings an hour for each agent.
+
+Still stuck? See [support](https://twring.com/support/). A person reads every email to support@twring.com.
+
+The [Hermes guide](https://twring.com/blog/hermes-agent-phone-call/) covers scheduled jobs in more detail, and the [plugin's README](https://github.com/saasagelabs/twring/tree/hermes-v0.3.1/integrations/hermes) lists exactly what it sends to Twring. Use more than one agent? You can connect [Claude Code](https://twring.com/claude-code/) and [Codex](https://twring.com/codex/) to the same app. [See every agent](https://twring.com/agents/).
 
 ### Questions
 
+**Is there an official Hermes mobile app?**
+Yes. Nous Research's Hermes Mobile is on iPhone and Android, with chat, live voice, and notifications you can reply to or approve from. Twring is a separate app: it adds a full-screen ring from Hermes, approval questions by voice or tap, and calls to Claude Code and Codex in the same place.
+
 **Doesn't Hermes already have a voice mode?**
-Yes. Nous Research's Hermes app for iPhone has hands-free live voice and lets you approve from its notifications, and Hermes can also talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a live call with Hermes on Android or iPhone, its approval questions wherever Hermes asks, and a full-screen ring when Hermes needs you, even on a locked phone.
+Yes. Hermes Mobile has hands-free live voice, and Hermes can also talk in a Discord voice channel, in the terminal, and with spoken replies in Telegram. Twring adds a phone call you can start or receive, even on a locked phone.
+
+**Do I need to open a port or set up Tailscale?**
+No. The plugin connects out from your computer to Twring, so nothing on your computer is opened to the internet. Your phone only needs an internet connection.
+
+**Which version of Hermes do I need?**
+Hermes 0.23.1 or newer, for version 0.3.1 of the Twring plugin.
 
 **Does Twring replace Hermes's model?**
 No. Twring only handles the voice: it turns your speech into text for Hermes, and its reply into speech for you. Hermes keeps its own model, memory, tools and permissions.
 
 **Can Twring approve commands for me?**
 No. Only you can approve, by voice or tap on your phone or at the computer, through Hermes's own approval system. If you don't answer, the answer is no.
+
+**Can Hermes send me files?**
+Yes, once you turn it on with hermes twring files on. It can then send photos, PDFs and text files up to 10 MB each to your Twring chat. It's off to start with. Files you send to Hermes from the chat work either way.
 
 **Are my calls recorded?**
 No. Twring listens only while a call is on, and never records or keeps your audio. The [privacy notice](https://twring.com/privacy) lists everything it does keep.
@@ -952,7 +1126,7 @@ Source: https://twring.com/self-hosting/
 
 ## Run Twring on your own server
 
-One command sets it up, with your own speech account. Your chats, files and agents stay on your server, and so do your calls unless your server uses Twring's audio service. You use the same Twring app on your phone (the app update that connects to your own server is coming).
+One command sets it up, with your own speech account. Your chats, files and agents stay on your server, and so do your calls unless your server uses Twring's audio service. You use the same Twring app on your phone: on its sign-in screen, choose More options, then Use my own server.
 
 ### Who it is for
 
