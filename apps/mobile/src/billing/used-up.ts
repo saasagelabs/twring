@@ -23,6 +23,13 @@ export function outOfMinutes(plan: MeUsagePlan): boolean {
   return plan.seconds_left !== null && plan.seconds_left < NEARLY_NONE_S;
 }
 
+/** What the "No calling time left" screen says about a payment or a restore. */
+export const usedUpCopy = {
+  onItsWay: 'Your payment is on its way. Your minutes arrive in a moment.',
+  ready: 'Your voice minutes are here. You can call again.',
+  restoredEmpty: 'Your purchases are restored, but you have no voice minutes left right now.',
+} as const;
+
 /** Why calls stopped and when they come back by themselves, without buying anything. */
 export function usedUpLine(plan: MeUsagePlan): string {
   if (plan.id === 'trial') return "You've used today's trial minutes. More come tomorrow.";

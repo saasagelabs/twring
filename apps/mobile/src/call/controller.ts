@@ -141,8 +141,9 @@ export const MAX_MIC_RESTARTS = 3;
 
 const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
   CALL_AUTH_FAILED: { message: 'Sign in again to place calls.', retryable: false },
+  // Replaced where the server never answered (`NO_ANSWER_MESSAGE`).
   CALL_SESSION_CREATE_FAILED: {
-    message: 'Check your internet and try again.',
+    message: "We couldn't start the call. Try again.",
     retryable: true,
   },
   CALL_CAPACITY_EXCEEDED: {
@@ -349,6 +350,15 @@ function sessionErrorCode(error: unknown): CallErrorCode {
   return 'CALL_SESSION_CREATE_FAILED';
 }
 
+const NO_ANSWER_MESSAGE = 'Check your internet and try again.';
+
+/** The server never answered the request: the phone's internet is the likely reason. */
+function neverAnswered(error: unknown, signal: AbortSignal): boolean {
+  return error instanceof CallApiError
+    ? error.kind === 'network' || error.kind === 'timeout'
+    : signal.aborted;
+}
+
 const LOST_EVENT = {
   media: { type: 'TRANSPORT_LOST' },
   gateway: { type: 'GATEWAY_LOST' },
@@ -502,20 +512,22 @@ export class CallController {
         this.fail(
           code,
           error instanceof CallApiError ? error.requestId : undefined,
-          !(error instanceof CallApiError)
-            ? undefined
-            : code === 'DAILY_LIMIT_REACHED'
-              ? dailyLimitMessage(error.resetsAt)
-              : code === 'SERVICE_BUSY'
-                ? serviceBusyMessage(error.resetsAt)
-                : code === 'DEMO_LIMIT_REACHED'
-                  ? demoLimitMessage(error.resetsAt, new Date(), undefined, demoLine.callsAllowed)
-                  : code === 'SPEECH_KEY_REFUSED'
-                    ? (error.serverMessage ??
-                      "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.")
-                    : code === 'MINUTES_USED_UP'
-                      ? error.serverMessage
-                      : undefined,
+          code === 'CALL_SESSION_CREATE_FAILED' && neverAnswered(error, prepare.signal)
+            ? NO_ANSWER_MESSAGE
+            : !(error instanceof CallApiError)
+              ? undefined
+              : code === 'DAILY_LIMIT_REACHED'
+                ? dailyLimitMessage(error.resetsAt)
+                : code === 'SERVICE_BUSY'
+                  ? serviceBusyMessage(error.resetsAt)
+                  : code === 'DEMO_LIMIT_REACHED'
+                    ? demoLimitMessage(error.resetsAt, new Date(), undefined, demoLine.callsAllowed)
+                    : code === 'SPEECH_KEY_REFUSED'
+                      ? (error.serverMessage ??
+                        "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.")
+                      : code === 'MINUTES_USED_UP'
+                        ? error.serverMessage
+                        : undefined,
         );
       }
       return;

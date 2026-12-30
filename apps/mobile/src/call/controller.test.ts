@@ -1070,7 +1070,27 @@ describe('CallController failures', () => {
     expect(seen?.aborted).toBe(true);
     expect(ctx.controller.getView().call).toMatchObject({
       status: 'FAILED',
-      error: { code: 'CALL_SESSION_CREATE_FAILED' },
+      error: {
+        code: 'CALL_SESSION_CREATE_FAILED',
+        message: 'Check your internet and try again.',
+      },
+    });
+  });
+
+  it.each([
+    [new CallApiError('network'), 'Check your internet and try again.'],
+    [new CallApiError('http', 'internal_error', 'req-1'), "We couldn't start the call. Try again."],
+    [new CallApiError('invalid_response'), "We couldn't start the call. Try again."],
+    [new Error('odd'), "We couldn't start the call. Try again."],
+  ])('blames the internet only when the server never answered (%s)', async (error, message) => {
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.reject(error);
+    await settle();
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'FAILED',
+      error: { code: 'CALL_SESSION_CREATE_FAILED', message, retryable: true },
     });
   });
 

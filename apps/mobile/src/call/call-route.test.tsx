@@ -24,6 +24,7 @@ const t = vi.hoisted(() => ({
   back: [] as (() => boolean)[],
   start: vi.fn(() => Promise.resolve()),
   reset: vi.fn(),
+  usedUp: { choices: [] as unknown[], seePlans: false, bought: false, ready: false },
   nav: {
     back: vi.fn(),
     replace: vi.fn(),
@@ -118,7 +119,7 @@ vi.mock('@/api', () => ({
 vi.mock('@/auth', () => ({ useAuth: () => ({ status: 'disabled' }) }));
 vi.mock('@/call/call-screen', () => import('./call-screen'));
 vi.mock('@/call/captions', () => ({}));
-vi.mock('@/call/labels', () => ({}));
+vi.mock('@/call/labels', () => import('./labels'));
 vi.mock('@/call/session', () => ({
   audioRoutes: {},
   audioRoutesWatched: true,
@@ -154,7 +155,7 @@ vi.mock('@/components/call/TranscriptToChat', () => ({ TranscriptToChat: 'Transc
 vi.mock('@/components/call/UsedUp', () => ({
   UsedUpBuy: 'UsedUpBuy',
   UsedUpChoices: 'UsedUpChoices',
-  useUsedUp: () => ({ choices: [], seePlans: false, bought: false, ready: false }),
+  useUsedUp: () => t.usedUp,
 }));
 vi.mock('@/platform/haptics', () => ({ playCallFeedback: () => undefined }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
@@ -352,6 +353,46 @@ describe('leaving', () => {
     render();
     expect(t.nav.replace.mock.calls).toEqual([['/']]);
     expect(t.nav.back).not.toHaveBeenCalled();
+  });
+});
+
+describe('a call ended with no calling time left', () => {
+  const REFUSED = {
+    call: {
+      status: 'FAILED',
+      error: { code: 'MINUTES_USED_UP', message: 'No minutes.', retryable: false },
+    },
+  } as const;
+  const styled = (e: ReactElement<Props>) => JSON.stringify(e.props.style ?? null);
+  /** The finished screen as drawn, with what there is to buy. */
+  const finished = (usedUp: Partial<typeof t.usedUp>) => {
+    t.usedUp = { choices: [], seePlans: false, bought: false, ready: false, ...usedUp };
+    show({ ...REFUSED, target: INDO });
+    render();
+    const piece = tree.find((e) => typeof e.type === 'function' && 'onLeaveRef' in e.props);
+    const drawn = elements((piece?.type as (props: Props) => ReactNode)(piece!.props));
+    const heading = drawn.find((e) => e.props.accessibilityRole === 'header');
+    return {
+      wave: drawn.some((e) => e.props.onLayout !== undefined),
+      heading: heading?.props.children,
+      headingStyle: heading === undefined ? '' : styled(heading),
+    };
+  };
+
+  it('looks as it always did with nothing to buy, and gives the wave up only for choices', () => {
+    const before = finished({});
+    expect(before).toMatchObject({ wave: true, heading: 'No calling time left' });
+    expect(before.headingStyle).not.toContain('marginTop');
+    unmount();
+    const offers = finished({ choices: [{}] });
+    expect(offers).toMatchObject({ wave: false, heading: 'No calling time left' });
+    expect(offers.headingStyle).toContain('marginTop');
+  });
+
+  it('says "All set" only once the minutes are there', () => {
+    expect(finished({ bought: true }).heading).toBe('Almost there');
+    unmount();
+    expect(finished({ bought: true, ready: true }).heading).toBe('All set');
   });
 });
 

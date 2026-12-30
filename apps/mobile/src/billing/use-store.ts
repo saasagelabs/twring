@@ -2,10 +2,12 @@ import type { MeUsagePlan } from '@twring/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { twringApi } from '@/api';
+import { useAuth } from '@/auth';
 import { playCallFeedback } from '@/platform/haptics';
 import { purchases, type Offer } from '@/platform/purchases';
 
 import type { FlowDeps } from './buy-flow';
+import { buyAndRemember } from './pending-payment';
 
 export type OfferState = { status: 'loading' } | { status: 'done'; offer: Offer | undefined };
 
@@ -39,13 +41,23 @@ export function useOffer(plan: MeUsagePlan | undefined): { state: OfferState; re
   return { state, retry };
 }
 
+/** The account a purchase lands on; undefined where nothing can be bought (self-host). */
+export function useStoreAccount(): string | undefined {
+  const auth = useAuth();
+  return auth.status === 'signed_in' && purchases() !== undefined ? auth.userId : undefined;
+}
+
 /** What a purchase needs from the app; `reload` reads the plan again. */
 export function useFlowDeps(reload: () => void): FlowDeps {
   const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(later.current), []);
+  const account = useStoreAccount();
   const store = purchases();
   return {
-    buy: (pkg) => store?.buy(pkg) ?? Promise.resolve({ ok: false, reason: 'store_problem' }),
+    buy: (pkg) =>
+      store === undefined
+        ? Promise.resolve({ ok: false, reason: 'store_problem' })
+        : buyAndRemember((p) => store.buy(p), pkg, account),
     restore: () => store?.restore() ?? Promise.resolve({ ok: false, reason: 'store_problem' }),
     refreshPlan: async () => twringApi()?.refreshPlan(),
     reload,

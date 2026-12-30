@@ -751,8 +751,8 @@ function FinishedCall({
             style={styles.outcomeContent}
           >
             <Text style={[type.support, styles.outcomeAgent]}>{title}</Text>
-            {/* Out of minutes: the room goes to what can be bought. */}
-            {!endedByLimit(call) && (
+            {/* Something to buy: the room goes to that. */}
+            {usedUp.choices.length === 0 && (
               <View
                 style={styles.outcomeWave}
                 onLayout={(event) => setWaveWidth(event.nativeEvent.layout.width)}
@@ -770,10 +770,11 @@ function FinishedCall({
             )}
             <Text
               accessibilityRole="header"
+              accessibilityLiveRegion={usedUp.bought ? 'polite' : undefined}
               style={[
                 type.display,
                 styles.outcomeTitle,
-                endedByLimit(call) && styles.outcomeTitleAlone,
+                usedUp.choices.length > 0 && styles.outcomeTitleAlone,
               ]}
             >
               {lostCall(call, view.connectedAt)
@@ -798,7 +799,10 @@ function FinishedCall({
               )}
             {failed !== undefined && (
               <>
-                <Text style={[type.body, styles.outcomeDetail]}>
+                <Text
+                  accessibilityLiveRegion={usedUp.bought ? 'polite' : undefined}
+                  style={[type.body, styles.outcomeDetail]}
+                >
                   {(usedUp.bought ? usedUp.message?.text : usedUp.line) ?? failed.message}
                 </Text>
                 {hasReference(failed) && (
