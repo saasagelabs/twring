@@ -16,6 +16,13 @@ let enabled = false;
 let callClosing = false;
 
 /**
+ * A hard crash on iOS is sent by Sentry's native part, past `scrubEvent`, with a trail of every web
+ * request's address and query (a sent file's name, the server's address): that trail is off. Read by
+ * sentry-cocoa (`initWithDict`, 8.58.0) but missing from the React Native types: check on an upgrade.
+ */
+const NATIVE_OPTIONS: object = { enableNetworkBreadcrumbs: false };
+
+/**
  * Crash reporting. Off without EXPO_PUBLIC_SENTRY_DSN. Never sends PII, audio, or transcript
  * content: every event and breadcrumb passes `scrubEvent` (no tokens, no emails), and the user is
  * only a hash. Call breadcrumbs carry only state names, codes, timings, and the opaque call ID.
@@ -30,6 +37,7 @@ export function initSentry(result: MobileEnvResult): boolean {
     ...(dist !== undefined && { dist }),
     sendDefaultPii: false,
     tracesSampleRate: 0,
+    ...NATIVE_OPTIONS,
     beforeSend: (event) => dropLateNegotiation(scrubEvent(event)),
     beforeBreadcrumb: (breadcrumb) => scrubBreadcrumb(breadcrumb),
   });

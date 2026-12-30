@@ -2765,8 +2765,8 @@ itself, we need to know how many people this happens to and whether it can be to
 - **When it stops:** at the decision, after 120 s or 8 turns that count, and when the call or its first
   hearing session ends. One second listener per call, never reopened.
 - **Failure:** its opening is never waited for (3 s limit). Any failure ends the detection for that call
-  with one log line: no error for the call, no change to the hearing links' health (ADR-056). At most 6
-  calls at once. One 402 or 429, or 3 failures in 10 minutes, turns it off for all calls for 10 minutes,
+  with one log line: no error for the call, no change to the hearing links' health (ADR-056). At most 50
+  calls at once (6 until 2026-12-30). One 402 or 429, or 3 failures in 10 minutes, turns it off for all calls for 10 minutes,
   since real calls share the key.
 - **Measured:** language codes, word counts, confidence and milliseconds, never words
   (OBSERVABILITY_AND_SLOS.md). `detect_audio_s` stays out of billed usage and of people's minutes.
@@ -2774,7 +2774,11 @@ itself, we need to know how many people this happens to and whether it can be to
 ### Consequences
 
 - At most $0.0156 more per call for people who never chose a language or chose English, so
-  for nearly every English caller. The limit of 6 at once has to be looked at again before production.
+  for nearly every English caller.
+- **Limit raised from 6 to 50 calls (2026-12-30).** A call that listens along has two Flux sessions open
+  for as long as it lasts. Deepgram allows 150 at once for a pay-as-you-go project, so 50 such calls use
+  100 and leave 50 for calls without it. Production takes 25 calls at once now. To be looked at again
+  before production takes more than 50, or on another Deepgram plan.
 - The limits above are first guesses, except the two about the English model and the 80%, which come
   from recorded clips in synthetic voices. They are to be set from the shadow logs.
 
