@@ -8389,6 +8389,7 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
         ['stop', false, 1], // not a trace of it left for our detector
         ['one second', false, 1],
         ['no', true, 2],
+        ['no', false, 2],
       ] as const) {
         const t = await after();
         if (weak) t.weakly();
@@ -8419,6 +8420,63 @@ describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOL
         expect(t.logged('second_turn_committed')).toHaveLength(1);
         expect((await t.asked()).length).toBe(word === 'no' ? 2 : 1);
       }
+    });
+
+    it('a short answer heard a little differently is not sent twice', async () => {
+      for (const [said, late] of [
+        ['Sure.', 'Yeah, sure.'],
+        ['Sure.', 'Sure, sure.'],
+        ['Yes.', 'Yeah, okay.'],
+        ['No.', 'Oh no.'],
+        ['Send it.', 'Okay send it.'],
+      ] as const) {
+        const t = await listening();
+        t.committed(said);
+        t.scheduler.advance(1_600); // a short turn waits before it goes
+        expect(await t.asked()).toEqual([said]);
+        t.weakly();
+        t.main(late);
+        t.scheduler.advance(5_000);
+        expect(await t.asked()).toEqual([said]);
+        expect(t.logged('second_late_dropped')).toEqual([
+          expect.objectContaining({ reason_code: 'same_words' }),
+        ]);
+      }
+    });
+
+    it('what follows a short answer is new', async () => {
+      const t = await listening();
+      t.committed('Sure.');
+      t.scheduler.advance(1_600);
+      expect(await t.asked()).toEqual(['Sure.']);
+      t.weakly();
+      t.main('Yeah, sure, book a table for two');
+      t.scheduler.advance(5_000);
+      const asked = await t.asked();
+      expect(asked).toHaveLength(2);
+      expect(asked[1]).toMatch(/Sure\. book a table for two$/); // over the first answer: one request
+      expect(asked[1]).not.toContain('Yeah');
+    });
+
+    it('a short answer heard differently approves nothing', async () => {
+      const t = await listening();
+      t.committed('Sure.');
+      t.scheduler.advance(1_600);
+      await flushMicrotasks();
+      t.adapter.channels[1]!.push({
+        type: 'approval.required',
+        approval_id: 'apr_1',
+        action: 'delete_files',
+        title: 'Delete files',
+      });
+      await flushMicrotasks();
+      t.say();
+      t.main('Yeah, sure.');
+      expect(t.adapter.approvalDecisions).toEqual([]);
+      expect(t.logged('second_late_dropped')).toEqual([
+        expect.objectContaining({ reason_code: 'approval' }),
+      ]);
+      t.conversation.close();
     });
 
     it('a new request goes on when little of it is left for our detector', async () => {

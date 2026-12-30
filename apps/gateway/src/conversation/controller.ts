@@ -387,13 +387,39 @@ interface SecondUsed {
 /** A letter that is not Latin. */
 const OTHER_SCRIPT = /[^\P{L}\p{Script=Latin}]/u;
 
+/** Words one listener hears and the other does not, and that say no more than a yes. */
+const SMALL_WORDS: ReadonlySet<string> = new Set(
+  'yes yeah yep yup sure ok okay right alright oh ah uh um hm hmm mm well so and hey please'.split(
+    ' ',
+  ),
+);
+const NO_WORDS: ReadonlySet<string> = new Set(['no', 'nope', 'nah']);
+
 /**
  * How many of `words`, from the first, were already sent as `sent`. A new sentence that only shares a
- * word or two with it is no copy: most of what is taken off must be words that were sent.
+ * word or two with it is no copy: most of what is taken off must be words that were sent. "Yeah, sure"
+ * and "Sure, sure" are copies of "Sure": a yes sent twice could do something twice.
  */
 function alreadySent(sent: readonly string[], words: readonly string[]): number {
-  const same = wordsOf(sent, words);
   const known = new Set(sent.flatMap((word) => echoWords(word)));
+  const all = (some: readonly string[], set: ReadonlySet<string>) =>
+    some.flatMap((word) => echoWords(word)).every((word) => set.has(word));
+  const small = all(sent, SMALL_WORDS);
+  if (all(words, known) || (small && all(words, SMALL_WORDS))) return words.length;
+  const same = sentFrom(sent, words, known);
+  const lead = words.findIndex((word) => !all([word], SMALL_WORDS));
+  if (small) return Math.max(same, lead);
+  if (same > 0 || lead <= 0) return same;
+  const after = sentFrom(sent, words.slice(lead), known);
+  return after === 0 ? 0 : lead + after;
+}
+
+function sentFrom(
+  sent: readonly string[],
+  words: readonly string[],
+  known: ReadonlySet<string>,
+): number {
+  const same = wordsOf(sent, words);
   const taken = words.slice(0, same).flatMap((word) => echoWords(word));
   return taken.filter((word) => known.has(word)).length * 2 >= taken.length ? same : 0;
 }
@@ -1441,7 +1467,7 @@ export class ConversationController {
     return spokeMs === undefined || spokeMs >= VOICE_SURE_MS;
   }
 
-  /** Why nothing of a late copy goes on. Words that only stop the agent do, however weak. */
+  /** Why nothing of a late copy goes on. Words that only stop the agent do, and a "no", however weak. */
   private nothingNew(
     copy: { sent: number; rest: string; spoke: boolean },
     text: string,
@@ -1451,7 +1477,9 @@ export class ConversationController {
     const { agentName } = this.options;
     if (rest !== '') {
       const stops =
-        isStopRequest(rest, agentName) || isFloorControl(echoWords(rest), this.language);
+        isStopRequest(rest, agentName) ||
+        isFloorControl(echoWords(rest), this.language) ||
+        echoWords(rest).every((word) => NO_WORDS.has(word));
       return spoke || stops ? undefined : 'no_new_speech';
     }
     if (!spoke) return 'no_new_speech';
