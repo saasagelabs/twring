@@ -1,5 +1,6 @@
 """Asking the owner on a live Twring call from Hermes's approval worker thread."""
 
+import importlib.util
 import threading
 
 import pytest
@@ -33,6 +34,35 @@ def test_the_first_asker_with_a_live_call_answers():
     twring_calls.register_asker(on_call)
     assert twring_calls.ask_in_call("sk", "r1", "rm -rf build", "Deletes", 7.5) == "approve"
     assert seen[1] == ("on_call", ("sk", "r1", "rm -rf build", "Deletes", 7.5))
+
+
+def copy_as(name):
+    """The module loaded once more under `name`."""
+    spec = importlib.util.spec_from_file_location(name, twring_calls.__file__)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_plugin_hermes_loaded_again_still_finds_the_link_of_the_first_copy():
+    first, again = copy_as("hermes_plugins.twring.twring_calls"), copy_as("hermes_plugins.twring.twring_calls")
+    other_profile = copy_as("hermes_plugins.twring__home_1.twring_calls")
+    asker = lambda *args: "approve"  # noqa: E731
+    first.register_asker(asker)
+    try:
+        assert again.ask_in_call("agent:main:twring:dm:owner", "r1", "ls", "", 5) == "approve"
+        assert other_profile.ask_in_call("agent:main:twring:dm:owner", "r1", "ls", "", 5) is None
+    finally:
+        again.unregister_asker(asker)
+    assert first._askers == []
+
+
+def test_with_no_link_in_this_process_the_log_says_so_for_a_twring_chat_only(caplog):
+    caplog.set_level("INFO")
+    twring_calls.ask_in_call("agent:main:telegram:dm:42", "r1", "SECRET", "", 5)
+    assert caplog.text == ""
+    twring_calls.ask_in_call("agent:main:twring:dm:owner", "r1", "SECRET", "", 5)
+    assert "no Twring link in this process" in caplog.text and "SECRET" not in caplog.text
 
 
 def test_a_broken_asker_is_skipped_and_never_approves():

@@ -155,6 +155,8 @@ async def present(request: Any):
                 return request.respond("once")
             if answer == "deny":
                 return request.respond("deny")
+        else:
+            logger.info("Twring: a request goes to the phone card: Hermes did not say which chat asks")
         linked = settings()
         if linked is None:
             raise TransportDeclined("Twring is not linked on this computer.")
@@ -184,7 +186,8 @@ async def present(request: Any):
             approval_id = approval["approval_id"]
             status = approval["status"]
             if session_key and status == "pending":
-                hold_turn(session_key, request.request_id)  # Twring ends a typed turn that says nothing
+                # A caller would wait in silence, and Twring ends a typed turn that says nothing.
+                hold_turn(session_key, request.request_id)
             while status == "pending" and not _is_cancelled(request.request_id):
                 left = deadline - _now()
                 if left <= 0:
