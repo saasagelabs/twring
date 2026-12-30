@@ -59,9 +59,9 @@
       <ul>
         <li>Linux on x86_64 or arm64, with Docker and the Docker Compose plugin. The installer never installs Docker for you.</li>
         <li>Ports 80 and 443 reachable from the internet. A domain is optional: without one, the installer uses an <code>sslip.io</code> name for your public IP.</li>
-        <li>For your own call audio: 7881/tcp and 7882/udp reachable. Without them, calls use Twring's audio service (see <a href="#audio">Call audio</a>).</li>
+        <li>For calls: 7881/tcp and 7882/udp reachable, opened before you install. Without them, rings and chats work but calls don't (see <a href="#audio">Call audio</a>).</li>
         <li>A speech account key: Deepgram, or xAI.</li>
-        <li>An email address. Twring's ring service sends one confirmation link. If it isn't confirmed within 7 days, rings pause, and so do calls on servers that use Twring's audio service.</li>
+        <li>An email address. Twring's ring service sends one confirmation link. If it isn't confirmed within 7 days, rings pause.</li>
         <li>Node.js 20 or newer, only if you want the installer to link the agents on this machine.</li>
       </ul>
 
@@ -73,20 +73,20 @@
 export TWRING_SPEECH_KEY=your-deepgram-key   # and TWRING_SPEECH_PROVIDER=xai for an xAI key
 curl -fsSL https://twring.com/install.sh | sudo -E sh</code></pre>
       <p>Never write <code>sudo TWRING_SPEECH_KEY=... sh</code>: values on a command line can be seen by other users of the machine and land in shell history. Exported keys stay in your shell until you close it or run <code>unset TWRING_SPEECH_KEY</code>.</p>
-      <p>Other settings, all optional: <code>TWRING_DOMAIN</code>, <code>TWRING_NEWS</code> (yes or no), <code>TWRING_AUDIO</code> (auto, own or twring), <code>TWRING_LINK_AGENTS</code> (yes or no), <code>TWRING_AGENT_USER</code>, <code>TWRING_SHARE_AGENTS</code> (yes or no, default no: see <a href="#memory">Sharing agents</a>), <code>TWRING_VERSION</code>, and for sandboxes <code>TWRING_PUBLIC_URL</code>, <code>TWRING_LISTEN_PORT</code> (default 8080) and <code>TWRING_TRUSTED_PROXIES</code>. Add <code>--yes</code> (<code>sh -s -- --yes</code>) to ask nothing.</p>
+      <p>Other settings, all optional: <code>TWRING_DOMAIN</code>, <code>TWRING_NEWS</code> (yes or no), <code>TWRING_AUDIO</code> (auto or own), <code>TWRING_LINK_AGENTS</code> (yes or no), <code>TWRING_AGENT_USER</code>, <code>TWRING_SHARE_AGENTS</code> (yes or no, default no: see <a href="#memory">Sharing agents</a>), <code>TWRING_VERSION</code>, and for sandboxes <code>TWRING_PUBLIC_URL</code>, <code>TWRING_LISTEN_PORT</code> (default 8080) and <code>TWRING_TRUSTED_PROXIES</code>. Add <code>--yes</code> (<code>sh -s -- --yes</code>) to ask nothing.</p>
       <p>The installer checks the server image and the installer kit against <a href="/selfhost/versions.json">the published checksums</a>, writes its settings to <code>/opt/twring</code>, keeps keys in the <code>twring</code> data volume, installs the <code>twring</code> command, starts the server and shows an admin code to scan with the Twring app (More options, Use my own server).</p>
       <p>Agents are linked as a person, never as root: the user named in <code>TWRING_AGENT_USER</code>, else the user who ran <code>sudo</code>. After a root login with <code>--yes</code>, linking is skipped; run <code>twring link --user &lt;name&gt;</code> later. A machine links to one server at a time: linking its agents to your own server replaces that machine's link to Twring's service.</p>
 
       <h3>Sandboxes</h3>
       <p>In a cloud sandbox, give the public address the sandbox publishes for your port:</p>
       <pre><code>export TWRING_PUBLIC_URL=https://abc123.sandbox.example.dev TWRING_LISTEN_PORT=8080</code></pre>
-      <p>Calls then use Twring's audio service. The server does not trust proxy headers by default, because a published port can sometimes be reached directly and callers could fake their address. If your sandbox always sits behind a known proxy, set <code>TWRING_TRUSTED_PROXIES</code> to its addresses so per-person limits see real addresses; otherwise limits apply to the whole server.</p>
+      <p>Rings and chats work this way. Calls don't yet: they would need Twring's audio service, which isn't open. The server does not trust proxy headers by default, because a published port can sometimes be reached directly and callers could fake their address. If your sandbox always sits behind a known proxy, set <code>TWRING_TRUSTED_PROXIES</code> to its addresses so per-person limits see real addresses; otherwise limits apply to the whole server.</p>
 
       <h2 id="ports">Ports and firewalls</h2>
       <ul>
         <li><strong>80/tcp:</strong> the HTTPS certificate and redirect.</li>
         <li><strong>443/tcp:</strong> the app, chats and files.</li>
-        <li><strong>7881/tcp and 7882/udp:</strong> call audio, when your server carries it.</li>
+        <li><strong>7881/tcp and 7882/udp:</strong> calls.</li>
       </ul>
       <p>Open them in your cloud provider's firewall (security group, or the networking tab) and on the machine:</p>
       <pre><code># ufw
@@ -95,13 +95,9 @@ ufw allow 80/tcp &amp;&amp; ufw allow 443/tcp &amp;&amp; ufw allow 7881/tcp &amp
 firewall-cmd --permanent --add-port={80,443,7881}/tcp --add-port=7882/udp &amp;&amp; firewall-cmd --reload</code></pre>
 
       <h2 id="audio">Call audio</h2>
-      <ul>
-        <li><strong>Your server:</strong> call audio runs on 7881/tcp and 7882/udp and goes only between your server and the phones.</li>
-        <li><strong>Twring's audio service:</strong> call audio passes through Twring, encrypted in transit, and is never stored. Twring counts minutes, with daily limits, and these calls need the ring service (a confirmed email, and, if it ever starts, the yearly charge).</li>
-        <li><strong>Automatic</strong> (the default): at install, Twring's ring service checks your server's address. Audio ports open: your server. Closed: Twring's audio service. HTTPS on 443 is needed either way.</li>
-      </ul>
+      <p>Call audio runs on 7881/tcp and 7882/udp and goes only between your server and the phones. HTTPS on 443 is needed too. The installer checks these ports from outside.</p>
       <p><code>twring audio check</code> tells you whether phones can reach your audio. <code>twring audio check --full</code> also checks 7882/udp, and stops call audio for about 10 seconds while it does: don't run it during a call.</p>
-      <p>The audio choice is made at install. Changing it means uninstalling and installing again, which deletes people, phones, chats and keys and registers the server again with a new email confirmation. Usually it's simpler to open the ports and keep what you have.</p>
+      <p><strong>Ports closed when you installed?</strong> Then calls don't work, and opening the ports later is not enough. If the server is new, open them, run <code>twring uninstall</code> (it deletes everything on the server) and install again. To keep what you have, write to <a href="mailto:support@twring.com">support@twring.com</a>.</p>
 
       <h2 id="commands">The twring command</h2>
       <ul>
@@ -159,11 +155,10 @@ firewall-cmd --permanent --add-port={80,443,7881}/tcp --add-port=7882/udp &amp;&
 
       <h2 id="trouble">When something doesn't work</h2>
       <ul>
-        <li><strong>Ports 80 or 443 already in use:</strong> another web server (nginx, Apache, Caddy) holds them. The installer names it and stops; stop it (for example <code>systemctl stop nginx</code>) and run the installer again, or install sandbox-style with <code>TWRING_PUBLIC_URL</code>.</li>
+        <li><strong>Ports 80 or 443 already in use:</strong> another web server (nginx, Apache, Caddy) holds them. The installer names it and stops; stop it (for example <code>systemctl stop nginx</code>) and run the installer again, or install behind it with <code>TWRING_PUBLIC_URL</code>, for rings and chats only: calls don't work that way yet.</li>
         <li><strong>Calls connect but there's no sound:</strong> the audio ports are closed somewhere (cloud firewall or the machine). Run <code>twring audio check --full</code> when nobody is on a call, then open 7881/tcp and 7882/udp.</li>
-        <li><strong>Phones don't ring when locked, or calls are refused:</strong> confirm the email Twring's ring service sent at install (check spam). Rings, and calls through Twring's audio service, pause 7 days after install until it is confirmed.</li>
+        <li><strong>Phones don't ring when locked:</strong> confirm the email Twring's ring service sent at install (check spam). Rings pause 7 days after install until it is confirmed.</li>
         <li><strong>"This server is no longer registered with the ring service" in <code>twring logs</code>:</strong> its registration was deleted, usually by <code>twring uninstall</code> on a machine it was moved from. Run <code>twring register</code>, then confirm the email.</li>
-        <li><strong>Call minutes look wrong with Twring's audio service:</strong> minutes are counted by Twring; there's nothing to set on your server. Write to support.</li>
         <li><strong>Anything else:</strong> <code>twring logs</code>, then <a href="mailto:support@twring.com">support@twring.com</a>.</li>
       </ul>
     </div>

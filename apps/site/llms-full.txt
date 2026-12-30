@@ -164,10 +164,10 @@ Join with your email and a 6-digit code.
 No. Twring listens only while a call is on, and never records or keeps your audio. The [privacy notice](https://twring.com/privacy) lists everything it does keep.
 
 **Is it free?**
-Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a month with 120 minutes, and Pro is $19.99 (Rs 2,000) with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. [Pricing](https://twring.com/pricing/) has the details.
+Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 a month with 120 minutes, and Pro is $19.99 with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. [Pricing](https://twring.com/pricing/) has the details.
 
 **Can I run Twring on my own server?**
-Yes. One command sets up Twring on your own Linux server, next to your agents, with your own speech account. Your chats and files stay there, and so do your calls unless your server uses Twring's audio service. [Self-hosting](https://twring.com/self-hosting/) explains how, and why it may have a yearly charge later (free now).
+Yes. One command sets up Twring on your own Linux server, next to your agents, with your own speech account. Your chats, files and calls stay there. [Self-hosting](https://twring.com/self-hosting/) explains how, and why it may have a yearly charge later (free now).
 
 **Can anyone join?**
 Yes. While we grow, new places can run out for the day; the join page tells you when more open.
@@ -447,7 +447,7 @@ A Twring call works like any other call on your phone, with Bluetooth if you lik
 No. Twring listens only while a call is on, and never records or keeps your audio. The [privacy notice](https://twring.com/privacy) lists everything it does keep.
 
 **Is Twring free?**
-Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a month with 120 minutes, and Pro is $19.99 (Rs 2,000) with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. [Pricing](https://twring.com/pricing/) has the details.
+Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 a month with 120 minutes, and Pro is $19.99 with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. [Pricing](https://twring.com/pricing/) has the details.
 
 ---
 
@@ -610,7 +610,7 @@ Yes. Twring runs the Codex that is signed in on your computer, so its usage coun
 No. Twring listens only while a call is on, and never records or keeps your audio. The [privacy notice](https://twring.com/privacy) lists everything it does keep.
 
 **Is Twring free?**
-Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a month with 120 minutes, and Pro is $19.99 (Rs 2,000) with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. [Pricing](https://twring.com/pricing/) has the details.
+Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 a month with 120 minutes, and Pro is $19.99 with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. [Pricing](https://twring.com/pricing/) has the details.
 
 ---
 
@@ -789,7 +789,7 @@ Yes, once you turn it on with hermes twring files on. It can then send photos, P
 No. Twring listens only while a call is on, and never records or keeps your audio. The [privacy notice](https://twring.com/privacy) lists everything it does keep.
 
 **Is Twring free?**
-Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a month with 120 minutes, and Pro is $19.99 (Rs 2,000) with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. [Pricing](https://twring.com/pricing/) has the details.
+Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 a month with 120 minutes, and Pro is $19.99 with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. [Pricing](https://twring.com/pricing/) has the details.
 
 ---
 
@@ -912,15 +912,15 @@ $0. 15 voice minutes a month.
 
 ### Plus
 
-$9.99 a month (Rs 1,000). 120 voice minutes a month.
+$9.99 a month. 120 voice minutes a month.
 
 ### Pro
 
-$19.99 a month (Rs 2,000). 250 voice minutes a month.
+$19.99 a month. 250 voice minutes a month.
 
 ### Top-up
 
-$8.99 (Rs 900) for 100 voice minutes. Anyone can buy one, Free included. Bought minutes never run out, and you keep them on any plan, even after you cancel or move to Free. They go away only if the store refunds the purchase or you delete your account.
+$8.99 for 100 voice minutes. Anyone can buy one, Free included. Bought minutes never run out, and you keep them on any plan, even after you cancel or move to Free. They go away only if the store refunds the purchase or you delete your account.
 
 ### On every plan
 
@@ -942,7 +942,7 @@ New accounts from 1 February 2027 get a 7-day trial: up to 30 voice minutes a da
 
 ### Founding price
 
-If you replied to our December email by 20 December 2026, Plus is 20% off for life: $7.99 a month (Rs 800) today. It's for Plus only, not Pro or top-ups.
+If you replied to our December email by 20 December 2026, Plus is 20% off for life: $7.99 a month today. It's for Plus only, not Pro or top-ups.
 
 ### Paying and cancelling
 
@@ -954,7 +954,7 @@ If you replied to our December email by 20 December 2026, Plus is 20% off for li
 
 - Refunds are handled by Apple or Google under their own rules.
 
-- Prices in rupees include GST. Prices in dollars are plus local tax where applicable. Your store shows the exact price before you pay.
+- Prices are in US dollars, plus local tax where applicable. Your store shows the exact price in your own currency before you pay.
 
 ### What you still pay others for
 
@@ -973,7 +973,7 @@ Questions: support@twring.com. The full rules are in the [terms](https://twring.
 ### Questions
 
 **Is Twring free?**
-Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a month with 120 minutes, and Pro is $19.99 (Rs 2,000) with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free.
+Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 a month with 120 minutes, and Pro is $19.99 with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free.
 
 **What is a voice minute?**
 One minute of a call, counted by the clock from when your agent first answers. Having a reply read aloud with Listen counts 900 characters as a minute, and a voice note you send counts its length. All three come out of the same minutes.
@@ -1126,7 +1126,7 @@ Source: https://twring.com/self-hosting/
 
 ## Run Twring on your own server
 
-One command sets it up, with your own speech account. Your chats, files and agents stay on your server, and so do your calls unless your server uses Twring's audio service. You use the same Twring app on your phone: on its sign-in screen, choose More options, then Use my own server.
+One command sets it up, with your own speech account. Your chats, files, agents and calls stay on your server. You use the same Twring app on your phone: on its sign-in screen, choose More options, then Use my own server.
 
 ### Who it is for
 
@@ -1152,7 +1152,7 @@ Don't write `sudo TWRING_SPEECH_KEY=... sh`: that puts the key where other peopl
 
 - A Linux machine, x86_64 or arm64, with Docker and Docker Compose.
 
-- Ports 80 and 443 open, plus 7881 (TCP) and 7882 (UDP) for call audio. If the audio ports can't be opened, as in most cloud sandboxes, Twring's audio service carries your calls instead.
+- Ports 80 and 443 open, plus 7881 (TCP) and 7882 (UDP) for calls. Open them before you install. Where they can't be opened, as in most cloud sandboxes, rings and chats work but calls don't yet.
 
 - A speech account key: Deepgram or xAI.
 
@@ -1164,9 +1164,9 @@ When your phone is locked, only Apple and Google can make it ring, and they deli
 
 If a yearly charge ever starts, it pays for that work: keeping the ring service running and keeping the app working with your server. It will be sold on twring.com only, never inside the apps.
 
-Your server and your chats work without it while the app is open, and so do calls on a server with its own call audio. If your server uses Twring's audio service, calls need the ring service too. What the ring service adds for everyone is your phone ringing when it's locked or the app is closed.
+Your server, chats and calls work without it while the app is open. What the ring service adds for everyone is your phone ringing when it's locked or the app is closed.
 
-The ring service needs the email address you give at install to be confirmed. If it isn't confirmed within 7 days, rings pause, and so do calls on servers that use Twring's audio service, until you click the link.
+The ring service needs the email address you give at install to be confirmed. If it isn't confirmed within 7 days, rings pause until you click the link.
 
 Right now self-hosting is free. If a yearly charge ever starts, you'll get at least 30 days' notice by email, with the price. Nothing is charged without your OK.
 
@@ -1182,7 +1182,6 @@ Right now self-hosting is free. If a yearly charge ever starts, you'll get at le
 
 - Notification contents sealed on your server for your phone. Twring passes them on and can't read them.
 
-- If your server uses Twring's audio service (common in sandboxes), call audio passes through it, encrypted in transit, and is never stored. Twring keeps a record of each call's time and length for 90 days.
 
 Everything else stays on your server: your agents, chats, files, people and phones, and your speech key. Twring keeps what it receives while your server is registered. Running `twring uninstall` deletes it from the ring service too, or write to support@twring.com. The [privacy notice](https://twring.com/privacy) has the details.
 

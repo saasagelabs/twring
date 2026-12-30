@@ -52,7 +52,7 @@
 <main id="main" class="page">
   <div class="wrap">
     <h1>Run Twring on your own server</h1>
-    <p class="lead">One command sets it up, with your own speech account. Your chats, files and agents stay on your server, and so do your calls unless your server uses Twring's audio service. You use the same Twring app on your phone: on its sign-in screen, choose More options, then Use my own server.</p>
+    <p class="lead">One command sets it up, with your own speech account. Your chats, files, agents and calls stay on your server. You use the same Twring app on your phone: on its sign-in screen, choose More options, then Use my own server.</p>
 
     <div class="prose">
       <h2>Who it is for</h2>
@@ -71,7 +71,7 @@ curl -fsSL https://twring.com/install.sh | sudo -E sh</code></pre>
       <h2>What you need</h2>
       <ul>
         <li>A Linux machine, x86_64 or arm64, with Docker and Docker Compose.</li>
-        <li>Ports 80 and 443 open, plus 7881 (TCP) and 7882 (UDP) for call audio. If the audio ports can't be opened, as in most cloud sandboxes, Twring's audio service carries your calls instead.</li>
+        <li>Ports 80 and 443 open, plus 7881 (TCP) and 7882 (UDP) for calls. Open them before you install. Where they can't be opened, as in most cloud sandboxes, rings and chats work but calls don't yet.</li>
         <li>A speech account key: Deepgram or xAI.</li>
       </ul>
       <p>The <a href="/self-hosting/guide/">server guide</a> covers ports and firewalls, updates, backups, removing people and phones, and what to do when something doesn't work. For the short version, read <a href="/blog/self-host-voice-for-your-agents/">run your own Twring server</a>.</p>
@@ -79,8 +79,8 @@ curl -fsSL https://twring.com/install.sh | sudo -E sh</code></pre>
       <h2 id="yearly-charge">Why self-hosting may have a yearly charge later</h2>
       <p>When your phone is locked, only Apple and Google can make it ring, and they deliver those rings only to Twring's app, sent with Twring's keys. A server you run yourself can't hold those keys. So rings for every self-hosted server go through a ring service that Twring runs and maintains, together with the app itself.</p>
       <p>If a yearly charge ever starts, it pays for that work: keeping the ring service running and keeping the app working with your server. It will be sold on twring.com only, never inside the apps.</p>
-      <p>Your server and your chats work without it while the app is open, and so do calls on a server with its own call audio. If your server uses Twring's audio service, calls need the ring service too. What the ring service adds for everyone is your phone ringing when it's locked or the app is closed.</p>
-      <p>The ring service needs the email address you give at install to be confirmed. If it isn't confirmed within 7 days, rings pause, and so do calls on servers that use Twring's audio service, until you click the link.</p>
+      <p>Your server, chats and calls work without it while the app is open. What the ring service adds for everyone is your phone ringing when it's locked or the app is closed.</p>
+      <p>The ring service needs the email address you give at install to be confirmed. If it isn't confirmed within 7 days, rings pause until you click the link.</p>
       <p><strong>Right now self-hosting is free.</strong> If a yearly charge ever starts, you'll get at least 30 days' notice by email, with the price. Nothing is charged without your OK.</p>
 
       <h2>What Twring receives from your server</h2>
@@ -90,7 +90,6 @@ curl -fsSL https://twring.com/install.sh | sudo -E sh</code></pre>
         <li>Your phones' push tokens, so Apple and Google can deliver rings.</li>
         <li>Counts of rings, notifications and call minutes, so the ring service can keep fair limits and we can see how much each server uses it.</li>
         <li>Notification contents sealed on your server for your phone. Twring passes them on and can't read them.</li>
-        <li>If your server uses Twring's audio service (common in sandboxes), call audio passes through it, encrypted in transit, and is never stored. Twring keeps a record of each call's time and length for 90 days.</li>
       </ul>
       <p>Everything else stays on your server: your agents, chats, files, people and phones, and your speech key. Twring keeps what it receives while your server is registered. Running <code>twring uninstall</code> deletes it from the ring service too (a scrambled form of the email address stays for one day, for our email limits), or write to <a href="mailto:support@twring.com">support@twring.com</a>. The <a href="/privacy">privacy notice</a> has the details.</p>
 
