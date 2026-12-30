@@ -136,6 +136,19 @@ export const agentTextMessageSchema = z.object({
 });
 export type AgentTextMessage = z.infer<typeof agentTextMessageSchema>;
 
+/**
+ * A line Twring itself says in the agent's voice ("One moment."), sent as it starts to play, so what
+ * is heard is also read. Not the agent's words: never in the transcript. Older apps drop it.
+ */
+export const agentLineMessageSchema = z.object({
+  v: z.literal(1),
+  type: z.literal('agent_line'),
+  call_id: z.string(),
+  line_id: z.string().max(64),
+  text: z.string().max(400),
+});
+export type AgentLineMessage = z.infer<typeof agentLineMessageSchema>;
+
 /** Something the caller should know that isn't a call failure, e.g. the agent didn't answer. */
 export const noticeMessageSchema = z.object({
   v: z.literal(1),
@@ -184,6 +197,7 @@ export const statusMessageSchema = z.discriminatedUnion('type', [
   captionMessageSchema,
   floorMessageSchema,
   agentTextMessageSchema,
+  agentLineMessageSchema,
   noticeMessageSchema,
   approvalMessageSchema,
   approvalResolvedMessageSchema,

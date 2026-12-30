@@ -42,11 +42,23 @@ describe('callWords', () => {
   it('shows the reply while there is one, otherwise what the caller said', () => {
     expect(callWords({ caption, reply })).toEqual({
       who: 'agent',
+      id: 'reply:t1',
       text: 'It is ten.',
       final: false,
     });
-    expect(callWords({ caption })).toEqual({ who: 'you', text: 'What time is it?', final: true });
+    expect(callWords({ caption })).toEqual({
+      who: 'you',
+      id: 'you:1',
+      text: 'What time is it?',
+      final: true,
+    });
     expect(callWords({})).toBeUndefined();
+  });
+  it('a line of Twring’s own is shown while it is the last thing said', () => {
+    const line = { id: 'gen_1', text: 'One moment.' };
+    const shown = { who: 'agent', id: 'line:gen_1', text: 'One moment.', final: true };
+    expect(callWords({ caption, line })).toEqual(shown);
+    expect(callWords({ caption, reply, line })).toEqual(shown);
   });
   it('an empty reply does not hide the question it answers', () => {
     expect(callWords({ caption, reply: { ...reply, text: ' ' } })?.who).toBe('you');

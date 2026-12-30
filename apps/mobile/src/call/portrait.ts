@@ -35,16 +35,32 @@ export function activeWave(look: CallLook): { who: 'agent' | 'you' | 'none'; mod
 }
 
 /**
- * The words on the call screen, one speaker at a time: the reply, otherwise what the caller last
- * said. A reply leaves the view when the caller speaks again or a new turn starts.
+ * The words on the call screen, one speaker at a time: a line of Twring's own while it is the last
+ * thing said, the reply, otherwise what the caller last said. A reply leaves the view when the
+ * caller speaks again or a new turn starts. `id`: other words, not more of the same. `already`: what
+ * was on the screen before a line took its place, so it does not flow in a second time.
  */
 export function callWords(
-  view: Pick<CallView, 'reply' | 'caption'>,
-): { who: 'agent' | 'you'; text: string; final: boolean } | undefined {
+  view: Pick<CallView, 'reply' | 'line' | 'caption'>,
+):
+  { who: 'agent' | 'you'; id: string; text: string; final: boolean; already?: string } | undefined {
+  if (view.line !== undefined)
+    return { who: 'agent', id: `line:${view.line.id}`, text: view.line.text, final: true };
   if (view.reply !== undefined && view.reply.text.trim() !== '')
-    return { who: 'agent', text: view.reply.text, final: view.reply.final };
+    return {
+      who: 'agent',
+      id: `reply:${view.reply.turnId}`,
+      text: view.reply.text,
+      final: view.reply.final,
+      ...(view.reply.already !== undefined && { already: view.reply.already }),
+    };
   if (view.caption !== undefined && view.caption.text.trim() !== '')
-    return { who: 'you', text: view.caption.text, final: view.caption.final };
+    return {
+      who: 'you',
+      id: `you:${view.caption.turnIndex}`,
+      text: view.caption.text,
+      final: view.caption.final,
+    };
   return undefined;
 }
 

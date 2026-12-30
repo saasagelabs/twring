@@ -64,7 +64,15 @@ export interface CallView {
   /** Latest caption of what the caller said; `final` once the turn is committed. */
   caption?: { turnIndex: number; text: string; final: boolean };
   /** What the agent is saying in reply, as it streams; `final` once the agent finished. */
-  reply?: { turnId: string; text: string; final: boolean };
+  reply?: {
+    turnId: string;
+    text: string;
+    final: boolean;
+    /** Its words that were shown before a line of Twring's own took their place. */
+    already?: string;
+  };
+  /** A line of Twring's own being said ("One moment."), until the agent's next words. */
+  line?: { id: string; text: string };
   /** The last turn didn't get an answer; cleared when the caller speaks again. */
   notice?: NoticeMessage['code'];
   /** Why, when the server knows. */
@@ -279,6 +287,7 @@ function sameFloor(state: CallState, floor: Floor): boolean {
 function withoutReply(view: CallView): CallView {
   const next = { ...view };
   delete next.reply;
+  delete next.line;
   delete next.notice;
   delete next.noticeReason;
   return next;
@@ -912,12 +921,31 @@ export class CallController {
         this.applyFloor();
         break;
       }
-      case 'agent_text':
+      case 'agent_text': {
+        // The same words again (the reply is only marked as done) do not end a line said since.
+        const before = this.view.reply?.turnId === message.turn_id ? this.view.reply : undefined;
+        const same = before?.text === message.text;
         this.view = {
           ...this.view,
-          reply: { turnId: message.turn_id, text: message.text, final: message.final },
+          reply: {
+            turnId: message.turn_id,
+            text: message.text,
+            final: message.final,
+            ...(before?.already !== undefined && { already: before.already }),
+          },
+        };
+        if (!same) delete this.view.line;
+        break;
+      }
+      case 'agent_line': {
+        const { reply } = this.view;
+        this.view = {
+          ...this.view,
+          line: { id: message.line_id, text: message.text },
+          ...(reply !== undefined && { reply: { ...reply, already: reply.text } }),
         };
         break;
+      }
       case 'notice':
         this.track(`notice_${message.code}`);
         this.view = { ...this.view, notice: message.code };

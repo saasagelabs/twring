@@ -4717,13 +4717,14 @@ describe('ConversationController instant acknowledgement (ADR-032)', () => {
     const speech = new RecordingSpeech();
     const scheduler = new ManualScheduler();
     const logger = recordingLogger();
+    const sent: StatusMessage[] = [];
     const conversation = new ConversationController({
       callId: CALL_ID,
       adapter,
       speech,
       scheduler,
       logger,
-      send: () => undefined,
+      send: (message) => sent.push(message),
       wallClock: () => Date.UTC(2026, 8, 26, 12, 0, 0),
       presenceCues: options.presenceCues ?? true,
       acknowledge: options.acknowledge ?? true,
@@ -4733,7 +4734,7 @@ describe('ConversationController instant acknowledgement (ADR-032)', () => {
       speech.calls.filter(
         (c) => c.startsWith('append ') && ACK_LINES.some((line) => c.endsWith(` ${line}`)),
       );
-    return { adapter, speech, scheduler, logger, conversation, acks };
+    return { adapter, speech, scheduler, logger, sent, conversation, acks };
   }
 
   async function said(p = ack(), text = 'check the build') {
@@ -4770,6 +4771,12 @@ describe('ConversationController instant acknowledgement (ADR-032)', () => {
     expect(p.acks()).toEqual([`append gen_1 ${ACK_LINES[0]}`]);
     expect(p.speech.calls).toContain('end gen_1');
     expect(fields(p.logger, 'ack_line')).toEqual([expect.objectContaining({ turn_id: 'turn_1' })]);
+    // On the call screen once it is heard, and only once.
+    const lines = () => p.sent.filter((message) => message.type === 'agent_line');
+    expect(lines()).toEqual([]);
+    p.conversation.speechState('gen_1', 'playing');
+    p.conversation.speechState('gen_1', 'playing');
+    expect(lines()).toEqual([expect.objectContaining({ line_id: 'gen_1', text: ACK_LINES[0] })]);
     // Twring's own words: never sent to the agent, never a turn.
     expect(p.adapter.channels).toHaveLength(1);
     expect(p.conversation.usage()).toMatchObject({ turns: 1, completed: 0, bargeIns: 0 });

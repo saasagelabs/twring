@@ -43,7 +43,7 @@ import {
   leavesIdleCallScreen,
 } from '@/call/call-screen';
 import type { CallView } from '@/call/controller';
-import { CAPTION_TAIL_CHARS, captionTail, readableReply } from '@/call/captions';
+import { readableReply } from '@/call/captions';
 import {
   endedByLimit,
   INBOUND_STALE_MS,
@@ -449,21 +449,24 @@ function ActiveCall({
                 {words?.who === 'agent' && (
                   <ReplyWords
                     // Another width or text size breaks the lines anew.
-                    key={`${view.reply?.turnId}:${windowWidth}:${fontScale}`}
+                    key={`${words.id}:${windowWidth}:${fontScale}`}
                     text={words.text}
+                    already={words.already}
                     label={replyLabel(words, status === 'AGENT_SPEAKING')}
                     onTextLayout={measured ? undefined : measureLine}
                     style={styles.reply}
                   />
                 )}
                 {words?.who === 'you' && (
-                  <Text
+                  <ReplyWords
+                    key={`${words.id}:${windowWidth}:${fontScale}`}
+                    text={words.text}
+                    quoted={words.final ? 'whole' : 'open'}
+                    label={`You: ${words.text}`}
                     onTextLayout={measured ? undefined : measureLine}
-                    accessibilityLabel={`You: ${words.text}`}
-                    style={[styles.reply, styles.own]}
-                  >
-                    “{captionTail(words.text, CAPTION_TAIL_CHARS)}”
-                  </Text>
+                    ink={palette.textTertiary}
+                    style={styles.own}
+                  />
                 )}
               </Animated.View>
             </View>
@@ -992,7 +995,7 @@ const styles = StyleSheet.create({
     color: palette.textPrimary,
     textAlign: 'center',
   },
-  own: { color: palette.textTertiary },
+  own: { ...type.callWords, color: palette.textTertiary, textAlign: 'center' },
   rollUp: {
     position: 'absolute',
     left: 0,

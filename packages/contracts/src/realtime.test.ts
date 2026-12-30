@@ -76,6 +76,8 @@ describe('parseStatusMessage', () => {
     expect(parseStatusMessage(JSON.stringify(text))).toEqual(text);
     const notice = { v: 1, type: 'notice', call_id: 'c', code: 'agent_timeout' };
     expect(parseStatusMessage(JSON.stringify(notice))).toEqual(notice);
+    const line = { v: 1, type: 'agent_line', call_id: 'c', line_id: 'gen_1', text: 'One moment.' };
+    expect(parseStatusMessage(JSON.stringify(line))).toEqual(line);
   });
 
   it('drops an agent floor without the turn it belongs to', () => {

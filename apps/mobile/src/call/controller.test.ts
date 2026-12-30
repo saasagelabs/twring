@@ -708,6 +708,31 @@ describe('CallController happy path', () => {
     expect(ctx.controller.getView().call.status).toBe('USER_SPEAKING');
   });
 
+  it('shows a line of Twring’s own until the agent’s next words or the caller’s', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const emit = (message: StatusMessage) => ctx.transport.emit({ type: 'status', message });
+    const line = (id: string, text: string) =>
+      emit({ v: 1, type: 'agent_line', call_id: CALL_ID, line_id: id, text });
+    const reply = (text: string, final = false) =>
+      emit({ v: 1, type: 'agent_text', call_id: CALL_ID, turn_id: 'turn_1', text, final });
+    line('gen_1', 'One moment.');
+    expect(ctx.controller.getView().line).toEqual({ id: 'gen_1', text: 'One moment.' });
+    reply('Let me check.');
+    expect(ctx.controller.getView().line).toBeUndefined();
+    line('gen_2', 'Still working.');
+    // The same words, only marked as done, are not new ones.
+    reply('Let me check.', true);
+    expect(ctx.controller.getView().line?.id).toBe('gen_2');
+    reply('Let me check. It is ten.', true);
+    expect(ctx.controller.getView().line).toBeUndefined();
+    // Seen before the line: it does not flow in again.
+    expect(ctx.controller.getView().reply?.already).toBe('Let me check.');
+    line('gen_3', 'Okay, stopped.');
+    emit({ v: 1, type: 'floor', call_id: CALL_ID, seq: 1, floor: 'user_speaking' });
+    expect(ctx.controller.getView().line).toBeUndefined();
+  });
+
   it('keeps the reason with its notice only, until the caller speaks', async () => {
     const ctx = setup();
     await connect(ctx);

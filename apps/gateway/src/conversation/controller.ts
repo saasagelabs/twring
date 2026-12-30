@@ -691,6 +691,8 @@ interface Cue {
   line: () => string;
   /** The working turn a progress line is about. */
   turnId?: string;
+  /** Its words went to the call screen. */
+  shown?: true;
 }
 
 /** Who a committed turn comes from: the owner just now, the queue, or an answered ring. */
@@ -2188,6 +2190,7 @@ export class ConversationController {
     if (state === 'playing') {
       const generation = this.generations.find((g) => g.id === generationId);
       if (generation !== undefined) generation.played = true;
+      this.showCue(generationId, generation?.text);
     } else {
       this.generationEnded(generationId, state === 'finished');
     }
@@ -3469,6 +3472,20 @@ export class ConversationController {
     speech.append(generationId, text);
     speech.end(generationId);
     return generationId;
+  }
+
+  /** Twring's line, on the call screen as it starts to play. An approval is on its own card. */
+  private showCue(generationId: string, text: string | undefined): void {
+    if (this.cue?.generationId !== generationId || this.cue.kind === 'approval') return;
+    if (this.cue.shown === true || text === undefined) return;
+    this.cue.shown = true;
+    this.options.send({
+      v: 1,
+      type: 'agent_line',
+      call_id: this.options.callId,
+      line_id: generationId,
+      text,
+    });
   }
 
   /** Twring's line (not an approval or "Okay, stopped.") is playing and has at most a moment left. */

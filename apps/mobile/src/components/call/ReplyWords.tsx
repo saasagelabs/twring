@@ -27,16 +27,28 @@ const Settled = memo(function Settled({ text, style }: { text: string; style: Te
   );
 });
 
-/** The agent's words as they are heard: each letter turns from Twring blue to white. */
+/**
+ * Words of a call as they are heard, the agent's or the caller's: each letter turns from Twring blue
+ * to the colour of the text.
+ */
 export function ReplyWords({
   text,
+  quoted,
+  already = '',
   label,
   onTextLayout,
+  ink = palette.textPrimary,
   style,
 }: {
   text: string;
+  /** In quotation marks; the closing one waits for the last word, or each new word would move it. */
+  quoted?: 'open' | 'whole';
+  /** Its first words, seen before: they are simply there. */
+  already?: string;
   label: string;
   onTextLayout?: (event: TextLayoutEvent) => void;
+  /** The colour the letters settle in (#RRGGBB), as in `style`. */
+  ink?: string;
   style: TextStyle;
 }) {
   const still = useReducedMotion();
@@ -45,11 +57,13 @@ export function ReplyWords({
     const started = new Reveal(CALL_LAG_MS, CALL_MAX_PER_MS);
     // Opened in the middle of an answer: what was already said is simply there.
     if (heard.length > ALREADY_SAID_CHARS) started.finish(heard);
+    else if (already !== '') started.finish(withoutEmptyLines(already));
     return started;
   });
   const [said, setSaid] = useState(heard);
-  const whole = continued(said, heard);
-  if (whole !== said) setSaid(whole);
+  const joined = continued(said, heard);
+  if (joined !== said) setSaid(joined);
+  const whole = quoted === undefined ? joined : `“${joined}${quoted === 'whole' ? '”' : ''}`;
   const { frame } = useReveal(reveal, whole, still);
   // Up to the end of the word being shown. A line end waits for the word after it.
   const shown = frame.text.slice(0, frame.held).replace(/\n$/, '');
@@ -89,7 +103,7 @@ export function ReplyWords({
                 stretch.unseen
                   ? { color: UNSEEN }
                   : stretch.age !== undefined && {
-                      color: letterColor(stretch.age, palette.accent, palette.textPrimary),
+                      color: letterColor(stretch.age, palette.accent, ink),
                     }
               }
             >

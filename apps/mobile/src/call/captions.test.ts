@@ -1,28 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { captionTail, continued, readableReply, withoutEmptyLines } from './captions';
-
-describe('captionTail', () => {
-  it('keeps short text as is', () => {
-    expect(captionTail('Hello there', 600)).toBe('Hello there');
-  });
-
-  it('keeps the end of long text, starting on a word, with a leading ellipsis', () => {
-    const text = `${'alpha '.repeat(200)}the end`;
-    const tail = captionTail(text, 50);
-    expect(tail.startsWith('…alpha')).toBe(true);
-    expect(tail.endsWith('the end')).toBe(true);
-    expect(tail.length).toBeLessThanOrEqual(51);
-  });
-
-  it('does not double an ellipsis the server already put on', () => {
-    expect(captionTail(`…${'x'.repeat(20)} …tail`, 8)).toBe('…tail');
-  });
-
-  it('cuts mid-word when there is no space to cut at', () => {
-    expect(captionTail('x'.repeat(30), 10)).toBe(`…${'x'.repeat(10)}`);
-  });
-});
+import { continued, readableReply, withoutEmptyLines } from './captions';
 
 describe('continued', () => {
   const words = Array.from({ length: 200 }, (_, index) => `word${index % 7} of ${index}`);

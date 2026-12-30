@@ -1842,6 +1842,12 @@ left only a card (length, outcome) in the chat.
 - **Never to the agent.** A call card is not a turn: the transcript is not sent to the agent or
   its computer.
 
+**Amendment, 2026-12-30 (owner: "few things not stream").** Twring's own lines ("One moment.",
+"Okay, stopped.") were heard but never shown. Each is now sent as `agent_line` when it starts to play
+and stays on the call screen until the agent's next words or the caller's. Approval questions are
+left out (they have their card), and the lines still never reach the transcript or the agent. Older
+apps drop the message. The caller's words flow in on the screen letter by letter, as the agent's do.
+
 ### Consequences
 
 This reverses ADR-031's "card only" for people who turn transcripts on. Privacy and security docs

@@ -1,18 +1,3 @@
-/** Most of what the caller said that the call screen lays out. */
-export const CAPTION_TAIL_CHARS = 300;
-
-/**
- * The last `max` characters of `text`, starting on a word, with a leading `…` when cut. Bounds
- * layout work on a long text; the band only shows its last lines anyway.
- */
-export function captionTail(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const from = text.length - max;
-  const space = text.indexOf(' ', from);
-  const rest = space === -1 || space + 1 >= text.length ? text.slice(from) : text.slice(space + 1);
-  return rest.startsWith('…') ? rest : `…${rest}`;
-}
-
 /** Enough letters to find a place in the reply by. */
 const PLACE_CHARS = 12;
 
