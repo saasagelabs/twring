@@ -38,6 +38,11 @@ export function dailyLimitMessage(
 ): string {
   const reset =
     resetsAt !== undefined && !Number.isNaN(resetsAt.getTime()) ? resetsAt : nextUtcMidnight(now);
+  // Later than tonight: the month's minutes, from a server that sends every limit under one code.
+  if (reset > nextUtcMidnight(now)) {
+    const day = reset.toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+    return `You've used this month's calling time. It comes back on ${day}.`;
+  }
   return `You've used today's calling time. ${resetPhrase(reset, now, format)}`;
 }
 

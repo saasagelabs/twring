@@ -5,6 +5,7 @@ import {
   APPROVAL_DETAIL_FEATURE,
   APPROVAL_HOLD_MS,
   CHOICES_FEATURE,
+  STARS_FEATURE,
   choiceTakes,
   CONNECTOR_APPROVALS_MAX_PENDING,
   DEMO_AGENT_ID,
@@ -120,7 +121,8 @@ export interface ThreadServiceOptions {
   isFocused?: (userId: string, agentId: string) => boolean;
   /** Checks that a focused phone still answers before a push is skipped; falls back to `isFocused`. */
   confirmFocused?: (userId: string, agentId: string) => Promise<boolean>;
-  notify(userId: string, frame: ThreadSocketFrame): void;
+  /** `feature`: only to apps that said they have it. */
+  notify(userId: string, frame: ThreadSocketFrame, feature?: string): void;
   log?: {
     info(obj: Record<string, unknown>, msg: string): void;
     warn(obj: Record<string, unknown>, msg: string): void;
@@ -2284,7 +2286,12 @@ export class ThreadService {
       throw new ThreadServiceError(
         saved.result === 'missing' ? 'message_not_found' : 'not_starrable',
       );
-    if (saved.result === 'changed') this.upsert(userId, saved.message);
+    if (saved.result === 'changed')
+      this.options.notify(
+        userId,
+        { type: 'message.upserted', message: saved.message },
+        STARS_FEATURE,
+      );
     return saved.message;
   }
 

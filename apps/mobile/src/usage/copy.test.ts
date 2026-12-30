@@ -41,6 +41,14 @@ describe('daily limit copy', () => {
     expect(resetPhrase(tomorrow, now, hhmm)).toBe(`It resets tomorrow at ${hhmm(tomorrow)}.`);
   });
 
+  it('names the day when the calling time comes back later than tomorrow', () => {
+    const resetsAt = new Date('2027-01-01T00:00:00Z');
+    const day = resetsAt.toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+    expect(dailyLimitMessage(resetsAt, new Date('2026-12-30T00:01:00Z'), hhmm)).toBe(
+      `You've used this month's calling time. It comes back on ${day}.`,
+    );
+  });
+
   it('falls back to the next UTC midnight when the server did not say', () => {
     const now = new Date('2026-09-30T12:00:00Z');
     expect(nextUtcMidnight(now).toISOString()).toBe('2026-10-01T00:00:00.000Z');

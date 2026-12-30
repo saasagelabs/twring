@@ -56,7 +56,7 @@ export default function StarredScreen() {
       <View key={message.id} style={[styles.row, { borderColor: palette.border }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${who}, ${when}: ${text}`}
+          accessibilityLabel={`${who}, ${when}: ${text.length > 200 ? `${text.slice(0, 200)}…` : text}`}
           accessibilityHint="Opens the chat at this message"
           accessibilityActions={[{ name: 'unstar', label: 'Unstar' }]}
           onAccessibilityAction={(event) => {

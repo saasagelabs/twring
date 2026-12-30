@@ -3195,7 +3195,8 @@ message: "Listen" stood under each agent reply. All three belong in the menu a l
 - Only typed or written messages (`user_text`, `agent_text`) can be starred, and none in a private chat. Making a chat
   private deletes its stars: a list on the server of what matters in it would say more than a private chat should.
 - Only a real change gives the message a new `rev`, so the person's other phones learn it from the socket or from
-  catch-up. It never moves the chat up the list, marks it unread, sends a push or rings. The agent is not told.
+  catch-up. The socket frame goes only to apps that send the `stars` feature: an older one would put an old message
+  on top of what it has loaded, and learns the star from catch-up. It never moves the chat up the list, marks it unread, sends a push or rings. The agent is not told.
 - `starred: true` on a message and `stars: true` on the thread list are optional fields. An app shows Star and the
   Starred page only with the second; an older app ignores both.
 - A phone that gets a change to a message older than what it has loaded only notes the `rev`. Added alone it would

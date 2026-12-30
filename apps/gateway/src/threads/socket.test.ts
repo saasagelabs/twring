@@ -246,6 +246,20 @@ describe('phone socket', () => {
     });
   });
 
+  it('sends a frame that needs a feature only to apps that said they have it', async () => {
+    const { hub, connect } = await setup();
+    const old = await connect('alice', true, { 'x-twring-features': 'sealed_chat,choices' });
+    const current = await connect('alice', true, { 'x-twring-features': 'sealed_chat,stars' });
+    let oldGot = 0;
+    old.on('message', () => oldGot++);
+    const frame: ThreadSocketFrame = { type: 'thread.cleared', agent_id: `agt_${'a'.repeat(20)}` };
+    const got = message(current);
+    hub.publish('alice', frame, 'stars');
+    expect(await got).toEqual(frame);
+    await tick();
+    expect(oldGot).toBe(0);
+  });
+
   it('evicts the oldest, ignores malformed text, and closes on binary', async () => {
     const { connect, hub } = await setup();
     const first = await connect();

@@ -70,7 +70,7 @@ export function apiErrorCopy(
     case 'timeout':
       return {
         title: 'Slow connection',
-        message: 'This is taking longer than usual. Check your internet and try again.',
+        message: 'This took too long. Check your internet and try again.',
         retryable: true,
         network: true,
       };

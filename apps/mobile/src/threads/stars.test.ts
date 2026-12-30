@@ -225,6 +225,36 @@ describe('the Starred page', () => {
     expect(shown(pager)).toEqual([4, 3]);
   });
 
+  it('keeps the older ones on screen when it reloads quietly, and starts over on a pull', async () => {
+    const at = (seq: number) => ({ ...item(seq), starred_at: `2026-12-30T00:00:0${seq}.000Z` });
+    const paged = (list: number[], next: string | null) => ({
+      items: list.map(at),
+      next_cursor: next,
+    });
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce(paged([6, 5], 'c5'))
+      .mockResolvedValueOnce(paged([4, 3], 'c3'))
+      .mockResolvedValueOnce(paged([7, 6], 'c6'))
+      .mockResolvedValueOnce(paged([2], null))
+      .mockResolvedValueOnce(paged([7, 6], 'c6'));
+    const pager = new StarredPager(agent, list, vi.fn(), () => undefined);
+    pager.refresh();
+    await settle();
+    pager.loadMore();
+    await settle();
+    pager.refresh(false);
+    await settle();
+    expect(shown(pager)).toEqual([7, 6, 5, 4, 3]);
+    pager.loadMore();
+    await settle();
+    expect(list.mock.calls[3]?.[1]).toMatchObject({ cursor: 'c3' });
+    expect(shown(pager)).toEqual([7, 6, 5, 4, 3, 2]);
+    pager.refresh();
+    await settle();
+    expect(shown(pager)).toEqual([7, 6]);
+  });
+
   it('hides an unstarred message at once, even from an answer already on its way', async () => {
     let late!: (value: StarredPageResponse) => void;
     const list = vi

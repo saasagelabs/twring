@@ -314,6 +314,11 @@ export const setPrivateRequestSchema = z.object({ on: z.boolean() }).strict();
  * `choices` (it shows a question with its answers to tap).
  */
 export const CLIENT_FEATURES_HEADER = 'x-twring-features';
+/**
+ * An app that says this can take a star on a message older than what it has loaded. Any other app
+ * would put that message on top of its list, so it gets no socket frame for a star (ADR-076).
+ */
+export const STARS_FEATURE = 'stars';
 export const voiceNoteQuerySchema = z
   .object({
     client_id: z.uuid(),

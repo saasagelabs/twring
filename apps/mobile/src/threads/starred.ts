@@ -74,7 +74,7 @@ export class StarredPager {
       error: undefined,
       moreError: undefined,
     });
-    this.fetch(undefined, []);
+    this.fetch(undefined, [], !pulled);
   }
 
   loadMore(): void {
@@ -108,7 +108,11 @@ export class StarredPager {
     this.inflight = undefined;
   }
 
-  private fetch(cursor: string | undefined, before: readonly StarredItem[]): void {
+  private fetch(
+    cursor: string | undefined,
+    before: readonly StarredItem[],
+    keepOlder = false,
+  ): void {
     this.inflight?.abort();
     const controller = new AbortController();
     this.inflight = controller;
@@ -120,12 +124,15 @@ export class StarredPager {
       (page) => {
         if (controller.signal.aborted) return;
         this.inflight = undefined;
-        this.cursor = page.next_cursor;
+        // A quiet reload renews the first page and keeps the older ones already shown: coming back
+        // from a chat stays at the same place.
+        const older = keepOlder ? this.olderThan(page) : [];
+        if (older.length === 0) this.cursor = page.next_cursor;
         const seen = new Set(before.map((item) => item.message.id));
         this.set({
           status: 'ready',
-          items: [...before, ...page.items.filter((item) => !seen.has(item.message.id))],
-          hasMore: page.next_cursor !== null,
+          items: [...before, ...page.items.filter((item) => !seen.has(item.message.id)), ...older],
+          hasMore: this.cursor !== null,
           refreshing: false,
           loadingMore: false,
         });
@@ -147,6 +154,16 @@ export class StarredPager {
           this.set({ ...INITIAL, status: 'error', error: apiErrorCopy(reason) });
         }
       },
+    );
+  }
+
+  /** What is on screen past the end of a new first page. */
+  private olderThan(page: StarredPageResponse): StarredItem[] {
+    const last = page.items.at(-1);
+    if (page.next_cursor === null || last === undefined) return [];
+    const fresh = new Set(page.items.map((item) => item.message.id));
+    return this.state.items.filter(
+      (item) => item.starred_at <= last.starred_at && !fresh.has(item.message.id),
     );
   }
 

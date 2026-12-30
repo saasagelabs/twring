@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   MAX_MESSAGES_PER_THREAD,
+  STARS_FEATURE,
   starredPageResponseSchema,
   threadListResponseSchema,
   threadMessageSchema,
@@ -57,7 +58,7 @@ async function setup(path = ':memory:') {
       created_at: at,
       updated_at: at,
     });
-  const frames: { userId: string; frame: ThreadSocketFrame }[] = [];
+  const frames: { userId: string; frame: ThreadSocketFrame; feature?: string }[] = [];
   // Every ring and every push goes through here; the names of what was asked are kept.
   const rung: string[] = [];
   const ring = new Proxy({} as RingService, {
@@ -72,7 +73,7 @@ async function setup(path = ':memory:') {
     agentFactory: () => () => Promise.reject(new Error('no turns here')),
     agentStatus: () => 'online',
     hasLiveCallToAgent: () => false,
-    notify: (userId, frame) => frames.push({ userId, frame }),
+    notify: (userId, frame, feature) => frames.push({ userId, frame, feature }),
     ring,
   });
   await service.start();
@@ -131,7 +132,10 @@ describe('stars', () => {
     const message = threadMessageSchema.parse(on.json<{ message: unknown }>().message);
     expect(message).toEqual({ ...first, starred: true, rev: 3 });
     // The person's other phones: one frame, and what a phone that was away reads after its rev.
-    expect(t.frames).toEqual([{ userId: 'alice', frame: { type: 'message.upserted', message } }]);
+    // Only for apps with stars: an older one would show the message above a gap.
+    expect(t.frames).toEqual([
+      { userId: 'alice', frame: { type: 'message.upserted', message }, feature: STARS_FEATURE },
+    ]);
     const away = await t.call('GET', `/v1/agents/${AGENT}/messages?after_rev=2`);
     expect(away.json<{ messages: unknown }>().messages).toEqual([message]);
     // Same place in the list, same count of unread, no push and no ring.
