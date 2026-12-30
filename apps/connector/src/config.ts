@@ -1,15 +1,14 @@
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { connectorIdSchema, inviteIdSchema } from '@twring/contracts';
 import { z } from 'zod';
 
 import { keepNewest, localAgentConfigSchema } from './agents';
+import { configDir } from './config-dir';
 import { e2eConfigSchema } from './e2e/keys';
 
-// Internal directory name, kept for existing installs; it is not the public CLI name.
-const CONFIG_DIR_NAME = 'cord-connect';
+export { configDir };
 
 /**
  * The connector's saved pairing: server, connector id, token, and how to start each agent. The
@@ -26,17 +25,6 @@ export const connectorConfigSchema = z.object({
   e2e: e2eConfigSchema.optional(),
 });
 export type ConnectorConfig = z.infer<typeof connectorConfigSchema>;
-
-export function configDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.CORD_CONNECT_CONFIG_DIR !== undefined && env.CORD_CONNECT_CONFIG_DIR !== '') {
-    return env.CORD_CONNECT_CONFIG_DIR;
-  }
-  if (process.platform === 'win32' && env.APPDATA !== undefined) {
-    return join(env.APPDATA, CONFIG_DIR_NAME);
-  }
-  const base = env.XDG_CONFIG_HOME ?? join(homedir(), '.config');
-  return join(base, CONFIG_DIR_NAME);
-}
 
 export function configPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(configDir(env), 'config.json');

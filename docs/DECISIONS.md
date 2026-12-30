@@ -3363,3 +3363,47 @@ command itself stayed as they were on the day of the install.
 
 Publish a kit whose `twring` command has a higher number and no longer does these steps. Servers that updated
 keep the newer Caddy and LiveKit.
+
+---
+
+## ADR-079: Which files Claude Code may open in a Twring session (2026-12-31)
+
+**Status:** Accepted. Self-hosted servers and hosted Twring, connector only.
+
+**Context.** Claude Code reads files without asking in Twring sessions. For shared agents the self-hosting guide
+asked for a separate login; Twring set no limit of its own.
+
+**Decision.** The connector passes Claude Code permission rules with every session (`--settings`):
+
+- **Every session, the owner's too:** the connector's own folder is closed.
+- **A team member's session:** only the agent's folder can be opened, plus a folder with the files that person
+  sends. Hidden files in the home folder, and the app data of macOS and Windows, stay closed even when the agent
+  runs in the home folder. When the owner allowed edits, a member's edits stay in the agent's folder too, outside
+  `.claude`, `.git`, `CLAUDE.md` and `.mcp.json`.
+
+Deny rules win over allow rules in the owner's Claude Code settings.
+
+**Alternatives.**
+
+- Only telling owners to use a separate login: still the advice, but it left the default open.
+- A separate empty folder for members: safest, but a shared agent could no longer answer about its project.
+- `--restricted`: also drops WebFetch and the owner's own settings, which can hold their sign-in.
+
+**Consequences.**
+
+- A member can still read everything else in the agent's folder, `.env` files in a project included.
+- Claude Code's own memory for the folder is still loaded for everyone; the guide says it is shared.
+- An allow rule in the owner's own Claude Code settings can widen a member's edits outside the agent's folder
+  (not into the closed folders). So can extra folders the owner added in those settings, for reads too (not
+  tested).
+- The limit to the agent's folder is a Claude Code setting since 2.1.257. Older versions still refuse other
+  folders, unless the owner's own settings allow them.
+- Claude Code calls its `Read` rules best effort for Grep, Glob and files named with `@`.
+- Windows, a shared agent that runs in the home folder: text and Office files a member sends cannot be opened
+  (pictures and PDFs can). Run it in a project folder instead.
+- **Only Claude Code.** Codex, Gemini CLI, Hermes and custom commands choose what they read themselves, so the
+  guide's advice of a separate login stays.
+- Tested with the real Claude Code 2.1.332 on Windows, with made-up files. The rules are the same on Linux and
+  macOS, but were not run there.
+
+**Rollback.** Publish the previous connector; no saved data changes.

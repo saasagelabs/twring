@@ -21,7 +21,8 @@ import {
   type SpawnFn,
 } from '../process';
 import { memberInstructions, ringCommand } from '../preamble';
-import { withFilePaths, type LocalFile } from '../turn-files';
+import { memberFilesFolder, withFilePaths, type LocalFile } from '../turn-files';
+import { claudeFileSettings, memberAllowedTools } from './claude-files';
 
 /**
  * Claude Code over `claude -p --input-format stream-json --output-format stream-json`, ported from
@@ -70,8 +71,11 @@ export function buildClaudeArgs(
   model?: string,
   resume?: string,
   scope?: string,
+  cwd: string = process.cwd(),
+  /** A team member's folder for the files they send. */
+  filesFolder?: string,
 ): string[] {
-  const list = tools.join(',');
+  const allowed = scope === undefined ? tools : memberAllowedTools(tools);
   return [
     '-p',
     '--input-format',
@@ -85,9 +89,13 @@ export function buildClaudeArgs(
     '{"mcpServers":{}}',
     '--disable-slash-commands',
     '--tools',
-    list,
+    tools.join(','),
     '--allowedTools',
-    list,
+    allowed.join(','),
+    // Which files those tools may open (ADR-079).
+    '--settings',
+    JSON.stringify(claudeFileSettings({ cwd, ...(scope !== undefined && { scope }) })),
+    ...(filesFolder === undefined ? [] : ['--add-dir', filesFolder]),
     // Never prompt: anything outside the allowlist is denied.
     '--permission-mode',
     'dontAsk',
@@ -301,13 +309,18 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
       this.resume = this.sessionId;
       this.sessionId = undefined;
     }
+    const { scope } = this.options;
+    const filesFolder = scope === undefined ? undefined : await memberFilesFolder(scope);
+    if (this.closed) throw new LocalAgentError('closed', 'agent closed');
     const child = this.options.spawn({
       command: this.options.command,
       args: buildClaudeArgs(
         this.options.tools,
         this.options.model,
         this.resume,
-        this.options.scope,
+        scope,
+        this.options.cwd,
+        filesFolder,
       ),
       cwd: this.options.cwd,
     });

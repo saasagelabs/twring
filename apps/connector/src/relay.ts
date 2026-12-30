@@ -234,6 +234,7 @@ export class RelayClient {
         );
         const session = new ChannelSession({
           adapter,
+          ...(scope !== undefined && { scope }),
           ...(this.options.server !== undefined && { server: this.options.server }),
           ...(this.options.server !== undefined && {
             uploadFile: (

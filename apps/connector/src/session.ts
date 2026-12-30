@@ -27,6 +27,8 @@ export interface ChannelSessionOptions {
   uploadFile?: (
     file: Pick<UploadFileOptions, 'bytes' | 'name' | 'mimeType' | 'clientId' | 'signal'>,
   ) => Promise<string>;
+  /** The team member whose session this is, on a shared server agent; unset for the owner. */
+  scope?: string;
   send(message: Record<string, unknown>): void;
   log?(line: string): void;
   runExclusive?(fn: () => Promise<void>): Promise<void>;
@@ -304,7 +306,12 @@ export class ChannelSession {
         emit({ type: 'activity', label: 'Opening your files…' });
       const files =
         wantsFiles && server !== undefined
-          ? await downloadTurnFiles(attachments, { server, turnId, signal: controller.signal })
+          ? await downloadTurnFiles(attachments, {
+              server,
+              turnId,
+              signal: controller.signal,
+              ...(this.options.scope !== undefined && { scope: this.options.scope }),
+            })
           : undefined;
       cleanup = files === undefined ? undefined : () => files.cleanup();
       for await (const event of adapter.sendTurn(
