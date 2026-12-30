@@ -1,6 +1,6 @@
 // The phone-width menu, shared by every page: the button opens it and moves to its first link; a
 // link, Escape, or moving on past the header closes it.
-/* global document, navigator, setTimeout */
+/* global document */
 (function () {
   var menu = document.getElementById('menuBtn'), links = document.getElementById('navLinks');
   if (!menu || !links) return;
