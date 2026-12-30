@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Talk to Claude Code by voice from your phone | Twring</title>
-<meta name="description" content="Call the Claude Code on your own computer from your iPhone or Android phone, talk to it live, and let it ring you when a job is done or needs your OK.">
+<meta name="description" content="Connect Claude Code to your phone in four steps, call it and talk by voice, and let it ring you when a job is done or it needs you. iPhone and Android.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://twring.com/claude-code/">
@@ -12,7 +12,7 @@
 <meta property="og:url" content="https://twring.com/claude-code/">
 <meta property="og:site_name" content="Twring">
 <meta property="og:title" content="Talk to Claude Code by voice from your phone | Twring">
-<meta property="og:description" content="Call the Claude Code on your own computer from your iPhone or Android phone, talk to it live, and let it ring you when a job is done or needs your OK.">
+<meta property="og:description" content="Connect Claude Code to your phone in four steps, call it and talk by voice, and let it ring you when a job is done or it needs you. iPhone and Android.">
 <meta property="og:image" content="https://twring.com/media/twring-in-30-seconds.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="720">
@@ -21,7 +21,7 @@
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="stylesheet" href="/assets/site.css?v=12">
+<link rel="stylesheet" href="/assets/site.css?v=13">
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -29,10 +29,10 @@
   {
    "@type": "WebPage",
    "@id": "https://twring.com/claude-code/",
-   "dateModified": "2026-12-28",
    "url": "https://twring.com/claude-code/",
    "name": "Talk to Claude Code by voice from your phone | Twring",
-   "description": "Call the Claude Code on your own computer from your iPhone or Android phone, talk to it live, and let it ring you when a job is done or needs your OK.",
+   "description": "Connect Claude Code to your phone in four steps, call it and talk by voice, and let it ring you when a job is done or it needs you. iPhone and Android.",
+   "dateModified": "2026-12-30",
    "isPartOf": {
     "@id": "https://twring.com/#site"
    },
@@ -51,6 +51,12 @@
      {
       "@type": "ListItem",
       "position": 2,
+      "name": "Agents",
+      "item": "https://twring.com/agents/"
+     },
+     {
+      "@type": "ListItem",
+      "position": 3,
       "name": "Claude Code",
       "item": "https://twring.com/claude-code/"
      }
@@ -63,26 +69,10 @@
    "mainEntity": [
     {
      "@type": "Question",
-     "name": "Does Twring replace Claude Code's model?",
+     "name": "Does Claude Code have a voice mode?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "No. Twring only handles the voice: it turns your speech into text for Claude Code, and its reply into speech for you. Claude Code does the thinking with its own model, memory and tools. Twring never runs its tools."
-     }
-    },
-    {
-     "@type": "Question",
-     "name": "Does it use my own Claude plan?",
-     "acceptedAnswer": {
-      "@type": "Answer",
-      "text": "Yes. Twring runs the Claude Code that is signed in on your computer, so its usage counts on your own Claude plan, as if you had typed."
-     }
-    },
-    {
-     "@type": "Question",
-     "name": "Can I talk to the same session I have open in my terminal?",
-     "acceptedAnswer": {
-      "@type": "Answer",
-      "text": "Not directly. Twring starts Claude Code in the folder you connected and keeps one ongoing Twring conversation across your calls and chats. To drive the exact session open in your terminal, use Anthropic's Remote Control."
+      "text": "Yes, two kinds. Since 15 December 2026, Claude Code has voice calls on the web, in Claude Desktop and, for cloud sessions, in the Claude phone app, in beta on Pro, Max, Ultra and Team plans. In the terminal, /voice is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone with the Claude Code on your own computer, Twring calls it and speaks its answers."
      }
     },
     {
@@ -90,23 +80,15 @@
      "name": "Does Claude Code's own /voice command work from my phone?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "No. /voice dictation needs a microphone on the computer running Claude Code and turns your speech into text only, and in the Claude phone app, Anthropic's voice calls are for cloud sessions, not the Claude Code on your computer. Twring is a phone call with spoken answers."
+      "text": "No. /voice needs a microphone on the computer running Claude Code, and it turns your speech into text only."
      }
     },
     {
      "@type": "Question",
-     "name": "Does Claude Code have a voice mode?",
+     "name": "Can I talk to the same session I have open in my terminal?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes, two kinds. Since 15 December 2026, Claude Code has voice calls on the web and in Claude Desktop, and the Claude phone app now has them for cloud sessions, in beta on Pro, Max, Ultra and Team plans. In the terminal, /voice is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers."
-     }
-    },
-    {
-     "@type": "Question",
-     "name": "Can Claude Code talk back to me?",
-     "acceptedAnswer": {
-      "@type": "Answer",
-      "text": "Yes, in a voice call (beta since 15 December 2026) on the web, in Claude Desktop, or in the Claude phone app for cloud sessions. In the terminal, Claude Code answers in text. On a Twring call from your phone, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time."
+      "text": "Not directly. Twring starts Claude Code in the folder you connected and keeps one ongoing Twring conversation across your calls and chats. To drive the exact session open in your terminal, use Anthropic's Remote Control. Twring vs Remote Control compares them."
      }
     },
     {
@@ -114,7 +96,23 @@
      "name": "Can I approve Claude Code's permission prompts from my phone?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "With Anthropic's Remote Control, yes: Claude can push a notification when an action needs you, and you answer it in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools."
+      "text": "With Anthropic's Remote Control, yes: you answer the prompt in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Does it use my own Claude plan?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Twring runs the Claude Code that is signed in on your computer, so its usage counts on your own Claude plan, as if you had typed. Twring doesn't swap in another model."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Does it work on Windows, Mac and Linux?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. The program that links your computer runs on all three. It needs Node.js 20 or newer, and Claude Code installed and signed in."
      }
     },
     {
@@ -157,6 +155,7 @@
       <span class="wordmark">twring</span>
     </a>
     <nav class="nav-links" id="navLinks" aria-label="Site">
+      <a href="/agents/">Agents</a>
       <a href="/#how">How it works</a>
       <a href="/#ring">Rings</a>
       <a href="/#faq">FAQ</a>
@@ -173,79 +172,108 @@
 
 <main id="main" class="page">
   <div class="wrap">
+    <p class="post-meta agent-top"><img src="/assets/logos/claude-code.webp" width="28" height="28" alt=""><a href="/agents/">All agents</a> · Checked on <time datetime="2026-12-30">30 December 2026</time></p>
     <h1>Talk to Claude Code by voice, from your phone.</h1>
-    <p class="lead">Twring calls the Claude Code you already run on your computer. Press Call, say what you need, and hear its answer as it streams in. When a job is done or it needs your OK, it can ring your phone.</p>
+    <p class="lead">Twring calls the Claude Code you already run on your computer. Press Call, say what you need, and hear its answer as it streams in. When a job is done or it needs you, it can ring your phone.</p>
     <p class="hero-ctas"><a class="btn btn-primary" href="/join/">Get Twring</a></p>
+    <nav class="jump" aria-label="On this page"><a href="#connect">Connect it</a><a href="#glance">At a glance</a><a href="#edit">Editing files</a><a href="#ring">Rings</a><a href="#compare">Compare</a><a href="#fix">Fixes</a><a href="#questions">Questions</a></nav>
     <div class="prose prose-tight">
-<h2>Which way of talking do you want?</h2>
-<p>People mean four different things by "talk to Claude Code", and each has a different answer.</p>
-<ul>
-  <li><strong>Talk with it in Anthropic's apps.</strong> Since 15 December 2026, Claude Code has voice calls, in beta on Pro, Max, Ultra and Team plans: click <strong>Talk to Claude</strong> on the web or in Claude Desktop, or tap the voice mode icon in a cloud session in the Claude phone app. Claude answers out loud and passes your requests to the session. Permission prompts still appear on screen. On the phone it works with cloud sessions, not the Claude Code running on your computer. (<a href="https://claude.com/changelog/voice-conversations-in-claude-code">Anthropic's changelog</a>, 15 December 2026, and <a href="https://support.claude.com/en/articles/11101966-use-voice-mode">help center</a>.)</li>
-  <li><strong>Speak instead of typing, in the terminal.</strong> Claude Code has built-in voice dictation. Run <code>/voice</code>, then hold a key while you speak or tap once to start, and your words appear in the prompt. It needs a Claude.ai account and a microphone on the computer, and it turns speech into text only: Claude's answers stay on screen. (<a href="https://code.claude.com/docs/en/voice-dictation">Anthropic's docs</a>, as of December 2026.)</li>
-  <li><strong>Type to it from your phone.</strong> Remote Control connects the Claude app on iOS or Android to a Claude Code session on your computer. You start it with <code>claude remote-control</code> or <code>/remote-control</code>, then pick the session in the app's Code tab. Your computer has to stay on, and Claude can send push notifications when a task finishes or needs a decision, including permission prompts you can answer in the app. (<a href="https://code.claude.com/docs/en/remote-control">Anthropic's docs</a>, as of December 2026.)</li>
-  <li><strong>Talk with the Claude Code on your computer, from your phone.</strong> This is what Twring does: a live call with the Claude Code running in your own folder, where you talk and it talks back, with your hands and eyes free.</li>
-</ul>
-<p>If typing on your phone is fine, Remote Control is official, free with your plan, and lets you drive the exact session open in your terminal. If your work runs in Anthropic's cloud sessions, Claude Code's own voice calls may be all you need. Twring is for talking to the Claude Code on your own computer while you're away from it: walking, driving, cooking, or just thinking out loud. <a href="/alternatives/claude-code-voice-mode/">All the Claude Code voice options, compared</a>.</p>
-
-<h2>Set it up</h2>
+<h2 id="connect">Connect Claude Code to your phone</h2>
+<p>You need Claude Code installed and signed in on your computer, and <a href="https://nodejs.org/">Node.js</a> 20 or newer, the free program that runs the link.</p>
 <ol>
-  <li><a href="/join/">Get Twring</a> and install Twring. On iPhone it comes through TestFlight, Apple's app for early releases. On Android it's an APK from twring.com, not from Google Play.</li>
-  <li>Sign in with Google, or Apple on iPhone, using the email you joined with.</li>
-  <li>In the app, tap <strong>Connect Agent</strong>, <strong>On my computer or server</strong>. Then either:<ul><li>paste the short message it gives you into Claude Code, and approve the command Claude Code runs to connect itself, or</li><li>tap <strong>Scan a code on my computer</strong>, run the command it shows in your project folder, and scan the code it prints.</li></ul>Both download the Twring connector from twring.com. It needs <a href="https://nodejs.org/">Node.js</a> 20 or newer, the free program that runs it.</li>
-  <li>Claude Code appears in the app. Press <strong>Call</strong>.</li>
+  <li><strong>Install the app.</strong> <a href="/join/">Join with your email</a>. On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android it's an app file from twring.com, not from Google Play. Sign in with the email you joined with.</li>
+  <li><strong>Tap Connect Agent.</strong> Choose <strong>On my computer or server</strong>.</li>
+  <li><strong>Link your computer.</strong> Pick whichever is easier:<ul><li><strong>Send a message.</strong> Paste the short message the app gives you into Claude Code, and approve the command it runs to connect itself.</li><li><strong>Scan a code.</strong> Tap <strong>Scan a code on my computer</strong>, open a terminal in your project folder, run the command the app shows, and scan the code it prints.</li></ul></li>
+  <li><strong>Press Call.</strong> Claude Code is now in your list of agents.</li>
 </ol>
-<p>Connect in the folder you want Claude Code to work in. Each call starts Claude Code there, as you, with your project's instructions.</p>
+<p>Connect in the folder you want Claude Code to work in. Each call starts Claude Code there, with your project's own instructions.</p>
+<div class="shots shots-2">
+  <figure><img src="/assets/app/connect.webp" width="600" height="1334" alt="Twring app screen asking where your agent runs, with On my computer or server selected" loading="lazy" decoding="async"><figcaption>Step 2: choose where it runs</figcaption></figure>
+  <figure><img src="/assets/app/call-claude-code.webp" width="600" height="1334" alt="Example call with Claude Code in the Twring app, with captions, mute, end and audio buttons" loading="lazy" decoding="async"><figcaption>Step 4: an example call</figcaption></figure>
+</div>
+<h3>Keep it connected</h3>
+<p>Claude Code can only answer while your computer is on, awake and running the small program from twring.com that you just connected. To have that program start with the computer and run in the background, open a terminal in the folder where you downloaded it and run:</p>
+<pre><code>node twring-connect.mjs setup</code></pre>
+<p>To check that Claude Code answers, without making a call:</p>
+<pre><code>node twring-connect.mjs doctor</code></pre>
 
-<h2>What a call is like</h2>
+<h2 id="glance">At a glance</h2>
+<table>
+  <tbody>
+    <tr><th scope="row">Your phone</th><td>iPhone or Android</td></tr>
+    <tr><th scope="row">Where Claude Code runs</th><td>On your own computer or server, in the folder you connected</td></tr>
+    <tr><th scope="row">What it can do on a call</th><td>Read and search your files and the web. Editing is off until you turn it on. It can't run commands on a call</td></tr>
+    <tr><th scope="row">When it starts speaking</th><td>As the answer streams in, word by word</td></tr>
+    <tr><th scope="row">Rings your phone</th><td>Yes: when it finishes after you hang up, or when it needs permission or is waiting for you</td></tr>
+    <tr><th scope="row">Permission prompts</th><td>Stay in your terminal. Twring never answers them for you</td></tr>
+    <tr><th scope="row">Whose usage</th><td>Your own Claude plan</td></tr>
+    <tr><th scope="row">Phone number</th><td>None needed. It's an internet call</td></tr>
+  </tbody>
+</table>
+
+<h2 id="call">What a call is like</h2>
 <ul>
-  <li>Your words reach Claude Code as a message, in that folder, with its own model, memory, project instructions and tools.</li>
-  <li>Twring speaks the answer as it streams in. Talk over it at any time: it lowers its voice as you start and stops for you, while a cough or a tap on the phone doesn't stop it. Say "stop" and Twring cancels the current turn.</li>
-  <li>Calls and typed chats with Claude Code sit side by side in the app, so you can switch to typing when you're somewhere quiet.</li>
-  <li>The usage counts on your own Claude plan, as if you had typed. Twring doesn't swap in another model.</li>
+  <li><strong>It's your Claude Code.</strong> Your words reach it as a message, with its own model and your project's instructions.</li>
+  <li><strong>Talk over it.</strong> It stops for you, while a cough or a tap on the phone doesn't stop it. Say "stop" and Twring cancels the current turn.</li>
+  <li><strong>Hang up if it's slow.</strong> It keeps working, and its answer lands in your Twring chat.</li>
+  <li><strong>Type when it's noisy.</strong> Calls and typed chats sit side by side, in one conversation.</li>
 </ul>
-
-<h2>It reads, unless you let it edit</h2>
-<p>On a call, Claude Code can read and search your files and the web, but not change anything. That's a safe default for a phone call, where you can't see a diff before it lands. To let it edit, add <code>--claude-allow-edits</code> to the connect command. Only do that in a folder where you're comfortable reviewing changes later, ideally one tracked by git.</p>
-<p>Twring never runs Claude Code's tools itself. It only carries your words in and Claude Code's answer out.</p>
-
-<h2>Let it ring you</h2>
-<p>In a Twring call or chat, Claude Code is told how to ring your phone. Ask it to call you when a long job is done, and it rings you with a short reason. If you hang up while it's still working, it keeps going, and its answer lands in your Twring chat.</p>
-<p>To have Claude Code ring you by itself when it needs permission or is waiting for you, add the Twring hook: <a href="/blog/claude-code-call-me-when-done/">make Claude Code ring your phone when it needs you</a>. <a href="/agent-calls-you/">How rings work</a> covers quiet hours, limits and declining with a reply.</p>
-
-<h2>Speak like it's a call, not a prompt</h2>
+<h3>Things to say</h3>
 <ul>
-  <li><strong>Ask for the short version.</strong> Long answers with code are hard to listen to. Ask "what's the gist?" and read the details in the chat later.</li>
-  <li><strong>Give it real work.</strong> "Find why the login test fails and tell me" works well by voice. Claude Code goes away, reads, and comes back with an answer.</li>
-  <li><strong>Hang up if it's slow.</strong> It keeps going, and its answer lands in your Twring chat.</li>
-  <li><strong>Teach it names.</strong> If Twring keeps mishearing a project or a person, the agent can add them to a word list for later calls.</li>
+  <li>"Find why the login test fails and tell me in two sentences."</li>
+  <li>"Where do we check that someone is signed in?"</li>
+  <li>"Read the error in the last log and give me your best guess."</li>
+  <li>"Run through the plan for the new settings page, and I'll stop you when I disagree."</li>
 </ul>
+<p>Ask for the short version. Long answers with code are hard to listen to, and the details are in the chat afterwards.</p>
 
-<h2>What you need</h2>
-<ul>
-  <li><strong>A place.</strong> Join with your email on the join page. It has a <a href="/pricing/">Free plan</a>.</li>
-  <li><strong>Your computer on and awake</strong>, with the Twring connector running. If the computer sleeps, Claude Code shows as offline in the app. The connector can be set up to run in the background and start with the computer.</li>
-  <li><strong>Node.js 20 or newer</strong> on that computer, and Claude Code already signed in.</li>
-  <li><strong>An internet connection on both ends.</strong> No phone number or phone plan is involved: it's an internet call.</li>
-</ul>
+<h2 id="edit">Let it edit files, or keep it read-only</h2>
+<p>On a call, Claude Code can read and search but not change anything. That's a safe start, because you can't see a change before it lands. It also can't run commands or tests on a call, or use other tools you've connected to it. Start those jobs in your terminal and let it ring you. To let it edit, add <code>--claude-allow-edits</code> to the end of the connect command. Only do that in a folder tracked by git, so you can review what it did.</p>
 
-<h2>If it doesn't work</h2>
+<h2 id="ring">Let Claude Code ring you</h2>
+<div class="shots shots-1">
+  <figure><img src="/assets/app/ring-claude-code.webp" width="600" height="1334" alt="Example Twring ring from Claude Code on Android, with the reason and Decline and Answer buttons" loading="lazy" decoding="async"><figcaption>An example ring on Android</figcaption></figure>
+</div>
+<p>There are three ways, from simplest to most automatic. Each ring shows a short reason and fills the screen, even on a locked phone.</p>
+<ol>
+  <li><strong>Hang up while it works.</strong> Ask for something that takes a while, then hang up. When the answer is ready, your phone rings with its first sentence. Prefer a message? Change it in Twring's ring settings.</li>
+  <li><strong>Ring when it's stuck.</strong> This adds a hook, a small command Claude Code runs by itself when it needs your permission or is waiting for you. Run it in the folder where you downloaded <code>twring-connect.mjs</code>:<pre><code>node twring-connect.mjs hooks install claude</code></pre>Add <code>--message</code> to get a chat message instead of a ring. <a href="/blog/claude-code-call-me-when-done/">The full guide</a>.</li>
+  <li><strong>From any Claude Code session.</strong> Add Twring as a tool, then type <code>/mcp</code> in Claude Code to sign in with the account you use on your phone:<pre><code>claude mcp add --transport http twring https://api.twring.com/mcp</code></pre>After that, tell it "run the tests and ring me when you're done" in the terminal, and walk away. <a href="/connector/">What it can and can't see</a>.</li>
+</ol>
+<p><a href="/agent-calls-you/">How rings work</a> covers quiet hours, limits and declining with a reply.</p>
+
+<h2 id="compare">Every way to talk to Claude Code</h2>
+<table>
+  <thead><tr><th></th><th>What you do</th><th>Works from your phone</th><th>Talks back</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><a href="https://claude.com/changelog/voice-conversations-in-claude-code">Voice calls</a> (Anthropic, beta)</th><td>Talk to Claude on the web, in Claude Desktop, or in a cloud session in the Claude app. Pro, Max, Ultra and Team plans</td><td>Yes, for cloud sessions, not the Claude Code on your computer</td><td>Yes</td></tr>
+    <tr><th scope="row"><a href="https://code.claude.com/docs/en/voice-dictation">/voice</a> (Anthropic)</th><td>Dictate your prompt in the terminal instead of typing</td><td>No, it uses the computer's microphone</td><td>No, answers stay on screen</td></tr>
+    <tr><th scope="row"><a href="https://code.claude.com/docs/en/remote-control">Remote Control</a> (Anthropic)</th><td>Type to the session open on your computer from the Claude app, and answer its permission prompts. Paid Claude plans</td><td>Yes, iOS and Android</td><td>Answers appear as text</td></tr>
+    <tr><th scope="row">Twring</th><td>Call the Claude Code on your own computer, and let it ring you</td><td>Yes, iPhone and Android</td><td>Yes, and you can talk over it</td></tr>
+  </tbody>
+</table>
+<p><strong>Which one?</strong> If typing on your phone is fine, Remote Control is official and drives the exact session you have open. If your work runs in Anthropic's cloud, its own voice calls may be all you need. Choose Twring to talk with the Claude Code on your own computer while your hands or eyes are busy, or to have it ring you. <a href="/alternatives/claude-code-voice-mode/">More voice options, compared</a>.</p>
+
+<h2 id="fix">If something doesn't work</h2>
 <ul>
-  <li><strong>Claude Code doesn't answer:</strong> check that the computer is awake and the connector is running. If it stays offline, tap Connect another agent, On my computer or server, and link again.</li>
-  <li><strong>It can't hear you:</strong> allow the microphone for Twring in your phone's settings, and try the speaker button to switch between phone, speaker and Bluetooth.</li>
-  <li><strong>It says it can't change a file:</strong> that's the read-only default. Reconnect with <code>--claude-allow-edits</code> if you want edits.</li>
+  <li><strong>Claude Code shows as offline.</strong> Check that the computer is awake and online, and that the program is running. Still offline? Tap Connect another agent, On my computer or server, and link again.</li>
+  <li><strong>It can't hear you.</strong> Allow the microphone for Twring in your phone's settings. On a call, the audio button switches between phone, speaker and Bluetooth.</li>
+  <li><strong>The code ran out.</strong> Get a new code in the app and run the new command.</li>
+  <li><strong>It says it can't change a file.</strong> That's the read-only default. See <a href="#edit">how to let it edit</a>.</li>
+  <li><strong>It didn't ring.</strong> <a href="/support/phone-did-not-ring/">Go through each check in order</a>: notifications, quiet hours, same account, and the limit of 6 rings an hour for each agent.</li>
 </ul>
-<p>The <a href="/support/">support page</a> covers more, and a person reads every email to support@twring.com.</p>
-<p>Twring also works with <a href="/codex/">Codex</a> and <a href="/hermes/">Hermes</a>, and any agent you can reach at its own web address. AI apps like Claude and ChatGPT can <a href="/connector/">ring and message you</a> too.</p>
-      <h2>Questions</h2>
+<p>Still stuck? See <a href="/support/">support</a>. A person reads every email to support@twring.com.</p>
+<p>Use more than one agent? You can connect <a href="/codex/">Codex</a> and <a href="/hermes/">Hermes</a> to the same app. <a href="/agents/">See every agent</a>.</p>
+
+      <h2 id="questions">Questions</h2>
     </div>
     <div class="faq faq-tight">
-      <details><summary>Does Twring replace Claude Code's model?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring only handles the voice: it turns your speech into text for Claude Code, and its reply into speech for you. Claude Code does the thinking with its own model, memory and tools. Twring never runs its tools.</p></div></details>
-      <details><summary>Does it use my own Claude plan?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Twring runs the Claude Code that is signed in on your computer, so its usage counts on your own Claude plan, as if you had typed.</p></div></details>
-      <details><summary>Can I talk to the same session I have open in my terminal?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Not directly. Twring starts Claude Code in the folder you connected and keeps one ongoing Twring conversation across your calls and chats. To drive the exact session open in your terminal, use Anthropic's <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>.</p></div></details>
-      <details><summary>Does Claude Code's own /voice command work from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. /voice dictation needs a microphone on the computer running Claude Code and turns your speech into text only, and in the Claude phone app, Anthropic's voice calls are for cloud sessions, not the Claude Code on your computer. Twring is a phone call with spoken answers.</p></div></details>
-      <details><summary>Does Claude Code have a voice mode?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, two kinds. Since 15 December 2026, Claude Code has voice calls on the web and in Claude Desktop, and the Claude phone app now has them for cloud sessions, in beta on Pro, Max, Ultra and Team plans. In the terminal, <code>/voice</code> is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone, Twring calls Claude Code and speaks its answers.</p></div></details>
-      <details><summary>Can Claude Code talk back to me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, in a voice call (beta since 15 December 2026) on the web, in Claude Desktop, or in the Claude phone app for cloud sessions. In the terminal, Claude Code answers in text. On a Twring call from your phone, Twring speaks Claude Code's answer as it streams in, and you can talk over it at any time.</p></div></details>
-      <details><summary>Can I approve Claude Code's permission prompts from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>With Anthropic's <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>, yes: Claude can push a notification when an action needs you, and you answer it in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools.</p></div></details>
+      <details><summary>Does Claude Code have a voice mode?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, two kinds. Since 15 December 2026, Claude Code has voice calls on the web, in Claude Desktop and, for cloud sessions, in the Claude phone app, in beta on Pro, Max, Ultra and Team plans. In the terminal, /voice is dictation: your speech is typed into the prompt and Claude's answers stay as text. For a spoken back-and-forth from your phone with the Claude Code on your own computer, Twring calls it and speaks its answers.</p></div></details>
+      <details><summary>Does Claude Code's own /voice command work from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. /voice needs a microphone on the computer running Claude Code, and it turns your speech into text only.</p></div></details>
+      <details><summary>Can I talk to the same session I have open in my terminal?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Not directly. Twring starts Claude Code in the folder you connected and keeps one ongoing Twring conversation across your calls and chats. To drive the exact session open in your terminal, use Anthropic's Remote Control. <a href="/vs/claude-code-remote-control/">Twring vs Remote Control</a> compares them.</p></div></details>
+      <details><summary>Can I approve Claude Code's permission prompts from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>With Anthropic's Remote Control, yes: you answer the prompt in the Claude app. Twring's hook rings your phone when Claude Code is waiting, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools.</p></div></details>
+      <details><summary>Does it use my own Claude plan?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Twring runs the Claude Code that is signed in on your computer, so its usage counts on your own Claude plan, as if you had typed. Twring doesn't swap in another model.</p></div></details>
+      <details><summary>Does it work on Windows, Mac and Linux?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. The program that links your computer runs on all three. It needs Node.js 20 or newer, and Claude Code installed and signed in.</p></div></details>
       <details><summary>Can I use it while driving?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>A Twring call works like any other call on your phone, with Bluetooth if you like. Follow your local rules about phones while driving, and keep Claude Code read-only if you can't check its work.</p></div></details>
       <details><summary>Are my calls recorded?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring listens only while a call is on, and never records or keeps your audio. The <a href="/privacy">privacy notice</a> lists everything it does keep.</p></div></details>
       <details><summary>Is Twring free?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a month with 120 minutes, and Pro is $19.99 (Rs 2,000) with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. <a href="/pricing/">Pricing</a> has the details.</p></div></details>
@@ -264,7 +292,7 @@
       </div>
       <nav class="foot-links" aria-label="Footer">
         <div><b>Product</b><a href="/#how">How it works</a><a href="/#ring">Rings</a><a href="/pricing/">Pricing</a><a href="/compare/">Compare</a><a href="/blog/">Blog</a><a href="/#faq">FAQ</a></div>
-        <div><b>Agents</b><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
+        <div><b>Agents</b><a href="/agents/">Connect your agent</a><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
         <div><b>Help</b><a href="/about/">About</a><a href="/support/">Support</a><a href="/security/">Security</a><a href="/changelog/">Changelog</a><a href="/downloads/">Downloads</a><a href="/self-hosting/">Run your own server</a></div>
         <div><b>Contact</b><a href="mailto:support@twring.com">support@twring.com</a><a href="mailto:hello@twring.com">hello@twring.com</a><a href="https://x.com/rishflips" rel="me">X: @rishflips</a></div>
         <div><b>Legal</b><a href="/privacy">Privacy</a><a href="/terms/">Terms</a><a href="/account-deletion">Delete your account</a></div>
@@ -274,6 +302,6 @@
   </div>
 </footer>
 
-<script src="/assets/site.js?v=2"></script>
+<script src="/assets/site.js?v=3"></script>
 </body>
 </html>

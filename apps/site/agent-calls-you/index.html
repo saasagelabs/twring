@@ -21,7 +21,7 @@
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="stylesheet" href="/assets/site.css?v=12">
+<link rel="stylesheet" href="/assets/site.css?v=13">
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -29,7 +29,7 @@
   {
    "@type": "WebPage",
    "@id": "https://twring.com/agent-calls-you/#page",
-   "dateModified": "2026-12-28",
+   "dateModified": "2026-12-30",
    "url": "https://twring.com/agent-calls-you/",
    "name": "Let your AI agent call you",
    "about": {
@@ -81,7 +81,7 @@
      "name": "Which agents can ring me?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Claude Code and Codex ring you when you ask them to in a Twring call or chat. Claude Code and Codex can also ring by themselves, through a hook you add once. Hermes rings you when a scheduled job delivers to Twring. Claude, ChatGPT, Grok Bot and other AI apps can ring you once you add Twring to them."
+      "text": "Claude Code and Codex ring you when they finish something you asked for on a call and then hung up. They can also ring you from your terminal, through a hook you add once. Hermes rings you when a scheduled job delivers to Twring. Claude, ChatGPT, Grok Bot and other AI apps can ring you once you add Twring to them."
      }
     },
     {
@@ -124,6 +124,7 @@
       <span class="wordmark">twring</span>
     </a>
     <nav class="nav-links" id="navLinks" aria-label="Site">
+      <a href="/agents/">Agents</a>
       <a href="/#how">How it works</a>
       <a href="/#ring">Rings</a>
       <a href="/#faq">FAQ</a>
@@ -163,8 +164,8 @@
 
 <h2>How each agent rings you</h2>
 
-<h3>Claude Code and Codex: ask them</h3>
-<p>In a Twring call or chat, these agents are told how to ring your phone. So just ask: "Run the full test suite and ring me when it's done." It rings with a short reason when it's finished. Hang up mid-task and it keeps going, and its answer lands in your Twring chat.</p>
+<h3>Claude Code and Codex: hang up while they work</h3>
+<p>Ask for something that takes a while on a Twring call, then hang up. Your agent keeps going, its answer lands in your Twring chat, and your phone rings with the first sentence. Prefer a message? Change it in Twring's ring settings.</p>
 
 <h3>Claude Code: rings by itself when it's waiting on you</h3>
 <p>Add a Twring hook to Claude Code once, and it rings you whenever Claude Code sends one of its notifications, mostly when it needs permission or is waiting for your input. On the computer, in the folder where you downloaded Twring's <code>twring-connect.mjs</code>, run:</p>
@@ -208,7 +209,7 @@
     <div class="faq faq-tight">
       <details><summary>Do I need a phone number or a Twilio account?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Your agent rings you through the Twring app, so there's no phone number to rent, no phone plan and no per-minute phone bill.</p></div></details>
       <details><summary>Will it ring on a locked phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. On iPhone and Android the ring fills the screen, even when the phone is locked, as long as notifications are on for Twring.</p></div></details>
-      <details><summary>Which agents can ring me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Claude Code and Codex ring you when you ask them to in a Twring call or chat. Claude Code and Codex can also ring by themselves, through a hook you add once. Hermes rings you when a scheduled job delivers to Twring. Claude, ChatGPT, Grok Bot and other AI apps can ring you once you add Twring to them.</p></div></details>
+      <details><summary>Which agents can ring me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Claude Code and Codex ring you when they finish something you asked for on a call and then hung up. They can also ring you from your terminal, through a hook you add once. Hermes rings you when a scheduled job delivers to Twring. Claude, ChatGPT, Grok Bot and other AI apps can ring you once you add Twring to them.</p></div></details>
       <details><summary>Can I approve a permission request by answering?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>It depends on the agent. Hermes sends its approval requests to your phone, and you answer by voice or tap. A Claude Code prompt stays in your terminal: the ring tells you it's waiting, and you can talk it through on the call. Twring never approves or runs an agent's tools itself.</p></div></details>
       <details><summary>How often can an agent ring me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>At most 6 times an hour for each agent, one ring at a time. It can't ring you while you're on a call, or during your quiet hours.</p></div></details>
       <details><summary>Is it free?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Answering a ring counts like any call: from 1 February 2027 it uses your voice minutes, and until then your daily calling time. <a href="/pricing/">Pricing</a> has the details.</p></div></details>
@@ -226,7 +227,7 @@
       </div>
       <nav class="foot-links" aria-label="Footer">
         <div><b>Product</b><a href="/#how">How it works</a><a href="/#ring">Rings</a><a href="/pricing/">Pricing</a><a href="/compare/">Compare</a><a href="/blog/">Blog</a><a href="/#faq">FAQ</a></div>
-        <div><b>Agents</b><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
+        <div><b>Agents</b><a href="/agents/">Connect your agent</a><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
         <div><b>Help</b><a href="/about/">About</a><a href="/support/">Support</a><a href="/security/">Security</a><a href="/changelog/">Changelog</a><a href="/downloads/">Downloads</a><a href="/self-hosting/">Run your own server</a></div>
         <div><b>Contact</b><a href="mailto:support@twring.com">support@twring.com</a><a href="mailto:hello@twring.com">hello@twring.com</a><a href="https://x.com/rishflips" rel="me">X: @rishflips</a></div>
         <div><b>Legal</b><a href="/privacy">Privacy</a><a href="/terms/">Terms</a><a href="/account-deletion">Delete your account</a></div>
@@ -236,6 +237,6 @@
   </div>
 </footer>
 
-<script src="/assets/site.js?v=2"></script>
+<script src="/assets/site.js?v=3"></script>
 </body>
 </html>

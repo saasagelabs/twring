@@ -22,7 +22,7 @@
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="stylesheet" href="/assets/site.css?v=12">
+<link rel="stylesheet" href="/assets/site.css?v=13">
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -34,7 +34,7 @@
    "headline": "Make Claude Code ring your phone when it needs you",
    "description": "A Claude Code notification hook that rings your phone, full screen even when it's locked, when Claude Code needs permission or is waiting for you.",
    "datePublished": "2026-11-24",
-   "dateModified": "2026-11-24",
+   "dateModified": "2026-12-30",
    "image": "https://twring.com/media/twring-in-30-seconds.jpg",
    "author": {
     "@id": "https://twring.com/#org"
@@ -89,7 +89,7 @@
      "name": "Does the hook ring me after every reply?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "No. The hook rings when Claude Code sends a notification, mostly when it needs permission or has been waiting for your input. To be told when a job is done, ask Claude Code to ring you in a Twring call or chat."
+      "text": "No. The hook rings when Claude Code sends a notification, mostly when it needs permission or has been waiting for your input. To be told when a job is done, add Twring to Claude Code as a tool and ask it to ring you when it finishes."
      }
     },
     {
@@ -116,6 +116,7 @@
       <span class="wordmark">twring</span>
     </a>
     <nav class="nav-links" id="navLinks" aria-label="Site">
+      <a href="/agents/">Agents</a>
       <a href="/#how">How it works</a>
       <a href="/#ring">Rings</a>
       <a href="/#faq">FAQ</a>
@@ -134,7 +135,7 @@
   <article class="wrap">
     <p class="post-meta"><a href="/blog/">Blog</a> · <time datetime="2026-11-24">24 November 2026</time></p>
     <h1>Make Claude Code ring your phone when it needs you</h1>
-    <p class="lead">Claude Code's notification hook can ring your phone like a real call, full screen even on a locked phone, when Claude Code needs permission or is waiting for your input. One command adds it. You can also ask Claude Code to ring you when a long job is done.</p>
+    <p class="lead">Claude Code's notification hook can ring your phone like a real call, full screen even on a locked phone, when Claude Code needs permission or is waiting for your input. One command adds it. You can also hang up a Twring call while Claude Code is working, and it rings you with the answer.</p>
 
     <div class="prose">
 <h2>Why a ring and not a notification?</h2>
@@ -150,9 +151,9 @@
 </ol>
 <p>That's enough for the first way to get a ring. The <a href="/claude-code/">Claude Code page</a> has the same steps.</p>
 
-<h2>Way one: ask it to ring you</h2>
-<p>In a Twring call or chat, Claude Code is told how to ring your phone. So just ask: "Run the full test suite and ring me when it's done." It rings with a short reason, for example "The migration finished and all tests pass."</p>
-<p>This also works when you hang up mid-task. Claude Code keeps going, and its answer lands in your Twring chat. Depending on your settings you may get a call or a notification, and the first sentence of its reply becomes the ring message.</p>
+<h2>Way one: hang up while it works</h2>
+<p>On a Twring call, ask Claude Code for something that takes a while, such as "find out why the login page is slow", and hang up. It keeps going, its answer lands in your Twring chat, and your phone rings with the first sentence. If you'd rather get a message, change it in Twring's ring settings.</p>
+<p>On a call, Claude Code can read and search but can't run commands, so it can't run your tests there. For a job in your terminal, <a href="/claude-code/#ring">add Twring as a tool</a> and tell it "run the tests and ring me when you're done", or use way two.</p>
 
 <h2>Way two: let Claude Code ring you by itself</h2>
 <p>Claude Code has hooks: small commands it runs at certain moments. One of them, the Notification hook, runs each time Claude Code sends a notification. Most of those are because it needs your permission for a tool, or because it finished and has been waiting for your input; a few are for other moments, such as a sign-in finishing. The Twring connector can add a hook there that rings your phone. On the computer, in the folder where you downloaded the connector, run:</p>
@@ -192,7 +193,7 @@
     </div>
     <div class="faq faq-tight">
       <details><summary>Can I approve Claude Code's permission prompt by answering the ring?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. The ring tells you Claude Code is waiting, and you can talk to it on the call, but the prompt stays in your terminal. Twring never approves or runs Claude Code's tools.</p></div></details>
-      <details><summary>Does the hook ring me after every reply?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. The hook rings when Claude Code sends a notification, mostly when it needs permission or has been waiting for your input. To be told when a job is done, ask Claude Code to ring you in a Twring call or chat.</p></div></details>
+      <details><summary>Does the hook ring me after every reply?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. The hook rings when Claude Code sends a notification, mostly when it needs permission or has been waiting for your input. To be told when a job is done, add Twring to Claude Code as a tool and ask it to ring you when it finishes.</p></div></details>
       <details><summary>Will rings wake me up at night?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Not if you set quiet hours in Twring's settings. During those hours no agent can ring you, and you can still call your agents yourself.</p></div></details>
     </div>
 
@@ -219,7 +220,7 @@
       </div>
       <nav class="foot-links" aria-label="Footer">
         <div><b>Product</b><a href="/#how">How it works</a><a href="/#ring">Rings</a><a href="/pricing/">Pricing</a><a href="/compare/">Compare</a><a href="/blog/">Blog</a><a href="/#faq">FAQ</a></div>
-        <div><b>Agents</b><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
+        <div><b>Agents</b><a href="/agents/">Connect your agent</a><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
         <div><b>Help</b><a href="/about/">About</a><a href="/support/">Support</a><a href="/security/">Security</a><a href="/changelog/">Changelog</a><a href="/downloads/">Downloads</a><a href="/self-hosting/">Run your own server</a></div>
         <div><b>Contact</b><a href="mailto:support@twring.com">support@twring.com</a><a href="mailto:hello@twring.com">hello@twring.com</a><a href="https://x.com/rishflips" rel="me">X: @rishflips</a></div>
         <div><b>Legal</b><a href="/privacy">Privacy</a><a href="/terms/">Terms</a><a href="/account-deletion">Delete your account</a></div>
@@ -229,6 +230,6 @@
   </div>
 </footer>
 
-<script src="/assets/site.js?v=2"></script>
+<script src="/assets/site.js?v=3"></script>
 </body>
 </html>
