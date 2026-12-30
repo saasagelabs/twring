@@ -374,7 +374,9 @@ export default function ChatScreen() {
     noticeKeys.map((key) => ({ key, since: arrivalNumber(arrivals, key) })),
   );
   const lastUser = latestOwn(messages);
-  const working = !!chat.state.progress || lastUser?.working === true;
+  // An AI app reads a sent message whenever it next checks: that is not work.
+  const working =
+    !!chat.state.progress || (lastUser?.working === true && !(aiApp && lastUser.status === 'sent'));
   const asking = messages.some((m) => m.kind === 'approval' && m.status === 'pending');
   const questioning = messages.some((m) => m.kind === 'choice' && m.status === 'pending');
   const nothingTyped = useRef(true);

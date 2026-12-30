@@ -49,8 +49,8 @@ export interface StatusLineInput {
 }
 
 /**
- * The newest message this person sent, plain or private, as the status line reads it. A private
- * message counts as working once sent: its computer starts on it at once, so Stop shows then.
+ * The newest message this person sent, plain or private, as the status line reads it. It counts as
+ * working once sent: its agent starts on it at once, but may show no sign of it until the reply.
  */
 export function latestOwn(messages: readonly ThreadMessage[]):
   | {
@@ -70,7 +70,7 @@ export function latestOwn(messages: readonly ThreadMessage[]):
         id: m.id,
         status: m.status,
         ...(m.error_code !== undefined && { errorCode: m.error_code }),
-        working: m.status === 'working',
+        working: m.status === 'sent' || m.status === 'working',
         awaitingReply,
       };
     if (m.kind === 'sealed' && m.author === 'user' && m.status !== undefined)

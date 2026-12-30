@@ -139,7 +139,7 @@ vi.mock('@/net/usePhoneOnline', () => ({
 vi.mock('@/agents/ai-app', () => ({
   aiAppEmptyChat: () => '',
   canCall: () => true,
-  isAiApp: () => false,
+  isAiApp: (agent?: { protocol?: string }) => agent?.protocol === 'mcp-app',
   showComputerCallHint: () => false,
 }));
 vi.mock('@/threads/auto-listen', () => ({ autoListenTarget: () => undefined }));
@@ -208,9 +208,9 @@ vi.mock('@/components/chat/PrivateChat', () => ({
   PrivateBanner: 'PrivateBanner',
   VoiceNoteWarning: 'VoiceNoteWarning',
 }));
-vi.mock('@/components/chat/status-line', () => ({
+vi.mock('@/components/chat/status-line', async () => ({
   statusLineContent: (input: unknown) => input,
-  latestOwn: () => undefined,
+  latestOwn: (await import('../components/chat/status-line')).latestOwn,
 }));
 vi.mock('@/e2e/private-state', () => import('../e2e/private-state'));
 vi.mock('@/e2e/devices', () => import('../e2e/devices'));
@@ -983,6 +983,24 @@ describe('the work list', () => {
     expect(sheet(render().all).view).toEqual({ step: 'list' });
     for (const run of mocks.focusEffects) (run() as (() => void) | undefined)?.();
     expect(sheet(render().all).view).toBeUndefined();
+  });
+
+  it('shows work from the moment the agent has the message; an AI app only reads it later', () => {
+    const line = () =>
+      of(render().all, 'StatusLine')[0].props as {
+        content: { working: boolean };
+        onStop: () => void;
+      };
+    const sent = { ...userText('m1', 1, 'hi'), status: 'sent' } as ThreadMessage;
+    setChat({ private: false, messages: [sent] });
+    expect(line().content.working).toBe(true);
+    line().onStop();
+    expect(mocks.chat.stop).toHaveBeenCalledWith('m1');
+    setChat({ private: false, messages: [userText('m1', 1, 'hi')] });
+    expect(line().content.working).toBe(false);
+    mocks.agent = { ...mocks.agent, protocol: 'mcp-app' };
+    setChat({ private: false, messages: [sent] });
+    expect(line().content.working).toBe(false);
   });
 
   it('names the running answer, and Stop uses the existing stop', () => {
