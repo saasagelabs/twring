@@ -1,10 +1,12 @@
 # Signed iPhone build uploaded to App Store Connect (TestFlight). Start by hand from main:
 # Actions, "iOS: TestFlight build", Run workflow. The testflight environment holds the signing
 # keys and admits main only; runs start without an approval (owner choice 2026-11-27). Upload only: external testing and App Store submission stay in App Store Connect.
+# from: the branch the app is built from: main or one of the release branches listed below, never any
+# other branch. The workflow itself always comes from main (owner choice 2026-12-30).
 # app: production builds Twring; staging builds Twring Staging (com.twring.app.staging, its own
 # App Store Connect app), which talks to the staging server for internal testing.
 name: 'iOS: TestFlight build'
-run-name: 'iOS: TestFlight build (${{ inputs.app }})'
+run-name: 'iOS: TestFlight build (${{ inputs.app }}, ${{ inputs.from }})'
 
 on:
   workflow_dispatch:
@@ -14,6 +16,11 @@ on:
         type: choice
         options: [production, staging]
         default: production
+      from:
+        description: 'Branch to build: main, or a release branch'
+        type: choice
+        options: [main, release/1.1.1, release/1.2.0]
+        default: main
       upload:
         description: 'Upload to App Store Connect (off: sign and export only)'
         type: boolean
@@ -56,6 +63,9 @@ jobs:
       EXPO_PUBLIC_SENTRY_DSN: ${{ secrets.EXPO_PUBLIC_SENTRY_DSN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ inputs.from }}
+          persist-credentials: false
       - name: Check secrets
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
