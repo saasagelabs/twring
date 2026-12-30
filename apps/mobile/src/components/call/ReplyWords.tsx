@@ -90,28 +90,31 @@ export function ReplyWords({
         {blocks.map((block, index) => (
           <Settled key={index} text={block} style={style} />
         ))}
-        <Text
-          // Line by line from the top: Android otherwise weighs the whole text again at each new
-          // word, and words already read change lines.
-          textBreakStrategy="simple"
-          onTextLayout={readLines}
-          style={style}
-        >
-          {stretches({ ...frame, text: seen }, start, seen.length).map((stretch, index) => (
-            <Text
-              key={index}
-              style={
-                stretch.unseen
-                  ? { color: UNSEEN }
-                  : stretch.age !== undefined && {
-                      color: letterColor(stretch.age, palette.accent, ink),
-                    }
-              }
-            >
-              {stretch.text}
-            </Text>
-          ))}
-        </Text>
+        {/* Never an empty text: an iPhone measures that as a line of its own, smaller size. */}
+        {seen !== '' && (
+          <Text
+            // Line by line from the top: Android otherwise weighs the whole text again at each new
+            // word, and words already read change lines.
+            textBreakStrategy="simple"
+            onTextLayout={readLines}
+            style={style}
+          >
+            {stretches({ ...frame, text: seen }, start, seen.length).map((stretch, index) => (
+              <Text
+                key={index}
+                style={
+                  stretch.unseen
+                    ? { color: UNSEEN }
+                    : stretch.age !== undefined && {
+                        color: letterColor(stretch.age, palette.accent, ink),
+                      }
+                }
+              >
+                {stretch.text}
+              </Text>
+            ))}
+          </Text>
+        )}
       </View>
     </View>
   );
