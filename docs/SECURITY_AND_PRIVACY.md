@@ -136,7 +136,7 @@ Good analytics:
 - adapter_type;
 - error_code.
 
-Sentry breadcrumbs must avoid secrets/full transcript.
+Sentry breadcrumbs must avoid secrets/full transcript. A hard crash on iOS is reported by Sentry's native part, which never passes the app's scrubber, so its own trail of web requests (addresses and queries) is off since 1.1.1 (`enableNetworkBreadcrumbs: false`).
 
 The gateway never adds Sentry trace headers (`sentry-trace`, `baggage`, `traceparent`) to any outgoing request, so users' agents and providers never see Sentry keys or trace ids (ADR-054). Performance traces are off unless `SENTRY_TRACES_SAMPLE_RATE` is set, health checks are never traced, and every span is scrubbed: route templates only (never raw paths), provider host names only (a user's agent host shows as `external`), and no URLs, queries, headers, bodies, IP addresses or user agents.
 
