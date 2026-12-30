@@ -193,6 +193,11 @@ export interface CallRuntimeOptions {
   openingTurn?: string;
   /** The answered ring's message, spoken as the opening turn's first agent text. */
   openingLine?: string;
+  /**
+   * Twring greets the caller itself, in the agent's voice, once their audio is up (ADR-077).
+   * Never together with `openingTurn`, which already speaks first.
+   */
+  greeting?: { callerName?: string };
   /** The agent's display name ("Hermes, stop" is a stop request, ADR-028). */
   agentName?: string;
   /** The language the owner speaks (Twring's own lines in calls). Default 'en'. */
@@ -246,6 +251,12 @@ export const OPENING_AUDIO_WAIT_MS = 1_500;
  * moment were played back rushed and unclear (release test, build 9).
  */
 export const OPENING_LEAD_IN_MS = 1_000;
+/**
+ * A voice, or a noise like one, holds the greeting back (ADR-077): looked at again this often, and
+ * given up after this many tries.
+ */
+export const GREETING_RETRY_MS = 500;
+export const GREETING_TRIES = 12;
 /**
  * No caller audio at all for this long, mid-call, is logged as a stall: an Android phone has been
  * seen to stop sending its microphone while the call kept running ("Waiting for audio…").
@@ -345,8 +356,10 @@ export class CallRuntime {
   private joinedAt: number | undefined;
   private gatewayReady = false;
   private openingSent = false;
+  private greetingTries = 0;
+  private greetingRetry: (() => void) | undefined;
   /**
-   * An answered ring's opening is spoken once the caller's audio is flowing (their media is up),
+   * An answered ring's opening, or the greeting, is spoken once the caller's audio is flowing (their media is up),
    * or after `OPENING_AUDIO_WAIT_MS` at most: spoken the instant they joined, its first words were
    * lost while the phone's audio came up.
    */
@@ -489,6 +502,9 @@ export class CallRuntime {
   private async release(reason: EndReason): Promise<void> {
     const failed = FAILURE_REASONS.has(reason);
     this.controller.abort();
+    if (this.options.greeting !== undefined && this.everJoined && !this.openingSent)
+      this.log('greeting_skipped', { reason: 'call_ended' });
+    this.holdGreeting();
     for (const cancel of this.cancelTimers.values()) cancel();
     this.cancelTimers.clear();
     this.output.length = 0;
@@ -526,10 +542,14 @@ export class CallRuntime {
     this.options.onEnded?.({ reason, failed, usage, ...(transcript && { transcript }) });
   }
 
-  /** Sends the opening turn once: gateway ready, conversation up, and the caller in the room. */
+  /**
+   * Sends the opening turn, or says the greeting, once: gateway ready, conversation up, and the
+   * caller in the room.
+   */
   private maybeSendOpening(): void {
-    const text = this.options.openingTurn;
-    if (text === undefined || this.openingSent || this.ending !== undefined) return;
+    const { openingTurn: text, greeting } = this.options;
+    if (this.openingSent || this.ending !== undefined || this.greetingRetry !== undefined) return;
+    if (text === undefined && (greeting === undefined || !this.callerPresent)) return;
     if (!this.gatewayReady || !this.everJoined || this.conversation === undefined) return;
     if (!this.openingAudioReady) {
       if (this.firstCallerFrameLogged) {
@@ -552,8 +572,31 @@ export class CallRuntime {
     this.openingWait = undefined;
     this.openingLeadIn?.();
     this.openingLeadIn = undefined;
-    this.openingSent = true;
-    this.conversation.openingTurn(text, this.options.openingLine);
+    if (text !== undefined) {
+      this.openingSent = true;
+      this.conversation.openingTurn(text, this.options.openingLine);
+      return;
+    }
+    this.greetingTries += 1;
+    const last = this.greetingTries >= GREETING_TRIES;
+    this.openingSent = this.conversation.greet(greeting?.callerName, last);
+    if (this.openingSent) return;
+    this.greetingRetry = this.options.scheduler.setTimeout(() => {
+      this.greetingRetry = undefined;
+      this.maybeSendOpening();
+    }, GREETING_RETRY_MS);
+  }
+
+  /** The phone left before the greeting was said: the wait starts again once it is back. */
+  private holdGreeting(): void {
+    if (this.options.openingTurn !== undefined || this.openingSent) return;
+    this.openingWait?.();
+    this.openingWait = undefined;
+    this.openingLeadIn?.();
+    this.openingLeadIn = undefined;
+    this.greetingRetry?.();
+    this.greetingRetry = undefined;
+    this.openingAudioReady = false;
   }
 
   /**
@@ -703,6 +746,7 @@ export class CallRuntime {
       }
       case 'caller_left':
         this.callerPresent = false;
+        this.holdGreeting();
         this.resetCallerStall();
         this.echo.clear();
         this.log('caller_left');

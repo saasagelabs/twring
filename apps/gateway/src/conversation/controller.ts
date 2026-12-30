@@ -102,6 +102,7 @@ import {
   STOP_WORDS,
   type LineLanguage,
 } from './lines';
+import { GREETING_NOTE, greetingLine, spokenAgentName, spokenFirstName } from './greeting';
 import { SpeechTextFilter } from './speech-text';
 import {
   APPROVAL_PHONE_REASK,
@@ -159,6 +160,9 @@ export const MAX_CARRIED_SPEECH_CHARS = 600;
 
 /** Bound on any user turn's text sent to an agent; past it, the most recent text is kept. */
 export const MAX_USER_TURN_CHARS = 8000;
+
+/** The greeting is not said over a caller whose voice was heard this recently (ADR-077). */
+const GREETING_VOICE_WINDOW_MS = 500;
 
 export const MERGED_TURN_NOTE =
   '[Your last reply was cut off because I kept talking. Here is my full request:]';
@@ -488,6 +492,7 @@ interface SpokenGeneration {
   /**
    * Twring's own line (ADR-028, ADR-032): its echo counts for ECHO_TAIL_MS even when it played out,
    * because a working turn is still open behind it and an echoed "one moment" must not supersede it.
+   * Not the greeting (ADR-077): nothing is open behind it, and a prompt "hey, what's up" is the caller's.
    */
   cue?: true;
 }
@@ -799,7 +804,8 @@ interface PendingApproval {
 /** A line Twring speaks itself in the agent's voice (ADR-028): never sent to the agent. */
 interface Cue {
   generationId: string;
-  kind: 'progress' | 'heard' | 'stopped' | 'approval' | 'ack' | 'reply_broken' | 'notice';
+  kind:
+    'progress' | 'heard' | 'stopped' | 'approval' | 'ack' | 'reply_broken' | 'notice' | 'greeting';
   /** The words, in the language of Twring's lines now. */
   line: () => string;
   /** The working turn a progress line is about. */
@@ -907,6 +913,10 @@ export class ConversationController {
         why?: AgentFailureReason;
       }
     | undefined;
+  /** The line the call opened with (ADR-077), once it played, until an answer shows the agent knows. */
+  private greeting: { text: string; heard: string; recorded: boolean } | undefined;
+  /** The latest turn that told the agent about it. */
+  private greetingTurn: Turn | undefined;
   /** Acknowledgements spoken this call, to take turns between the lines (ADR-032). */
   private acks = 0;
   private language: LineLanguage;
@@ -2720,6 +2730,7 @@ export class ConversationController {
       youText,
       agentRecorded: false,
     };
+    const greeted = this.greetedBefore(turn);
     // The owner's words, as sent: a merged turn replaces the line of the turn it took in.
     if (youText !== '') {
       if (merged && superseded?.youLine !== undefined) {
@@ -2762,10 +2773,35 @@ export class ConversationController {
       sessionId: this.options.callId,
       turnId: turn.id,
       role: 'user',
-      text: merged ? `${MERGED_TURN_NOTE} ${userText}` : userText,
+      text: [
+        ...(greeted ? [GREETING_NOTE] : []),
+        ...(merged ? [MERGED_TURN_NOTE] : []),
+        userText,
+      ].join(' '),
       startedAt: new Date(startedAt).toISOString(),
       committedAt: new Date(committedAtWall).toISOString(),
     });
+  }
+
+  /**
+   * Whether the agent must hear with `turn` that the caller was greeted: the call's first turn, and
+   * the next one while no answer came to it (merged, superseded, failed). Not when the caller heard
+   * none of it. The greeting goes in the transcript once, before the caller's first words.
+   */
+  private greetedBefore(turn: Turn): boolean {
+    const told = this.greetingTurn;
+    if (told?.heard === true || told?.answered === true) {
+      this.greeting = undefined;
+      this.greetingTurn = undefined;
+    }
+    const { greeting } = this;
+    if (greeting === undefined || greeting.heard.trim() === '') return false;
+    this.greetingTurn = turn;
+    if (!greeting.recorded) {
+      greeting.recorded = true;
+      this.transcriptLines.add('agent', greeting.heard, greeting.heard !== greeting.text);
+    }
+    return true;
   }
 
   /** Audio from the pipeline for a generation this controller started. */
@@ -2789,6 +2825,10 @@ export class ConversationController {
     if (state === 'playing') {
       const generation = this.generations.find((g) => g.id === generationId);
       if (generation !== undefined) generation.played = true;
+      if (generation !== undefined && this.cue?.generationId === generationId) {
+        const { text } = generation;
+        if (this.cue.kind === 'greeting') this.greeting = { text, heard: text, recorded: false };
+      }
       this.showCue(generationId, generation?.text);
     } else {
       this.generationEnded(generationId, state === 'finished');
@@ -3712,6 +3752,45 @@ export class ConversationController {
   }
 
   /**
+   * The line a call opens with (ADR-077), in the agent's voice. The agent is not asked: this is no
+   * turn and no answer of its. Never once the caller's words were sent. While a voice is heard it is
+   * not said: false, to be tried again, unless this is the `last` try.
+   */
+  greet(callerName: string | undefined, last = true): boolean {
+    if (this.closed) return true;
+    const { speech, scheduler } = this.options;
+    // The duck detector knows no onset before the agent's first audio: ask the speech detector.
+    const since = scheduler.now() - GREETING_VOICE_WINDOW_MS;
+    const voiceMs = speech.callerSpeechMs?.(since, VOICE_SURE_THRESHOLD) ?? 0;
+    const reason =
+      this.turnCount > 0
+        ? 'turn'
+        : this.userSpeaking ||
+            this.utterance !== undefined ||
+            this.heldShort !== undefined ||
+            speech.callerActive?.() === true ||
+            voiceMs >= VOICE_SURE_MS
+          ? 'caller_speaking'
+          : undefined;
+    if (reason !== undefined) {
+      if (reason === 'caller_speaking' && !last) return false;
+      this.log('greeting_skipped', { reason });
+      return true;
+    }
+    const firstName = spokenFirstName(callerName);
+    const agentName = spokenAgentName(this.options.agentName);
+    const generationId = this.speakCue(
+      () => greetingLine({ firstName, agentName }, this.language),
+      'greeting',
+    );
+    this.log('greeting_line', {
+      generation_id: generationId,
+      caller_named: firstName !== undefined,
+    });
+    return true;
+  }
+
+  /**
    * The agent speaks first (an answered ring, ADR-024): `text` goes to the agent as the call's
    * first user turn. Ignored once any turn exists.
    */
@@ -4069,7 +4148,13 @@ export class ConversationController {
     const generationId = speech.begin(scheduler.now());
     const text = line();
     this.audibleGenerations(); // prunes generations no longer audible
-    this.generations.push({ id: generationId, text, played: false, finished: false, cue: true });
+    this.generations.push({
+      id: generationId,
+      text,
+      played: false,
+      finished: false,
+      ...(kind !== 'greeting' && { cue: true as const }),
+    });
     this.cue = { generationId, kind, line, ...(turn !== undefined && { turnId: turn.id }) };
     speech.append(generationId, text);
     speech.end(generationId);
@@ -4102,7 +4187,8 @@ export class ConversationController {
       (cue.kind !== 'ack' &&
         cue.kind !== 'progress' &&
         cue.kind !== 'heard' &&
-        cue.kind !== 'notice')
+        cue.kind !== 'notice' &&
+        cue.kind !== 'greeting')
     )
       return false;
     const { speech } = this.options;
@@ -4127,7 +4213,14 @@ export class ConversationController {
     const cue = this.cue;
     if (cue === undefined) return;
     this.cue = undefined;
-    const playedMs = this.options.speech.playedMs(cue.generationId);
+    const { speech } = this.options;
+    const playedMs = speech.playedMs(cue.generationId);
+    const { greeting } = this;
+    if (cue.kind === 'greeting' && greeting !== undefined) {
+      const { text } = greeting;
+      const chars = spokenChars(text.length, playedMs, speech.totalAudioMs(cue.generationId));
+      greeting.heard = text.slice(0, wordEnd(text, chars));
+    }
     this.generationEnded(cue.generationId, false);
     this.options.speech.cancel(reason);
     this.log('presence_cue_cut', { kind: cue.kind, reason, played_ms: playedMs });

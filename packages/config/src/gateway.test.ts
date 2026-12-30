@@ -318,6 +318,7 @@ describe('loadGatewayEnv', () => {
       SITE_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       PRESENCE_ACK: 'on',
       PRESENCE_HEARD: 'on',
+      PRESENCE_GREETING: 'on',
       SPEAKER_QUIET_DB: 0,
       SPEAKER_HOLD: 'off',
       SPEAKER_HOLD_SECOND: 'off',
@@ -579,6 +580,16 @@ describe('loadGatewayEnv', () => {
     expect(() => loadGatewayEnv(gatewayEnvFixture({ PRESENCE_CUES: 'false' }))).toThrow(
       ConfigError,
     );
+  });
+
+  it('turns the greeting on by default and off only on request (ADR-077)', () => {
+    const greeting = (value?: string) =>
+      loadGatewayEnv(gatewayEnvFixture(value === undefined ? {} : { PRESENCE_GREETING: value }))
+        .PRESENCE_GREETING;
+    expect(greeting()).toBe('on');
+    expect(greeting('')).toBe('on');
+    expect(greeting('off')).toBe('off');
+    expect(() => greeting('false')).toThrow(ConfigError);
   });
 
   it('turns the heard-line on by default and off only on request (ADR-028)', () => {

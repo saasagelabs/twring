@@ -138,7 +138,7 @@ export type AgentTextMessage = z.infer<typeof agentTextMessageSchema>;
 
 /**
  * A line Twring itself says in the agent's voice ("One moment."), sent as it starts to play, so what
- * is heard is also read. Not the agent's words: never in the transcript. Older apps drop it.
+ * is heard is also read. Not the agent's words: of these only the greeting is in the transcript. Older apps drop it.
  */
 export const agentLineMessageSchema = z.object({
   v: z.literal(1),

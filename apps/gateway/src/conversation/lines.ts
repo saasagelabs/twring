@@ -18,6 +18,10 @@ export interface Lines {
   /** The caller's words wait until the work in progress ends: they were heard (ADR-028). */
   heardWorking: string;
   stopped: string;
+  /**
+   * What the call opens with (ADR-077), before anyone spoke. Either name may be missing.
+   */
+  greeting: (firstName: string | undefined, agentName: string | undefined) => string;
   /** After an answer that broke off: says only that the rest was lost, nothing about the work. */
   replyBroken: string;
   /** After the agent sent no answer at all in time: the caller must not wait in silence. */
@@ -37,6 +41,10 @@ export interface Lines {
   approvalTimeout: string;
   approvalDenied: string;
 }
+
+/** `name` with the words around it, or nothing at all without one. */
+const lead = (before: string, name: string | undefined, after = ''): string =>
+  name === undefined ? '' : `${before}${name}${after}`;
 
 type Phrases = Record<ApprovalAction, string>;
 
@@ -164,6 +172,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Still working on it.',
     heardWorking: 'Got it, still working on it.',
     stopped: 'Okay, stopped.',
+    greeting: (name, agent) => `Hey${lead(' ', name)}${lead(", it's ", agent)}. What's up?`,
     replyBroken: 'I lost the rest of that answer.',
     noAnswer: "I didn't get an answer in time. You can ask me again.",
     agentFailed: "Something went wrong and I couldn't answer. You can ask me again.",
@@ -190,6 +199,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Sigo trabajando en ello.',
     heardWorking: 'Entendido, sigo trabajando en ello.',
     stopped: 'De acuerdo, me detengo.',
+    greeting: (name, agent) => `Hola${lead(' ', name)}${lead(', soy ', agent)}. ¿Qué tal?`,
     replyBroken: 'Lo siento, perdí el resto de esa respuesta.',
     noAnswer: 'Lo siento, la respuesta no llegó a tiempo. Puedes volver a preguntarme.',
     agentFailed: 'Lo siento, algo falló y no pude responder. Puedes volver a preguntarme.',
@@ -217,6 +227,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'अभी भी इस पर काम चल रहा है।',
     heardWorking: 'ठीक है, सुन लिया। अभी काम चल रहा है।',
     stopped: 'ठीक है, रोक दिया।',
+    greeting: (name, agent) =>
+      `नमस्ते${lead(' ', name)}${lead(', मैं ', agent, ' हूँ')}। कहिए, क्या बात है?`,
     replyBroken: 'माफ़ कीजिए, उस जवाब का बाकी हिस्सा खो गया।',
     noAnswer: 'माफ़ कीजिए, समय पर जवाब नहीं मिला। आप फिर से पूछ सकते हैं।',
     agentFailed: 'माफ़ कीजिए, कुछ गड़बड़ हो गई और जवाब नहीं मिल पाया। आप फिर से पूछ सकते हैं।',
@@ -241,6 +253,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Je suis encore dessus.',
     heardWorking: 'Bien noté, je suis encore dessus.',
     stopped: "D'accord, j'arrête.",
+    greeting: (name, agent) =>
+      `Bonjour${lead(' ', name)}${lead(", c'est ", agent)}. Je vous écoute.`,
     replyBroken: "Désolé, j'ai perdu la fin de cette réponse.",
     noAnswer: "Désolé, la réponse n'est pas arrivée à temps. Vous pouvez me redemander.",
     agentFailed:
@@ -269,6 +283,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Ich arbeite noch daran.',
     heardWorking: 'Verstanden, ich arbeite noch daran.',
     stopped: 'Okay, gestoppt.',
+    greeting: (name, agent) => `Hallo${lead(' ', name)}${lead(', hier ist ', agent)}. Was gibt es?`,
     replyBroken: 'Entschuldigung, der Rest dieser Antwort ist verloren gegangen.',
     noAnswer:
       'Entschuldigung, die Antwort kam nicht rechtzeitig. Sie können mich noch einmal fragen.',
@@ -298,6 +313,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Всё ещё работаю над этим.',
     heardWorking: 'Понятно, всё ещё работаю над этим.',
     stopped: 'Хорошо, останавливаюсь.',
+    greeting: (name, agent) =>
+      `Здравствуйте${lead(', ', name)}${lead(', это ', agent)}. Слушаю вас.`,
     replyBroken: 'Извините, остаток этого ответа потерялся.',
     noAnswer: 'Извините, ответ не пришёл вовремя. Можете спросить ещё раз.',
     agentFailed: 'Извините, произошла ошибка, и ответить не получилось. Можете спросить ещё раз.',
@@ -325,6 +342,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Ainda estou nisso.',
     heardWorking: 'Entendi, ainda estou nisso.',
     stopped: 'Certo, parei.',
+    greeting: (name, agent) => `Oi${lead(', ', name)}${lead(', aqui é ', agent)}. Tudo bem?`,
     replyBroken: 'Desculpe, perdi o resto dessa resposta.',
     noAnswer: 'Desculpe, a resposta não chegou a tempo. Você pode me perguntar de novo.',
     agentFailed:
@@ -353,6 +371,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'まだ作業中です。',
     heardWorking: '承知しました。まだ作業中です。',
     stopped: 'はい、止めました。',
+    greeting: (name, agent) =>
+      `${lead('', name, 'さん、')}こんにちは。${lead('', agent, 'です。')}ご用件をどうぞ。`,
     replyBroken: 'すみません、その回答の続きが途切れました。',
     noAnswer: 'すみません、時間内に回答が届きませんでした。もう一度聞いてください。',
     agentFailed: 'すみません、問題が起きて回答できませんでした。もう一度聞いてください。',
@@ -380,6 +400,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Ci sto ancora lavorando.',
     heardWorking: 'Capito, ci sto ancora lavorando.',
     stopped: 'Va bene, mi fermo.',
+    greeting: (name, agent) => `Ciao${lead(' ', name)}${lead(', sono ', agent)}. Come va?`,
     replyBroken: 'Scusa, ho perso il resto di quella risposta.',
     noAnswer: 'Scusa, la risposta non è arrivata in tempo. Puoi chiedermelo di nuovo.',
     agentFailed:
@@ -408,6 +429,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Ik ben er nog mee bezig.',
     heardWorking: 'Begrepen, ik ben er nog mee bezig.',
     stopped: 'Oké, gestopt.',
+    greeting: (name, agent) => `Hoi${lead(' ', name)}${lead(', met ', agent)}. Zeg het maar.`,
     replyBroken: 'Excuses, de rest van dat antwoord is verloren gegaan.',
     noAnswer: 'Excuses, het antwoord kwam niet op tijd. Je kunt het me opnieuw vragen.',
     agentFailed:
@@ -435,6 +457,7 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'Masih saya kerjakan.',
     heardWorking: 'Baik, masih saya kerjakan.',
     stopped: 'Baik, saya berhenti.',
+    greeting: (name, agent) => `Halo${lead(' ', name)}${lead(', ini ', agent)}. Ada apa?`,
     replyBroken: 'Maaf, sisa jawaban tadi terputus.',
     noAnswer: 'Maaf, jawabannya tidak datang tepat waktu. Silakan tanya lagi.',
     agentFailed: 'Maaf, ada masalah dan saya tidak bisa menjawab. Silakan tanya lagi.',
@@ -466,6 +489,8 @@ export const LINES: Record<LineLanguage, Lines> = {
     progress: 'இன்னும் அதைச் செய்துகொண்டிருக்கிறேன்.',
     heardWorking: 'சரி, கேட்டுக்கொண்டேன். இன்னும் அதைச் செய்துகொண்டிருக்கிறேன்.',
     stopped: 'சரி, நிறுத்திவிட்டேன்.',
+    greeting: (name, agent) =>
+      `வணக்கம்${lead(' ', name)}${lead(', நான் ', agent, ' பேசுகிறேன்')}. சொல்லுங்கள்.`,
     replyBroken: 'மன்னிக்கவும், அந்தப் பதிலின் மீதி கிடைக்கவில்லை.',
     noAnswer: 'மன்னிக்கவும், சரியான நேரத்தில் பதில் வரவில்லை. மீண்டும் கேட்கலாம்.',
     agentFailed: 'மன்னிக்கவும், ஏதோ தவறு நடந்ததால் பதில் சொல்ல முடியவில்லை. மீண்டும் கேட்கலாம்.',

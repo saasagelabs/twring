@@ -237,6 +237,12 @@ still working on it." once after 3 s of silence, then up to four lines that name
 and "Still working on it." at growing gaps while they wait on (ADR-028 amendment, 2026-12-29). Asking for quiet stops both until a new request is queued.
 `PRESENCE_HEARD=off` disables it.
 
+Exception (ADR-077, owner-approved): a call the person starts opens with a line of Twring's in the
+agent's voice ("Hey Gowri, it's Hermes. What's up?"), once their audio is up. No request goes to the
+agent; its first turn carries a short note that it greeted them, so it does not greet again. It is skipped
+when the caller's words come first, never said twice, and never on an answered ring, which already speaks first.
+`PRESENCE_GREETING=off` disables it.
+
 When the agent fails, Twring says why if a stable code tells it (signed out, usage limit, not started,
 computer offline, AI service problem), else that something went wrong, once per failed turn (ADR-032
 amendment, 2026-12-29).

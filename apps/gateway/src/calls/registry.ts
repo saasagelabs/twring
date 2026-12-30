@@ -63,6 +63,7 @@ export interface CallRegistryOptions {
         | 'PRESENCE_CUES'
         | 'PRESENCE_ACK'
         | 'PRESENCE_HEARD'
+        | 'PRESENCE_GREETING'
         | 'SHORT_TURN_HOLD_MS'
         | 'MIC_PROFILES'
         | 'SPEAKER_QUIET_DB'
@@ -162,6 +163,8 @@ export interface SavedAgentCall {
   sessionScope?: string;
   agentId: string;
   agentName: string;
+  /** The caller's own profile name, never the owner's, for the greeting (ADR-077). Never logged. */
+  callerName?: string;
   protocol: AgentProtocol;
   voiceId: string;
   /** The agent's words to recognise, for its STT session. */
@@ -800,6 +803,14 @@ export class CallRegistry {
       usageRates: usageRates(env),
       ...(agent?.openingTurn !== undefined && { openingTurn: agent.openingTurn }),
       ...(agent?.openingLine !== undefined && { openingLine: agent.openingLine }),
+      ...(agent !== undefined &&
+        agent.openingTurn === undefined &&
+        env.PRESENCE_CUES !== 'off' &&
+        env.PRESENCE_GREETING !== 'off' && {
+          greeting: {
+            ...(agent.callerName !== undefined && { callerName: agent.callerName }),
+          },
+        }),
       ...(agent !== undefined && { agentName: agent.agentName }),
       ...(speech?.language !== undefined && { language: speech.language }),
       presenceCues: env.PRESENCE_CUES !== 'off',

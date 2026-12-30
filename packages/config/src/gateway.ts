@@ -428,6 +428,11 @@ export const gatewayEnvSchema = z
      */
     PRESENCE_HEARD: z.enum(['on', 'off']).default('on'),
     /**
+     * Kill switch for the line a call opens with ("Hey Gowri, it's Hermes. What's up?", ADR-077).
+     * Also off when PRESENCE_CUES is off.
+     */
+    PRESENCE_GREETING: z.enum(['on', 'off']).default('on'),
+    /**
      * How many dB quieter the agent is while an Android phone plays it on the loudspeaker (ADR-015):
      * a loud agent makes the phone's echo canceller cut the caller's words short. 0 turns it off.
      */

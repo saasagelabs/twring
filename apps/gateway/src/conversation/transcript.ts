@@ -25,7 +25,7 @@ function keepStart(text: string, max: number): string {
 
 /**
  * What was said on a call, in order (ADR-050): the caller's committed turns and what the agent said
- * aloud. Twring's own lines never go in. Bounded by MAX_CALL_TRANSCRIPT_CHARS and _LINES: past
+ * aloud. Of Twring's own lines only the greeting goes in (ADR-077). Bounded by MAX_CALL_TRANSCRIPT_CHARS and _LINES: past
  * either, nothing more is added and the transcript is marked truncated. Memory only.
  */
 export class CallTranscriptBuffer {

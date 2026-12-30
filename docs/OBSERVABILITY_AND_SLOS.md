@@ -115,6 +115,14 @@ call_ended
 call_failed
 ```
 
+The greeting a call opens with (ADR-077), never its words or a name:
+
+- `greeting_line` (`generation_id`, `caller_named`: whether it had a name to use).
+- `greeting_skipped` (`reason`: `caller_speaking` when a voice was heard for the whole 6 s it waits, `turn` when the caller's words were already sent, or `call_ended` during the wait).
+- `presence_cue_cut` with `kind: greeting` and `played_ms`: the caller talked over it.
+
+It logs a `tts_first_audio` like every Twring line: leave that `generation_id` out of the agent's figures.
+
 Questions with fixed answers in chats (ADR-074), never with their words:
 
 - `choice_asked` (`agent_id`, `message_id`, `options`: how many answers it offers).

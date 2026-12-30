@@ -1821,6 +1821,8 @@ test. Plan: `private/docs/superpowers/plans/2026-11-28-android-single-audio-rout
 
 ## ADR-050: Call transcripts in chat, and captions in step with speech (2026-11-28)
 
+**Amended by ADR-077 (2026-12-30):** the greeting a call opens with is in the transcript.
+
 ### Context
 
 Owner request, 2026-11-28. Long answers on the call screen could not be read: the agent writes much
@@ -3240,3 +3242,47 @@ message: "Listen" stood under each agent reply. All three belong in the menu a l
 
 Only the 500 newest starred messages of a chat are safe from the 2,000 message limit. Stars are not encrypted: the server knows
 which message was starred and when, never more than it knows of the message itself.
+
+## ADR-077: A call opens with a greeting in the agent's voice (2026-12-30)
+
+**Status:** Accepted for staging.
+
+**Amends:** ADR-050 (the greeting is the one line of Twring's that goes in the call transcript)
+
+### Context
+
+Owner: "when user calls the agent, the agent must speak out first". A call was silent until the person
+said something, so nobody could tell whether it worked.
+
+### Decision
+
+- Twring says one short line itself, in the agent's voice: "Hey Gowri, it's Hermes. What's up?". It is a
+  fixed line per language, not a request to the agent, so it is instant and costs no agent turn.
+- The name is the first word of the caller's own profile name; on a shared agent the caller's, never the
+  owner's. A name that is missing, an email, has digits or odd characters, is one initial or is very long
+  is left out. The agent's saved name is cleaned of controls, markup and symbols, and bounded.
+- It waits like an answered ring's opening: gateway ready, phone in the call, its audio flowing for 1 s,
+  or 1.5 s without any. A phone that drops before the line starts that wait again when it is back.
+- Said once per call, never once the caller's words were sent. While a voice (or a noise like one) is
+  heard it waits, looked at every 500 ms for about 6 s, then given up. Never with an opening turn
+  (answered ring, demo line, test ring) or on a line without a saved agent.
+- It can be talked over like Twring's other lines. Its echo counts for 500 ms after it ends, as an
+  answer's does, not the 1 s of the other lines: no work is open behind it, and "hey, what's up" said
+  back is the caller's.
+- The agent's first turn starts with a fixed note that it greeted the caller, only when they heard some
+  of the line. The note has no name: on a shared agent it would go to the owner's computer. It is not in captions, the transcript or later turns. A turn that follows one with no answer
+  heard or finished (merged, superseded, failed) carries it again.
+- It starts no voice minutes, is no agent turn, and is not in the agent's latency.
+- In the call transcript it is the agent's first line, once the caller has said something: without it
+  their first words answer nothing. A call with only the greeting still has no transcript.
+
+### Consequences
+
+The caller's first name is sent to the voice provider (Deepgram, Cartesia or xAI) as part of the line.
+Neither name is logged, and the agent is not given the caller's. The line's characters count in voice usage, also on
+calls the agent never answers, which use none of the plan's minutes. An agent that titles its session by
+the first message shows the note there.
+
+### Migration / rollback
+
+Set `PRESENCE_GREETING=off` in `gateway.env` and restart the gateway; `PRESENCE_CUES=off` turns it off too.
