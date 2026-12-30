@@ -515,8 +515,7 @@ export async function buildApp(options: RelayAppOptions): Promise<FastifyInstanc
     };
   });
 
-  // The server deletes itself (`twring uninstall`): the install, its phones, usage, call records
-  // and its address's email send records.
+  // The server deletes itself (`twring uninstall`): the install, its phones, usage and call records.
   /** One deletion for the server's own request and an operator's privacy request alike. */
   const deleteInstall = async (installId: string) => {
     if (audioRooms !== undefined) {
@@ -543,10 +542,10 @@ export async function buildApp(options: RelayAppOptions): Promise<FastifyInstanc
   // Privacy requests (Twring's operations notes, private): the operator deletes by server or by email.
   app.delete<{ Params: { id: string } }>('/v1/admin/installs/:id', async (request, reply) => {
     requireAdmin(request);
-    if (store.findById(request.params.id) === undefined) {
-      throw new RelayError(404, 'not_found', 'No such install.');
-    }
-    await deleteInstall(request.params.id);
+    const install = store.findById(request.params.id);
+    if (install === undefined) throw new RelayError(404, 'not_found', 'No such install.');
+    await deleteInstall(install.id);
+    store.forgetEmailSends(install.email);
     request.log.info(
       { event: 'install_deleted_by_admin', install_id: request.params.id },
       'install deleted',

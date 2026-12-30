@@ -1220,8 +1220,9 @@ only Twring's app keys can do.
 - `/v1/server` `ring_service` gains state `unregistered` (no `paid_until`) when the relay answers
   401: the registration was deleted (often `twring uninstall` on a machine the server moved from).
   The gateway logs a warning at most hourly; `twring register` registers the same server key again.
-  The relay keeps only a SHA-256 of each address in `email_sends` (pruned after a day, and with the
-  install on deletion).
+  The relay keeps only a SHA-256 of each address in `email_sends`, pruned after a day.
+  Amended 2026-12-31: these stay when a server deletes itself (before, they went with it), so that
+  registering again does not reset the email limits. A privacy request to Twring drops them at once.
 - Twring operates the relay and its LiveKit webhooks; a missing webhook logs
   `audio_webhooks_missing`.
 - The app side (pairing, "Use my own server", the yearly charge) is Plan B, coming with the app

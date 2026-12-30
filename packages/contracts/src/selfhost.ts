@@ -397,8 +397,8 @@ export const relayInstallAddressRequestSchema = z
 export const relayInstallAddressResponseSchema = z.object({ address: z.string() });
 
 /**
- * `DELETE /v1/installs/self` (relay key, no body): deletes this install with its phones, usage,
- * call audio records and email send records; 204. Run by `twring uninstall`.
+ * `DELETE /v1/installs/self` (relay key, no body): deletes this install with its phones, usage and
+ * call audio records; 204. Run by `twring uninstall`. A hash of its email address stays for a day.
  */
 export const RELAY_DELETE_INSTALL_PATH = '/v1/installs/self';
 

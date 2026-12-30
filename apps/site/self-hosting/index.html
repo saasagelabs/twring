@@ -85,14 +85,14 @@ curl -fsSL https://twring.com/install.sh | sudo -E sh</code></pre>
 
       <h2>What Twring receives from your server</h2>
       <ul>
-        <li>The email address you give at install, to confirm the server is yours and to tell you about changes, and whether you want news.</li>
+        <li>The email address you give at install, to confirm the server is yours, to tell you about changes and to know who uses the ring service, and whether you want news.</li>
         <li>Your server's address, so the ring service can check it can be reached.</li>
         <li>Your phones' push tokens, so Apple and Google can deliver rings.</li>
-        <li>Counts of rings, notifications and call minutes, so the ring service can keep fair limits.</li>
+        <li>Counts of rings, notifications and call minutes, so the ring service can keep fair limits and we can see how much each server uses it.</li>
         <li>Notification contents sealed on your server for your phone. Twring passes them on and can't read them.</li>
         <li>If your server uses Twring's audio service (common in sandboxes), call audio passes through it, encrypted in transit, and is never stored. Twring keeps a record of each call's time and length for 90 days.</li>
       </ul>
-      <p>Everything else stays on your server: your agents, chats, files, people and phones, and your speech key. Twring keeps what it receives while your server is registered. Running <code>twring uninstall</code> deletes it from the ring service too, or write to <a href="mailto:support@twring.com">support@twring.com</a>. The <a href="/privacy">privacy notice</a> has the details.</p>
+      <p>Everything else stays on your server: your agents, chats, files, people and phones, and your speech key. Twring keeps what it receives while your server is registered. Running <code>twring uninstall</code> deletes it from the ring service too (a scrambled form of the email address stays for one day, for our email limits), or write to <a href="mailto:support@twring.com">support@twring.com</a>. The <a href="/privacy">privacy notice</a> has the details.</p>
 
       <h2>Sharing agents with your team</h2>
       <p>Agents are shared only if you choose to. A shared agent runs as the login that linked it, so people you add can ask it to read files and use anything it can use without asking. Use a separate login for shared agents, with no keys or personal files. Each person has their own conversation, but whoever runs the computer can read them all, and the agent's own memory is shared. The <a href="/self-hosting/guide/#memory">guide</a> explains how.</p>
