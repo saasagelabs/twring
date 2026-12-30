@@ -22,7 +22,7 @@
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="stylesheet" href="/assets/site.css?v=12">
+<link rel="stylesheet" href="/assets/site.css?v=13">
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -34,7 +34,7 @@
    "headline": "Codex notifications on your phone: three ways compared",
    "description": "Get told on your phone when Codex finishes or needs approval: the ChatGPT app, a free ntfy push from a hook, or a Twring ring. Setup steps for each.",
    "datePublished": "2026-12-28",
-   "dateModified": "2026-12-28",
+   "dateModified": "2026-12-30",
    "inLanguage": "en",
    "image": "https://twring.com/media/twring-in-30-seconds.jpg",
    "author": {
@@ -106,7 +106,7 @@
      "name": "Can Codex call me when it's done?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes, with Twring. Codex can ring your phone full screen after each turn, or only when you ask it to in a Twring call or chat. You can then call Codex and talk about the result."
+      "text": "Yes, with Twring. Codex can ring your phone full screen after each turn in your terminal, or when it finishes something you asked on a call and then hung up. You can then call Codex and talk about the result."
      }
     }
    ]
@@ -125,6 +125,7 @@
       <span class="wordmark">twring</span>
     </a>
     <nav class="nav-links" id="navLinks" aria-label="Site">
+      <a href="/agents/">Agents</a>
       <a href="/#how">How it works</a>
       <a href="/#ring">Rings</a>
       <a href="/#faq">FAQ</a>
@@ -153,7 +154,7 @@
   <thead><tr><th></th><th>ChatGPT app</th><th>ntfy and a hook</th><th>Twring ring</th></tr></thead>
   <tbody>
     <tr><td>What you get</td><td>A notification in the ChatGPT app</td><td>A push in the ntfy app</td><td>A full-screen ring, even on a locked phone, or a chat message</td></tr>
-    <tr><td>When Codex finishes</td><td>Yes</td><td>Yes, after each turn</td><td>Yes, after each turn, or when you ask it to</td></tr>
+    <tr><td>When Codex finishes</td><td>Yes</td><td>Yes, after each turn</td><td>Yes, after each turn, or when it finishes after you hang up</td></tr>
     <tr><td>When Codex needs approval</td><td>Yes</td><td>Yes, with a second hook</td><td>No</td></tr>
     <tr><td>Approve from the phone</td><td>Yes</td><td>No</td><td>No</td></tr>
     <tr><td>What you need</td><td>The ChatGPT desktop app on a Mac or Windows PC that stays awake, and the ChatGPT app</td><td>The ntfy app and one line of settings</td><td>The Twring app and its small tool on your computer</td></tr>
@@ -190,7 +191,7 @@
 <p>Then run <code>/hooks</code> in Codex and trust it: Codex skips new hooks until you review them. The hook only tells you. The approval still waits on your computer.</p>
 
 <h2>Twring: your phone rings, and you can talk to Codex</h2>
-<p><a href="/codex/">Connect Codex to Twring</a>, then ask it in a call or chat to "ring me when the build finishes". To be rung after every turn, run this in the folder with Twring's tool:</p>
+<p><a href="/codex/">Connect Codex to Twring</a>, then call it, ask your question and hang up: your phone rings when the answer is ready. To be rung after every turn in your terminal, run this in the folder with Twring's tool:</p>
 <pre><code>node twring-connect.mjs hooks install codex --on-turn-complete</code></pre>
 <p>It uses the same <code>notify</code> setting, so pick this or the ntfy line, not both. The start of Codex's reply becomes the reason you see. Add <code>--message</code> to get a chat message instead of a ring, which suits short turns better.</p>
 <p>The limit: Twring doesn't ring for Codex's approval prompts, and you can't approve them from the phone. On a Twring call Codex runs read-only, unless you let it write to its folder.</p>
@@ -216,7 +217,7 @@
       <details><summary>Can Codex send a notification to my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. The ChatGPT app on iOS and Android can notify you when a task on a connected computer finishes or needs you. The Codex CLI's own alerts appear in your terminal, but it can also run a command after each turn, and that command can send a push or ring your phone.</p></div></details>
       <details><summary>Can I approve a Codex command from my phone?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, in the ChatGPT app, once it is connected to the ChatGPT desktop app on your Mac or Windows PC. An ntfy push or a Twring ring tells you, but doesn't approve anything.</p></div></details>
       <details><summary>How do I know when Codex is waiting for approval?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Codex's notify setting runs only when a turn completes. For approvals, add a PermissionRequest hook, which Codex runs when it is about to ask. Then trust it with /hooks, because Codex skips new hooks until you do.</p></div></details>
-      <details><summary>Can Codex call me when it's done?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, with Twring. Codex can ring your phone full screen after each turn, or only when you ask it to in a Twring call or chat. You can then call Codex and talk about the result.</p></div></details>
+      <details><summary>Can Codex call me when it's done?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, with Twring. Codex can ring your phone full screen after each turn in your terminal, or when it finishes something you asked on a call and then hung up. You can then call Codex and talk about the result.</p></div></details>
     </div>
   </article>
 </main>
@@ -231,7 +232,7 @@
       </div>
       <nav class="foot-links" aria-label="Footer">
         <div><b>Product</b><a href="/#how">How it works</a><a href="/#ring">Rings</a><a href="/pricing/">Pricing</a><a href="/compare/">Compare</a><a href="/blog/">Blog</a><a href="/#faq">FAQ</a></div>
-        <div><b>Agents</b><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
+        <div><b>Agents</b><a href="/agents/">Connect your agent</a><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
         <div><b>Help</b><a href="/about/">About</a><a href="/support/">Support</a><a href="/security/">Security</a><a href="/changelog/">Changelog</a><a href="/downloads/">Downloads</a><a href="/self-hosting/">Run your own server</a></div>
         <div><b>Contact</b><a href="mailto:support@twring.com">support@twring.com</a><a href="mailto:hello@twring.com">hello@twring.com</a><a href="https://x.com/rishflips" rel="me">X: @rishflips</a></div>
         <div><b>Legal</b><a href="/privacy">Privacy</a><a href="/terms/">Terms</a><a href="/account-deletion">Delete your account</a></div>
@@ -241,6 +242,6 @@
   </div>
 </footer>
 
-<script src="/assets/site.js?v=2"></script>
+<script src="/assets/site.js?v=3"></script>
 </body>
 </html>

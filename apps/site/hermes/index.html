@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Call your Hermes agent from your phone | Twring</title>
-<meta name="description" content="Talk to your own Hermes agent in a live call from iPhone or Android, approve its commands from your phone, and let it ring or message you.">
+<meta name="description" content="Connect Hermes to your phone with the Twring plugin: talk to it in a live call, approve its commands by voice, and let it ring you when a job is done.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
 <link rel="canonical" href="https://twring.com/hermes/">
@@ -12,7 +12,7 @@
 <meta property="og:url" content="https://twring.com/hermes/">
 <meta property="og:site_name" content="Twring">
 <meta property="og:title" content="Call your Hermes agent from your phone | Twring">
-<meta property="og:description" content="Talk to your own Hermes agent in a live call from iPhone or Android, approve its commands from your phone, and let it ring or message you.">
+<meta property="og:description" content="Connect Hermes to your phone with the Twring plugin: talk to it in a live call, approve its commands by voice, and let it ring you when a job is done.">
 <meta property="og:image" content="https://twring.com/media/twring-in-30-seconds.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="720">
@@ -21,7 +21,7 @@
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="stylesheet" href="/assets/site.css?v=12">
+<link rel="stylesheet" href="/assets/site.css?v=13">
 <script type="application/ld+json">
 {
  "@context": "https://schema.org",
@@ -29,10 +29,10 @@
   {
    "@type": "WebPage",
    "@id": "https://twring.com/hermes/",
-   "dateModified": "2026-12-21",
    "url": "https://twring.com/hermes/",
    "name": "Call your Hermes agent from your phone | Twring",
-   "description": "Talk to your own Hermes agent in a live call from iPhone or Android, approve its commands from your phone, and let it ring or message you.",
+   "description": "Connect Hermes to your phone with the Twring plugin: talk to it in a live call, approve its commands by voice, and let it ring you when a job is done.",
+   "dateModified": "2026-12-30",
    "isPartOf": {
     "@id": "https://twring.com/#site"
    },
@@ -51,6 +51,12 @@
      {
       "@type": "ListItem",
       "position": 2,
+      "name": "Agents",
+      "item": "https://twring.com/agents/"
+     },
+     {
+      "@type": "ListItem",
+      "position": 3,
       "name": "Hermes",
       "item": "https://twring.com/hermes/"
      }
@@ -63,10 +69,34 @@
    "mainEntity": [
     {
      "@type": "Question",
+     "name": "Is there an official Hermes mobile app?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes. Nous Research's Hermes Mobile is on iPhone and Android, with chat, live voice, and notifications you can reply to or approve from. Twring is a separate app: it adds a full-screen ring from Hermes, approval questions by voice or tap, and calls to Claude Code and Codex in the same place."
+     }
+    },
+    {
+     "@type": "Question",
      "name": "Doesn't Hermes already have a voice mode?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Yes. Nous Research's Hermes app for iPhone has hands-free live voice and lets you approve from its notifications, and Hermes can also talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a live call with Hermes on Android or iPhone, its approval questions wherever Hermes asks, and a full-screen ring when Hermes needs you, even on a locked phone."
+      "text": "Yes. Hermes Mobile has hands-free live voice, and Hermes can also talk in a Discord voice channel, in the terminal, and with spoken replies in Telegram. Twring adds a phone call you can start or receive, even on a locked phone."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Do I need to open a port or set up Tailscale?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "No. The plugin connects out from your computer to Twring, so nothing on your computer is opened to the internet. Your phone only needs an internet connection."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Which version of Hermes do I need?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Hermes 0.23.1 or newer, for version 0.3.1 of the Twring plugin."
      }
     },
     {
@@ -83,6 +113,14 @@
      "acceptedAnswer": {
       "@type": "Answer",
       "text": "No. Only you can approve, by voice or tap on your phone or at the computer, through Hermes's own approval system. If you don't answer, the answer is no."
+     }
+    },
+    {
+     "@type": "Question",
+     "name": "Can Hermes send me files?",
+     "acceptedAnswer": {
+      "@type": "Answer",
+      "text": "Yes, once you turn it on with hermes twring files on. It can then send photos, PDFs and text files up to 10 MB each to your Twring chat. It's off to start with. Files you send to Hermes from the chat work either way."
      }
     },
     {
@@ -117,6 +155,7 @@
       <span class="wordmark">twring</span>
     </a>
     <nav class="nav-links" id="navLinks" aria-label="Site">
+      <a href="/agents/">Agents</a>
       <a href="/#how">How it works</a>
       <a href="/#ring">Rings</a>
       <a href="/#faq">FAQ</a>
@@ -133,72 +172,124 @@
 
 <main id="main" class="page">
   <div class="wrap">
-    <h1>Call your Hermes. Hermes calls you.</h1>
-    <p class="lead">Twring is in the <a href="https://hermes-agent.nousresearch.com/marketplace/twring">Hermes plugin catalog</a>. Install it, and you can talk to your own Hermes in a live call from your phone, answer its approval questions from your phone, and get a ring or a message when it needs you.</p>
+    <p class="post-meta agent-top"><img src="/assets/logos/hermes.webp" width="28" height="28" alt=""><a href="/agents/">All agents</a> · Checked on <time datetime="2026-12-30">30 December 2026</time></p>
+    <h1>Call your Hermes agent. Let it call you.</h1>
+    <p class="lead">With the Twring plugin, you talk to your own Hermes in a live call from iPhone or Android, approve its commands by voice or tap, and get a ring when it needs you.</p>
     <p class="hero-ctas"><a class="btn btn-primary" href="/join/">Get Twring</a></p>
-
+    <nav class="jump" aria-label="On this page"><a href="#connect">Connect it</a><a href="#glance">At a glance</a><a href="#approve">Approvals</a><a href="#ring">Rings</a><a href="#compare">Compare</a><a href="#commands">Commands</a><a href="#fix">Fixes</a><a href="#questions">Questions</a></nav>
     <div class="prose prose-tight">
-<h2>Set it up</h2>
+<h2 id="connect">Connect Hermes to your phone</h2>
+<p>You need Hermes 0.23.1 or newer on your computer or server. Twring is in the <a href="https://hermes-agent.nousresearch.com/marketplace/twring">Hermes plugin catalog</a>, so there is nothing else to download there.</p>
 <ol>
-  <li><a href="/join/">Get Twring</a> and install Twring on your iPhone or Android phone.</li>
-  <li>On the computer or server where Hermes runs:<pre><code>hermes plugins install twring
-hermes twring link</code></pre>In the app, tap <strong>Connect Agent</strong>, <strong>On my computer or server</strong>, <strong>Scan a code on my computer</strong>, and scan the code it shows.</li>
-  <li>Start the Hermes gateway, so your phone can reach Hermes:<pre><code>hermes gateway</code></pre>Hermes appears in the app. Press <strong>Call</strong>.</li>
+  <li><strong>Install the app.</strong> <a href="/join/">Join with your email</a>. On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android it's an app file from twring.com, not from Google Play. Sign in with the email you joined with.</li>
+  <li><strong>Add the plugin.</strong> On the computer or server where Hermes runs:<pre><code>hermes plugins install twring</code></pre><pre><code>hermes twring link</code></pre>It asks whether to approve Hermes's commands from your phone. Press Enter for yes.</li>
+  <li><strong>Scan the code.</strong> In the app, tap <strong>Connect Agent</strong>, <strong>On my computer or server</strong>, <strong>Scan a code on my computer</strong>, and scan the code Hermes shows. No camera handy? Type the code.</li>
+  <li><strong>Start the Hermes gateway</strong>, the part of Hermes that talks to phones and chat apps, and leave it running:<pre><code>hermes gateway</code></pre></li>
+  <li><strong>Press Call.</strong> Hermes is now in your list of agents.</li>
 </ol>
+<div class="shots shots-2">
+  <figure><img src="/assets/app/connect.webp" width="600" height="1334" alt="Twring app screen asking where your agent runs, with On my computer or server selected" loading="lazy" decoding="async"><figcaption>Step 3: choose where it runs</figcaption></figure>
+  <figure><img src="/assets/app/call-hermes.webp" width="600" height="1334" alt="Example call with Hermes in the Twring app, with captions, mute, end and audio buttons" loading="lazy" decoding="async"><figcaption>Step 5: an example call</figcaption></figure>
+</div>
+<p>Already run Hermes through Twring's computer program, <code>twring-connect.mjs</code>? Stop it before linking the plugin. Otherwise the app shows two "Hermes" agents.</p>
 
-<h2>What happens on a call</h2>
-<ul>
-  <li>Your words reach Hermes as a message, with its own model, memory, tools and permissions. Twring speaks its answer as it streams in.</li>
-  <li>Talk over Hermes at any time: its voice stops at once. Ask something new and it stops the old run and answers you. Hang up and it keeps working.</li>
-  <li>Typed messages and spoken turns reach the same Hermes conversation.</li>
-</ul>
-
-<h2>Approvals by voice or tap</h2>
-<p>When Hermes needs your OK for a risky command, the request appears on your phone, wherever Hermes asked: the terminal, Telegram, a scheduled job or a call. Say yes or no, or tap. The answer goes through Hermes's own approval system, and silence means no.</p>
-<p><code>hermes twring link</code> asks whether to approve from your phone (press Enter for yes). A very long command, a Hermes chat you set to private in Twring, or a Twring server that can't be reached goes back to Hermes's own prompt at the computer. Up to three approvals wait on your phone at once; more wait at the computer. An approval still waiting when you hang up a call is denied.</p>
-
-<h2>Hermes rings or messages you from anywhere</h2>
-<p>From any chat, the terminal or a scheduled job, Hermes can send a message to your Twring chat or ring your phone when it is waiting on you, has finished something long, or hit a problem. If the ring can't get through (quiet hours, Do Not Disturb, the hourly limit), the news is still in your Twring chat. If Hermes asks for your OK at the computer and nobody answers for a minute, your phone rings once. A scheduled job that stops on an error tells you too.</p>
-
-<h2>It rings you</h2>
-<p>Deliver any Hermes scheduled job to <code>twring</code>. Its result lands in your Twring chat, and your phone rings with its first sentence. Set <code>TWRING_RING_ON_DELIVERY=false</code> to get a notification instead of a ring.</p>
-<p>Hang up while Hermes is still working, and the rest of its answer reaches your chat, with a ring if your Twring settings allow. <a href="/agent-calls-you/">How rings work</a> covers quiet hours, limits and declining with a reply.</p>
-
-<h2>Hermes's own voice, agentring or Twring?</h2>
-<p>Hermes already talks: in Nous Research's own Hermes app, in a Discord voice channel, in the terminal, and with voice notes in Telegram. agentring is another phone app that works with Hermes. Here is how the three compare.</p>
+<h2 id="glance">At a glance</h2>
 <table>
-  <thead><tr><th></th><th>Hermes's own voice</th><th>agentring</th><th>Twring</th></tr></thead>
   <tbody>
-    <tr><td>Where you talk</td><td>Nous Research's Hermes app on iPhone (live voice), a Discord voice channel, the terminal, or voice notes in Telegram</td><td>The agentring app on Android or iPhone</td><td>The Twring app on Android or iPhone</td></tr>
-    <tr><td>Who speaks on a call</td><td>Hermes, with the speech services you choose (free defaults need no key)</td><td>A realtime voice AI (Gemini Live by default), which asks Hermes for help</td><td>Hermes. Twring turns your speech into text and reads Hermes's reply as it streams in</td></tr>
-    <tr><td>Hermes rings your phone</td><td>Not described. The Hermes app sends notifications you can reply to or approve from; an optional Hermes skill places phone calls through Twilio, Bland.ai or Vapi</td><td>Yes, like a real call, even when the phone is locked</td><td>Yes, full screen, even when the phone is locked, from any chat, the terminal or a scheduled job</td></tr>
-    <tr><td>Setup</td><td>The Hermes app (iOS 26 or newer), connected over home Wi-Fi, Tailscale, HTTPS or SSH; or your own Discord bot through the Hermes gateway</td><td><code>agentring connect hermes</code>, with an agentring.io account or your own relay</td><td><code>hermes plugins install twring</code>, then <code>hermes twring link</code></td></tr>
-    <tr><td>Price</td><td>Free, plus any paid speech service you pick</td><td>Hosted free plan with 10 call minutes a month; free without limits on your own relay</td><td>Free plan with 15 voice minutes a month; Plus and Pro from 1 February 2027, free with a daily limit until then</td></tr>
+    <tr><th scope="row">Your phone</th><td>iPhone or Android</td></tr>
+    <tr><th scope="row">Where Hermes runs</th><td>On your own computer or server, while <code>hermes gateway</code> is running</td></tr>
+    <tr><th scope="row">What it can do on a call</th><td>Everything it normally can, under its own permissions</td></tr>
+    <tr><th scope="row">When it starts speaking</th><td>As the answer streams in, word by word</td></tr>
+    <tr><th scope="row">Rings your phone</th><td>Yes: from any chat, the terminal or a scheduled job</td></tr>
+    <tr><th scope="row">Approving commands</th><td>By voice or tap on your phone. Silence means no</td></tr>
+    <tr><th scope="row">Whose model</th><td>Your own Hermes, with the model you chose</td></tr>
+    <tr><th scope="row">Phone number</th><td>None needed. It's an internet call</td></tr>
   </tbody>
 </table>
-<ul>
-  <li><strong>Hermes's own voice</strong> suits you if you want Nous Research's own app on a recent iPhone, or already run Hermes in Discord or at the terminal, and don't need Hermes to ring you.</li>
-  <li><strong>agentring</strong> suits you if you want a voice AI to talk things through and check with Hermes, or want to run its relay yourself.</li>
-  <li><strong>Twring</strong> suits you if you want Hermes itself on a live call from Android or iPhone, Hermes's approval questions on your phone, and rings when its jobs end.</li>
-</ul>
-<p>Hermes facts are from its <a href="https://hermesagent.com/docs/user-guide/features/voice-mode">voice mode guide</a>, <a href="https://hermesagent.com/docs/user-guide/skills/optional/productivity/productivity-telephony">telephony skill</a> and <a href="https://apps.apple.com/app/id6807440627">App Store listing</a>, and agentring facts from its <a href="https://github.com/mutonby/agentring">README</a>, checked on 21 December 2026. Products change quickly, so check before you decide. <a href="/vs/agentring/">Twring vs agentring</a> goes deeper.</p>
-<h2>Handy commands</h2>
-<ul>
-  <li><code>hermes twring status</code> shows whether this computer is linked.</li>
-  <li><code>hermes twring approvals on</code>, <code>off</code> or <code>status</code> turns approving from your phone on or off, or shows which is set.</li>
-  <li><code>hermes twring unlink</code> forgets the link on this computer. Then delete Hermes in the app too.</li>
-  <li><code>hermes twring link --server https://your-twring-server</code> links to <a href="/self-hosting/">your own Twring server</a> instead.</li>
-</ul>
-<p>Already run Hermes through Twring's computer program, <code>twring-connect.mjs</code>? Stop it before linking the plugin. Otherwise the app shows two "Hermes" agents.</p>
-<p>The <a href="/blog/hermes-agent-phone-call/">Hermes guide</a> walks through setup and scheduled jobs in more detail, and the <a href="https://github.com/saasagelabs/twring/tree/main/integrations/hermes">plugin's README</a> lists exactly what it sends to Twring.</p>
-<p>Twring also works with <a href="/claude-code/">Claude Code</a> and <a href="/codex/">Codex</a>, and any agent you can reach at its own web address. AI apps like Claude and ChatGPT can <a href="/connector/">ring and message you</a> too.</p>
 
-      <h2>Questions</h2>
+<h2 id="call">What a call is like</h2>
+<ul>
+  <li><strong>It's your Hermes.</strong> Your words reach it as a message, with its own model, memory, tools and permissions.</li>
+  <li><strong>Talk over it.</strong> Its voice stops at once. Ask something new and it stops the old work and answers you.</li>
+  <li><strong>Hang up if it's slow.</strong> It keeps working, and the rest of its answer reaches your chat, with a ring if your Twring settings allow.</li>
+  <li><strong>Type or talk.</strong> Both reach the same Hermes conversation. You can attach up to five photos, PDFs or text files to a message.</li>
+</ul>
+<h3>Things to say</h3>
+<ul>
+  <li>"What's on today, and what needs me first?"</li>
+  <li>"Research three hotels near the venue and message me the list."</li>
+  <li>"Every weekday at eight, send my morning summary to Twring."</li>
+  <li>"Ring me if the server goes down again."</li>
+</ul>
+
+<h2 id="approve">Approve Hermes's commands from your phone</h2>
+<p>When Hermes needs your OK for a risky command, the request appears on your phone, wherever Hermes asked: the terminal, Telegram, a scheduled job or a call. Say yes or no, or tap. The answer goes through Hermes's own approval system, and silence means no.</p>
+<ul>
+  <li><strong>Turn it on or off</strong> any time with <code>hermes twring approvals on</code> or <code>hermes twring approvals off</code>.</li>
+  <li><strong>Some requests stay at the computer:</strong> a command over 500 characters, a chat you set to private in Twring, or a moment when Twring can't be reached.</li>
+  <li><strong>Up to three wait on your phone</strong> at once. One still waiting when you hang up a call is denied.</li>
+</ul>
+<p><a href="/blog/approve-agent-actions-by-voice/">More on approving by voice</a>.</p>
+
+<h2 id="ring">Let Hermes ring you</h2>
+<div class="shots shots-1">
+  <figure><img src="/assets/app/ring-hermes.webp" width="600" height="1334" alt="Example Twring ring from Hermes on Android, with the reason and Decline and Answer buttons" loading="lazy" decoding="async"><figcaption>An example ring on Android</figcaption></figure>
+</div>
+<p>Each ring shows a short reason and fills the screen, even on a locked phone. Hermes can ring you when:</p>
+<ul>
+  <li><strong>You ask.</strong> From any chat, the terminal or a scheduled job: "ring me when it's done".</li>
+  <li><strong>A scheduled job finishes.</strong> Set the job to deliver to <code>twring</code>. The result lands in your chat and your phone rings with its first sentence. For a notification instead, set <code>TWRING_RING_ON_DELIVERY=false</code>.</li>
+  <li><strong>It's waiting for your OK</strong> at the computer and nobody answers for a minute.</li>
+  <li><strong>A scheduled job stops</strong> on an error.</li>
+</ul>
+<p>If a ring can't get through (quiet hours, Do Not Disturb, the hourly limit), the news is still in your Twring chat. <a href="/agent-calls-you/">How rings work</a>.</p>
+
+<h2 id="compare">Every way to talk to Hermes from your phone</h2>
+<table>
+  <thead><tr><th></th><th>How you talk</th><th>Rings your phone</th><th>Setup</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><a href="https://hermesagent.com/mobile">Hermes Mobile</a> (Nous Research)</th><td>Chat and live voice in the official app, on iPhone and Android</td><td>Its store pages describe notifications you can reply to or approve from, not rings</td><td>Hermes Cloud, or your own Hermes over home Wi-Fi, Tailscale, HTTPS or SSH</td></tr>
+    <tr><th scope="row"><a href="https://hermesagent.com/docs/user-guide/features/voice-mode">Discord or Telegram</a></th><td>A Discord voice channel, or spoken replies in Telegram</td><td>Not described</td><td>Your own bot, through the Hermes gateway</td></tr>
+    <tr><th scope="row"><a href="https://hermes-agent.nousresearch.com/marketplace/call-me">/call-me</a> plugin</th><td>Text Hermes in its app. On a call it reads Hermes's text and sends back your answer as text</td><td>Yes, with an incoming-call screen</td><td>Its phone app, then its Hermes plugin</td></tr>
+    <tr><th scope="row"><a href="https://github.com/mutonby/agentring">agentring</a></th><td>A realtime voice AI talks to you and asks Hermes for help</td><td>Yes, like a real call</td><td>An agentring.io account or your own relay</td></tr>
+    <tr><th scope="row">Twring</th><td>A live call with Hermes itself, or typed chat</td><td>Yes, full screen, even on a locked phone</td><td>The Twring plugin, or your own Twring server</td></tr>
+  </tbody>
+</table>
+<p><strong>Which one?</strong> For chat, files and managing Hermes from your phone, start with the official app: connecting it to your own Hermes is free. Choose Twring if you want Hermes to ring you, want its approval questions by voice, or also use Claude Code or Codex. You can use both. <a href="/vs/agentring/">Twring vs agentring</a> goes deeper.</p>
+
+<h2 id="commands">Handy commands</h2>
+<table>
+  <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><code>hermes twring status</code></th><td>Shows whether this computer is linked</td></tr>
+    <tr><th scope="row"><code>hermes twring approvals status</code></th><td>Shows whether approvals go to your phone</td></tr>
+    <tr><th scope="row"><code>hermes twring files on</code></th><td>Lets Hermes send photos, PDFs and text files to your chat. Off to start with</td></tr>
+    <tr><th scope="row"><code>hermes twring unlink</code></th><td>Forgets the link on this computer. Then delete Hermes in the app too</td></tr>
+    <tr><th scope="row"><code>hermes twring link --server https://your-twring-server</code></th><td>Links to <a href="/self-hosting/">your own Twring server</a> instead</td></tr>
+  </tbody>
+</table>
+
+<h2 id="fix">If something doesn't work</h2>
+<ul>
+  <li><strong>Hermes shows as offline.</strong> Check that the computer is awake and <code>hermes gateway</code> is still running, then run <code>hermes twring status</code>.</li>
+  <li><strong>You see two Hermes agents.</strong> The older computer program is still running next to the plugin. Stop it, then delete the extra one in the app.</li>
+  <li><strong>A command isn't on your phone.</strong> It may be too long to show, or approvals may be off. Look for Hermes's own prompt at the computer.</li>
+  <li><strong>It can't hear you.</strong> Allow the microphone for Twring in your phone's settings. On a call, the audio button switches between phone, speaker and Bluetooth.</li>
+  <li><strong>It didn't ring.</strong> <a href="/support/phone-did-not-ring/">Go through each check in order</a>: notifications, quiet hours, same account, and the limit of 6 rings an hour for each agent.</li>
+</ul>
+<p>Still stuck? See <a href="/support/">support</a>. A person reads every email to support@twring.com.</p>
+<p>The <a href="/blog/hermes-agent-phone-call/">Hermes guide</a> covers scheduled jobs in more detail, and the <a href="https://github.com/saasagelabs/twring/tree/hermes-v0.3.1/integrations/hermes">plugin's README</a> lists exactly what it sends to Twring. Use more than one agent? You can connect <a href="/claude-code/">Claude Code</a> and <a href="/codex/">Codex</a> to the same app. <a href="/agents/">See every agent</a>.</p>
+
+      <h2 id="questions">Questions</h2>
     </div>
     <div class="faq faq-tight">
-      <details><summary>Doesn't Hermes already have a voice mode?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Nous Research's Hermes app for iPhone has hands-free live voice and lets you approve from its notifications, and Hermes can also talk in a Discord voice channel, in the terminal, and with voice notes in Telegram. Twring adds a live call with Hermes on Android or iPhone, its approval questions wherever Hermes asks, and a full-screen ring when Hermes needs you, even on a locked phone.</p></div></details>
+      <details><summary>Is there an official Hermes mobile app?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Nous Research's Hermes Mobile is on iPhone and Android, with chat, live voice, and notifications you can reply to or approve from. Twring is a separate app: it adds a full-screen ring from Hermes, approval questions by voice or tap, and calls to Claude Code and Codex in the same place.</p></div></details>
+      <details><summary>Doesn't Hermes already have a voice mode?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes. Hermes Mobile has hands-free live voice, and Hermes can also talk in a Discord voice channel, in the terminal, and with spoken replies in Telegram. Twring adds a phone call you can start or receive, even on a locked phone.</p></div></details>
+      <details><summary>Do I need to open a port or set up Tailscale?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. The plugin connects out from your computer to Twring, so nothing on your computer is opened to the internet. Your phone only needs an internet connection.</p></div></details>
+      <details><summary>Which version of Hermes do I need?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Hermes 0.23.1 or newer, for version 0.3.1 of the Twring plugin.</p></div></details>
       <details><summary>Does Twring replace Hermes's model?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring only handles the voice: it turns your speech into text for Hermes, and its reply into speech for you. Hermes keeps its own model, memory, tools and permissions.</p></div></details>
       <details><summary>Can Twring approve commands for me?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Only you can approve, by voice or tap on your phone or at the computer, through Hermes's own approval system. If you don't answer, the answer is no.</p></div></details>
+      <details><summary>Can Hermes send me files?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Yes, once you turn it on with hermes twring files on. It can then send photos, PDFs and text files up to 10 MB each to your Twring chat. It's off to start with. Files you send to Hermes from the chat work either way.</p></div></details>
       <details><summary>Are my calls recorded?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>No. Twring listens only while a call is on, and never records or keeps your audio. The <a href="/privacy">privacy notice</a> lists everything it does keep.</p></div></details>
       <details><summary>Is Twring free?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v10M1 6h10" stroke="#fff" stroke-width="1.2"/></svg></summary><div><p>Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 (Rs 1,000) a month with 120 minutes, and Pro is $19.99 (Rs 2,000) with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. <a href="/pricing/">Pricing</a> has the details.</p></div></details>
     </div>
@@ -216,7 +307,7 @@ hermes twring link</code></pre>In the app, tap <strong>Connect Agent</strong>, <
       </div>
       <nav class="foot-links" aria-label="Footer">
         <div><b>Product</b><a href="/#how">How it works</a><a href="/#ring">Rings</a><a href="/pricing/">Pricing</a><a href="/compare/">Compare</a><a href="/blog/">Blog</a><a href="/#faq">FAQ</a></div>
-        <div><b>Agents</b><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
+        <div><b>Agents</b><a href="/agents/">Connect your agent</a><span>Talk live</span><a href="/claude-code/">Claude Code</a><a href="/codex/">Codex</a><a href="/hermes/">Hermes</a><span>Rings and messages</span><a href="/connector/">Claude, ChatGPT and Grok Bot</a></div>
         <div><b>Help</b><a href="/about/">About</a><a href="/support/">Support</a><a href="/security/">Security</a><a href="/changelog/">Changelog</a><a href="/downloads/">Downloads</a><a href="/self-hosting/">Run your own server</a></div>
         <div><b>Contact</b><a href="mailto:support@twring.com">support@twring.com</a><a href="mailto:hello@twring.com">hello@twring.com</a><a href="https://x.com/rishflips" rel="me">X: @rishflips</a></div>
         <div><b>Legal</b><a href="/privacy">Privacy</a><a href="/terms/">Terms</a><a href="/account-deletion">Delete your account</a></div>
@@ -226,6 +317,6 @@ hermes twring link</code></pre>In the app, tap <strong>Connect Agent</strong>, <
   </div>
 </footer>
 
-<script src="/assets/site.js?v=2"></script>
+<script src="/assets/site.js?v=3"></script>
 </body>
 </html>
