@@ -2047,6 +2047,10 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
 - Plan state is set only from RevenueCat's REST answer, read with a server-only secret, never from
   the app or the webhook body. The one exception is support: the operator's `billing:grant`
   command on the server can grant a plan for some days, top-up minutes or set usage by hand.
+- Amended 2026-12-31 (owner): Listen on Twring's key also has a daily limit per person,
+  `LISTEN_DAILY_CHARS_PER_USER` (30,000 characters, about 33 minutes of speech; 0 = none), whatever
+  `BILLING_MODE` says. It does not apply where the plan's minutes already count the Listen, on a
+  person's own key, or on a self-hosted server. Past it Listen answers `daily_limit_reached`.
 - Everything sits behind `BILLING_MODE` (`off` by default, `shadow`, `on`) and `BILLING_START_AT`.
   `off` keeps today's behaviour exactly. `shadow` meters and reports but never refuses. `on`
   enforces from `BILLING_START_AT` and behaves like `shadow` before it. `shadow` and `on` need

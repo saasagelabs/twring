@@ -46,6 +46,9 @@ describe('listenFailureMessage', () => {
     expect(listenFailureMessage(refused)).toBe(
       'Your Deepgram key was refused. Update it in Settings.',
     );
+    expect(listenFailureMessage(new ApiError('http', 'daily_limit_reached'))).toBe(
+      "You've reached today's Listen limit. Try again tomorrow.",
+    );
     expect(listenFailureMessage(new ApiError('network'))).toBe("Couldn't play this. Try again.");
     expect(listenFailureMessage(undefined)).toBe("Couldn't play this. Try again.");
   });

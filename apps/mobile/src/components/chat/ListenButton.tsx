@@ -58,9 +58,11 @@ export function listenReducer(_state: ListenState, action: ListenAction): Listen
 }
 
 const LISTEN_FAILED = "Couldn't play this. Try again.";
+const LISTEN_LIMIT = "You've reached today's Listen limit. Try again tomorrow.";
 
-/** A refused or unreadable own voice key names its fix; anything else stays generic. */
+/** A refused own voice key names its fix, the daily limit says so; anything else stays generic. */
 export function listenFailureMessage(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'daily_limit_reached') return LISTEN_LIMIT;
   return isSpeechKeyError(error) ? apiErrorCopy(error).message : LISTEN_FAILED;
 }
 
