@@ -3,7 +3,9 @@ import { router } from 'expo-router';
 import { useCallback, useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { FINISH_COPY } from '@/agents/agent-choice';
 import { OFFLINE_SAVED_AGENTS, savedAgents } from '@/agents/agent-cache';
+import { connectPick, useConnectPick } from '@/agents/connect-pick';
 import { BROKEN_BUILD, CONNECT_ANOTHER, CONNECT_FIRST, homeRow } from '@/agents/home-rows';
 import { pinnedAgents, pinnedFirst } from '@/agents/pins';
 import { usePinMenu } from '@/agents/use-pin-menu';
@@ -13,6 +15,7 @@ import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
 import { CallButton } from '@/components/CallButton';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { FinishCard } from '@/components/FinishCard';
 import { OfflineLine } from '@/components/OfflineLine';
 import { useReloadWhenOnline } from '@/net/load-notices';
 import { usePhoneOnline } from '@/net/usePhoneOnline';
@@ -120,6 +123,12 @@ export default function AgentsScreen() {
     if (userId !== undefined && agentCount !== undefined && agentCount > 0)
       rememberOnboardingSeen(userId);
   }, [agentCount, userId]);
+  // The agent picked but not connected yet: done with once anything is connected.
+  const pick = useConnectPick();
+  useEffect(() => {
+    if (agentCount !== undefined && agentCount > 0 && pick.agent !== undefined)
+      void connectPick.forget();
+  }, [agentCount, pick.agent]);
   useEffect(() => {
     if (!mobileEnv.ok) console.warn('[twring] missing configuration', mobileEnv.issues.join('; '));
   }, []);
@@ -127,7 +136,7 @@ export default function AgentsScreen() {
   const waiting = (agents.data?.length ?? 0) > 0 && !(chats.ready && pins.ready);
   // The launch lifts once the rows, the empty state or an error shows, not the skeleton. An empty
   // saved list shows nothing until the server answers.
-  const blank = agents.stale && agents.data?.length === 0 && !agents.error;
+  const blank = agents.data?.length === 0 && (agents.stale ? !agents.error : !pick.ready);
   const settled = !mobileEnv.ok || !(agents.loading || waiting || blank);
   useEffect(() => {
     if (settled) markFirstScreenDrawn();
@@ -143,18 +152,20 @@ export default function AgentsScreen() {
     ? []
     : pinnedFirst(sortChatAgents(agents.data ?? [], chats.threads), pins.pinned);
   const summaries = new Map(chats.threads.map((thread) => [thread.agent_id, thread]));
-  const empty = agents.data?.length === 0 && !agents.stale;
+  const empty = agents.data?.length === 0 && !agents.stale && pick.ready;
+  const unfinished = empty ? pick.agent : undefined;
   // The Twring guide answers questions about Twring: first for someone with no agents yet,
   // after their own agents for everyone else.
   const guideBack = demoExhausted(demo)
     ? demoBackPhrase(typeof demo === 'string' ? undefined : demo.resetsAt, new Date())
     : undefined;
+  const guideLine = unfinished === undefined ? GUIDE_LINE : FINISH_COPY.guide;
   const guideRow = demoOff(demo) ? null : (
     <ListRow
       avatar={<Avatar id={DEMO_TARGET.agentId} name={DEMO_TARGET.name} size={44} online />}
       title={DEMO_TARGET.name}
       lineLines={2}
-      line={guideBack !== undefined ? `Guide calls are back ${guideBack}` : GUIDE_LINE}
+      line={guideBack !== undefined ? `Guide calls are back ${guideBack}` : guideLine}
       accessibilityLabel={
         guideBack === undefined
           ? GUIDE_A11Y_LABEL
@@ -203,7 +214,7 @@ export default function AgentsScreen() {
         chats.refresh();
       }}
       footer={
-        empty ? (
+        empty && unfinished === undefined ? (
           <PrimaryButton label={CONNECT_FIRST} onPress={() => router.push('/connect')} />
         ) : undefined
       }
@@ -228,7 +239,18 @@ export default function AgentsScreen() {
       ) : (
         agents.error && <ErrorNotice error={agents.error} onRetry={() => agents.reload()} />
       )}
-      {empty && (
+      {unfinished !== undefined && (
+        <FinishCard
+          agent={unfinished}
+          line={pick.line === true}
+          onContinue={() => router.push({ pathname: '/connect', params: { agent: unfinished } })}
+          onAnother={() => {
+            void connectPick.forget();
+            router.push('/connect');
+          }}
+        />
+      )}
+      {empty && unfinished === undefined && (
         <Text style={[type.body, { color: palette.textSecondary, textAlign: 'center' }]}>
           {chats.off
             ? 'No agents yet. Connect one to call it.'

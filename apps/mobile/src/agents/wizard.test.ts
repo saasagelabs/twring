@@ -93,6 +93,7 @@ function fakeApi() {
     refreshPlan: vi.fn<TwringApi['refreshPlan']>(),
     requestTestRing: vi.fn<TwringApi['requestTestRing']>(),
     createPairing: vi.fn<TwringApi['createPairing']>(),
+    emailPairing: vi.fn<TwringApi['emailPairing']>(),
     getPairing: vi.fn<TwringApi['getPairing']>(),
     getLinkRequest: vi.fn<TwringApi['getLinkRequest']>(),
     approveLink: vi.fn<TwringApi['approveLink']>(),

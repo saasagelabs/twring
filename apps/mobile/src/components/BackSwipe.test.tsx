@@ -98,6 +98,7 @@ vi.mock('react-native', () => ({
   },
   StyleSheet: { create: (s: unknown) => s, absoluteFill: {}, hairlineWidth: 1 },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
+  ActivityIndicator: 'ActivityIndicator',
   Pressable: 'Pressable',
   Share: {},
   Text: 'Text',
@@ -169,9 +170,11 @@ vi.mock('./Icon', () => ({ Icon: 'Icon' }));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
 // LinkComputer's own surroundings.
 vi.mock('@/agents/link', () => import('../agents/link'));
+vi.mock('@/agents/agent-choice', () => import('../agents/agent-choice'));
 vi.mock('@/agents/connect-flow', () => ({
   useConnectFlow: () => ({ firstRun: false }),
   leaveAction: () => 'go-back',
+  ConnectStepHeader: 'ConnectStepHeader',
 }));
 vi.mock('@/api', () => ({ twringApi: () => undefined }));
 vi.mock('@/call/start', () => ({ startCall: vi.fn() }));
@@ -460,7 +463,8 @@ describe('screens that ask or step', () => {
       draw();
     };
     const heading = () => {
-      const step = nodes(draw().props.children)[2];
+      // The page, its step line, then the step's heading.
+      const step = nodes(draw().props.children)[3];
       return step.props.children as string;
     };
     draw();

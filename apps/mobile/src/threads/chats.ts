@@ -1343,6 +1343,7 @@ export function chatController(): ChatController | undefined {
             fileStore('summaries', signingOut).remove(),
             fileStore('screens', signingOut).remove(),
             fileStore('pins', signingOut).remove(),
+            fileStore('pick', signingOut).remove(),
             deleteSearchDatabase(signingOut),
             clearSealedFiles(),
             forgetPrivateDevice(privateKeychain(signingOut)),

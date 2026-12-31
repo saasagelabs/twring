@@ -59,6 +59,8 @@
 .mail-note:focus { outline: none; }
 .mail-note:empty { display: none; }
 .form-note .link { min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--cyan-line); text-underline-offset: 0.2em; cursor: pointer; overflow-wrap: anywhere; }
+/* Focused by the page for screen readers, never by a person: no ring. */
+#title:focus { outline: none; }
 </style>
 </head>
 <body>

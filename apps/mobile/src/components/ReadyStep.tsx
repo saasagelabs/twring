@@ -3,14 +3,16 @@ import { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { useConnectFlow } from '../agents/connect-flow';
+import { connectPick } from '../agents/connect-pick';
 import { useAuth } from '../auth';
 import { startCall } from '../call/start';
 import { clearDemoFromFirstRun, FIRST_RUN_TOTAL } from '../onboarding/first-run';
 import { firstRunUser, rememberOnboardingSeen } from '../onboarding/state';
 import { TEST_RING_COPY, testRingNotice } from '../ring/test-ring';
 import { useTestRing } from '../ring/use-test-ring';
-import { space, type, usePalette } from '@/theme/tokens';
+import { glow, radius, space, type, usePalette } from '@/theme/tokens';
 
+import { AgentLogo } from './AgentLogo';
 import { Avatar } from './Avatar';
 import { NoticeLine } from './NoticeLine';
 import { PrimaryButton } from './PrimaryButton';
@@ -27,13 +29,19 @@ export function readyActions(input: { callable: boolean }): {
     : { primary: 'test', quiet: ['done'] };
 }
 
+/** Something to say first: it always has an answer, whatever the agent is. */
+export const FIRST_QUESTION = '"What can you do for me right now?"';
+
 /** Ready, Step 3 of 3 (spec 5.3): the first real action is a call, or a test ring. */
 export function ReadyStep({
   agent,
+  logo,
   appName,
   onBack,
 }: {
   agent?: { id: string; name: string };
+  /** The agent's own logo, when Twring knows it; its letter otherwise. */
+  logo?: number;
   appName?: string;
   /** What Android's Back and the back swipe do; leaving, unless given. */
   onBack?: () => void;
@@ -49,6 +57,8 @@ export function ReadyStep({
     // Reaching Ready finishes first run for this account (never set on a permission denial).
     if (flow.firstRun && userId !== undefined) rememberOnboardingSeen(userId);
     clearDemoFromFirstRun();
+    // Nothing is left to finish.
+    void connectPick.forget();
   }, [flow.firstRun, userId]);
 
   const sending = ring.state.kind === 'sending';
@@ -82,16 +92,35 @@ export function ReadyStep({
     >
       {flow.firstRun && <StepHeader step={3} total={FIRST_RUN_TOTAL} />}
       <View style={styles.identity}>
-        {agent !== undefined && <Avatar id={agent.id} name={agent.name} size={72} online />}
-        <Text accessibilityRole="header" style={[type.screenTitle, { color: palette.textPrimary }]}>
+        {agent !== undefined &&
+          (logo === undefined ? (
+            <Avatar id={agent.id} name={agent.name} size={72} online />
+          ) : (
+            <View style={[styles.logo, { borderColor: palette.accent }]}>
+              <AgentLogo logo={logo} size={104} />
+            </View>
+          ))}
+        <Text
+          accessibilityRole="header"
+          style={[type.screenTitle, styles.center, { color: palette.textPrimary }]}
+        >
           {`${name.trim() === '' ? 'Your agent' : name.trim()} is connected`}
         </Text>
-        <Text style={[type.body, { color: palette.textSecondary }]}>
-          {agent !== undefined
-            ? "Try: 'Call me when the tests finish.'"
-            : 'It can now ring and message you.'}
-        </Text>
+        {agent === undefined && (
+          <Text style={[type.body, styles.center, { color: palette.textSecondary }]}>
+            It can now ring and message you.
+          </Text>
+        )}
       </View>
+      {agent !== undefined && (
+        <View
+          accessible
+          style={[styles.card, { backgroundColor: palette.surface, borderColor: palette.border }]}
+        >
+          <Text style={[type.support, { color: palette.textSecondary }]}>Call it and ask:</Text>
+          <Text style={[type.headline, { color: palette.textPrimary }]}>{FIRST_QUESTION}</Text>
+        </View>
+      )}
       <View accessibilityLiveRegion="polite">
         {notice !== undefined && <NoticeLine text={notice.text} tone={notice.tone} />}
       </View>
@@ -101,5 +130,8 @@ export function ReadyStep({
 
 const styles = StyleSheet.create({
   identity: { alignItems: 'center', gap: space.md, paddingTop: space.xxxl },
+  center: { textAlign: 'center' },
+  logo: { borderWidth: 2, borderRadius: 34, padding: 6, boxShadow: glow.card },
+  card: { gap: space.sm, borderWidth: 1, borderRadius: radius.card, padding: 18 },
   footer: { gap: space.sm },
 });

@@ -1,14 +1,39 @@
 import { createContext, useContext } from 'react';
 
+import type { AgentKey } from './agent-choice';
 import { StepHeader, type SubStep } from '../components/StepHeader';
 import { REDESIGN } from '../config/redesign';
 import { FIRST_RUN_TOTAL } from '../onboarding/first-run';
 
-export type ConnectWhere = 'computer' | 'computer-scan' | 'computer-code' | 'online' | 'ai-app';
+/**
+ * The screens after "Which agent do you use?": `line` is the one line for the picked agent (or the
+ * long message, when it has no line), `computer` the long message, `another` "Where does it run?".
+ */
+export type ConnectWhere =
+  'line' | 'another' | 'computer' | 'computer-scan' | 'computer-code' | 'online' | 'ai-app';
 
-/** One level up in Connect: the setup message, or the choice screen (undefined). */
-export function parentStep(where: ConnectWhere): ConnectWhere | undefined {
-  return where === 'computer-scan' || where === 'computer-code' ? 'computer' : undefined;
+/** The first screen for a picked agent. */
+export function firstStep(agent: AgentKey): ConnectWhere {
+  switch (agent) {
+    case 'claude-code':
+    case 'codex':
+    case 'hermes':
+      return 'line';
+    case 'ai-app':
+      return 'ai-app';
+    case 'other':
+      return 'another';
+  }
+}
+
+/** One screen further in; a double tap never opens it twice. */
+export function stepInto(path: readonly ConnectWhere[], next: ConnectWhere): ConnectWhere[] {
+  return path.at(-1) === next ? [...path] : [...path, next];
+}
+
+/** Back: the screen the person came from; an empty path is the picker. */
+export function stepBack(path: readonly ConnectWhere[]): ConnectWhere[] {
+  return path.slice(0, -1);
 }
 
 /** Leaving a connect screen: one level up inside Connect (switch on), else the usual goBack. */

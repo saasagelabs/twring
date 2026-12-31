@@ -56,7 +56,6 @@ import {
   type CreateCallResponse,
   type ConnectionTestResponse,
   type Connector,
-  type PairingResponse,
   languageSettingsSchema,
   type LanguageSettings,
   type SpeakerLanguage,
@@ -94,6 +93,7 @@ import {
 } from '@twring/contracts';
 import { z } from 'zod';
 
+import type { AgentKey } from '../agents/agent-choice';
 import { withAuth, type ApiAuth } from '../auth/controller';
 import {
   historyResponseSchema,
@@ -114,6 +114,18 @@ const sealedUploadResponseSchema = z.object({
 });
 
 /** `POST /v1/me/trial` and `POST /v1/me/plan/refresh` answers (gateway billing/routes.ts). */
+/**
+ * A pairing answer with what this server offers for typing it in: the short address, the agents it
+ * is good for, and mailing it. An older or your own server sends none of these, and a malformed one
+ * counts as not sent, so pairing itself never fails over an extra.
+ */
+const appPairingSchema = pairingResponseSchema.extend({
+  go_url: z.string().optional().catch(undefined),
+  go_agents: z.array(z.string()).max(20).optional().catch(undefined),
+  can_email: z.boolean().optional().catch(undefined),
+});
+export type AppPairing = z.infer<typeof appPairingSchema>;
+
 const trialStartedSchema = z.object({ ends_at: z.string().datetime() });
 const planRefreshedSchema = z.object({ refreshed: z.boolean() });
 
@@ -337,7 +349,13 @@ export interface TwringApi {
   /** Self-hosted, admins: removes a person (409 `last_admin` for the last admin). */
   removePerson(personId: string, signal?: AbortSignal): Promise<void>;
   /** A one-time code for pairing a computer with `cord-connect` (ADR-023). */
-  createPairing(signal?: AbortSignal): Promise<PairingResponse>;
+  createPairing(signal?: AbortSignal, agent?: AgentKey): Promise<AppPairing>;
+  /** Mails the person their own setup line or message; the address comes from their sign-in. */
+  emailPairing(
+    pairingId: string,
+    request: { line: 'short' | 'long'; agent?: AgentKey },
+    signal?: AbortSignal,
+  ): Promise<void>;
   getPairing(pairingId: string, signal?: AbortSignal): Promise<PairingStatusResponse>;
   /** A computer asking to be linked, by the code it shows (ADR-025). */
   getLinkRequest(code: string, signal?: AbortSignal): Promise<LinkRequestDetails>;
@@ -1135,11 +1153,20 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         await request('DELETE', '/v1/calls/history', { signal }),
       );
     },
-    async createPairing(signal) {
+    async createPairing(signal, agent) {
       return parse(
-        pairingResponseSchema,
-        await request('POST', '/v1/connectors/pairings', { body: {}, signal }),
+        appPairingSchema,
+        await request('POST', '/v1/connectors/pairings', {
+          body: agent === undefined ? {} : { agent },
+          signal,
+        }),
       );
+    },
+    async emailPairing(pairingId, body, signal) {
+      await request('POST', `/v1/connectors/pairings/${encodeURIComponent(pairingId)}/email`, {
+        body,
+        signal,
+      });
     },
     async getPairing(pairingId, signal) {
       return parse(

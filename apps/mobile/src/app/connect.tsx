@@ -2,10 +2,10 @@ import type { Agent, AgentProtocol, ConnectedApp, Voice } from '@twring/contract
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Share, StyleSheet, Text, View } from 'react-native';
-import { Pressable } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useReducedMotion } from 'react-native-reanimated';
 
+import { readAgentKey, type AgentKey } from '@/agents/agent-choice';
+import { connectPick } from '@/agents/connect-pick';
 import {
   computerAgentRequest,
   computerReducer,
@@ -21,14 +21,17 @@ import {
 import {
   ConnectFlowContext,
   ConnectStepHeader,
-  parentStep,
+  firstStep,
+  stepBack,
+  stepInto,
   useConnectFlow,
   type ConnectFlow,
   type ConnectWhere,
 } from '@/agents/connect-flow';
 import { REDESIGN } from '@/config/redesign';
 import { ReadyStep } from '@/components/ReadyStep';
-import { isFirstRunParam } from '@/onboarding/first-run';
+import { DEMO_TARGET, isFirstRunParam, markDemoFromFirstRun } from '@/onboarding/first-run';
+import { firstRunUser, rememberOnboardingSeen } from '@/onboarding/state';
 import { checkLabel, orderedChecks, testResultCopy } from '@/agents/labels';
 import {
   createWizard,
@@ -48,6 +51,7 @@ import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
 import { useAuth } from '@/auth';
 import { startCall } from '@/call/start';
 import { AgentMessage } from '@/components/AgentMessage';
+import { AgentPicker, WhereItRuns } from '@/components/AgentPicker';
 import { Choice } from '@/components/Choice';
 import { activeServerUrl, downloadsServerUrl } from '@/servers/active';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -58,7 +62,7 @@ import { Icon } from '@/components/Icon';
 import { Waveform } from '@/components/Waveform';
 import { goBack, Screen } from '@/components/Screen';
 import { TextButton } from '@/components/TextButton';
-import { space, type, usePalette, radius, callPalette } from '@/theme/tokens';
+import { space, type, usePalette, radius } from '@/theme/tokens';
 import { font } from '@/theme/fonts';
 import { defaultVoiceFor, voiceLanguageNote, voicesForLanguage } from '@/language/language';
 import { currentLanguage, languageStore, useSpeakerLanguage } from '@/language/store';
@@ -205,14 +209,27 @@ function VoiceStep({
 
 /** Connect Agent (UX_UI_SPEC §6). With `agentId`, edits that agent's connection instead. */
 export default function ConnectScreen() {
-  const params = useLocalSearchParams<{ agentId?: string; where?: string; firstRun?: string }>();
+  const params = useLocalSearchParams<{
+    agentId?: string;
+    where?: string;
+    agent?: string;
+    firstRun?: string;
+  }>();
   const firstRun = REDESIGN && isFirstRunParam(params.firstRun);
   const editId = typeof params.agentId === 'string' ? params.agentId : undefined;
   const [loadError, setLoadError] = useState<ErrorCopy | undefined>(undefined);
   const [loaded, setLoaded] = useState<Agent | undefined>(undefined);
-  const [where, setWhere] = useState<ConnectWhere | undefined>(
-    params.where === 'computer' && editId === undefined ? 'computer' : undefined,
+  const userId = firstRunUser(useAuth());
+  const [agent, setAgent] = useState<AgentKey | undefined>(() =>
+    editId === undefined ? readAgentKey(params.agent) : undefined,
   );
+  const [path, setPath] = useState<ConnectWhere[]>(() => {
+    if (editId !== undefined) return [];
+    if (params.where === 'computer') return ['computer'];
+    return agent === undefined ? [] : [firstStep(agent)];
+  });
+  const where = path.at(-1);
+  const open = (next: ConnectWhere) => setPath((now) => stepInto(now, next));
 
   useEffect(() => {
     if (editId === undefined) return;
@@ -238,34 +255,55 @@ export default function ConnectScreen() {
   if (loaded !== undefined) return <Wizard initial={editWizard(loaded)} />;
   const flow: ConnectFlow = {
     firstRun,
-    ...(REDESIGN && where !== undefined && { back: () => setWhere(parentStep(where)) }),
+    ...(REDESIGN && where !== undefined && { back: () => setPath(stepBack) }),
   };
   return <ConnectFlowContext.Provider value={flow}>{connectStep()}</ConnectFlowContext.Provider>;
 
+  function choose(picked: AgentKey) {
+    setAgent(picked);
+    setPath([firstStep(picked)]);
+    // Leaving halfway is fine from here: Home opens next time, with a card to finish this agent.
+    void connectPick.save(picked);
+    if (userId !== undefined) rememberOnboardingSeen(userId);
+  }
+
+  function callGuide() {
+    if (firstRun) markDemoFromFirstRun();
+    router.replace('/');
+    startCall(DEMO_TARGET);
+  }
+
   function connectStep() {
-    if (where === undefined) {
-      // R1: in first run, Back from the choice returns to Step 1 (the ring step), not Welcome.
-      return (
-        <WhereStep
-          onChoose={setWhere}
-          {...(firstRun && {
-            onBack: () => router.replace({ pathname: '/onboarding', params: { step: 'ring' } }),
-          })}
-        />
-      );
-    }
     switch (where) {
+      case undefined:
+        // R1: in first run, Back from the choice returns to Step 1 (the ring step), not Welcome.
+        return (
+          <AgentPicker
+            onChoose={choose}
+            onGuide={callGuide}
+            {...(firstRun && {
+              onBack: () => router.replace({ pathname: '/onboarding', params: { step: 'ring' } }),
+            })}
+          />
+        );
+      case 'another':
+        return <WhereItRuns onChoose={open} />;
+      case 'line':
       case 'computer':
-        // The agent sets itself up from a message (ADR-027); scanning (ADR-025) and the older
-        // show-a-code flow stay one tap away.
+        // The agent sets itself up from one line or a message (ADR-027); scanning (ADR-025) and
+        // the older show-a-code flow stay one tap away. One element for both screens, so going
+        // between them keeps the same code.
         return (
           <AgentMessage
-            onScan={() => setWhere('computer-scan')}
-            onOtherWays={() => setWhere('computer-code')}
+            agent={agent}
+            view={where === 'line' ? 'line' : 'message'}
+            onHelp={() => open('computer')}
+            onScan={() => open('computer-scan')}
+            onOtherWays={() => open('computer-code')}
           />
         );
       case 'computer-scan':
-        return <LinkComputer onOtherWays={() => setWhere('computer-code')} />;
+        return <LinkComputer onOtherWays={() => open('computer-code')} />;
       case 'computer-code':
         return <ComputerWizard />;
       case 'online':
@@ -363,109 +401,6 @@ function AiAppStep() {
         {linkError !== undefined && <ErrorNotice error={linkError} />}
       </View>
     </Screen>
-  );
-}
-
-/** Where the agent runs (ADR-023): on the user's computer via cord-connect, or at a web address. */
-function WhereStep({
-  onChoose,
-  onBack,
-}: {
-  onChoose: (where: 'computer' | 'online' | 'ai-app') => void;
-  onBack?: () => void;
-}) {
-  const [where, setWhere] = useState<'computer' | 'online' | 'ai-app'>('computer');
-  return (
-    <Screen
-      back={onBack ?? true}
-      footer={<PrimaryButton label="Continue" onPress={() => onChoose(where)} />}
-    >
-      <View style={styles.step}>
-        <ConnectStepHeader />
-        <Heading>Where does your agent run?</Heading>
-        <View accessibilityRole="radiogroup" style={styles.choices}>
-          <HeroChoice
-            label="On my computer or server"
-            description="Hermes, Claude Code, Codex, Gemini CLI, or another agent you run yourself."
-            icon="computer"
-            recommended
-            selected={where === 'computer'}
-            onPress={() => setWhere('computer')}
-          />
-          <HeroChoice
-            label="Online (web address)"
-            description="Your agent has its own web address."
-            icon="globe"
-            selected={where === 'online'}
-            onPress={() => setWhere('online')}
-          />
-          <HeroChoice
-            label="An AI app"
-            description="Claude, ChatGPT, Cursor or another AI app can ring and message you."
-            icon="chat"
-            selected={where === 'ai-app'}
-            onPress={() => setWhere('ai-app')}
-          />
-        </View>
-      </View>
-    </Screen>
-  );
-}
-
-function HeroChoice({
-  label,
-  description,
-  icon,
-  recommended,
-  selected,
-  onPress,
-}: {
-  label: string;
-  description: string;
-  icon: 'computer' | 'globe' | 'chat';
-  recommended?: boolean;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const palette = usePalette();
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityState={{ checked: selected }}
-      accessibilityLabel={`${label}. ${description}`}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.hero,
-        {
-          borderColor: selected ? palette.borderAccent : 'transparent',
-          backgroundColor: selected ? 'transparent' : palette.surface,
-          opacity: pressed ? 0.8 : 1,
-        },
-      ]}
-    >
-      {selected && (
-        <LinearGradient
-          colors={[palette.accentTint, palette.accentFade]}
-          style={StyleSheet.absoluteFill}
-        />
-      )}
-      <View style={[styles.heroIcon, { borderColor: palette.borderAccent }]}>
-        <Icon name={icon} size={20} color={palette.accent} />
-      </View>
-      <View style={styles.heroText}>
-        <Text style={[styles.heroTitle, { color: palette.textPrimary }]}>{label}</Text>
-        {recommended && (
-          <Text
-            style={[styles.badge, { color: palette.accent, borderColor: palette.borderAccent }]}
-          >
-            RECOMMENDED
-          </Text>
-        )}
-        <Text style={[type.caption, styles.heroDescription, { color: palette.textSecondary }]}>
-          {description}
-        </Text>
-      </View>
-    </Pressable>
   );
 }
 
@@ -1138,37 +1073,6 @@ const styles = StyleSheet.create({
   support: { fontFamily: font.body, fontSize: type.body.fontSize, lineHeight: 22.5 },
   stepDots: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   stepDot: { height: 3, borderRadius: 2 },
-  hero: {
-    minHeight: 104,
-    flexDirection: 'row',
-    gap: 14,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    padding: 18,
-    overflow: 'hidden',
-  },
-  heroIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    backgroundColor: callPalette.accentTint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroText: { flex: 1, gap: 6 },
-  heroTitle: { fontFamily: font.title, fontSize: type.headline.fontSize, letterSpacing: -0.3 },
-  badge: {
-    alignSelf: 'flex-start',
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    fontFamily: font.microLabel,
-    fontSize: type.microLabel.fontSize,
-    letterSpacing: 1.2,
-  },
-  heroDescription: { lineHeight: 19.5 },
   successMark: {
     width: 44,
     height: 44,

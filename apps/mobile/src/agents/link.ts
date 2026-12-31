@@ -42,6 +42,8 @@ export interface LinkState {
   saved: string[];
   /** Local agent id to contact name, for contacts a computer linked again took over. */
   reconnected?: Record<string, string>;
+  /** Adding the one agent the person picked, before any picker is shown. */
+  auto?: boolean;
   /** The first contact saved on this run: the done step offers to call it. */
   callFirst?: { agentId: string; name: string };
   busy: boolean;
@@ -61,6 +63,8 @@ export type LinkAction =
   | { type: 'APPROVED'; linked: LinkApproveResponse; alreadyAdded?: readonly string[] }
   | { type: 'TOGGLE'; localAgent: string }
   | { type: 'SAVE_STARTED' }
+  /** The person said which agent they use: add just that one when the computer has it. */
+  | { type: 'AUTO_ADD'; localAgent: string }
   | {
       type: 'AGENT_SAVED';
       localAgent: string;
@@ -220,7 +224,8 @@ export function linkReducer(state: LinkState, action: LinkAction): LinkState {
     case 'FOUND':
       return { ...state, details: action.details, step: 'confirm', busy: false };
     case 'FAILED':
-      return { ...state, busy: false, error: action.copy };
+      // Adding by itself failed: the picker takes over, with the error.
+      return { ...state, busy: false, auto: false, error: action.copy };
     case 'APPROVE_STARTED':
       return state.step === 'confirm' ? { ...state, busy: true, error: undefined } : state;
     case 'APPROVED':
@@ -249,6 +254,16 @@ export function linkReducer(state: LinkState, action: LinkAction): LinkState {
       return state.step === 'pick' && state.selected.length > 0
         ? { ...state, busy: true, error: undefined }
         : state;
+    case 'AUTO_ADD': {
+      // Exactly one match that is not on this phone yet; anything else is the picker as usual.
+      const matches = state.linked?.agents.filter((a) => a.local_agent === action.localAgent) ?? [];
+      return state.step === 'pick' &&
+        !state.busy &&
+        matches.length === 1 &&
+        !state.saved.includes(action.localAgent)
+        ? { ...state, selected: [action.localAgent], busy: true, auto: true, error: undefined }
+        : state;
+    }
     case 'AGENT_SAVED':
       return state.saved.includes(action.localAgent)
         ? state
@@ -264,7 +279,7 @@ export function linkReducer(state: LinkState, action: LinkAction): LinkState {
             }),
           };
     case 'ALL_SAVED':
-      return { ...state, step: 'done', busy: false };
+      return { ...state, step: 'done', busy: false, auto: false };
   }
 }
 

@@ -7,8 +7,9 @@ import {
   withTiming,
   withSequence,
 } from 'react-native-reanimated';
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
+import { choiceForLocalAgent } from '@/agents/agent-choice';
 import {
   agentDescription,
   confirmTitle,
@@ -26,7 +27,7 @@ import {
   type LinkState,
 } from '@/agents/link';
 import type { LinkApproveResponse } from '@twring/contracts';
-import { leaveAction, useConnectFlow } from '@/agents/connect-flow';
+import { ConnectStepHeader, leaveAction, useConnectFlow } from '@/agents/connect-flow';
 import { twringApi } from '@/api';
 import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
@@ -157,20 +158,30 @@ export function LinkComputer({
   onOtherWays,
   linked,
   alreadyAdded,
+  autoAdd,
 }: {
   onOtherWays: () => void;
   linked?: LinkApproveResponse;
   /** Local agents of `linked` already on this phone: shown checked, locked. */
   alreadyAdded?: readonly string[];
+  /** With `linked`: the agent the person picked, added at once when the computer has it. */
+  autoAdd?: string;
 }) {
   const palette = usePalette();
   const flow = useConnectFlow();
+  const reduceMotion = useReducedMotion();
   const api = twringApi();
-  const [state, dispatch] = useReducer(linkReducer, linked, (start) =>
-    start === undefined
-      ? createLinkWizard()
-      : linkReducer(createLinkWizard(), { type: 'APPROVED', linked: start, alreadyAdded }),
-  );
+  const [state, dispatch] = useReducer(linkReducer, linked, (start) => {
+    if (start === undefined) return createLinkWizard();
+    const picker = linkReducer(createLinkWizard(), {
+      type: 'APPROVED',
+      linked: start,
+      alreadyAdded,
+    });
+    return autoAdd === undefined
+      ? picker
+      : linkReducer(picker, { type: 'AUTO_ADD', localAgent: autoAdd });
+  });
   const server = activeServerUrl();
   const command = linkCommand(server, downloadsServerUrl());
   const stateRef = useRef<LinkState>(state);
@@ -370,6 +381,15 @@ export function LinkComputer({
         );
       }
       case 'pick':
+        if (state.auto === true) {
+          const adding = state.linked?.agents.find((agent) => agent.local_agent === autoAdd);
+          return (
+            <View accessibilityLiveRegion="polite" style={styles.step}>
+              <Heading>{`Adding ${adding?.label ?? 'your agent'}…`}</Heading>
+              {!reduceMotion && <ActivityIndicator color={palette.textSecondary} />}
+            </View>
+          );
+        }
         return (
           <>
             <Heading>Choose your agents</Heading>
@@ -468,6 +488,7 @@ export function LinkComputer({
           </>
         );
       case 'pick':
+        if (state.auto === true) return undefined;
         return (
           <PrimaryButton
             label={state.busy ? 'Adding…' : pickLabel(state)}
@@ -497,10 +518,14 @@ export function LinkComputer({
   }
 
   if (REDESIGN && state.step === 'done' && state.callFirst !== undefined) {
+    // The contact offered is the first one saved now, not one that was here before.
+    const first = state.saved.find((id) => alreadyAdded?.includes(id) !== true);
     return (
       <ReadyStep
+        logo={choiceForLocalAgent(first)?.logo}
         agent={{ id: state.callFirst.agentId, name: state.callFirst.name }}
-        onBack={back}
+        // Connected: Back goes Home, never to "Which agent do you use?" again.
+        onBack={() => router.replace('/')}
       />
     );
   }
@@ -508,6 +533,7 @@ export function LinkComputer({
   return (
     <Screen back={back} backButton={state.step !== 'done'} footer={footer()}>
       <View key={state.step} style={styles.step}>
+        {state.step !== 'done' && <ConnectStepHeader />}
         {content()}
       </View>
     </Screen>
