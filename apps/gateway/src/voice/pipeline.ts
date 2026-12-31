@@ -8,6 +8,7 @@ import { SttBacklog } from './stt-backlog';
 import { retryTtsId, retryable } from './tts-retry';
 import {
   VoiceProviderError,
+  type EarlyEnd,
   type SttEvent,
   type SttProvider,
   type SttSession,
@@ -707,7 +708,10 @@ export class VoicePipeline {
       }
       case 'speech_discarded':
         if (this.repeatedEnd(event.turnIndex)) return;
-        this.log('user_speech_discarded', { turn_index: event.turnIndex });
+        this.log('user_speech_discarded', {
+          turn_index: event.turnIndex,
+          ...earlyFields(event.early),
+        });
         this.turnStartedAt = undefined;
         this.wordsChangedAt = undefined;
         this.callerSpeaking = false;
@@ -735,6 +739,7 @@ export class VoicePipeline {
           // How long the caller spoke, and how long the words had stopped changing before the turn
           // ended: a long turn of speech, or a long wait after it.
           ...this.turnTiming(),
+          ...earlyFields(event.early),
           ...(event.confidence !== undefined && {
             conf_mean: round2(event.confidence.mean),
             conf_min: round2(event.confidence.min),
@@ -1201,5 +1206,16 @@ function errorFields(error: VoiceError): Record<string, string | number> {
     ...(error.reason !== undefined && { reason: error.reason }),
     ...(error.providerCode !== undefined && { provider_code: error.providerCode }),
     ...(error.closeCode !== undefined && { close_code: error.closeCode }),
+  };
+}
+
+/** The provider's early "probably done", as numbers (ADR-080). */
+function earlyFields(early: EarlyEnd | undefined): Record<string, unknown> {
+  if (early === undefined) return {};
+  return {
+    early_sent: early.sent,
+    early_taken_back: early.takenBack,
+    ...(early.leadMs !== undefined && { early_lead_ms: Math.round(early.leadMs) }),
+    ...(early.same !== undefined && { early_same: early.same }),
   };
 }

@@ -11,6 +11,7 @@ import {
   type VoiceError,
   type VoiceProviderSlug,
   providerCodeOf,
+  type EarlyEnd,
 } from './types';
 import { isKeyRefusal } from './key-refusal';
 import {
@@ -70,6 +71,13 @@ export interface DeepgramSttOptions {
   keyterms?: readonly string[];
   /** Flux `eot_threshold` (0.5–1.0): end-of-turn confidence; unset keeps Flux's default. */
   eotThreshold?: number;
+  /**
+   * Flux `eager_eot_threshold` (0.3 to 0.9, not above `eot_threshold`): also sends an early "probably
+   * done", which is only measured (ADR-080). Unset: Flux sends none.
+   */
+  eagerEotThreshold?: number;
+  /** Clock for that measurement. */
+  now?: () => number;
   /** Flux `eot_timeout_ms`: silence before a forced end of turn; unset keeps Flux's default. */
   eotTimeoutMs?: number;
   socketFactory?: SocketFactory;
@@ -119,6 +127,8 @@ export function createDeepgramStt(options: DeepgramSttOptions): SttProvider {
       for (const term of options.keyterms ?? []) url.searchParams.append('keyterm', term);
       if (options.eotThreshold !== undefined)
         url.searchParams.set('eot_threshold', String(options.eotThreshold));
+      if (options.eagerEotThreshold !== undefined)
+        url.searchParams.set('eager_eot_threshold', String(options.eagerEotThreshold));
       if (options.eotTimeoutMs !== undefined)
         url.searchParams.set('eot_timeout_ms', String(options.eotTimeoutMs));
       const socket = connect(url.toString(), { Authorization: `Token ${options.apiKey}` });
@@ -127,7 +137,7 @@ export function createDeepgramStt(options: DeepgramSttOptions): SttProvider {
       } catch (error) {
         throw new VoiceProviderError(connectError(error, 'deepgram'));
       }
-      return new DeepgramSttSession(socket, onEvent);
+      return new DeepgramSttSession(socket, onEvent, options.now ?? (() => performance.now()));
     },
   };
 }
@@ -137,10 +147,15 @@ class DeepgramSttSession implements SttSession {
   private buffered = 0;
   private closing = false;
   private lastPartial = '';
+  private early: { sent: number; takenBack: number; last?: { at: number; text: string } } = {
+    sent: 0,
+    takenBack: 0,
+  };
 
   constructor(
     private readonly socket: ProviderSocket,
     private readonly onEvent: (event: SttEvent) => void,
+    private readonly now: () => number,
   ) {
     socket.onMessage((data) => {
       if (typeof data === 'string') this.handleMessage(data);
@@ -223,19 +238,29 @@ class DeepgramSttSession implements SttSession {
     switch (event) {
       case 'StartOfTurn':
         this.lastPartial = '';
+        this.early = { sent: 0, takenBack: 0 };
         this.onEvent({ type: 'speech_started', turnIndex });
         if (transcript !== '') partial();
         return;
-      case 'Update':
       case 'EagerEndOfTurn':
-      case 'TurnResumed':
+        this.early.sent += 1;
+        this.early.last = { at: this.now(), text: transcript };
         if (transcript !== '') partial();
         return;
-      case 'EndOfTurn':
+      case 'TurnResumed':
+        if (this.early.last !== undefined) this.early.takenBack += 1;
+        delete this.early.last;
+        if (transcript !== '') partial();
+        return;
+      case 'Update':
+        if (transcript !== '') partial();
+        return;
+      case 'EndOfTurn': {
         this.lastPartial = '';
+        const early = this.earlyEnd(transcript);
         this.onEvent(
           transcript.trim() === ''
-            ? { type: 'speech_discarded', turnIndex }
+            ? { type: 'speech_discarded', turnIndex, ...early }
             : {
                 type: 'turn_ended',
                 turnIndex,
@@ -243,10 +268,25 @@ class DeepgramSttSession implements SttSession {
                 ...wordConfidence(words),
                 ...turnLanguages(languages, words),
                 ...wordConfidences(words),
+                ...early,
               },
         );
         return;
+      }
     }
+  }
+
+  private earlyEnd(text: string): { early?: EarlyEnd } {
+    const { sent, takenBack, last } = this.early;
+    this.early = { sent: 0, takenBack: 0 };
+    if (sent === 0) return {};
+    return {
+      early: {
+        sent,
+        takenBack,
+        ...(last !== undefined && { leadMs: this.now() - last.at, same: last.text === text }),
+      },
+    };
   }
 
   /** Flux repeats unchanged transcripts every ~250 ms; only changes are worth forwarding. */

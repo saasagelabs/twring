@@ -1,5 +1,7 @@
 import type { ApprovalAction } from '@twring/contracts';
 
+import type { ApprovalFacts } from './approval-describer';
+import { approvalFactSentences } from './approval-fact-lines';
 import { echoWords } from './echo';
 import { LINES, PHONE_ONLY_APPROVALS, SPOKEN_APPROVAL_WORDS, type LineLanguage } from './lines';
 
@@ -40,6 +42,18 @@ export function approvalQuestionEnd(prompt: string): number {
     ...['.', '।', '。'].map((end) => prompt.lastIndexOf(end, prompt.length - 2)),
   );
   return before === -1 ? prompt.length : before + 1;
+}
+/** `prompt` with `facts` said before its last sentence, so a yes counts only after them. */
+export function withApprovalFacts(
+  prompt: string,
+  facts: ApprovalFacts,
+  language: LineLanguage,
+): string {
+  const sentences = approvalFactSentences(facts, language);
+  if (sentences.length === 0) return prompt;
+  const end = approvalQuestionEnd(prompt);
+  const space = language === 'ja' ? '' : ' ';
+  return [prompt.slice(0, end), ...sentences].join(space) + prompt.slice(end);
 }
 const YES = [
   'yes',

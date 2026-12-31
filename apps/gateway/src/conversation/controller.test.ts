@@ -758,7 +758,7 @@ describe('ConversationController edge cases (verifier)', () => {
     conversation.speechState('gen_1', 'finished');
     conversation.userSpeechStarted();
     conversation.userSpeechDiscarded();
-    conversation.resendFloor();
+    conversation.callerBack();
     await flushMicrotasks();
     expect(sent).toHaveLength(count);
   });
@@ -5957,7 +5957,7 @@ describe('ConversationController an agent that fails for a known reason', () => 
     expect(p.of('notice')).toEqual([expect.objectContaining({ code: notice, reason })]);
     // The phone rejoins, and the computer is back: the old failure is not said again.
     p.conversation.speechState('gen_1', 'finished');
-    p.conversation.resendFloor();
+    p.conversation.callerBack();
     p.conversation.userSpeechStarted();
     p.conversation.userTurn('what about the tests');
     await flushMicrotasks();

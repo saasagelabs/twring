@@ -2,9 +2,9 @@ import type { TwringAgentAdapter } from '@twring/agent-adapter';
 import { loadGatewayEnv } from '@twring/config/gateway';
 import type { AgentEvent, UserTurn } from '@twring/contracts';
 import { gatewayEnvFixture } from '@twring/test-fixtures';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { MERGED_TURN_NOTE } from '../conversation/controller';
+import { ConversationController, MERGED_TURN_NOTE } from '../conversation/controller';
 import { GREETING_NOTE } from '../conversation/greeting';
 import type { RoomService } from '../livekit/rooms';
 import { FakeSttProvider, FakeTtsProvider } from '../voice/testing';
@@ -347,6 +347,32 @@ describe('Twring greets the caller itself (ADR-077)', () => {
     c.transport.emit({ type: 'reconnected' });
     await c.advance(10_000);
     expect(c.said()).toEqual([LINE]);
+  });
+
+  it('a caller who is back is spoken to once their phone plays our audio, or after 2 s', async () => {
+    const hears = vi.spyOn(ConversationController.prototype, 'callerHears');
+    const c = await call();
+    await c.greeted();
+    c.transport.emit({ type: 'caller_listening' });
+    expect(hears).toHaveBeenCalledTimes(0);
+    for (const [event, times] of [
+      ['caller_listening', 1],
+      [undefined, 2],
+    ] as const) {
+      c.transport.emit({ type: 'caller_left' });
+      await c.advance(1_000);
+      c.transport.emit({ type: 'caller_joined' });
+      expect(hears).toHaveBeenCalledTimes(times - 1);
+      if (event !== undefined) c.transport.emit({ type: event });
+      await c.advance(5_000);
+      expect(hears).toHaveBeenCalledTimes(times);
+    }
+    c.transport.emit({ type: 'caller_left' });
+    c.transport.emit({ type: 'caller_joined' });
+    c.transport.emit({ type: 'caller_left' });
+    await c.advance(5_000);
+    expect(hears).toHaveBeenCalledTimes(2);
+    hears.mockRestore();
   });
 
   it('waits for a phone that dropped before it was said', async () => {

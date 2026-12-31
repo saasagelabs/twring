@@ -108,6 +108,7 @@ import {
 } from './lines';
 import { GREETING_NOTE, greetingLine, spokenAgentName, spokenFirstName } from './greeting';
 import { SpeechTextFilter } from './speech-text';
+import { describeApproval, type ApprovalFacts } from './approval-describer';
 import {
   APPROVAL_TIMEOUT_MS,
   MAX_APPROVAL_WORDS,
@@ -115,6 +116,7 @@ import {
   approvalPhonePrompt,
   approvalPrompt,
   approvalQuestionEnd,
+  withApprovalFacts,
   approvalTitle,
   approvalVoiceDecision,
   cleanApprovalText,
@@ -648,6 +650,8 @@ export interface ConversationOptions {
    * Needs `presenceCues`.
    */
   heardLine?: boolean;
+  /** A permission question also says what a command can do (APPROVAL_SPOKEN_FACTS). */
+  approvalFacts?: boolean;
   /** The agent runs on someone else's computer: no line may speak of "your computer". */
   sharedAgent?: boolean;
   /** Whether the caller's phone is in the call now; unset means always. */
@@ -830,7 +834,7 @@ interface PendingApproval {
   /** The same on the scheduler's clock. */
   askedFrom: number;
   /** Scheduler time the caller had first heard what is asked (not yet: a spoken yes does not count). */
-  heardAt?: number;
+  heardAt?: number | undefined;
   /**
    * The language whose spoken answers count: the one it was asked in, or one the call switched to
    * since that takes none (ADR-069). It never goes back, so such an approval stays phone only.
@@ -3159,12 +3163,26 @@ export class ConversationController {
     };
   }
 
-  /** Re-sends the current floor, e.g. after the caller rejoined. */
-  resendFloor(): void {
+  /** The caller rejoined: their phone gets the current floor again. */
+  callerBack(): void {
     this.sendFloor();
-    // A pending approval card was lost with the phone's connection: show it again (ADR-029).
+    // A pending approval card was lost with the phone's connection: show it again (ADR-029). Its
+    // question may have been asked to an empty room, so it is asked again before a yes counts.
     const approval = this.turn?.approval;
-    if (approval !== undefined && !this.closed) this.options.send(approval.message);
+    if (approval === undefined || this.closed) return;
+    this.options.send(approval.message);
+    if (this.cue?.kind === 'approval') this.cutCue('superseded');
+    // After the cut, which may note the old question as heard.
+    approval.heardAt = undefined;
+    approval.reasks = 0;
+  }
+
+  /** The caller who came back can hear again: a permission still waiting is asked again. */
+  callerHears(): void {
+    const approval = this.turn?.approval;
+    if (approval === undefined || this.closed || this.cue?.kind === 'approval') return;
+    this.cutCue('superseded');
+    this.speakCue(approval.prompt, 'approval', this.turn);
   }
 
   close(): void {
@@ -3391,10 +3409,18 @@ export class ConversationController {
       ...(description !== '' && { description }),
       expires_at: new Date(askedAt + APPROVAL_TIMEOUT_MS).toISOString(),
     };
+    const facts: ApprovalFacts =
+      this.options.approvalFacts === true
+        ? describeApproval(event.action, event.title, event.description)
+        : { warnings: [] };
     const prompt = () =>
       turn.approval !== undefined && this.phoneOnlyInEnglish(turn.approval)
-        ? approvalPhonePrompt(agentName, event.action)
-        : approvalPrompt(agentName, event.action, this.language);
+        ? withApprovalFacts(approvalPhonePrompt(agentName, event.action), facts, 'en')
+        : withApprovalFacts(
+            approvalPrompt(agentName, event.action, this.language),
+            facts,
+            this.language,
+          );
     turn.approval = {
       id: event.approval_id,
       cancelTimeout,
@@ -3405,7 +3431,15 @@ export class ConversationController {
       prompt,
       message,
     };
-    this.log('approval_required', { turn_id: turn.id, action: event.action });
+    this.log('approval_required', {
+      turn_id: turn.id,
+      action: event.action,
+      // Names from our own lists, never the command.
+      ...(this.options.approvalFacts === true && {
+        warnings: facts.warnings.join(','),
+        ...(facts.start !== undefined && { starts_with: facts.start }),
+      }),
+    });
     this.options.send(message);
     this.updateFloor();
     this.speakCue(prompt, 'approval', turn);

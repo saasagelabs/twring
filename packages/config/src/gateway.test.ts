@@ -324,6 +324,7 @@ describe('loadGatewayEnv', () => {
       SPEAKER_HOLD_SECOND: 'off',
       SPEAKER_HOLD_LOUD: 'off',
       SPEAKER_HOLD_LINE: false,
+      APPROVAL_SPOKEN_FACTS: false,
       VOICE_TRACE: false,
       MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
@@ -619,6 +620,17 @@ describe('loadGatewayEnv', () => {
       expect(() => read('true')).toThrow(ConfigError);
     },
   );
+
+  it('takes an early end of turn that Flux accepts, never above the real one (ADR-080)', () => {
+    const read = (extra: Record<string, string>) =>
+      deepgramConfig(loadGatewayEnv(gatewayEnvFixture({ DEEPGRAM_API_KEY: 'k', ...extra })));
+    const eager = (value: string) => ({ DEEPGRAM_STT_EAGER_EOT_THRESHOLD: value });
+    expect(read({})).not.toHaveProperty('sttEagerEotThreshold');
+    expect(read(eager('0.6'))).toMatchObject({ sttEagerEotThreshold: 0.6 });
+    expect(() => read(eager('0.8'))).toThrow(ConfigError);
+    expect(read({ ...eager('0.8'), DEEPGRAM_STT_EOT_THRESHOLD: '0.85' })).toBeDefined();
+    expect(() => read(eager('0.2'))).toThrow(ConfigError);
+  });
 
   it('says no "Yes?" in a hold unless asked (ADR-015)', () => {
     const read = (text: string) =>

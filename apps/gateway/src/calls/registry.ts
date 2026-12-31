@@ -71,6 +71,7 @@ export interface CallRegistryOptions {
         | 'SPEAKER_HOLD_SECOND'
         | 'SPEAKER_HOLD_LOUD'
         | 'SPEAKER_HOLD_LINE'
+        | 'APPROVAL_SPOKEN_FACTS'
         | 'VOICE_TRACE'
       >
     > &
@@ -806,6 +807,7 @@ export class CallRegistry {
       ...(voice && { voice }),
       ...(ttsForLanguage && { ttsForLanguage }),
       ...(holdLineTts && { holdLineTts }),
+      ...(env.APPROVAL_SPOKEN_FACTS === true && { approvalFacts: true }),
       ...(createAgent && { createAgent }),
       ...(env.DEBUG_AUDIO_CAPTURE_DIR !== undefined && { captureDir: env.DEBUG_AUDIO_CAPTURE_DIR }),
       ...(ownKeyProviders && { ownKeyProviders }),
@@ -859,11 +861,11 @@ export class CallRegistry {
           );
         });
       },
-      onEnded: ({ failed, reason, usage, transcript }) => {
+      onEnded: ({ failed, reason, usage, awayMs, transcript }) => {
         record.status = failed ? 'failed' : 'ended';
         record.endedAt = this.now();
         this.recordHistory(record, failed, reason, usage, transcript);
-        this.recordFinished(record);
+        this.recordFinished(record, awayMs);
         this.recordRoomUsage(record, usage.gateway_connected_s);
         delete record.answer;
         // A replaced call nobody ever joined was never had: its daily count goes back, so the
@@ -957,12 +959,14 @@ export class CallRegistry {
 
   /**
    * Reports the call's length for the daily allowance (from its start) and the voice minutes (from
-   * the agent's answer, ADR-057). Never blocks or fails the hang-up.
+   * the agent's answer, ADR-057). A caller who was gone when it ended used none of the wait for
+   * them (`awayMs`). Never blocks or fails the hang-up.
    */
-  private recordFinished(record: CallRecord): void {
-    const { ownerId, endedAt } = record;
+  private recordFinished(record: CallRecord, awayMs = 0): void {
+    const { ownerId } = record;
     const { onCallFinished, logger } = this.options;
-    if (endedAt === undefined) return;
+    if (record.endedAt === undefined) return;
+    const endedAt = new Date(record.endedAt.getTime() - awayMs);
     const durationS = Math.max(0, (endedAt.getTime() - record.createdAt.getTime()) / 1000);
     // Voice minutes: only from the agent's answer (0 when it never answered), to the start's period.
     const answeredAt = record.answeredAt;

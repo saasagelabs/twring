@@ -174,7 +174,9 @@ class PipelineLikeSpeech implements SpeechOutput {
 }
 
 function setup(
-  extra: Partial<Pick<ConversationOptions, 'agentName' | 'presenceCues' | 'timeouts'>> = {},
+  extra: Partial<
+    Pick<ConversationOptions, 'agentName' | 'presenceCues' | 'timeouts' | 'approvalFacts'>
+  > = {},
 ) {
   const adapter = new ScriptedAdapter();
   const speech = new PipelineLikeSpeech();
@@ -553,13 +555,62 @@ describe('approvals: races', () => {
     expect(conversation.approvalStatus('apr_1')).toBe('decided');
   });
 
+  it('a caller who was away hears the question again, and only then can say yes', async () => {
+    const { conversation, speech, scheduler, adapter, play, pending } = setup();
+    await pending();
+    const first = promptOf(speech)!;
+    play(first, 'playing');
+    play(first, 'finished');
+    scheduler.advance(2_000);
+    conversation.callerBack();
+    conversation.callerHears();
+    expect(asks(speech)).toBe(2);
+    conversation.userSpeechStarted();
+    conversation.userTurn('yes');
+    await flushMicrotasks();
+    expect(adapter.decisions).toEqual([]);
+  });
+
+  it('a question whose end played as they came back does not count as heard', async () => {
+    const { conversation, speech, scheduler, adapter, play, pending } = setup();
+    await pending();
+    const first = promptOf(speech)!;
+    play(first, 'playing');
+    speech.played.set(first, 1_000_000);
+    conversation.callerBack();
+    scheduler.advance(1_500);
+    conversation.userSpeechStarted();
+    conversation.userTurn('yes');
+    await flushMicrotasks();
+    expect(adapter.decisions).toEqual([]);
+  });
+
+  it('says what a command can do before how to answer, and logs no command', async () => {
+    const { speech, logger, pending } = setup({ approvalFacts: true });
+    await pending('apr_1', 'Run: sudo rm -rf /srv/secret-folder');
+    expect(speech.spoken()).toContain(
+      'Hermes wants to run a command. It runs as administrator. It can delete files. Say yes or no, or tap on your phone.',
+    );
+    const asked = logger.events.find((e) => e.fields.event === 'approval_required')!.fields;
+    expect(asked.warnings).toBe('admin,delete');
+    expect(JSON.stringify(logger.events)).not.toContain('secret-folder');
+  });
+
+  it('asks exactly as before when that is off', async () => {
+    const { speech, pending } = setup();
+    await pending('apr_1', 'Run: sudo rm -rf /');
+    expect(speech.spoken()).toContain(
+      'Hermes wants to run a command. Say yes or no, or tap on your phone.',
+    );
+  });
+
   it('the phone rejoining while an approval is pending gets the approval again', async () => {
     const { conversation, of, pending } = setup();
     await pending();
-    conversation.resendFloor();
+    conversation.callerBack();
     expect(of('approval').map((m) => m.approval_id)).toEqual(['apr_1', 'apr_1']);
     conversation.resolveApproval('apr_1', 'deny', 'tap');
-    conversation.resendFloor();
+    conversation.callerBack();
     expect(of('approval')).toHaveLength(2);
   });
 });

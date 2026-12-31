@@ -112,6 +112,28 @@ describe('voice minutes count from when the agent answers (ADR-057 amendment)', 
     expect(debits).toEqual([{ seconds: 30, startedAt: new Date(START) }]);
   });
 
+  it('the wait for a caller who never comes back costs them nothing', async () => {
+    const gated = gatedAgent();
+    const { transports, debits, finished, advance } = await startCall({
+      createAgent: gated.createAgent,
+      openingTurn: 'hello',
+    });
+    await advance(10_000);
+    gated.answer();
+    await flushMicrotasks();
+    await advance(30_000);
+    // Away once and back: that time counts, they were on the call.
+    transports[0]!.emit({ type: 'caller_left' });
+    await advance(10_000);
+    transports[0]!.emit({ type: 'caller_joined' });
+    await advance(10_000);
+    transports[0]!.emit({ type: 'caller_left' });
+    await advance(50_000);
+    expect(transports[0]!.endReasons).toEqual(['caller_left']);
+    expect(debits).toEqual([{ seconds: 50, startedAt: new Date(START) }]);
+    expect(finished).toEqual([{ startedAt: new Date(START), durationS: 60 }]);
+  });
+
   it('the minutes cutoff counts from the answer, not from create', async () => {
     const gated = gatedAgent();
     const { transports, advance } = await startCall(

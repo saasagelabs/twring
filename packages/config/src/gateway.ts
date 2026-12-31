@@ -464,6 +464,8 @@ export const gatewayEnvSchema = z
      * (ADR-015), to replay it through the echo bar. For a test server, never for people's calls.
      */
     VOICE_TRACE: envBoolean.default(false),
+    /** In calls, a permission question also says what a command can do (ADR-029), in fixed words. */
+    APPROVAL_SPOKEN_FACTS: envBoolean.default(false),
     /**
      * The microphone setup per Android model (ADR-075): `moto g86 power 5G=vr;*=vc_nogain`, names as
      * in `call_route`, `*` for every other phone. A phone uses it from its next start.
@@ -768,6 +770,11 @@ export const gatewayEnvSchema = z
      * cut-offs mid-thought, at the cost of slightly later replies. Unset: Flux's default.
      */
     DEEPGRAM_STT_EOT_THRESHOLD: z.coerce.number().min(0.5).max(1).optional(),
+    /**
+     * Flux's early "probably done" (`eager_eot_threshold`, 0.3 to 0.9, not above the end-of-turn
+     * one): only measured in the logs, calls do not act on it (ADR-080). Unset: Flux sends none.
+     */
+    DEEPGRAM_STT_EAGER_EOT_THRESHOLD: z.coerce.number().min(0.3).max(0.9).optional(),
     /** Flux silence before a forced end of turn (`eot_timeout_ms`, 500–60000; default 5000). */
     DEEPGRAM_STT_EOT_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).optional(),
     /**
@@ -900,6 +907,13 @@ export const gatewayEnvSchema = z
         code: 'custom',
         path: ['TRIAL_LANGUAGES'],
         message: 'ta needs DEEPGRAM_API_KEY to hear Tamil and CARTESIA_API_KEY to speak it',
+      });
+    // Flux refuses it, and every call would then be heard by the backup.
+    if ((env.DEEPGRAM_STT_EAGER_EOT_THRESHOLD ?? 0) > (env.DEEPGRAM_STT_EOT_THRESHOLD ?? 0.7))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DEEPGRAM_STT_EAGER_EOT_THRESHOLD'],
+        message: 'must not be above DEEPGRAM_STT_EOT_THRESHOLD (0.7 when unset)',
       });
     if ((env.SERVICE_NOTICE_ID === undefined) !== (env.SERVICE_NOTICE_TEXT === undefined))
       ctx.addIssue({
@@ -1501,6 +1515,7 @@ export interface DeepgramConfig {
   sttEnvKeyterms: readonly string[];
   /** Flux `eot_threshold`; undefined keeps Flux's default. */
   sttEotThreshold?: number;
+  sttEagerEotThreshold?: number;
   /** Flux `eot_timeout_ms`; undefined keeps Flux's default. */
   sttEotTimeoutMs?: number;
   ttsModel: string;
@@ -1518,6 +1533,9 @@ export function deepgramConfig(env: GatewayEnv): DeepgramConfig | undefined {
     sttEnvKeyterms: env.DEEPGRAM_STT_KEYTERMS ?? [],
     ...(env.DEEPGRAM_STT_EOT_THRESHOLD !== undefined && {
       sttEotThreshold: env.DEEPGRAM_STT_EOT_THRESHOLD,
+    }),
+    ...(env.DEEPGRAM_STT_EAGER_EOT_THRESHOLD !== undefined && {
+      sttEagerEotThreshold: env.DEEPGRAM_STT_EAGER_EOT_THRESHOLD,
     }),
     ...(env.DEEPGRAM_STT_EOT_TIMEOUT_MS !== undefined && {
       sttEotTimeoutMs: env.DEEPGRAM_STT_EOT_TIMEOUT_MS,

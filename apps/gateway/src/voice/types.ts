@@ -75,11 +75,21 @@ export interface TurnLanguages {
   byCode: Readonly<Record<string, number>>;
 }
 
+/** What the provider's early "probably done" said about a turn. Measured only (ADR-080). */
+export interface EarlyEnd {
+  /** How often it was sent, and how often it was taken back because the caller went on. */
+  sent: number;
+  takenBack: number;
+  /** The last one that was not taken back: how long before the real end, and with the same words. */
+  leadMs?: number;
+  same?: boolean;
+}
+
 export type SttEvent =
   /** The provider is confident a new user turn has begun (Flux StartOfTurn). */
   | { type: 'speech_started'; turnIndex: number }
   /** A started turn ended with no words (noise): nothing to commit. */
-  | { type: 'speech_discarded'; turnIndex: number }
+  | { type: 'speech_discarded'; turnIndex: number; early?: EarlyEnd }
   /** Interim text for the current turn. Display only; never drives agent work. */
   | {
       type: 'partial';
@@ -97,6 +107,7 @@ export type SttEvent =
       languages?: TurnLanguages;
       /** One for each word, when the provider sent all of them. Never logged. */
       wordConfidences?: readonly number[];
+      early?: EarlyEnd;
     }
   | { type: 'error'; error: VoiceError };
 

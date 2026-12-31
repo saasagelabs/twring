@@ -23,7 +23,12 @@ import { createXaiStt, type XaiSttOptions } from './xai-stt';
 export interface CallSttOptions {
   deepgram: Pick<
     DeepgramConfig,
-    'apiKey' | 'sttModel' | 'sttLanguageHints' | 'sttEotThreshold' | 'sttEotTimeoutMs'
+    | 'apiKey'
+    | 'sttModel'
+    | 'sttLanguageHints'
+    | 'sttEotThreshold'
+    | 'sttEagerEotThreshold'
+    | 'sttEotTimeoutMs'
   >;
   /** XAI_STT_* settings, used only when a person listens on their own xAI key. */
   xai: { endpointingMs: number; smartTurn?: number; smartTurnTimeoutMs?: number };
@@ -140,6 +145,12 @@ export function createCallStt(
                   : [language],
             keyterms,
             ...(eotThreshold !== undefined && { eotThreshold }),
+            // Measured on the English model only (ADR-080).
+            ...(config.sttEagerEotThreshold !== undefined &&
+              language === undefined &&
+              config.sttModel.endsWith('-en') && {
+                eagerEotThreshold: config.sttEagerEotThreshold,
+              }),
             ...(config.sttEotTimeoutMs !== undefined && { eotTimeoutMs: config.sttEotTimeoutMs }),
           });
         const primary = deepgramOn(speech?.deepgram?.apiKey ?? config.apiKey);

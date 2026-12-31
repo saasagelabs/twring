@@ -5,8 +5,13 @@
 export const CALL_TIMEOUTS = {
   /** The caller has this long after the call is created to join the room. */
   callerJoinMs: 30_000,
-  /** After the caller leaves, wait this long for a rejoin before ending the call. */
-  callerRejoinGraceMs: 20_000,
+  /**
+   * After the caller leaves, wait this long for a rejoin before ending the call. The phone tries for
+   * 45 s from the drop (`reconnectBudgetMs`), and LiveKit may report the drop at once: never less.
+   */
+  callerRejoinGraceMs: 50_000,
+  /** A caller who came back is spoken to once their phone plays our audio, or after this long. */
+  callerHearsMs: 2_000,
   /** Gateway's own LiveKit connect attempt. */
   gatewayConnectMs: 10_000,
   /** Connecting to the call's agent, alongside the speech providers. */
@@ -26,6 +31,7 @@ export const ECHO_DELAY_MS = 600;
 /** LiveKit room settings: close rooms nobody is using even if the gateway is gone. */
 export const ROOM_SETTINGS = {
   emptyTimeoutS: 60,
-  departureTimeoutS: 20,
+  /** The net under a dead gateway: well past `callerRejoinGraceMs`, or the room closes first. */
+  departureTimeoutS: 80,
   maxParticipants: 2,
 } as const;

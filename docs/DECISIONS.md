@@ -823,6 +823,20 @@ owner talked over got no Twring line at all.
 - A yes that does not count is asked again, at most three times. Unclear words are asked again once, as
   before. Asking again now says the whole question, so what is allowed is always named.
 - A no, a stop, the timeout and a tap work as before.
+- **2026-12-31:** a caller who was away and came back hears the question again before a yes counts: it may
+  have been asked to an empty room. It is said once their phone plays our audio, or after 2 s.
+
+**Amendment (2026-12-31, on trial): the question says what a command can do.** `APPROVAL_SPOKEN_FACTS`
+(`false` by default).
+
+- "Hermes wants to run a command" did not say which one. For `run_command` the question now adds
+  fixed sentences before its last one: it runs as administrator, downloads something and runs it, can delete files, is
+  more than one command, or is partly missing on the phone (Hermes cuts long titles). When none of the last four
+  applies and the command is plain words only (no option, quote or sign, which could run something else), a known program
+  is named with its first word from our own list ("It starts with git push.").
+- The agent's text is still never spoken: it only picks sentences. What is not recognised adds nothing, so a
+  disguised command gets the plain question, never a calmer one. A harmless command may get a warning too much.
+- Overwriting a file (`>`) is not named. The log has the names of the sentences, never the command.
 
 ## ADR-030: A call continues the agent's conversation; work outlives the call (2026-10-08)
 
@@ -2442,6 +2456,12 @@ lost call was made while offline.
 - The 8 s limit also applies to the first connection of a call.
 - No gateway or contract change. The remembered calls are lost if the app is killed.
 
+**Amended 2026-12-31.** The server now waits 50 s after LiveKit reports the caller gone (was 20 s), and the room
+stays open for 80 s (was 20 s, so it closed first). LiveKit can report a drop at once, and then the server gave up 25 s
+before the phone did. In 14 days of production 4 of 531 calls came back 3 to 18 s after the report, and 6 ended because
+nobody came back in 20 s. A caller who does not come back is not charged for the wait: minutes and the daily allowance stop
+when they left. Until then the call holds its place in `CALL_MAX_CONCURRENT`; calling again still replaces it.
+
 ## ADR-063: A ring during another call waits and rings once after it (2026-12-26)
 
 **Amended by ADR-073 (2026-12-29):** a held ring about a message ends quietly once the owner has seen it.
@@ -3419,3 +3439,24 @@ Deny rules win over allow rules in the owner's Claude Code settings.
   macOS, but were not run there.
 
 **Rollback.** Publish the previous connector; no saved data changes.
+
+## ADR-080: Measuring the early end of a turn (2026-12-31)
+
+**Status:** Accepted for staging, measurement only.
+
+**Context.** The caller waits about 0.5 s for the confirmed end of their turn. Flux can also send an early "probably
+done" (`EagerEndOfTurn`) and take it back (`TurnResumed`). Starting the agent on it could save part of that wait, but
+agents here do real things: a request started on half a sentence is worse than a short wait (rule 4).
+
+**Decision.**
+
+- `DEEPGRAM_STT_EAGER_EOT_THRESHOLD` (0.3 to 0.9, not above the real threshold; unset by default) turns the signal on for
+  the English model. Flux sends none without it.
+- Calls do not act on it. `turn_committed` carries `early_sent`, `early_taken_back`, `early_lead_ms` (the last one before
+  the real end) and `early_same`.
+- The time saved is `early_lead_ms`; the price is the share of turns with `early_taken_back` above 0.
+
+**Consequences.** Deepgram does not say whether the setting moves the real end of a turn, so compare `quiet_ms` and
+`speech_ms` before and after. Acting on the signal needs its own decision.
+
+**Rollback.** Unset it and restart.

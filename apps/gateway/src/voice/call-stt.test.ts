@@ -14,10 +14,10 @@ const DEEPGRAM = {
 };
 const XAI = { endpointingMs: 400, smartTurn: 0.5, smartTurnTimeoutMs: 900 };
 
-function build() {
+function build(extra: { sttEagerEotThreshold?: number } = {}) {
   const made: { provider: string; options: Record<string, unknown> }[] = [];
   const sttFor = createCallStt({
-    deepgram: DEEPGRAM,
+    deepgram: { ...DEEPGRAM, ...extra },
     xai: XAI,
     keyterms: (terms, name) => [...terms, ...(name ? [name] : [])],
     createDeepgram: (options) => {
@@ -33,6 +33,15 @@ function build() {
 }
 
 describe('createCallStt', () => {
+  it('measures the early end on the English model only (ADR-080)', () => {
+    const { sttFor, made } = build({ sttEagerEotThreshold: 0.6 });
+    const deepgram = { apiKey: 'twring-dg', source: 'twring' as const };
+    sttFor([], undefined, { deepgram });
+    sttFor([], undefined, { deepgram, language: 'hi' });
+    sttFor([], undefined, { deepgram, language: 'ta' });
+    expect(made.map((m) => m.options.eagerEotThreshold)).toEqual([0.6, undefined, undefined]);
+  });
+
   it('listens on xAI with the own key, the merged keyterms and the XAI_STT settings', () => {
     const { sttFor, made } = build();
     sttFor(['Acme'], 'Nova', {

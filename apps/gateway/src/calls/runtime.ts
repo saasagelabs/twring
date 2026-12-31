@@ -184,6 +184,8 @@ export interface CallRuntimeOptions {
     reason: EndReason;
     failed: boolean;
     usage: CallUsage;
+    /** How long the caller had been gone when it ended; absent while they were in the room. */
+    awayMs?: number;
     /** What was said (ADR-050), memory only: for the chat, never logged. */
     transcript?: CallTranscript;
   }) => void;
@@ -226,6 +228,8 @@ export interface CallRuntimeOptions {
   voiceTrace?: boolean;
   /** The microphone setup by Android model, `*` for the rest (ADR-075). */
   micProfiles?: ReadonlyMap<string, MicProfile>;
+  /** A permission question also says what a command can do (ADR-029). */
+  approvalFacts?: boolean;
   /** Self-hosted: the agent runs on the computer of its owner, who is not this caller. */
   sharedAgent?: boolean;
   /** Grace for a one- or two-word normal turn. */
@@ -346,6 +350,8 @@ export class CallRuntime {
   private chimePlaying = false;
   private speechBacklogFullLogged = false;
   private callerPresent = false;
+  /** Scheduler time the caller left the room, until they are back. */
+  private leftAt: number | undefined;
   private everJoined = false;
   private firstCallerFrameLogged = false;
   private firstDevice: DeviceInfoMessage | undefined;
@@ -556,7 +562,13 @@ export class CallRuntime {
     // One line per call, counts and durations only (OBSERVABILITY_AND_SLOS §16): no transcript.
     this.log('call_usage', { reason, ...usage, ...this.diagnostics() });
     const transcript = this.conversation?.transcript();
-    this.options.onEnded?.({ reason, failed, usage, ...(transcript && { transcript }) });
+    this.options.onEnded?.({
+      reason,
+      failed,
+      usage,
+      ...(this.leftAt !== undefined && { awayMs: this.options.scheduler.now() - this.leftAt }),
+      ...(transcript && { transcript }),
+    });
   }
 
   /**
@@ -754,15 +766,24 @@ export class CallRuntime {
         this.callerPresent = true;
         this.log(this.everJoined ? 'caller_rejoined' : 'caller_joined', {
           duration_ms: this.elapsed(),
+          ...(this.leftAt !== undefined && {
+            away_ms: Math.round(this.options.scheduler.now() - this.leftAt),
+          }),
         });
+        this.leftAt = undefined;
         if (!this.everJoined) this.options.onCallerJoined?.();
-        else this.conversation?.resendFloor();
+        else {
+          this.conversation?.callerBack();
+          this.timer('caller_hears', CALL_TIMEOUTS.callerHearsMs, () => this.callerHears());
+        }
         this.everJoined = true;
         this.maybeSendOpening();
         return;
       }
       case 'caller_left':
+        this.cancel('caller_hears');
         this.callerPresent = false;
+        this.leftAt ??= this.options.scheduler.now();
         this.holdGreeting();
         this.resetCallerStall();
         this.echo.clear();
@@ -775,6 +796,7 @@ export class CallRuntime {
         return;
       case 'caller_listening':
         if (this.options.audioMode !== 'off') this.playChime();
+        if (this.cancelTimers.has('caller_hears')) this.callerHears();
         return;
       case 'caller_muted':
       case 'caller_unmuted':
@@ -990,6 +1012,7 @@ export class CallRuntime {
       holdSecond,
       holdLoud: this.options.speakerHoldLoud ?? 'off',
       holdLine: this.holdLine !== undefined,
+      approvalFacts: this.options.approvalFacts === true,
       onAgentAnswered: () => this.agentAnswered(),
       ...(this.options.agentName !== undefined && { agentName: this.options.agentName }),
       ...(this.options.language !== undefined && { language: this.options.language }),
@@ -1431,6 +1454,11 @@ export class CallRuntime {
     this.duckEpoch += 1;
     this.duckOnsetPeak = undefined;
     this.duckDetector?.setFrozen(false);
+  }
+
+  private callerHears(): void {
+    this.cancel('caller_hears');
+    this.conversation?.callerHears();
   }
 
   private timer(name: string, ms: number, callback: () => void): void {
