@@ -79,6 +79,7 @@
 
     <section id="full" hidden>
       <p class="lead">Twring is full for today. New places open <span id="opensWhen">at </span><b id="opens">tomorrow</b><span id="opensTail"> your time</span>.</p>
+      <p class="signed-in">Already joined? <button type="button" class="have-app">Get the app</button></p>
     </section>
 
     <section id="email" hidden>
@@ -88,7 +89,7 @@
         <button class="btn btn-primary" id="sendBtn" type="submit">Send code</button>
       </form>
       <p class="form-note" id="suggest" hidden>Did you mean <button type="button" class="link" id="useSuggest"></button>? Tap it to use it, or tap Send code again to keep what you typed.</p>
-      <p class="signed-in">Already joined? <button type="button" id="haveApp">Get the app</button></p>
+      <p class="signed-in">Already joined? <button type="button" class="have-app">Get the app</button></p>
     </section>
 
     <section id="code" hidden>
@@ -121,7 +122,9 @@
       </ol>
       <ol class="join-steps" id="stepsAndroid" hidden>
         <li>Tap <b>Get it on Google Play</b>, then tap <b>Install</b>.</li>
-        <li>Open Twring, tap <b>Continue with email</b> and use <b class="same-email">the same email</b>. The app sends its own code there.</li>
+        <li id="androidNew">Open Twring and sign in with Google or your email. New here? That's how you join.</li>
+        <li id="androidJoined">Open Twring, tap <b>Continue with email</b> and use <b class="same-email">the same email</b>. The app sends its own code there.</li>
+        <li>Connect your agent: <a href="/claude-code/">Claude Code</a>, <a href="/codex/">Codex</a> or <a href="/hermes/">Hermes</a>.</li>
       </ol>
       <ol class="join-steps" id="stepsAny" hidden>
         <li>On your phone, open <b>twring.com/join</b> and tap <b>Get the app</b>.</li>
@@ -152,7 +155,7 @@
         <div><b>Legal</b><a href="/privacy">Privacy</a><a href="/terms/">Terms</a><a href="/account-deletion">Delete your account</a></div>
       </nav>
     </div>
-    <div class="legal"><span>Built by <a href="https://x.com/rishflips" rel="me">Rish</a> at <a href="https://saasage.in">SaaSage Labs</a>. Free plan, Plus and Pro. Self-host free.</span><span>© 2026 SaaSage Labs</span></div>
+    <div class="legal"><span>Built by <a href="https://x.com/rishflips" rel="me">Rish</a> at <a href="https://saasage.in">SaaSage Labs</a>. Free plan, Plus and Pro. Self-host free.</span><span>© 2027 SaaSage Labs</span></div>
   </div>
 </footer>
 
@@ -212,6 +215,8 @@
     $('stepsIos').hidden = p !== 'ios';
     $('stepsAndroid').hidden = p !== 'android';
     $('stepsAny').hidden = p !== 'other';
+    $('androidNew').hidden = !!email;
+    $('androidJoined').hidden = !email;
     $('moveAndroid').hidden = p === 'ios';
     Array.prototype.forEach.call(document.querySelectorAll('.same-email'), function (el) {
       el.textContent = email || 'the same email';
@@ -255,14 +260,20 @@
     tick();
     resendTimer = setInterval(tick, 1000);
   }
+  // On Android the app itself signs people up, so the store button comes first. An iPhone needs the
+  // email step before the TestFlight link.
+  function start() {
+    if (phone() === 'android') showIn('Call the AI agents you already run, and let them call you. Start on the Free plan.');
+    else show('email');
+  }
   async function status() {
     try {
       var r = await fetch(API + '/v1/signup/status');
-      if (!r.ok) return show('email');
+      if (!r.ok) return start();
       var s = await r.json();
       if (s.full) { opensAt(s.opens_at); return show('full'); }
     } catch (e) { /* the status is a courtesy: let them try */ }
-    show('email');
+    start();
   }
   function fail(error) {
     var code = (error && error.code) || '';
@@ -340,7 +351,15 @@
     } finally { busy(false, 'joinBtn'); }
     if (ok) await access();
   }
+  // People who already joined come back for the download buttons; the links are public anyway.
+  Array.prototype.forEach.call(document.querySelectorAll('.have-app'), function (b) {
+    b.addEventListener('click', function () { showIn('Get the app.'); });
+  });
+  $('showBoth').addEventListener('click', function () {
+    $('getIos').hidden = false; $('getAndroid').hidden = false; $('moveAndroid').hidden = false; $('otherPhone').hidden = true;
+  });
   if (!window.supabase || TWRING.supabaseUrl.indexOf('__') === 0) {
+    if (phone() === 'android') { start(); return; }
     show('email');
     showError('Joining is not available right now. Try again later.');
     $('sendBtn').disabled = true;
@@ -382,11 +401,6 @@
   });
   $('resend').addEventListener('click', function () { sendCode(email, 'resend', false); });
   $('retry').addEventListener('click', function () { access(); });
-  // People who already joined come back for the download buttons; the links are public anyway.
-  $('haveApp').addEventListener('click', function () { showIn('Get the app.'); });
-  $('showBoth').addEventListener('click', function () {
-    $('getIos').hidden = false; $('getAndroid').hidden = false; $('moveAndroid').hidden = false; $('otherPhone').hidden = true;
-  });
   $('other').addEventListener('click', function () { clearInterval(resendTimer); email = ''; dropSession(); show('email'); });
   status();
 })();
