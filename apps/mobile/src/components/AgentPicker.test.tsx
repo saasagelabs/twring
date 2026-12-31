@@ -2,12 +2,15 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import type * as ReactModule from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-  setFailed: vi.fn(),
-  openURL: vi.fn(() => Promise.resolve()),
-  guide: undefined as unknown,
-  exhausted: false,
-}));
+const mocks = vi.hoisted(() => {
+  const guide: unknown = undefined;
+  return {
+    setFailed: vi.fn(),
+    openURL: vi.fn(() => Promise.resolve()),
+    guide,
+    exhausted: false,
+  };
+});
 
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactModule>()),
