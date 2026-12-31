@@ -24,6 +24,8 @@ const t = vi.hoisted(() => ({
   back: [] as (() => boolean)[],
   start: vi.fn(() => Promise.resolve()),
   reset: vi.fn(),
+  plannedFor: [] as unknown[][],
+  planned: { state: { phase: 'off' }, model: undefined },
   usedUp: { choices: [] as unknown[], seePlans: false, bought: false, ready: false },
   nav: {
     back: vi.fn(),
@@ -151,6 +153,17 @@ vi.mock('@/components/call/CallFeedback', () => ({ CallFeedback: 'CallFeedback' 
 vi.mock('@/components/call/CallWork', () => ({ CallWork: 'CallWork' }));
 vi.mock('@/components/call/RouteMenu', () => ({ RouteMenu: 'RouteMenu' }));
 vi.mock('@/components/call/RingMeWhenDone', () => ({ RingMeWhenDone: 'RingMeWhenDone' }));
+vi.mock('@/call/planned-ring', () => import('./planned-ring'));
+vi.mock('@/call/use-planned-ring', () => ({
+  usePlannedRing: (...args: unknown[]) => {
+    t.plannedFor.push(args);
+    return t.planned;
+  },
+}));
+vi.mock('@/components/call/PlannedRingCard', () => ({
+  PLANNED_RING_WINDOW_MS: 1000,
+  PlannedRingCard: 'PlannedRingCard',
+}));
 vi.mock('@/components/call/TranscriptToChat', () => ({ TranscriptToChat: 'TranscriptToChat' }));
 vi.mock('@/components/call/UsedUp', () => ({
   UsedUpBuy: 'UsedUpBuy',
@@ -251,6 +264,7 @@ beforeEach(() => {
   t.focused = true;
   t.agents = [];
   t.back = [];
+  t.planned = { state: { phase: 'off' }, model: undefined };
 });
 afterEach(unmount);
 
@@ -393,6 +407,52 @@ describe('a call ended with no calling time left', () => {
     expect(finished({ bought: true }).heading).toBe('Almost there');
     unmount();
     expect(finished({ bought: true, ready: true }).heading).toBe('All set');
+  });
+});
+
+describe('planning a ring after a call', () => {
+  const ENDED = { status: 'ENDED', callId: 'call_1' } as const;
+  const finished = (phase: string, view: Partial<CallView> = {}) => {
+    t.planned = { state: { phase }, model: undefined };
+    t.plannedFor = [];
+    show({ call: ENDED, connectedAt: 0, finishedAt: 60_000, target: INDO, ...view });
+    render();
+    const piece = tree.find((e) => typeof e.type === 'function' && 'onLeaveRef' in e.props);
+    const drawn = elements((piece?.type as (props: Props) => ReactNode)(piece!.props));
+    return drawn.map((e) => e.type).filter((type) => typeof type === 'string');
+  };
+
+  it('asks for the called agent, with a second to answer', () => {
+    finished('loading');
+    expect(t.plannedFor).toEqual([[INDO.agentId, 1000]]);
+  });
+
+  it('puts the card above the rating, and only then drops the old button', () => {
+    const drawn = finished('ready');
+    expect(drawn.indexOf('PlannedRingCard')).toBeGreaterThan(drawn.indexOf('UsedUpChoices'));
+    expect(drawn.indexOf('PlannedRingCard')).toBeLessThan(drawn.indexOf('CallFeedback'));
+    expect(drawn).not.toContain('RingMeWhenDone');
+    expect(drawn).toContain('TranscriptToChat');
+  });
+
+  it('is the screen of before when the server has no planned rings', () => {
+    const drawn = finished('off');
+    expect(drawn).not.toContain('PlannedRingCard');
+    expect(drawn).toContain('RingMeWhenDone');
+  });
+
+  it('shows neither while it is not known which it will be', () => {
+    const drawn = finished('loading');
+    expect(drawn).not.toContain('PlannedRingCard');
+    expect(drawn).not.toContain('RingMeWhenDone');
+  });
+
+  it('asks nothing after a short call or the guide', () => {
+    finished('off', { finishedAt: 10_000 });
+    expect(t.plannedFor).toEqual([[undefined, 1000]]);
+    unmount();
+    finished('off', { target: { agentId: DEMO_AGENT_ID, name: 'Twring guide' } });
+    expect(t.plannedFor).toEqual([[undefined, 1000]]);
   });
 });
 

@@ -3464,3 +3464,41 @@ agents here do real things: a request started on half a sentence is worse than a
 `speech_ms` before and after. Acting on the signal needs its own decision.
 
 **Rollback.** Unset it and restart.
+
+## ADR-081: "Ring me tomorrow", one ring at a time the person picks (2027-01-01)
+
+**Status:** Accepted for staging.
+
+**Context.** People whose agent rings them keep using Twring; most agents never do. After a good call the person can
+now ask for one ring at a time they pick. Twring must not become a scheduler or a workflow builder for it.
+
+**Decision.**
+
+- The person picks the time, 5 minutes to 48 hours ahead, once, for one of their own agents on a computer. One planned
+  ring per agent, five per person. No repeat, no topics, no conditions, no steps after it.
+- About three minutes before, Twring sends the agent one fixed question in its usual session. Its last message,
+  or the whole sentences of it that fit in 140 characters, is the ring's reason and its opening line. Twring never puts its own words there: no answer, no ring.
+- That turn is not in the chat. Twring calls no tool (rule 2) and denies every approval the agent asks for in it.
+- The ring is an ordinary one (ADR-024, ADR-063) with every rule: Do Not Disturb, quiet hours, minutes, six an hour.
+  When it could not come, the agent is not asked. It may come up to 15 minutes late.
+- It rings at most once. The row in `planned-rings.json` is claimed before the agent is asked, a claimed row never
+  starts again after a restart, and only whoever removes the row may ring, leave a card or cancel.
+- When it does not ring, a missed-call card says why. A call with that agent, a private chat or a removed computer ends
+  it without one.
+- The part of a longer reply that nobody heard goes to the chat, once, when the ring is missed or declined.
+
+**Alternatives.**
+
+- Sending the question as a chat message from the person: it shows words they did not write.
+- Asking the agent to ring by itself at that time: most agents have no clock, and nobody would know that it failed.
+- Ringing with a fixed line from Twring: it would speak for the agent.
+
+**Consequences.**
+
+- The computer must be on and linked at that time.
+- The question is visible in the agent's own session on the computer.
+- After a restart in the last three minutes the agent may already have been asked, so it does not ring; a card says so.
+- Agents shared by a server's owner are left out for now, and so are agents behind an address and AI apps.
+
+**Rollback.** Unset `PLANNED_RINGS_ENABLED` and restart. The routes answer 404 and the app hides the offer. What was
+planned stays in its file, does not ring, and is still deleted with the agent or the person's data.

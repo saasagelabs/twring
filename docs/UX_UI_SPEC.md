@@ -161,7 +161,7 @@ Never echo the saved secret.
              On your computer · Online
 
 SETTINGS       Voice · Words to recognise · Connection
-CALLS          Call history (last five calls)
+CALLS          Planned call · Call history (last five calls)
 CONVERSATION   Start a new conversation · Clear chat
 ADVANCED       Connection details  >   · Delete agent
 ```
@@ -172,6 +172,8 @@ ADVANCED       Connection details  >   · Delete agent
   instead).
 - Short values sit on the right of their row. Nothing unfolds in place: "Connection details" opens
   its own page (connection method, address, model, key, Edit connection).
+- "Planned call" shows only while a ring is planned with this agent: its day and time. A tap opens the
+  sheet with Change and Cancel (section 16).
 - Errors show at the top of the content, never between rows.
 
 Do not turn this into a dense dashboard.
@@ -399,6 +401,25 @@ call's card in the chat has it. Not for a call that never connected, nor the dem
 The transcripts switch is the `call_transcripts` ring setting (ADR-050): on, every call's
 transcript goes on its card in the agent's chat. The app can also send the call just
 ended, while the gateway still holds it (10 minutes). Not shown for private chats.
+
+### Ring me tomorrow (ADR-081)
+
+After a good call the agent can ring back once, at a time the person picks. The offer:
+
+> Want a call tomorrow?
+> {name} will ring you with something useful.
+
+- "Ring me tomorrow, 9:00 AM" plans it with one tap. Between midnight and 5 in the morning it asks "Want a call this
+  morning?" and offers today. "Another time" opens the sheet. "When it's done" is the
+  switch of today, "Ring me when it's done".
+- Once planned it reads "Tomorrow, 9:00 AM" and "{name} will ring you. Keep its computer on.", with Change and Cancel.
+- The sheet asks "When should {name} ring?": six ready times, "Choose an exact time", and "If its computer is off then,
+  you get a message."
+- It shows only after a call that connected, lasted at least 30 seconds and ended normally: not after a call cut by the
+  daily limit, nor the demo, and only when the server says within 1 second that this agent can. Otherwise, and
+  on an older server, the screen shows today's switch.
+- When it does not ring, a missed call in the chat says why, such as "Could not ring as planned: its
+  computer was off."
 
 Do not auto-generate a separate Twring AI summary in V1 unless product scope explicitly adds it.
 

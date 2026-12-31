@@ -44,7 +44,7 @@ import {
 import type { AgentFactory } from '../calls/agents';
 import { stripHangupMarkers as stripStreamedMarkers } from '../conversation/controller';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
-import { ownerUnavailable, type RingService } from '../ring/service';
+import { newInviteId, ownerUnavailable, type RingService } from '../ring/service';
 import { ApprovalDetails, detailDigest } from './approval-details';
 import { ApprovalRings, approvalLine } from './approval-rings';
 import { ChoiceCards, choiceLine, type ChoiceCard } from './choice-cards';
@@ -721,6 +721,36 @@ export class ThreadService {
       },
       'android',
     );
+  }
+
+  /**
+   * A planned ring that did not come (ADR-081): a missed-call card that says why, and its
+   * notification. `text` is Twring's own.
+   */
+  async recordUnrungCall(
+    userId: string,
+    agentId: string,
+    agentName: string,
+    text: string,
+  ): Promise<void> {
+    const messageId = await this.recordRing({
+      user_id: userId,
+      agent_id: agentId,
+      id: newInviteId(),
+      reason: text,
+      status: 'missed',
+    });
+    const ring = this.options.ring;
+    if (!ring || (await this.focused(userId, agentId))) return;
+    await ring.pushMessage(userId, {
+      type: 'cord.message',
+      user_ref: userRef(userId),
+      agent_id: agentId,
+      agent_name: agentName,
+      message_id: messageId,
+      preview: (await this.options.store.isPrivate(userId, agentId)) ? PRIVATE_PUSH_TEXT : text,
+      silent: (await ring.wantsQuiet(userId)) ? '1' : '0',
+    });
   }
 
   /**

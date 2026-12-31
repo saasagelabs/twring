@@ -444,6 +444,32 @@ describe('cord api client', () => {
     await expect(failing.api.getLanguage!()).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('reads, moves and cancels a planned ring, and treats a 404 as a server without them', async () => {
+    const planned = {
+      id: `plr_${'a'.repeat(20)}`,
+      agent_id: `agt_${'a'.repeat(20)}`,
+      due_at: '2027-01-02T03:30:00.000Z',
+      created_at: '2027-01-01T13:00:00.000Z',
+    };
+    const read = client(() => Promise.resolve(json(200, { planned, can_plan: true })));
+    expect(await read.api.plannedRing!('a/1')).toEqual({ planned, can_plan: true });
+    expect(read.calls[0]?.url).toBe('https://api.cord.invalid/v1/agents/a%2F1/planned-ring');
+    const put = client(() => Promise.resolve(json(200, { planned })));
+    expect(await put.api.planRing!('a1', new Date(planned.due_at))).toEqual(planned);
+    expect(put.calls[0]?.init.method).toBe('PUT');
+    expect(put.calls[0]?.init.body).toBe(JSON.stringify({ due_at: planned.due_at }));
+    const gone = client(() => Promise.resolve(new Response(null, { status: 204 })));
+    await gone.api.cancelPlannedRing!('a1');
+    expect(gone.calls[0]?.init.method).toBe('DELETE');
+    const old = client(() =>
+      Promise.resolve(json(404, { error: { code: 'not_found', message: 'missing' } })),
+    );
+    expect(await old.api.plannedRing!('a1')).toBeUndefined();
+    await expect(old.api.planRing!('a1', new Date())).rejects.toBeInstanceOf(ApiError);
+    const bad = client(() => Promise.resolve(json(200, { planned: 'soon', can_plan: true })));
+    await expect(bad.api.plannedRing!('a1')).rejects.toMatchObject({ kind: 'invalid_response' });
+  });
+
   it('maps opens_at to opensAt when places are full', async () => {
     const { api } = client(() =>
       Promise.resolve(

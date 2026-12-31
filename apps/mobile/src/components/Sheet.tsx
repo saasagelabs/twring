@@ -103,7 +103,14 @@ export function Sheet({
         >
           <View {...swipe?.panHandlers}>
             <View style={styles.handle} />
-            {title && <Text style={[styles.title, { color: palette.textPrimary }]}>{title}</Text>}
+            {title && (
+              <Text
+                accessibilityRole="header"
+                style={[styles.title, { color: palette.textPrimary }]}
+              >
+                {title}
+              </Text>
+            )}
           </View>
           <ScrollView
             contentContainerStyle={styles.content}

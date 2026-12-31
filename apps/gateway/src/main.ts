@@ -104,6 +104,8 @@ import {
   RoutedPushSender,
   type PushSender,
 } from '@twring/push';
+import { PlannedRings } from './ring/planned';
+import { PlannedRingRepository, plannedRingRecordSchema } from './ring/planned-store';
 import { RingService } from './ring/service';
 import {
   DeviceRepository,
@@ -265,6 +267,7 @@ const stores = keys && createFileStores(env.CORD_DATA_DIR, keys);
 // Created below the call registry so the history hook can refer to the finished service.
 // eslint-disable-next-line prefer-const
 let threadService: ThreadService | undefined;
+let plannedRings: PlannedRings | undefined;
 // Every email goes through one sender for the configured provider (EMAIL_PROVIDER, ADR-053).
 const emailLog = pino(createLoggerOptions(env)).child({ component: 'email' });
 const sendEmail =
@@ -629,8 +632,12 @@ const calls: LiveKitCalls | undefined =
     onCallFinished: ({ ownerId, startedAt, durationS }) =>
       dailyLimits.addCallSeconds(ownerId, utcDay(startedAt), durationS),
     onRoomUsage: (gatewayConnectedS) => livekitMonth.addCall(gatewayConnectedS),
-    // Whoever calls an agent needs no ring about its messages (ADR-073).
-    onCallStarted: ({ ownerId, agentId }) => threadService?.callStarted(ownerId, agentId),
+    // Whoever calls an agent needs no ring about its messages (ADR-073), nor the one they planned
+    // with it for right now (ADR-081).
+    onCallStarted: ({ ownerId, agentId }) => {
+      threadService?.callStarted(ownerId, agentId);
+      plannedRings?.callStarted(ownerId, agentId);
+    },
     // A ring held for after this call (ADR-063).
     onCallOver: ({ ownerId, agentId }) => ringService.callEnded(ownerId, agentId),
   });
@@ -771,6 +778,7 @@ const ringService = new RingService({
         await threadService.pushMissedRing(invite, cardId);
       await threadService.pushSettledResult(invite);
     }
+    await plannedRings?.ringSettled(invite);
   },
 });
 
@@ -911,6 +919,41 @@ if (billing !== undefined && env.REVENUECAT_SECRET_KEY !== undefined) {
   ).unref();
 }
 await ringService.recover();
+// "Ring me tomorrow" (ADR-081): what was planned before a restart is taken up here.
+const plannedRingStore = new PlannedRingRepository(
+  new JsonFileCollection(join(env.CORD_DATA_DIR, 'planned-rings.json'), plannedRingRecordSchema),
+);
+if (env.PLANNED_RINGS_ENABLED && threadService && stores) {
+  const threads = threadService;
+  const access = threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents);
+  plannedRings = new PlannedRings({
+    ...access,
+    store: plannedRingStore,
+    ring: ringService,
+    invites: ringStores.invites,
+    // Not the ones a server's owner shares: only a person's own agents.
+    agents: stores.agents,
+    computerLinked: async (userId, connectorId) =>
+      (await stores.connectors.get(userId, connectorId)) !== undefined,
+    hasLiveCallToAgent: (userId, agentId) =>
+      calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
+    isPrivate: (userId, agentId) => threads.isPrivate(userId, agentId),
+    recordUnrung: (userId, agentId, agentName, text) =>
+      threads.recordUnrungCall(userId, agentId, agentName, text),
+    deliverRest: async (userId, agentId, agentName, text, idempotencyKey) => {
+      await threads.deliverResult(userId, agentId, {
+        text,
+        origin: 'agent',
+        urgency: 'normal',
+        idempotencyKey,
+        target: { agentName },
+      });
+    },
+    scheduler: systemScheduler,
+    logger: ringLogger,
+  });
+  await plannedRings.recover();
+}
 
 const readinessChecks: ReadinessCheck[] = [];
 const ownRooms = calls?.rooms;
@@ -1268,6 +1311,8 @@ const app = buildApp({
       new JsonFileCollection(join(env.CORD_DATA_DIR, 'test-rings.json'), dailyUsageRowSchema),
       { callSeconds: 0, calls: TEST_RINGS_PER_DAY },
     ),
+    ...(plannedRings !== undefined && { planned: plannedRings }),
+    plannedLeft: plannedRingStore,
   },
   ...((tts ?? xaiSamples) && {
     voiceSamples: {
@@ -1326,6 +1371,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
         stopLoopLag();
         calls?.registry.drain();
         ringService.drain();
+        plannedRings?.close();
       },
       liveCalls: () => calls?.registry.activeCount ?? 0,
       endCalls: async () => {
@@ -1335,6 +1381,8 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       },
       closeServer: () => app.close(),
       closeRest: async () => {
+        // Its last writes need the chats and the rings.
+        await plannedRings?.idle();
         threadService?.stop();
         if (fileSweepTimer) clearInterval(fileSweepTimer);
         await threadStore?.close();

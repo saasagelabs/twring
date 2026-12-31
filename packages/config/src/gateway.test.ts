@@ -348,6 +348,7 @@ describe('loadGatewayEnv', () => {
       FILES_ENABLED: false,
       OFFICE_FILES_ENABLED: true,
       CHAT_CHOICES_ENABLED: true,
+      PLANNED_RINGS_ENABLED: false,
       SPEECH_KEYS_ENABLED: false,
       SPEECH_KEYS_IGNORED: false,
       SPEECH_KEY_WRITE_RATE_PER_MINUTE: 5,

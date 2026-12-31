@@ -87,6 +87,10 @@ import {
   agentCommandsResponseSchema,
   type AgentCommand,
   type ChoiceAnswer,
+  plannedRingResponseSchema,
+  planRingResponseSchema,
+  type PlannedRing,
+  type PlannedRingResponse,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -233,6 +237,12 @@ export interface TwringApi {
   listTasks?(agentId: string, signal?: AbortSignal): Promise<Task[]>;
   /** Takes one task off the list; one already gone is a success too. */
   deleteTask?(agentId: string, taskId: string, signal?: AbortSignal): Promise<void>;
+  /** The ring planned with this agent (ADR-081); undefined when the server has none (404). */
+  plannedRing?(agentId: string, signal?: AbortSignal): Promise<PlannedRingResponse | undefined>;
+  /** Plans it, or moves the one there is; safe to repeat. */
+  planRing?(agentId: string, due: Date, signal?: AbortSignal): Promise<PlannedRing>;
+  /** Safe to repeat: nothing planned is a success too. */
+  cancelPlannedRing?(agentId: string, signal?: AbortSignal): Promise<void>;
   /** Files sent and received with this agent, newest first. */
   listMedia?(
     agentId: string,
@@ -961,6 +971,29 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
       await request('DELETE', `${agentPath(agentId)}/tasks/${encodeURIComponent(taskId)}`, {
         signal,
       });
+    },
+    async plannedRing(agentId, signal) {
+      try {
+        return parse(
+          plannedRingResponseSchema,
+          await request('GET', `${agentPath(agentId)}/planned-ring`, { signal }),
+        );
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return undefined;
+        throw error;
+      }
+    },
+    async planRing(agentId, due, signal) {
+      return parse(
+        planRingResponseSchema,
+        await request('PUT', `${agentPath(agentId)}/planned-ring`, {
+          body: { due_at: due.toISOString() },
+          signal,
+        }),
+      ).planned;
+    },
+    async cancelPlannedRing(agentId, signal) {
+      await request('DELETE', `${agentPath(agentId)}/planned-ring`, { signal });
     },
     starMessage: (agentId, messageId, signal) => star('PUT', agentId, messageId, signal),
     unstarMessage: (agentId, messageId, signal) => star('DELETE', agentId, messageId, signal),

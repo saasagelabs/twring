@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import {
   DEMO_AGENT_ID,
+  inQuietHours,
   RING_INVITE_TTL_MS,
   RING_RATE_PER_AGENT_PER_HOUR,
   userRef,
@@ -47,6 +48,12 @@ export type RingRefusal =
   | 'no_minutes'
   | 'ring_pending'
   | 'ring_rate_limited';
+
+/** The refusals that waiting for a call or another ring to end does not help. */
+export type RingBlock = Extract<
+  RingRefusal,
+  'owner_unavailable' | 'no_minutes' | 'no_ring_phone' | 'ring_rate_limited'
+>;
 
 /** One phone a push goes to; `forget` drops its address after the push service called it invalid. */
 export interface RingPhone {
@@ -166,39 +173,9 @@ export function newInviteId(): string {
   return out;
 }
 
-/** Minutes since local midnight in `tz`, for quiet hours. */
-function localMinutes(now: Date, tz: string): number {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: tz,
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(now);
-  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
-  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
-  return (hour % 24) * 60 + minute;
-}
-
-function toMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (h ?? 0) * 60 + (m ?? 0);
-}
-
-/** DND, or inside enabled quiet hours (a window may wrap midnight; start = end is all day). */
+/** DND, or inside enabled quiet hours. */
 export function ownerUnavailable(settings: RingSettings, now: Date): boolean {
-  if (settings.dnd) return true;
-  const quiet = settings.quiet_hours;
-  if (quiet === null || !quiet.enabled) return false;
-  const start = toMinutes(quiet.start);
-  const end = toMinutes(quiet.end);
-  if (start === end) return true;
-  let local: number;
-  try {
-    local = localMinutes(now, quiet.tz);
-  } catch {
-    return false;
-  }
-  return start < end ? local >= start && local < end : local >= start || local < end;
+  return settings.dnd || inQuietHours(settings.quiet_hours, now);
 }
 
 export type AnswerClaim =
@@ -284,11 +261,15 @@ export class RingService {
    * another ring does not count against it: both only put a ring off.
    */
   async couldRingAt(userId: string, agentId: string, at: Date): Promise<boolean> {
+    return (await this.whyNotAt(userId, agentId, at)) === undefined;
+  }
+
+  /** Why a ring by this agent at `at` could not reach the owner, or undefined when it could. */
+  async whyNotAt(userId: string, agentId: string, at: Date): Promise<RingBlock | undefined> {
     const { settings, invites } = this.options.stores;
+    if (ownerUnavailable(await settings.get(userId), at)) return 'owner_unavailable';
     return (
-      !ownerUnavailable(await settings.get(userId), at) &&
-      (await this.cannotRing(userId, false)) === undefined &&
-      this.overRate(await invites.list(userId), { agentId }, at) === undefined
+      (await this.cannotRing(userId)) ?? this.overRate(await invites.list(userId), { agentId }, at)
     );
   }
 
@@ -306,7 +287,10 @@ export class RingService {
   }
 
   /** Why no ring could reach this person at all, on a call or not. */
-  private async cannotRing(userId: string, testRing: boolean): Promise<RingRefusal | undefined> {
+  async cannotRing(
+    userId: string,
+    testRing = false,
+  ): Promise<'no_minutes' | 'no_ring_phone' | undefined> {
     // The app's test ring is the person checking their own phone, not an agent ring.
     if (!testRing && this.options.noMinutes !== undefined) {
       const none = await this.options.noMinutes(userId).catch(() => false);

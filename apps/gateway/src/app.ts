@@ -58,6 +58,9 @@ import { SafeMessageError, toSafeError } from './redact';
 import { registerLanguageRoutes } from './language/routes';
 import type { LanguageRepository } from './language/store';
 import type { DailyLimits } from './calls/daily-limits';
+import type { PlannedRings } from './ring/planned';
+import { registerPlannedRingRoutes } from './ring/planned-routes';
+import type { PlannedRingRepository } from './ring/planned-store';
 import { registerRingRoutes } from './ring/routes';
 import { registerTestRingRoute } from './ring/test-ring';
 import { connectorReplacedNotifier } from './selfhost/connector-replaced';
@@ -227,6 +230,10 @@ export interface BuildAppOptions {
     writeRatePerMinute: number;
     /** `POST /v1/ring/test` (redesign spec 5.5); off when absent. */
     testRings?: Pick<DailyLimits, 'admit'>;
+    /** Rings at a time the person picks (ADR-081), with `PLANNED_RINGS_ENABLED`. */
+    planned?: PlannedRings;
+    /** With the feature off: what was planned while it was on still goes with its owner's data. */
+    plannedLeft?: Pick<PlannedRingRepository, 'removeFor'>;
   };
   /** Mounts `GET/PUT /v1/me/language`, the language each person speaks (ADR-036). */
   language?: { store: LanguageRepository; writeRatePerMinute: number };
@@ -490,6 +497,12 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerMcpMetadata(app, env.CORD_PUBLIC_URL, env.SUPABASE_URL);
   }
   let startCall: CallStarter | undefined;
+  /** Ends a person's planned rings, with one agent or all, before what they are about is deleted. */
+  const forgetPlannedRings = async (userId: string, agentId?: string): Promise<void> => {
+    if (ring?.planned !== undefined)
+      await ring.planned.cancel(userId, agentId, agentId ? 'agent_deleted' : 'data_deleted');
+    else await ring?.plannedLeft?.removeFor(userId, agentId);
+  };
   const sharedAgents = selfhost === undefined ? undefined : options.sharedAgents;
   if (agents !== undefined) {
     registerAgentRoutes(app, {
@@ -501,8 +514,10 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       ...(threads !== undefined && {
         noteNewSession: (userId: string, agentId: string) =>
           threads.service.noteNewSession(userId, agentId),
-        onAgentDeleted: (userId: string, agentId: string) =>
-          threads.service.deleteAgent(userId, agentId).then(() => undefined),
+        onAgentDeleted: async (userId: string, agentId: string) => {
+          await forgetPlannedRings(userId, agentId);
+          await threads.service.deleteAgent(userId, agentId);
+        },
       }),
       ...(mcpContacts !== undefined && {
         onMcpAppDeleted: (userId: string, clientId: string, name: string) =>
@@ -563,11 +578,15 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         }),
         ...(ring !== undefined && {
           ring: {
-            deleteAllForUser: async (userId: string) => ({
-              ringInvites: await ring.service.deleteAllForUser(userId),
-              devices: await ring.stores.devices.deleteAllForUser(userId),
-              settings: await ring.stores.settings.deleteAllForUser(userId),
-            }),
+            deleteAllForUser: async (userId: string) => {
+              // First: one about to ring would leave a new invite behind.
+              await forgetPlannedRings(userId);
+              return {
+                ringInvites: await ring.service.deleteAllForUser(userId),
+                devices: await ring.stores.devices.deleteAllForUser(userId),
+                settings: await ring.stores.settings.deleteAllForUser(userId),
+              };
+            },
           },
         }),
         ...(language !== undefined && { language: language.store }),
@@ -769,6 +788,17 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       }),
       ...(userFor !== undefined && { userFor }),
     });
+    if (ring.planned !== undefined && agents?.stores !== undefined) {
+      registerPlannedRingRoutes(app, {
+        planned: ring.planned,
+        agents: visibleAgents(agents.stores.agents, sharedAgents),
+        writeRatePerMinute: ring.writeRatePerMinute,
+        ...(agents.readRatePerMinute !== undefined && {
+          readRatePerMinute: agents.readRatePerMinute,
+        }),
+        ...(userFor !== undefined && { userFor }),
+      });
+    }
     if (ring.testRings !== undefined) {
       registerTestRingRoute(app, {
         ring: ring.service,
@@ -843,6 +873,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
           );
         }
         await threads?.service.endMessageRings(personId);
+        await forgetPlannedRings(personId);
         await ring?.stores.devices.deleteAllForUser(personId);
         // Like Delete my data: their live calls end and their phone socket closes now.
         await liveCalls?.endCallsForUser(personId);

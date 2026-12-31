@@ -529,6 +529,8 @@ export const gatewayEnvSchema = z
     OFFICE_FILES_ENABLED: envBoolean.default(true),
     /** Questions with answers to tap, and the `/` menu, in chats (ADR-074). */
     CHAT_CHOICES_ENABLED: envBoolean.default(true),
+    /** "Ring me tomorrow" (ADR-081). Off: no routes, and what is planned waits in its file. */
+    PLANNED_RINGS_ENABLED: envBoolean.default(false),
     /** Private chats with computer agents (ADR-044): sealed messages relayed as opaque blobs. */
     PRIVATE_CHATS_ENABLED: envBoolean.default(false),
     /** Account ids allowed private chats, comma-separated; unset means everyone once enabled. */

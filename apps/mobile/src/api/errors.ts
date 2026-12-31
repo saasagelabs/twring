@@ -5,6 +5,7 @@ import {
   AUDIO_UNAVAILABLE_MESSAGE,
   AUDIO_UNREACHABLE_MESSAGE,
   FILE_QUOTA_BYTES,
+  MAX_PLANNED_RINGS_PER_USER,
   type SpeechProvider,
 } from '@twring/contracts';
 
@@ -411,10 +412,25 @@ export function apiErrorCopy(
         message: 'This call was already answered or declined.',
         retryable: false,
       });
+    // Planned rings (ADR-081). The app hears `owner_unavailable` only for a time in quiet hours.
+    case 'owner_unavailable':
+      return withDetail({
+        message: 'That time is inside your quiet hours. Pick another time.',
+        retryable: false,
+      });
+    case 'planned_ring_unavailable':
+      return withDetail({
+        message: "This agent can't plan a call right now. Try again later.",
+        retryable: false,
+      });
+    case 'planned_ring_limit':
+      return withDetail({
+        message: `You already have ${MAX_PLANNED_RINGS_PER_USER} calls planned. Cancel one to plan another.`,
+        retryable: false,
+      });
     // Codes only the connector (ADR-024) or the landing page's waitlist sees; listed so this
     // switch stays exhaustive.
     case 'agent_not_saved':
-    case 'owner_unavailable':
     case 'owner_busy':
     case 'no_ring_phone':
     case 'ring_pending':

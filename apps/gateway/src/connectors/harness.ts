@@ -34,6 +34,8 @@ import { DailyLimits, type DailyAllowance, type DailyUsageRow } from '../calls/d
 import { CallRegistry } from '../calls/registry';
 import { FakeTransport, ManualScheduler, recordingLogger } from '../calls/testing';
 import type { PushOutcome, PushPayload, PushSender } from '@twring/push';
+import { PlannedRings } from '../ring/planned';
+import { PlannedRingRepository, type PlannedRingRecord } from '../ring/planned-store';
 import { RingService } from '../ring/service';
 import {
   DeviceRepository,
@@ -87,6 +89,8 @@ export interface ConnectorGateway {
     scheduler: ManualScheduler;
     clock: { ms: number };
     pushes: { token: string; data: PushPayload }[];
+    planned?: PlannedRings;
+    plannedStore: PlannedRingRepository;
   };
   threads?: { service: ThreadService; store: SqliteThreadStore };
   /** Frames the thread service pushed to phone sockets, with the account they went to. */
@@ -150,6 +154,8 @@ export interface ConnectorGatewayOptions {
     ringPlatforms?: ('android' | 'ios')[];
     /** Paid plans: whether the owner has no voice minutes left. */
     noMinutes?: (userId: string) => Promise<boolean>;
+    /** Rings at a time the person picks (ADR-081); needs `threads`. `off`: the feature's flag off. */
+    planned?: 'on' | 'off';
   };
   threads?: {
     sweepIntervalMs?: number;
@@ -252,7 +258,10 @@ export async function startConnectorGateway(
       },
       voice: { stt, tts: new FakeTtsProvider() },
       history: stores.history,
-      onCallStarted: ({ ownerId, agentId }) => threads?.service.callStarted(ownerId, agentId),
+      onCallStarted: ({ ownerId, agentId }) => {
+        threads?.service.callStarted(ownerId, agentId);
+        ring?.planned?.callStarted(ownerId, agentId);
+      },
       onCallOver: ({ ownerId, agentId }) => ring?.service.callEnded(ownerId, agentId),
       scheduler,
       logger: recordingLogger(),
@@ -303,12 +312,14 @@ export async function startConnectorGateway(
         if (invite.status === 'missed' && neverRang(invite))
           await threads.service.pushMissedRing(invite, cardId);
         await threads.service.pushSettledResult(invite);
+        await ring?.planned?.ringSettled(invite);
       },
       scheduler,
       now: () => new Date(clock.ms),
       logger: recordingLogger(),
     });
-    ring = { service, stores: ringStores, scheduler, clock, pushes };
+    const plannedStore = new PlannedRingRepository(new MemoryCollection<PlannedRingRecord>());
+    ring = { service, stores: ringStores, scheduler, clock, pushes, plannedStore };
   }
   const threadFrames: ConnectorGateway['threadFrames'] = [];
   let files: FileService | undefined;
@@ -337,6 +348,35 @@ export async function startConnectorGateway(
     await service.start();
     hub.setSealedReplyListener((from, frame) => void service.receiveSealed(from, frame));
     threads = { service, store };
+    if (ring !== undefined && options.ring?.planned === 'on') {
+      const { clock } = ring;
+      ring.planned = new PlannedRings({
+        ...threadAgentAccess(stores, policy, hub, shared),
+        store: ring.plannedStore,
+        ring: ring.service,
+        invites: ring.stores.invites,
+        agents: stores.agents,
+        computerLinked: async (userId, connectorId) =>
+          (await stores.connectors.get(userId, connectorId)) !== undefined,
+        hasLiveCallToAgent: (userId, agentId) =>
+          calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
+        isPrivate: (userId, agentId) => service.isPrivate(userId, agentId),
+        recordUnrung: (userId, agentId, agentName, text) =>
+          service.recordUnrungCall(userId, agentId, agentName, text),
+        deliverRest: async (userId, agentId, agentName, text, idempotencyKey) => {
+          await service.deliverResult(userId, agentId, {
+            text,
+            origin: 'agent',
+            urgency: 'normal',
+            idempotencyKey,
+            target: { agentName },
+          });
+        },
+        scheduler: ring.scheduler,
+        now: () => new Date(clock.ms),
+        logger: recordingLogger(),
+      });
+    }
   }
   const e2e = new E2eDeviceStore(':memory:');
   const app = buildApp({
@@ -353,6 +393,8 @@ export async function startConnectorGateway(
         service: ring.service,
         connectorRatePerMinute: 1000,
         writeRatePerMinute: 1000,
+        ...(ring.planned !== undefined && { planned: ring.planned }),
+        plannedLeft: ring.plannedStore,
       },
     }),
     onError: () => undefined,
@@ -523,6 +565,8 @@ export async function startConnectorGateway(
     async close() {
       for (const connector of open) connector.terminate();
       await calls?.registry.shutdown();
+      ring?.planned?.close();
+      await ring?.planned?.idle();
       ring?.service.close();
       await app.close();
       await admin?.close();

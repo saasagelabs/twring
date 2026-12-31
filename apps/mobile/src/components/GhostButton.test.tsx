@@ -9,6 +9,7 @@ vi.mock('@/theme/fonts', () => ({ font: {} }));
 vi.mock('@/theme/tokens', () => ({
   usePalette: () => ({}),
   radius: { pill: 1 },
+  space: {},
   type: { rowLabel: { fontSize: 16 } },
 }));
 

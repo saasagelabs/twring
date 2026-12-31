@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => {
     forgetAgent: vi.fn(),
     forgetChat: vi.fn(),
     goBack: vi.fn(),
+    planned: null as { due_at: string } | null,
+    clearError: vi.fn(),
   };
 });
 
@@ -122,6 +124,14 @@ vi.mock('@/api', () => ({
 }));
 vi.mock('@/language/language', () => import('../language/language'));
 vi.mock('@/language/store', () => ({ useSpeakerLanguage: () => 'en' }));
+vi.mock('@/call/planned-ring', () => import('../call/planned-ring'));
+vi.mock('@/call/use-planned-ring', () => ({
+  usePlannedRing: () => ({
+    state: { planned: mocks.planned },
+    model: { clearError: mocks.clearError },
+  }),
+}));
+vi.mock('@/components/call/PlannedRingSheet', () => ({ PlannedRingSheet: 'PlannedRingSheet' }));
 vi.mock('@/call/call-agent', () => ({ callAgent: vi.fn() }));
 vi.mock('@/hooks/useNow', () => ({ useNow: () => new Date(0) }));
 vi.mock('@/hooks/useLeaveGuard', () => ({
@@ -257,6 +267,7 @@ beforeEach(() => {
   mocks.chatsAvailable = true;
   mocks.stars = false;
   mocks.aiApp = false;
+  mocks.planned = null;
   mocks.api = undefined;
   mocks.forgetAgent.mockClear();
   mocks.forgetChat.mockClear();
@@ -305,6 +316,29 @@ describe('agent detail screen', () => {
     const app = names((await screen('index'))());
     expect(app).toContain('Starred');
     expect(app).not.toContain('Photos and files');
+  });
+
+  it('shows the planned call only while there is one, and opens it to change or cancel', async () => {
+    detail({});
+    const render = await screen('index');
+    expect(names(render())).not.toContain('Planned call');
+    // The screen's clock stands at the epoch.
+    const due = new Date(0);
+    due.setDate(due.getDate() + 1);
+    due.setHours(9, 0, 0, 0);
+    mocks.planned = { due_at: due.toISOString() };
+    const row = elements(render()).find((e) => e.props.label === 'Planned call')!;
+    expect(row.props.value).toMatch(/^Tomorrow, 0?9:00/);
+    const sheet = () =>
+      elements(render()).find((e) => e.type === 'PlannedRingSheet')!.props as unknown as {
+        visible: boolean;
+        canCancel: boolean;
+      };
+    expect(sheet().visible).toBe(false);
+    row.props.onPress?.();
+    expect(sheet()).toMatchObject({ visible: true, canCancel: true });
+    mocks.planned = null;
+    expect(names(render())).not.toContain('Planned call');
   });
 
   it('opens connection details on their own page, not in place', async () => {

@@ -1276,6 +1276,33 @@ describe('delete my data', () => {
   });
 });
 
+describe('whyNotAt', () => {
+  it('says what would refuse a ring at that time, and nothing for a call or another ring', async () => {
+    const at = (iso: string) => new Date(iso);
+    let noMinutes = false;
+    const g = await gateway({ ring: { noMinutes: () => Promise.resolve(noMinutes) } });
+    const { token, agentId } = await setupAgent(g);
+    const { service, stores, clock } = g.ring!;
+    const now = new Date(clock.ms);
+    await ringOk(g, token);
+    expect(await service.whyNotAt('alice', agentId, now)).toBeUndefined();
+    await stores.settings.put('alice', {
+      ...(await service.settings('alice')),
+      quiet_hours: { enabled: true, start: '22:00', end: '07:00', tz: 'UTC' },
+    });
+    expect(await service.whyNotAt('alice', agentId, at('2027-01-02T23:00:00.000Z'))).toBe(
+      'owner_unavailable',
+    );
+    expect(
+      await service.whyNotAt('alice', agentId, at('2027-01-02T09:00:00.000Z')),
+    ).toBeUndefined();
+    noMinutes = true;
+    expect(await service.whyNotAt('alice', agentId, at('2027-01-02T09:00:00.000Z'))).toBe(
+      'no_minutes',
+    );
+  });
+});
+
 describe('restart', () => {
   it('calls the settled hook once for every outcome and contains hook failures', async () => {
     const g = await gateway();

@@ -35,6 +35,23 @@ Run this on one Android phone and one iPhone before every build that goes to use
 - [ ] Ring two phones on one account and answer on one. The other stops ringing.
 - [ ] Turn the computer off, then answer a ring for it. The phone says why it couldn't connect (on iPhone, a notification); the agent hears "Couldn't connect: computer offline".
 
+### Ring me tomorrow (ADR-081)
+
+On Android and iPhone:
+
+- [ ] After a call of 30 seconds or more, plan a ring with one tap. The screen and the agent's page show the time.
+- [ ] Change the time, then cancel. Nothing rings at either time.
+- [ ] Plan one a few minutes ahead and close the app. It rings once at that time with the agent's own line, and answering opens with it.
+- [ ] Same with the computer off. 15 minutes after the time a missed call says its computer was off.
+- [ ] Same with Do Not Disturb on. No ring; the missed call says so.
+- [ ] Be on a call with another agent at that time. It rings once, after that call.
+- [ ] Be on a call with the same agent at that time. Nothing rings afterwards.
+- [ ] Restart the server between planning and the time. It still rings once.
+- [ ] Delete the agent. Nothing rings.
+- [ ] Use the app with a server that does not have this. The old "Ring me when it's done" switch shows.
+- [ ] With the phone on 24-hour time, times show as 09:00.
+- [ ] With the largest text, and with the screen reader on, the offer and the sheet can be read and used.
+
 ### iPhone answers (review finding 11)
 
 These check that the system call screen and the app's audio start in the right order.

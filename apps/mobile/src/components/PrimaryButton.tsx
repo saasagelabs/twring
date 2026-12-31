@@ -58,5 +58,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  label: { fontFamily: font.bodyEmphasis, fontSize: type.rowLabel.fontSize },
+  label: {
+    fontFamily: font.bodyEmphasis,
+    fontSize: type.rowLabel.fontSize,
+    textAlign: 'center',
+  },
 });

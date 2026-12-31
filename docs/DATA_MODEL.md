@@ -35,6 +35,8 @@ Stars (ADR-076) are the `message_stars` table in the same file: `message_id` (pr
 
 The work list (ADR-064) is the `tasks` table in the same file: `id`, `thread_id` (a foreign key, deleted with the thread), `user_id`, `key_hash` (HMAC-SHA256 of the thread id and the agent's key, unique per thread; the HMAC key is derived by HKDF, info `cord-task-keys-v1`, from the key that seals message bodies, and older key versions are looked up too), `state`, `body` (key, title and note, sealed as message bodies are, AAD = user, thread and task ids), `source` (a call id or message id), `created_at`, `updated_at`. A row without a `body` is a task the owner removed. Done and stopped tasks are swept 7 days after their last update, every other row after 30.
 
+Planned rings (ADR-081) are `planned-rings.json` beside the other JSON files: `id`, `user_id`, `agent_id` (one row per user and agent), `due_at`, `created_at`, and `claimed_at` once the agent is about to be asked. No text of any kind. The row is deleted when it rings, when it cannot, when it is cancelled, and with the agent or the person's data.
+
 Twring IDs and usernames (ADR-066, hosted only) live in their own SQLite file, `identity.db`, behind `IdentityStore`. Three tables:
 
 - `accounts`: `user_id` (primary key), `public_id` (the Twring ID, unique), `username` (unique, null until chosen), `username_key` (the name without `.` and `_`, unique), `username_changed_at`, `correction_until` (24 hours after the first choice; null once used), `created_at`. The row is made the first time the app asks for it.

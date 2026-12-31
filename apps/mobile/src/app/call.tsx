@@ -62,6 +62,8 @@ import {
 } from '@/call/session';
 import { INTERRUPTION_NOTICE } from '@/call/call-interruption';
 import { callTitle, lostCall, RECONNECTING_DETAIL } from '@/call/live-copy';
+import { goodCall } from '@/call/planned-ring';
+import { usePlannedRing } from '@/call/use-planned-ring';
 import { finishedActions, finishedCallExit, type FinishedAction } from '@/call/finished-actions';
 import { createFeedbackSender } from '@/call/feedback-draft';
 import {
@@ -91,6 +93,7 @@ import { CallScreenFrame, useCallFramePadding } from '@/components/call/CallScre
 import { CallFeedback } from '@/components/call/CallFeedback';
 import { CallWork } from '@/components/call/CallWork';
 import { RouteMenu } from '@/components/call/RouteMenu';
+import { PLANNED_RING_WINDOW_MS, PlannedRingCard } from '@/components/call/PlannedRingCard';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
 import { WordsSwitch } from '@/components/call/WordsSwitch';
 import { TranscriptToChat } from '@/components/call/TranscriptToChat';
@@ -695,7 +698,8 @@ function FinishedCall({
       ? formatDuration(view.finishedAt - view.connectedAt)
       : undefined;
   const failed = call.status === 'FAILED' ? call.error : undefined;
-  // From the call, not the loaded agent: CallWork's second counts from this screen appearing.
+  // From the call, not the loaded agent: CallWork and the planned ring count their second from this
+  // screen appearing.
   const workAgentId = view.target?.agentId;
   const needsSettings = failed?.code === 'MIC_PERMISSION_DENIED';
   const [waveWidth, setWaveWidth] = useState(0);
@@ -725,6 +729,14 @@ function FinishedCall({
     return () => controller.abort();
   }, [endedCallId]);
   const usedUp = useUsedUp(endedByLimit(call), failed?.code === 'MINUTES_USED_UP');
+  const worthAnother = goodCall({
+    call,
+    connectedAt: view.connectedAt,
+    finishedAt: view.finishedAt,
+    demo,
+    buying: usedUp.choices.length > 0,
+  });
+  const ring = usePlannedRing(worthAnother ? workAgentId : undefined, PLANNED_RING_WINDOW_MS);
   const actions = finishedActions({
     needsSettings,
     // Bought and there: the way on is the call again.
@@ -859,6 +871,15 @@ function FinishedCall({
             )}
           </View>
           <UsedUpChoices usedUp={usedUp} />
+          {ring.state.phase === 'ready' && (
+            <PlannedRingCard
+              ring={ring}
+              name={title}
+              call={call}
+              connectedAt={view.connectedAt}
+              agent={agent}
+            />
+          )}
           {(call.status === 'ENDED' || call.status === 'FAILED') &&
             call.callId !== undefined &&
             view.connectedAt !== undefined &&
@@ -875,12 +896,15 @@ function FinishedCall({
           {!demo && (
             <>
               <View style={styles.switchRow}>
-                <RingMeWhenDone
-                  key={('callId' in call ? call.callId : undefined) ?? 'none'}
-                  call={call}
-                  connectedAt={view.connectedAt}
-                  agent={agent}
-                />
+                {/* On the card above where the server can plan rings. */}
+                {ring.state.phase === 'off' && (
+                  <RingMeWhenDone
+                    key={('callId' in call ? call.callId : undefined) ?? 'none'}
+                    call={call}
+                    connectedAt={view.connectedAt}
+                    agent={agent}
+                  />
+                )}
                 <TranscriptToChat
                   key={`transcript-${('callId' in call ? call.callId : undefined) ?? 'none'}`}
                   call={call}
