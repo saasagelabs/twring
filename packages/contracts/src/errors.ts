@@ -109,6 +109,10 @@ export const errorCodeSchema = z.enum([
   'ring_pending',
   /** More than the allowed rings per agent per hour (409). */
   'ring_rate_limited',
+  /** This agent cannot ring at a planned time (a private chat, an app agent, no phone) (409). */
+  'planned_ring_unavailable',
+  /** The person already has the most rings planned that one person can have (409). */
+  'planned_ring_limit',
   /** A thread already has five messages waiting for its agent. */
   'thread_queue_full',
   /** A reply named a message that is not in this chat (deleted, or never there) (400). */

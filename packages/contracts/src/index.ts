@@ -26,6 +26,7 @@ export * from './message-seal';
 export * from './selfhost';
 export * from './server-proof';
 export * from './ring';
+export * from './planned-ring';
 export * from './speech-keys';
 export * from './threads';
 export * from './tasks';
