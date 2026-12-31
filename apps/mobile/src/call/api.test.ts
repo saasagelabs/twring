@@ -86,7 +86,8 @@ describe('call api', () => {
   });
 
   it("keeps the guide limit's sentence, which says whether the day or the month ran out", async () => {
-    const message = "You've had this month's 10 demo calls. Connect your own agent to keep talking.";
+    const message =
+      "You've had this month's 10 demo calls. Connect your own agent to keep talking.";
     const { client } = api(() =>
       jsonResponse(429, {
         error: {
