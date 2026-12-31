@@ -7,7 +7,7 @@ Twring is made by SaaSage Labs. It has a Free plan with 15 voice minutes a month
 ## Key facts
 
 - What it is: a voice layer for existing AI agents, not a new agent or chatbot.
-- Platforms: Android (APK from twring.com, not yet on Google Play) and iPhone (TestFlight, not yet on the App Store). Sign in with Google, or Apple on iPhone.
+- Platforms: Android (Google Play: https://play.google.com/store/apps/details?id=com.twring.app) and iPhone (TestFlight, not yet on the App Store). Sign in with Google, or Apple on iPhone.
 - Works with: agents you run yourself on a computer or server (Claude Code, Codex, Hermes); agents reachable at their own web address, including OpenClaw and other agent servers that work like the ChatGPT API; and AI apps such as Claude, ChatGPT, Grok Bot or Cursor through the Twring connector, so they can ring and message you (but not hold a live voice call).
 - Calls: press Call and talk; your agent answers with its own model and tools, and Twring speaks the reply as it streams in. Talk over it at any time and it stops speaking.
 - Rings: your agent can call your phone full screen, even when it is locked, with the reason it called. You can decline with a short reply, and set quiet hours.

@@ -30,6 +30,9 @@
 .join-steps { margin: 1.25rem 0 0; padding-left: 1.4rem; max-width: 36rem; color: var(--text-sec); line-height: 1.6; }
 .join-steps li + li { margin-top: 0.5rem; }
 .join-steps b { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.move-note { margin-top: 1.75rem; max-width: 36rem; font-size: 0.9375rem; line-height: 1.6; color: var(--text-sec); }
+.move-note b { color: var(--text); font-weight: 500; }
+.move-note a { color: var(--text); text-decoration: underline; text-decoration-color: var(--cyan-line); text-underline-offset: 0.2em; }
 .form-note .link { min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--cyan-line); text-underline-offset: 0.2em; cursor: pointer; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -97,7 +100,7 @@
       <p class="lead" id="inLead">You're in.</p>
       <div class="pair">
         <a class="btn btn-apple" id="getIos" href="https://testflight.apple.com/join/qjYpm7dN">Get it for iPhone</a>
-        <a class="btn btn-primary" id="getAndroid" href="https://twring.com/downloads/twring.apk">Get it for Android</a>
+        <a class="btn btn-primary" id="getAndroid" href="https://play.google.com/store/apps/details?id=com.twring.app">Get it on Google Play</a>
       </div>
       <p class="signed-in" id="otherPhone" hidden>Different phone? <button type="button" id="showBoth">Show both</button></p>
       <ol class="join-steps" id="stepsIos" hidden>
@@ -106,8 +109,7 @@
         <li>Use <b class="same-email">the same email</b>. The app sends its own code there.</li>
       </ol>
       <ol class="join-steps" id="stepsAndroid" hidden>
-        <li>Tap <b>Get it for Android</b>, then open the file when it finishes downloading.</li>
-        <li>If your phone asks, allow installs from your browser, then tap <b>Install</b>.</li>
+        <li>Tap <b>Get it on Google Play</b>, then tap <b>Install</b>.</li>
         <li>Open Twring, tap <b>Continue with email</b> and use <b class="same-email">the same email</b>. The app sends its own code there.</li>
       </ol>
       <ol class="join-steps" id="stepsAny" hidden>
@@ -115,6 +117,7 @@
         <li>Install Twring, open it and tap <b>Continue with email</b>.</li>
         <li>Use <b class="same-email">the same email</b>. The app sends its own code there.</li>
       </ol>
+      <p class="move-note" id="moveAndroid" hidden><b>Already have Twring from twring.com?</b> Your phone won't install the Google Play version over it. Delete the old Twring first, then install. Your agents and chats come back when you sign in. If you use private chats, <a href="/support/#android">save a recovery key first</a>.</p>
     </section>
   </div>
 </main>
@@ -195,6 +198,7 @@
     $('stepsIos').hidden = p !== 'ios';
     $('stepsAndroid').hidden = p !== 'android';
     $('stepsAny').hidden = p !== 'other';
+    $('moveAndroid').hidden = p === 'ios';
     Array.prototype.forEach.call(document.querySelectorAll('.same-email'), function (el) {
       el.textContent = email || 'the same email';
     });
@@ -367,7 +371,7 @@
   // People who already joined come back for the download buttons; the links are public anyway.
   $('haveApp').addEventListener('click', function () { showIn('Get the app.'); });
   $('showBoth').addEventListener('click', function () {
-    $('getIos').hidden = false; $('getAndroid').hidden = false; $('otherPhone').hidden = true;
+    $('getIos').hidden = false; $('getAndroid').hidden = false; $('moveAndroid').hidden = false; $('otherPhone').hidden = true;
   });
   $('other').addEventListener('click', function () { clearInterval(resendTimer); email = ''; dropSession(); show('email'); });
   status();

@@ -157,7 +157,7 @@ There are two groups. Talk live: agents you run yourself on your computer or ser
 Join with your email and a 6-digit code.
 
 - On iPhone, install TestFlight from the App Store, then open the link on the join page.
-- On Android, Twring installs as an APK from twring.com, not from Google Play: open the download link on the join page and tap Install. If Android or Play Protect asks, allow it.
+- On Android, install Twring from Google Play, with the button on the join page.
 - Sign in with Google, or Apple on iPhone, using the email you gave us. Then connect your agent and press Call.
 
 **Does Twring record my calls?**
@@ -200,7 +200,7 @@ Your agent can ring your phone like a real call, full screen even when it's lock
 
 ### Set it up once
 
-- [Get Twring](https://twring.com/join/) and install Twring on your iPhone (through TestFlight) or Android phone (an APK from twring.com).
+- [Get Twring](https://twring.com/join/) and install Twring on your iPhone (through TestFlight) or Android phone (from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app)).
 
 - In the app, tap Connect Agent and follow the steps for your agent: [Claude Code](https://twring.com/claude-code/), [Codex](https://twring.com/codex/), [Hermes](https://twring.com/hermes/), or [an AI app like Claude or ChatGPT](https://twring.com/connector/).
 
@@ -304,7 +304,7 @@ Connect itAt a glanceEditing filesRingsCompareFixesQuestions
 
 You need Claude Code installed and signed in on your computer, and [Node.js](https://nodejs.org/) 20 or newer, the free program that runs the link.
 
-- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android it's an app file from twring.com, not from Google Play. Sign in with the email you joined with.
+- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android, install it from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app). Sign in with the email you joined with.
 
 - Tap Connect Agent. Choose On my computer or server.
 
@@ -469,7 +469,7 @@ Connect itAt a glanceAll the waysWriting filesRingsFixesQuestions
 
 You need the Codex CLI installed and signed in on your computer, and [Node.js](https://nodejs.org/) 20 or newer, the free program that runs the link.
 
-- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android it's an app file from twring.com, not from Google Play. Sign in with the email you joined with.
+- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android, install it from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app). Sign in with the email you joined with.
 
 - Tap Connect Agent. Choose On my computer or server.
 
@@ -632,7 +632,7 @@ Connect itAt a glanceApprovalsRingsCompareCommandsFixesQuestions
 
 You need Hermes 0.23.1 or newer on your computer or server. Twring is in the [Hermes plugin catalog](https://hermes-agent.nousresearch.com/marketplace/twring), so there is nothing else to download there.
 
-- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android it's an app file from twring.com, not from Google Play. Sign in with the email you joined with.
+- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android, install it from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app). Sign in with the email you joined with.
 
 - Add the plugin. On the computer or server where Hermes runs:
 
@@ -1110,7 +1110,7 @@ LiveKit carries the live audio. Deepgram, Cartesia and xAI turn speech into text
 
 See [what changed each week](https://twring.com/changelog/).
 
-On Android (from [twring.com](https://twring.com/downloads/), not yet on Google Play) and iPhone (through TestFlight, not yet on the App Store). It's open to join, and it has a [Free plan](https://twring.com/pricing/).
+On Android (from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app)) and iPhone (through TestFlight, not yet on the App Store). It's open to join, and it has a [Free plan](https://twring.com/pricing/).
 
 ### Contact
 
@@ -1216,7 +1216,9 @@ Twring for iPhone comes through TestFlight, Apple's app for early releases. Inst
 
 #### Android
 
-Twring for Android is an APK, downloaded from twring.com rather than Google Play. Open the download link on the join page and tap Install. If Android or Play Protect asks whether to allow the install, allow it. New versions come by email as a new APK: install the newer one over the old one and your agents and settings stay.
+Twring for Android is on [Google Play](https://play.google.com/store/apps/details?id=com.twring.app). Tap Install there; updates arrive through Google Play.
+
+If you installed Twring from twring.com before, your phone won't install the Google Play version over it. Delete the old Twring first, then install it from Google Play and sign in with the same account: your agents and chats come back. If you use private chats, save a recovery key before you delete the old app: open Settings, Private chats, Save a recovery key.
 
 #### Signing in
 
