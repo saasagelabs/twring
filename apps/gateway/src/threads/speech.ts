@@ -397,7 +397,7 @@ export function registerMessageSpeechRoute(
           return reply.code(429).send(minutesUsedUpBody(cause, planErrors, request.id));
         }
         if (cause instanceof ListenLimitError) {
-          request.log.warn({ event: 'listen_limit_reached' }, 'daily listen allowance used up');
+          request.log.info({ event: 'listen_limit_reached' }, 'daily listen allowance used up');
           return reply.code(429).send({
             error: {
               code: 'daily_limit_reached',
