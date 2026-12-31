@@ -13,12 +13,14 @@ import { FakeTransport, ManualScheduler, recordingLogger } from './testing';
 
 const runtimeLanguages = vi.hoisted(() => [] as (string | undefined)[]);
 const ttsForLanguage = vi.hoisted(() => [] as RuntimeModule.CallRuntimeOptions['ttsForLanguage'][]);
+const holdLineTts = vi.hoisted(() => [] as RuntimeModule.CallRuntimeOptions['holdLineTts'][]);
 vi.mock('./runtime', async (importOriginal) => {
   const actual = await importOriginal<typeof RuntimeModule>();
   class RecordingCallRuntime extends actual.CallRuntime {
     constructor(options: ConstructorParameters<typeof actual.CallRuntime>[0]) {
       runtimeLanguages.push(options.language);
       ttsForLanguage.push(options.ttsForLanguage);
+      holdLineTts.push(options.holdLineTts);
       super(options);
     }
   }
@@ -44,9 +46,10 @@ const agentFor = (userId: string): SavedAgentCall => ({
 function registry(
   ttsForVoice: ConstructorParameters<typeof CallRegistry>[0]['ttsForVoice'] = () =>
     new FakeTtsProvider(),
+  env: Parameters<typeof gatewayEnvFixture>[0] = {},
 ) {
   return new CallRegistry({
-    env: loadGatewayEnv(gatewayEnvFixture({})),
+    env: loadGatewayEnv(gatewayEnvFixture(env)),
     liveKitUrl: 'wss://cord-test.livekit.invalid',
     rooms,
     tokens: { caller: () => Promise.resolve('c'), gateway: () => Promise.resolve('g') },
@@ -132,5 +135,43 @@ describe('which calls may switch language by themselves (ADR-069)', () => {
     if (!may) return;
     ttsForLanguage[0]!('ta');
     expect(asked.at(-1)).toEqual([voiceId, { ...speech, language: 'ta' }, { noBackup: true }]);
+  });
+});
+
+describe('the voice of the short "Yes?" in a hold (ADR-015)', () => {
+  const dg = { apiKey: 'dg', source: 'twring' as const };
+  const cartesia = { apiKey: 'ct', source: 'twring' as const };
+  const on = { SPEAKER_HOLD: 'on', SPEAKER_HOLD_LINE: 'true' };
+
+  it('is the voice of the call: its own settings for its language, another only after a switch', async () => {
+    for (const [speech, own] of [
+      [{ deepgram: dg, cartesia }, 'en'],
+      [{ deepgram: dg, cartesia, language: 'hi' as const }, 'hi'],
+    ] as const) {
+      holdLineTts.length = 0;
+      const asked: unknown[] = [];
+      const r = registry((...args) => {
+        asked.push(args);
+        return new FakeTtsProvider();
+      }, on);
+      await r.create(agentFor('asha'), 'asha', { speech });
+      holdLineTts[0]!(own);
+      expect(asked.at(-1)).toEqual(['flux-aura-en', speech, { noBackup: true }]);
+      expect('language' in speech).toBe('language' in (asked.at(-1) as object[])[1]!);
+      holdLineTts[0]!('ta');
+      expect(asked.at(-1)).toEqual([
+        'flux-aura-en',
+        { ...speech, language: 'ta' },
+        { noBackup: true },
+      ]);
+    }
+  });
+
+  it('is absent unless both switches are on', async () => {
+    for (const env of [{}, { SPEAKER_HOLD: 'on' }, { ...on, SPEAKER_HOLD: 'shadow' }]) {
+      holdLineTts.length = 0;
+      await registry(undefined, env).create(agentFor('asha'), 'asha', { speech: { deepgram: dg } });
+      expect(holdLineTts).toEqual([undefined]);
+    }
   });
 });

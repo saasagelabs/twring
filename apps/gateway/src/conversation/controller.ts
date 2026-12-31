@@ -26,6 +26,10 @@ import {
   BACKCHANNEL_WORDS,
   VOICE_CUT_MS,
   HOLD_CLEAR_THRESHOLD,
+  HOLD_LINE_AFTER_MS,
+  HOLD_LINE_LATE_MS,
+  HOLD_LINE_ROOM_MS,
+  HOLD_LINE_UNANSWERED,
   HOLD_SPEECH_MS,
   MAX_SECOND_TURNS,
   SECOND_BEFORE_ONSET_MS,
@@ -368,6 +372,9 @@ interface VoicePause {
   voiceEndedAt: number | undefined;
   cancelResume: (() => void) | undefined;
   cancelCap: () => void;
+  /** The wait for the short line ("Yes?"), and when it was said. */
+  cancelLine: (() => void) | undefined;
+  lineAt: number | undefined;
   /** STT had words in it: the second listener's no longer count. */
   mainWords: boolean;
   second: SecondInHold;
@@ -470,6 +477,10 @@ export interface SpeechOutput {
   pause?(): void;
   /** Plays held speech on from where it paused. */
   resume?(): void;
+  /** Has the short line of a hold ready as sound (ADR-015). */
+  prepareHoldLine?(language: LineLanguage, text: string): void;
+  /** Says it in a voice pause: how long it is in ms, or undefined when it is not ready. */
+  sayInHold?(language: LineLanguage): number | undefined;
   /** Scheduler time of the caller's last loud frame, with or without an onset (none fire in a pause). */
   callerLoudAt?(): number | undefined;
   /**
@@ -557,6 +568,18 @@ interface Utterance {
   cancelledHangup?: boolean;
   /** It started so soon after the second listener's words were used that it may repeat them. */
   afterSecond?: boolean;
+  /** When it began (scheduler time). */
+  at: number;
+  /** Twring's short line in a hold was in the air during it: its words may begin with that. */
+  line?: HoldLineSaid;
+}
+
+/** Twring's short line in a hold, as the phone may pick it up again. */
+interface HoldLineSaid {
+  words: readonly string[];
+  at: number;
+  /** Scheduler time its last frame played. */
+  endsAt: number;
 }
 
 /** A turn starting this soon after an answer played out is logged with how much it repeats it. */
@@ -605,6 +628,8 @@ export interface ConversationOptions {
   holdSecond?: SpeakerHold;
   /** Whether loud scraps of a voice start a hold too (SPEAKER_HOLD_LOUD). Default off. */
   holdLoud?: SpeakerHold;
+  /** Whether a hold in which the caller spoke but no words came says "Yes?" (SPEAKER_HOLD_LINE). */
+  holdLine?: boolean;
   /**
    * The agent sent its first event of the call (the first proof it was reached). Once per call;
    * voice minutes count from here (ADR-057).
@@ -876,6 +901,9 @@ export class ConversationController {
   private speakerHold: SpeakerHold = 'off';
   /** Holds in a row that came to nothing. At VOICE_HOLD_STRIKES the call stops holding. */
   private holdStrikes = 0;
+  /** The last "Yes?" said in a hold, and how many in a row got no answer. */
+  private holdLineSaid: HoldLineSaid | undefined;
+  private holdLinesUnanswered = 0;
   /** The same over the whole call, never reset (VOICE_HOLD_STRIKES_TOTAL). */
   private holdStrikesTotal = 0;
   private holdDisabled = false;
@@ -1013,6 +1041,7 @@ export class ConversationController {
     if (this.utterance === undefined) {
       const utterance: Utterance = {
         audibleStart: this.agentAudible(),
+        at: this.options.scheduler.now(),
         real: false,
         spans: new Map(),
         echoLogged: false,
@@ -1021,6 +1050,7 @@ export class ConversationController {
       if (pause?.hold === true && this.options.scheduler.now() - pause.at >= ECHO_TAIL_MS) {
         utterance.startedInHold = true;
       }
+      if (this.holdLineInAir()) utterance.line = this.holdLineSaid!;
       if (utterance.audibleStart) this.extendSpans(utterance);
       else if (this.lastFinished !== undefined) {
         const sinceEndMs = this.options.scheduler.now() - this.lastFinished.endedAt;
@@ -1163,6 +1193,8 @@ export class ConversationController {
             () => this.resumeVoicePause('cap'),
             hold ? VOICE_HOLD_MAX_MS : VOICE_PAUSE_MAX_MS,
           ),
+      cancelLine: undefined,
+      lineAt: undefined,
       mainWords: false,
       second: {
         spoke: false,
@@ -1191,6 +1223,110 @@ export class ConversationController {
     pause.voiceEndedAt = undefined;
     pause.cancelResume?.();
     pause.cancelResume = undefined;
+    pause.cancelLine?.();
+    pause.cancelLine = undefined;
+  }
+
+  /** Says "Yes?" once the caller has been quiet for a moment, unless their words come first. */
+  private armHoldLine(pause: VoicePause): void {
+    if (this.options.holdLine !== true || !pause.hold || pause.lineAt !== undefined) return;
+    if (pause.voiceEndedAt === undefined) return;
+    const quietMs = this.options.scheduler.now() - pause.voiceEndedAt;
+    pause.cancelLine?.();
+    pause.cancelLine = this.options.scheduler.setTimeout(
+      () => {
+        pause.cancelLine = undefined;
+        this.holdLineDue(pause);
+      },
+      Math.max(0, HOLD_LINE_AFTER_MS - quietMs),
+    );
+  }
+
+  /**
+   * The phone let through only a scrap of what was said over the agent (ADR-015): the caller, met
+   * by silence, waits 2 to 3 s and says it again. The line tells them at once that it is their turn.
+   */
+  private holdLineDue(pause: VoicePause): void {
+    if (this.closed || this.voicePause !== pause || pause.voiceEndedAt === undefined) return;
+    const { speech, scheduler } = this.options;
+    // The agent is silent, so no onset fires for what the caller said since: ask for it.
+    const loudAt = speech.callerLoudAt?.();
+    if (loudAt !== undefined && loudAt > pause.voiceEndedAt) {
+      pause.voiceEndedAt = loudAt;
+      this.armHoldLine(pause);
+      return;
+    }
+    // The hold must have time left for the line and an answer to it.
+    if (scheduler.now() - pause.at > VOICE_HOLD_MAX_MS - HOLD_LINE_ROOM_MS) return;
+    const { second } = pause;
+    if (pause.mainWords || second.spoke || second.open || second.turns.length > 0) return;
+    if (this.speakerHold !== 'on' || this.holdLinesUnanswered >= HOLD_LINE_UNANSWERED) return;
+    if (this.heldShort !== undefined || this.turn?.approval !== undefined) return;
+    const spokeMs = speech.callerSpeechMs?.(pause.onsetAt - FRAME_MS / 2, HOLD_CLEAR_THRESHOLD);
+    if (spokeMs === undefined || spokeMs < VOICE_SURE_MS) return;
+    const audioMs = speech.sayInHold?.(this.language);
+    if (audioMs === undefined) {
+      this.log('hold_line_skipped', { reason_code: 'not_ready' });
+      return;
+    }
+    const now = scheduler.now();
+    this.log('hold_line', {
+      since_hold_ms: Math.round(now - pause.at),
+      since_quiet_ms: Math.round(now - pause.voiceEndedAt),
+      audio_ms: audioMs,
+      speech_ms: spokeMs,
+      stt_open: pause.stt,
+    });
+    pause.lineAt = now;
+    this.holdLineSaid = {
+      words: echoWords(LINES[this.language].goAhead),
+      at: now,
+      endsAt: now + audioMs,
+    };
+    if (this.utterance !== undefined) this.utterance.line = this.holdLineSaid;
+    // The caller gets the whole quiet time to answer it, from its end.
+    pause.voiceEndedAt = now + audioMs;
+    if (!pause.stt) this.resumeWhenQuiet(pause, 'quiet');
+  }
+
+  /** The line may still reach us from the caller's phone. */
+  private holdLineInAir(): boolean {
+    const said = this.holdLineSaid;
+    return said !== undefined && this.options.scheduler.now() <= said.endsAt + ECHO_TAIL_MS;
+  }
+
+  /**
+   * What was heard, in a turn that began at `began`, without Twring's own "Yes?", which the phone may
+   * pick up now that the agent is silent. '' when nothing else was heard.
+   */
+  private withoutLine(text: string, said: HoldLineSaid | undefined, began: number): string {
+    if (said === undefined) return text;
+    const quietFrom = said.endsAt + HOLD_LINE_LATE_MS;
+    const heard = splitWords(text);
+    let taken = 0;
+    while (taken < heard.length) {
+      const words = echoWords(heard.slice(0, taken).join(' '));
+      if (words.length >= said.words.length) break;
+      taken += 1;
+    }
+    const front = echoWords(heard.slice(0, taken).join(' '));
+    if (front.length > 0 && front.join(' ') === said.words.join(' ')) {
+      const rest = heard.slice(taken).join(' ');
+      // The caller clearly spoke after it, or began after it: the "yes" is theirs.
+      const theirs = rest === '' ? this.clearSpeechSince(quietFrom) : began > quietFrom;
+      return theirs ? text : rest;
+    }
+    // A word or two that began with the line, while we heard no voice after it: the line, misheard.
+    // Never a stop word or a "no", which are worth more than a pause that ends too early.
+    const words = echoWords(text);
+    const misheard =
+      began >= said.at &&
+      words.length > 0 &&
+      words.length <= said.words.length + 1 &&
+      !isFloorControl(words, this.language) &&
+      !words.every((word) => NO_WORDS.has(word)) &&
+      !this.mayHaveSpokenSince(quietFrom);
+    return misheard ? '' : text;
   }
 
   /**
@@ -1264,6 +1400,10 @@ export class ConversationController {
     if (pause === undefined || this.closed) return;
     if (reason !== 'echo' && reason !== 'backchannel' && this.secondDecides(pause, reason)) return;
     const onlyLoud = this.onlyLoud(pause);
+    if (pause.lineAt !== undefined && reason !== 'backchannel') {
+      this.holdLinesUnanswered += 1;
+      this.log('hold_line_unanswered', { reason, in_a_row: this.holdLinesUnanswered });
+    }
     this.clearVoicePause();
     this.options.speech.resume?.();
     this.voiceDiag.resumed();
@@ -1315,14 +1455,20 @@ export class ConversationController {
    * itself, its words make the hold wait longer, and its finished turns may become the caller's turn
    * (`secondDecides`). Nothing else of the call ever hears of them.
    */
-  secondHeard(event: Exclude<SttEvent, { type: 'error' }>): void {
+  secondHeard(heard: Exclude<SttEvent, { type: 'error' }>): void {
     if (this.closed || (this.options.holdSecond ?? 'off') === 'off') return;
     const now = this.options.scheduler.now();
-    if (this.secondTurn === undefined || event.turnIndex > this.secondTurn.index) {
-      const { turnIndex: index } = event;
+    if (this.secondTurn === undefined || heard.turnIndex > this.secondTurn.index) {
+      const { turnIndex: index } = heard;
       this.secondTurn = { index, at: now, startedAt: this.wallClock(), over: false };
     }
     const turn = this.secondTurn;
+    // Twring's own "Yes?" is no word of the caller's. It may finish that turn long after the line.
+    const said = this.holdLineSaid;
+    const event =
+      'text' in heard && said !== undefined && turn.at <= said.endsAt + ECHO_TAIL_MS
+        ? { ...heard, text: this.withoutLine(heard.text, said, turn.at) }
+        : heard;
     if (event.turnIndex < turn.index || turn.over) return;
     const ended = event.type === 'turn_ended';
     turn.over = ended || event.type === 'speech_discarded';
@@ -1404,6 +1550,7 @@ export class ConversationController {
   /** Judged as speech over the agent, whenever it began: STT's utterance is no measure for it. */
   private isAgentEcho(text: string): boolean {
     const said = {
+      at: 0,
       audibleStart: true,
       real: false,
       spans: new Map(),
@@ -1663,6 +1810,11 @@ export class ConversationController {
   private voiceInHold(pause: VoicePause): void {
     this.holdStrikes = 0;
     if (pause.loud) this.loudStrikes = 0;
+    if (pause.lineAt === undefined) return;
+    this.holdLinesUnanswered = 0;
+    this.log('hold_line_answered', {
+      after_ms: Math.round(this.options.scheduler.now() - pause.lineAt),
+    });
   }
 
   /**
@@ -1680,6 +1832,7 @@ export class ConversationController {
     this.voicePause = undefined;
     pause.cancelCap();
     pause.cancelResume?.();
+    pause.cancelLine?.();
     pause.second.cancelSettle?.();
     return pause;
   }
@@ -1692,6 +1845,7 @@ export class ConversationController {
     // Counted from the caller's last loud frame, not from when the episode closed.
     pause.voiceEndedAt = this.options.scheduler.now() - stats.endQuietMs;
     if (!pause.stt || this.onlyLoud(pause)) this.resumeWhenQuiet(pause, 'quiet');
+    this.armHoldLine(pause);
   }
 
   /**
@@ -1830,9 +1984,11 @@ export class ConversationController {
    * are judged; the first that are not echo of what the agent is audibly saying make the utterance
    * real and confirm a pending barge-in.
    */
-  userPartial(text: string): void {
+  userPartial(heard: string): void {
     const utterance = this.utterance;
     if (this.closed || utterance === undefined) return;
+    const text = this.withoutLine(heard, utterance.line, utterance.at);
+    if (text === '' && heard.trim() !== '') return;
     // Late words of a sentence already sent must not cut the answer to it.
     const copy = this.lateCopy(text, utterance);
     if (copy !== undefined && this.nothingNew(copy, text, utterance) !== undefined) return;
@@ -2196,13 +2352,36 @@ export class ConversationController {
   /** Whether `userTurn` would drop these finished words as the agent's own voice, asked just before. */
   isOwnVoice(text: string): boolean {
     const { utterance } = this;
+    if (
+      utterance?.line !== undefined &&
+      text.trim() !== '' &&
+      this.withoutLine(text, utterance.line, utterance.at) === ''
+    )
+      return true;
     return this.mayBeEcho(utterance) && this.judgeEcho(text, utterance).echo;
   }
 
   /** A committed user turn: sent to the agent exactly once, superseding any turn in progress. */
   userTurn(heard: string): void {
     if (this.closed) return;
-    const text = this.withoutSent(heard, this.utterance);
+    // The second listener's words had the line taken off as they came.
+    const line = this.fromSecond ? undefined : this.utterance?.line;
+    const words = line === undefined ? heard : this.withoutLine(heard, line, this.utterance!.at);
+    if (line !== undefined && heard.trim() !== '') {
+      const loudAt = this.options.speech.callerLoudAt?.();
+      this.log(words === '' ? 'echo_rejected' : 'echo_passed', {
+        phase: 'hold_line',
+        words: echoWords(heard).length,
+        // How long after its end the phone last sent sound: checks HOLD_LINE_LATE_MS.
+        ...(loudAt !== undefined && { after_line_ms: Math.round(loudAt - line.endsAt) }),
+      });
+      if (words === '') {
+        // Only Twring's own "Yes?", picked up by the phone: the hold goes on as if nothing was heard.
+        this.dropEchoCommit(heard, this.utterance);
+        return;
+      }
+    }
+    const text = this.withoutSent(words, this.utterance);
     if (text === undefined) return;
     const utterance = this.utterance;
     this.utterance = undefined;
@@ -2841,6 +3020,10 @@ export class ConversationController {
     if (state === 'playing') {
       const generation = this.generations.find((g) => g.id === generationId);
       if (generation !== undefined) generation.played = true;
+      if (this.options.holdLine === true && this.speakerHold === 'on') {
+        // Ready before the first interruption: a hold has no time to make it.
+        this.options.speech.prepareHoldLine?.(this.language, LINES[this.language].goAhead);
+      }
       if (generation !== undefined && this.cue?.generationId === generationId) {
         const { text } = generation;
         if (this.cue.kind === 'greeting') this.greeting = { text, heard: text, recorded: false };

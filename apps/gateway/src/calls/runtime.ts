@@ -40,6 +40,7 @@ import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice
 
 import { CALL_TIMEOUTS, ECHO_DELAY_MS } from './limits';
 import type { AgentFactory } from './agents';
+import { HoldLine } from './hold-line';
 import type { Scheduler } from './scheduler';
 import type { MediaTransport, TransportEvent } from './transport';
 import { estimateCost, seconds, type UsageRates } from './usage';
@@ -216,6 +217,11 @@ export interface CallRuntimeOptions {
   speakerHoldSecond?: SpeakerHold;
   /** Loud scraps of a voice the speech detector is not sure of start such a hold too; absent is off. */
   speakerHoldLoud?: SpeakerHold;
+  /**
+   * A voice for the short "Yes?" said when such a hold got no words (ADR-015), on a connection of
+   * its own; absent is off.
+   */
+  holdLineTts?: (language: SpeakerLanguage) => TtsProvider;
   /** Logs the levels of an Android loudspeaker call (VOICE_TRACE), numbers only. */
   voiceTrace?: boolean;
   /** The microphone setup by Android model, `*` for the rest (ADR-075). */
@@ -269,6 +275,9 @@ export const CALLER_AUDIO_STALL_MS = 5_000;
  */
 const DUCK_REPLAY_MS = 200;
 
+/** The short line in a loudspeaker hold is softer than the answer (about 4 dB). */
+const HOLD_LINE_GAIN = 0.65;
+
 /** "About one minute left." is due this long before the plan minutes end the call. */
 export const MINUTE_LEFT_BEFORE_MS = 60_000;
 /** Calls that start with less than this of plan minutes get no line (the cutoff is too near). */
@@ -281,6 +290,8 @@ const MINUTE_LEFT_LATEST_BEFORE_MS = 15_000;
 /** A frame to publish, or (no frame) a marker whose callback runs when playback reaches it. */
 interface QueuedFrame {
   frame?: Int16Array;
+  /** Twring's short line in a voice pause: no part of the answer, never queued again. */
+  aside?: true;
   onPublished?: () => void;
 }
 
@@ -310,6 +321,11 @@ export class CallRuntime {
   private routeGainTarget = 1;
   /** Voice pause (ADR-015): speech waits in the queue, nothing is published. */
   private paused = false;
+  /** Twring's short line in a voice pause: the only sound published while `paused`. */
+  private aside: Int16Array[] = [];
+  /** Some of it went to the transport, which may still hold its end. */
+  private asideSent = false;
+  private holdLine: HoldLine | undefined;
   /** Speech frames handed to the transport lately, to queue again ducked (DUCK_REPLAY_MS). */
   private readonly recentFrames: { frame: Int16Array; at: number }[] = [];
   /** The frame the pump is handing to the transport right now (awaiting publishFrame). */
@@ -508,6 +524,7 @@ export class CallRuntime {
     for (const cancel of this.cancelTimers.values()) cancel();
     this.cancelTimers.clear();
     this.output.length = 0;
+    this.aside = [];
     this.echo.clear();
     this.speechDetector?.close();
     this.flushTrace();
@@ -937,6 +954,15 @@ export class CallRuntime {
       },
     });
     const holdSecond = this.options.speakerHoldSecond ?? 'off';
+    const { holdLineTts } = this.options;
+    if (holdLineTts !== undefined) {
+      this.holdLine = new HoldLine({
+        tts: holdLineTts,
+        scheduler,
+        signal: this.controller.signal,
+        onFailed: (reason) => this.log('hold_line_failed', { reason_code: reason }),
+      });
+    }
     const conversation = new ConversationController({
       callId,
       turnIdPrefix: callId.replace(/^call_/, 'turn_'),
@@ -963,6 +989,7 @@ export class CallRuntime {
       },
       holdSecond,
       holdLoud: this.options.speakerHoldLoud ?? 'off',
+      holdLine: this.holdLine !== undefined,
       onAgentAnswered: () => this.agentAnswered(),
       ...(this.options.agentName !== undefined && { agentName: this.options.agentName }),
       ...(this.options.language !== undefined && { language: this.options.language }),
@@ -981,6 +1008,8 @@ export class CallRuntime {
         duck: () => this.duckOutput(),
         pause: () => this.pauseOutput(),
         resume: () => this.resumeOutput(),
+        prepareHoldLine: (language, text) => this.holdLine?.prepare(language, text),
+        sayInHold: (language) => this.sayInHold(language),
         unduck: (falseOnset) => this.unduckOutput(falseOnset),
         duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         callerActive: () => this.duckDetector?.callerActive() === true,
@@ -1233,12 +1262,13 @@ export class CallRuntime {
     this.pumping = true;
     try {
       let item: QueuedFrame | undefined;
-      while (
-        this.ending === undefined &&
-        !this.paused &&
-        (item = this.output.shift()) !== undefined
-      ) {
-        if (item.frame !== undefined) {
+      while (this.ending === undefined && (item = this.nextItem()) !== undefined) {
+        if (item.aside === true) {
+          this.asideSent = true;
+          await this.options.transport.publishFrame(this.withGain(item.frame!));
+          this.duckDetector?.agentFrame(this.options.scheduler.now());
+          this.voiceTrace?.agentFrame();
+        } else if (item.frame !== undefined) {
           const epoch = this.duckEpoch;
           this.inFlight = item.frame;
           await this.options.transport.publishFrame(this.withGain(item.frame));
@@ -1264,6 +1294,13 @@ export class CallRuntime {
         for (const callback of this.drainedCallbacks.splice(0)) callback();
       }
     }
+  }
+
+  /** In a voice pause only Twring's short line plays: the answer waits in the queue. */
+  private nextItem(): QueuedFrame | undefined {
+    if (!this.paused) return this.output.shift();
+    const frame = this.aside.shift();
+    return frame === undefined ? undefined : { frame, aside: true };
   }
 
   /** Outgoing speech at the current gain, stepping toward the target (down at once, up ramped). */
@@ -1339,9 +1376,30 @@ export class CallRuntime {
     this.output.unshift(...replay.map(({ frame }) => ({ frame })));
   }
 
+  /**
+   * Says the short line in a voice pause, softer than the answer. Returns how long it is, or
+   * undefined when there is nothing to say it in or with.
+   */
+  private sayInHold(language: SpeakerLanguage): number | undefined {
+    const frames = this.holdLine?.frames(language);
+    if (!this.paused || frames === undefined) return undefined;
+    this.aside = frames.map((frame) => applyGain(frame, HOLD_LINE_GAIN, HOLD_LINE_GAIN));
+    void this.pump();
+    return frames.length * FRAME_MS;
+  }
+
+  /** The line stops with the pause: what the transport still holds of it is dropped. */
+  private stopAside(): void {
+    if (this.aside.length === 0 && !this.asideSent) return;
+    this.aside = [];
+    this.asideSent = false;
+    this.options.transport.clearOutput();
+  }
+
   /** The pause came to nothing: playout goes on where it stopped, ramped up from silence. */
   private resumeOutput(): void {
     if (!this.paused) return;
+    this.stopAside();
     this.paused = false;
     this.gain = 0;
     this.gainTarget = 1;
@@ -1363,6 +1421,8 @@ export class CallRuntime {
   /** Speech stopped (cut, superseded, voice lost): the next speech starts at full volume. */
   private resetDuck(): void {
     this.paused = false;
+    this.aside = [];
+    this.asideSent = false;
     this.gain = 1;
     this.gainTarget = 1;
     this.rampFrom = DUCK_GAIN;

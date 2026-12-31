@@ -1821,6 +1821,7 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
     speakerHoldSecond?: CallRuntimeOptions['speakerHoldSecond'],
     hearing?: FakeSttProvider,
     speakerHoldLoud?: CallRuntimeOptions['speakerHoldLoud'],
+    holdLineTts?: CallRuntimeOptions['holdLineTts'],
   ) {
     const detector: SpeechDetector = {
       push: () => undefined,
@@ -1833,6 +1834,7 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
       ...(speakerHold !== undefined && { speakerHold }),
       ...(speakerHoldSecond !== undefined && { speakerHoldSecond }),
       ...(speakerHoldLoud !== undefined && { speakerHoldLoud }),
+      ...(holdLineTts !== undefined && { holdLineTts }),
       ...(voiceTrace !== undefined && { voiceTrace }),
     };
     const ctx = await started(extra, hearing);
@@ -1888,6 +1890,44 @@ describe('CallRuntime loudspeaker hold (ADR-015, 2026-12-30)', () => {
       .slice(before)
       .map((f, k) => Math.round(f.at(-1)! / (300 * (gains[k] ?? 1))) - 1);
     expect(played).toEqual(Array.from({ length: 30 }, (_, k) => 70 + k));
+  });
+
+  it('says a soft "Yes?" in the hold, and the answer still goes on with nothing lost', async () => {
+    const line = new FakeTtsProvider();
+    const asked: string[] = [];
+    const ctx = await answering(
+      SPEAKER,
+      'on',
+      undefined,
+      0.98,
+      undefined,
+      undefined,
+      undefined,
+      (language) => {
+        asked.push(language);
+        return line;
+      },
+    );
+    expect(asked).toEqual(['en']);
+    expect(line.calls).toEqual(['speak hold_line Yes?', 'flush hold_line']);
+    line.send({
+      type: 'audio',
+      generationId: 'hold_line',
+      bytes: new Uint8Array(new Int16Array(5 * SAMPLES_PER_FRAME).fill(1_000).buffer),
+    });
+    line.send({ type: 'done', generationId: 'hold_line' });
+    await flushMicrotasks();
+    await ctx.word();
+    const before = ctx.transport.published.length;
+    await ctx.caller(60, 0);
+    expect(ctx.count('hold_line')).toBe(1);
+    const said = ctx.transport.published.slice(before).map((f) => f.at(-1));
+    expect(said).toEqual([650, 650, 650, 650, 650]);
+    await ctx.caller(160, 0);
+    expect(ctx.count('voice_resumed')).toBe(1);
+    const rest = ctx.transport.published.slice(before + 5);
+    expect(rest).toHaveLength(10);
+    expect(rest.slice(2).map((f) => f.at(-1)! / 300 - 1)).toEqual([72, 73, 74, 75, 76, 77, 78, 79]);
   });
 
   it('a second word later in the hold keeps the agent listening for 3 s more', async () => {

@@ -110,6 +110,18 @@ export const VOICE_HOLD_MAX_MS = 8_000;
 export const VOICE_HOLD_STRIKES = 3;
 /** The same strikes over the whole call: real barge-ins in between do not reset these. */
 export const VOICE_HOLD_STRIKES_TOTAL = 6;
+/**
+ * The short "Yes?" of a hold (SPEAKER_HOLD_LINE): said once a hold, when the caller has been quiet
+ * this long, their voice was surely speech (VOICE_SURE_MS at HOLD_CLEAR_THRESHOLD) and no words came.
+ * About a second after the first word began; words that come come within 0.7 s (2026-12-31).
+ */
+export const HOLD_LINE_AFTER_MS = 800;
+/** Lines in a row that got no answer; then the call has no more of them. */
+export const HOLD_LINE_UNANSWERED = 2;
+/** The phone plays the line this much later than it was sent: later speech is no echo of it. */
+export const HOLD_LINE_LATE_MS = 500;
+/** The hold's cap must leave the line this much: itself and the start of an answer. */
+export const HOLD_LINE_ROOM_MS = 2_000;
 /** This much of the caller's speech in a hold proves a voice. */
 export const HOLD_SPEECH_MS = 100;
 /** Speech in a hold is clearly the caller's at this probability, also over the agent's echo. */

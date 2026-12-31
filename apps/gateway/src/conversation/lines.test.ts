@@ -21,6 +21,13 @@ describe('Twring lines per language', () => {
     for (let n = 0; n < 6; n += 1) expect(ackLine(n + 1, language)).not.toBe(ackLine(n, language));
   });
 
+  it.each(LANGUAGES)('%s has a very short "go ahead" that is no stop word', (language) => {
+    const words = echoWords(LINES[language].goAhead);
+    // Japanese is compared character by character.
+    expect(words).toHaveLength(language === 'ja' ? 2 : 1);
+    expect(isFloorControl(words, language)).toBe(false);
+  });
+
   it.each(LANGUAGES)('%s names the agent in the approval prompt', (language) => {
     expect(approvalPrompt('Hermes', 'run_command', language)).toContain('Hermes');
   });

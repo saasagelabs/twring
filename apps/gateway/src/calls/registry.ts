@@ -70,6 +70,7 @@ export interface CallRegistryOptions {
         | 'SPEAKER_HOLD'
         | 'SPEAKER_HOLD_SECOND'
         | 'SPEAKER_HOLD_LOUD'
+        | 'SPEAKER_HOLD_LINE'
         | 'VOICE_TRACE'
       >
     > &
@@ -765,8 +766,25 @@ export class CallRegistry {
         ? (language: SpeakerLanguage) =>
             ttsForVoice(agent.voiceId, { ...speech, language }, { noBackup: true })
         : undefined;
-    // The record keeps no plaintext key from here on. The providers hold what they need, and so does
-    // `ttsForLanguage`, in memory for as long as the call lasts.
+    // The short line of a loudspeaker hold (ADR-015) in the same voice. No backup: without the voice
+    // the hold just stays silent.
+    const holdLineTts =
+      env.SPEAKER_HOLD === 'on' &&
+      env.SPEAKER_HOLD_LINE === true &&
+      ttsForVoice !== undefined &&
+      agent !== undefined
+        ? (language: SpeakerLanguage) =>
+            ttsForVoice(
+              agent.voiceId,
+              // The call's own settings leave English out; naming it would pick another voice.
+              speech === undefined || language === (speech.language ?? 'en')
+                ? speech
+                : { ...speech, language },
+              { noBackup: true },
+            )
+        : undefined;
+    // The record keeps no plaintext key from here on. The providers hold what they need, and so do
+    // `ttsForLanguage` and `holdLineTts`, in memory for as long as the call lasts.
     delete record.speech;
     const createAgent = agent?.createAgent ?? this.options.createAgent;
     const callCapMs = Math.min(env.CALL_MAX_DURATION_S, agent?.maxDurationS ?? Infinity) * 1000;
@@ -787,6 +805,7 @@ export class CallRegistry {
         : env.GATEWAY_AUDIO_TEST_MODE,
       ...(voice && { voice }),
       ...(ttsForLanguage && { ttsForLanguage }),
+      ...(holdLineTts && { holdLineTts }),
       ...(createAgent && { createAgent }),
       ...(env.DEBUG_AUDIO_CAPTURE_DIR !== undefined && { captureDir: env.DEBUG_AUDIO_CAPTURE_DIR }),
       ...(ownKeyProviders && { ownKeyProviders }),

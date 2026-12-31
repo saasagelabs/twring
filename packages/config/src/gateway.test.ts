@@ -323,6 +323,7 @@ describe('loadGatewayEnv', () => {
       SPEAKER_HOLD: 'off',
       SPEAKER_HOLD_SECOND: 'off',
       SPEAKER_HOLD_LOUD: 'off',
+      SPEAKER_HOLD_LINE: false,
       VOICE_TRACE: false,
       MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
@@ -618,6 +619,14 @@ describe('loadGatewayEnv', () => {
       expect(() => read('true')).toThrow(ConfigError);
     },
   );
+
+  it('says no "Yes?" in a hold unless asked (ADR-015)', () => {
+    const read = (text: string) =>
+      loadGatewayEnv(gatewayEnvFixture({ SPEAKER_HOLD_LINE: text })).SPEAKER_HOLD_LINE;
+    expect(read('')).toBe(false);
+    expect(read('true')).toBe(true);
+    expect(() => read('loud')).toThrow(ConfigError);
+  });
 
   it('reads the microphone setup per phone model and refuses an unknown one', () => {
     const read = (text: string) =>
