@@ -122,7 +122,10 @@ describe('demo line copy', () => {
       false,
     );
     expect(isDemoMonthLimit(undefined)).toBe(false);
-    expect(demoMonthLimitMessage(new Date(Date.UTC(2026, 10, 1)), now, lower)).toBe(
+    expect(demoMonthLimitMessage(new Date(2026, 9, 31, 17, 0), now, lower)).toBe(
+      "You've used this month's 10 Twring guide calls. They're back on 31 October.",
+    );
+    expect(demoMonthLimitMessage(new Date(2026, 10, 1, 5, 30), now, lower)).toBe(
       "You've used this month's 10 Twring guide calls. They're back on 1 November.",
     );
     expect(demoMonthLimitMessage(new Date(2026, 9, 1, 5, 30), now, lower)).toBe(

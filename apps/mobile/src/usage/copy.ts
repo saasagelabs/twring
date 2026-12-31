@@ -65,7 +65,9 @@ export function demoBackPhrase(
   if (resetsAt === undefined || Number.isNaN(resetsAt.getTime())) return 'tomorrow';
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   if (!sameLocalDay(resetsAt, now) && !sameLocalDay(resetsAt, tomorrow)) {
-    return `on ${dayMonth(resetsAt.toISOString())}`;
+    // The phone's own day, like the two cases above: a UTC month starts the evening before in America.
+    const day = Date.UTC(resetsAt.getFullYear(), resetsAt.getMonth(), resetsAt.getDate());
+    return `on ${dayMonth(new Date(day).toISOString())}`;
   }
   const when = sameLocalDay(resetsAt, now) ? '' : 'tomorrow ';
   return `${when}at ${format(resetsAt).toLowerCase()}`;

@@ -822,7 +822,7 @@ describe('CallController failures', () => {
         'http',
         'demo_limit_reached',
         'req-9',
-        new Date('2099-02-01T00:00:00Z'),
+        new Date(2099, 1, 1, 5, 30),
         "You've had this month's 10 demo calls. Connect your own agent to keep talking.",
       ),
     );
