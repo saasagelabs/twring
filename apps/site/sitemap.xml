@@ -2,11 +2,11 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://twring.com/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/agent-calls-you/</loc>
-    <lastmod>2026-12-30</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/compare/</loc>
@@ -22,7 +22,7 @@
   </url>
   <url>
     <loc>https://twring.com/vs/agentring/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/vs/ntfy/</loc>
@@ -30,15 +30,15 @@
   </url>
   <url>
     <loc>https://twring.com/vs/pushary/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/vs/callmemcp/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/blog/mcp-servers-that-ring-your-phone/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/blog/codex-notifications-on-your-phone/</loc>
@@ -46,7 +46,7 @@
   </url>
   <url>
     <loc>https://twring.com/vs/happy/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/alternatives/claude-code-voice-mode/</loc>
@@ -62,19 +62,19 @@
   </url>
   <url>
     <loc>https://twring.com/claude-code/</loc>
-    <lastmod>2026-12-30</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/codex/</loc>
-    <lastmod>2026-12-30</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/downloads/</loc>
-    <lastmod>2026-12-30</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/hermes/</loc>
-    <lastmod>2026-12-30</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/connector/</loc>
@@ -90,7 +90,7 @@
   </url>
   <url>
     <loc>https://twring.com/support/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/support/phone-did-not-ring/</loc>
@@ -98,7 +98,7 @@
   </url>
   <url>
     <loc>https://twring.com/join/</loc>
-    <lastmod>2026-12-30</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/pricing/</loc>
@@ -106,7 +106,7 @@
   </url>
   <url>
     <loc>https://twring.com/about/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/security/</loc>
@@ -114,7 +114,7 @@
   </url>
   <url>
     <loc>https://twring.com/changelog/</loc>
-    <lastmod>2026-12-08</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/terms/</loc>
@@ -122,15 +122,15 @@
   </url>
   <url>
     <loc>https://twring.com/blog/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/blog/call-your-ai-agent-from-your-phone/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/blog/reach-your-coding-agent-from-your-phone/</loc>
-    <lastmod>2026-12-28</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/blog/claude-code-permission-notifications/</loc>
@@ -138,11 +138,11 @@
   </url>
   <url>
     <loc>https://twring.com/blog/claude-code-call-me-when-done/</loc>
-    <lastmod>2026-12-30</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/blog/hermes-agent-phone-call/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://twring.com/blog/approve-agent-actions-by-voice/</loc>
@@ -158,5 +158,9 @@
   </url>
   <url>
     <loc>https://twring.com/privacy</loc>
+  </url>
+  <url>
+    <loc>https://twring.com/blog/twring-on-google-play/</loc>
+    <lastmod>2027-01-01</lastmod>
   </url>
 </urlset>

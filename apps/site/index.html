@@ -61,6 +61,7 @@
    "url": "https://twring.com/",
    "applicationCategory": "CommunicationApplication",
    "operatingSystem": "Android, iOS",
+   "installUrl": "https://play.google.com/store/apps/details?id=com.twring.app",
    "description": "Twring gives the AI agents you already run a live voice. Call Hermes, Claude Code or Codex from your phone, and let them ring you when a job is done or needs your OK. Your agent keeps its own brain, memory and tools.",
    "image": "https://twring.com/media/twring-in-30-seconds.jpg",
    "featureList": [
@@ -117,7 +118,7 @@
      "name": "How do I install it?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "Join with your email and a 6-digit code. On iPhone, install TestFlight from the App Store, then open the link on the join page. On Android, Twring installs as an APK from twring.com, not from Google Play: open the download link on the join page and tap Install. If Android or Play Protect asks, allow it. Sign in with Google, or Apple on iPhone, using the email you gave us. Then connect your agent and press Call."
+      "text": "On Android, install Twring from Google Play and sign in with Google or your email. On iPhone, join with your email and a 6-digit code, install TestFlight from the App Store, then open the link on the join page and sign in with the same email. Then connect your agent and press Call."
      }
     },
     {
@@ -220,7 +221,7 @@
           <a class="btn btn-primary" href="/join/">Get Twring <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 8h12m-6-6 6 6-6 6"/></svg></a>
           <a class="btn btn-quiet" href="#ring"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path fill="currentColor" d="M3 1v12l10-6z"/></svg>Try a sample ring</a>
         </div>
-        <p class="hero-note">Start on the Free plan · iPhone and Android</p>
+        <p class="hero-note">Start on the Free plan · Android on <a href="https://play.google.com/store/apps/details?id=com.twring.app">Google Play</a> · iPhone through TestFlight</p>
         <p class="proof-links">
           <a href="https://github.com/saasagelabs/twring">Open source</a>
           <a href="/security/">No call recordings</a>
@@ -459,7 +460,7 @@
       <div class="faq">
         <details><summary>What is Twring?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/><path class="v" d="M6 1v10"/></svg></summary><div><p>A phone app for iPhone and Android that lets you call the AI agent you already run, such as Claude Code, Codex, Hermes or OpenClaw, and talk to it live. Your agent can also ring your phone, full screen even when it's locked, when a job is done or needs your OK. No phone number is needed. Twring only handles the voice: your agent keeps its own model, memory and tools. It has a Free plan, it's open source, and you can run it on your own server for free.</p></div></details>
         <details><summary>Which agents work with Twring?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/><path class="v" d="M6 1v10"/></svg></summary><div><p>There are two groups. Talk live: agents you run yourself on your computer or server, like Hermes, Claude Code and Codex, and agents you can reach at their own web address. You call them and talk in a live call, and they can ring you. Rings and messages: AI apps (Claude, ChatGPT and Grok Bot) connect online. They can message you and ring you, but they do not take live calls: <a href="/connector/">connect an AI app</a>.</p></div></details>
-        <details><summary>How do I install it?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/><path class="v" d="M6 1v10"/></svg></summary><div><p>Join with your email and a 6-digit code.</p><ol><li>On iPhone, install TestFlight from the App Store, then open the link on the join page.</li><li>On Android, Twring installs as an APK from twring.com, not from Google Play: open the download link on the join page and tap Install. If Android or Play Protect asks, allow it.</li><li>Sign in with Google, or Apple on iPhone, using the email you gave us. Then connect your agent and press Call.</li></ol></div></details>
+        <details><summary>How do I install it?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/><path class="v" d="M6 1v10"/></svg></summary><div><ul><li>On Android, install Twring from <a href="https://play.google.com/store/apps/details?id=com.twring.app">Google Play</a> and sign in with Google or your email.</li><li>On iPhone, <a href="/join/">join with your email</a> and a 6-digit code, install TestFlight from the App Store, then open the link on the join page and sign in with the same email.</li></ul><p>Then connect your agent and press Call.</p></div></details>
         <details><summary>Does Twring record my calls?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/><path class="v" d="M6 1v10"/></svg></summary><div><p>No. Twring listens only while a call is on, and never records or keeps your audio. The <a href="/privacy">privacy notice</a> lists everything it does keep.</p></div></details>
         <details><summary>Is it free?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/><path class="v" d="M6 1v10"/></svg></summary><div><p>Twring has a Free plan with 15 voice minutes a month. Plus is $9.99 a month with 120 minutes, and Pro is $19.99 with 250. New accounts get a 7-day trial with up to 30 minutes a day. Paid plans start on 1 February 2027. Self-hosting is free. <a href="/pricing/">Pricing</a> has the details.</p></div></details>
         <details><summary>Can I run Twring on my own server?<svg width="14" height="14" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h10"/><path class="v" d="M6 1v10"/></svg></summary><div><p>Yes. One command sets up Twring on your own Linux server, next to your agents, with your own speech account. Your chats, files and calls stay there. <a href="/self-hosting/">Self-hosting</a> explains how, and why it may have a yearly charge later (free now).</p></div></details>
@@ -474,7 +475,7 @@
     <canvas class="field" id="fieldAccess" aria-hidden="true"></canvas>
     <div class="wrap close">
       <h2>Start calling<br>your agents.</h2>
-      <p class="lead">Join with your email and get Twring for iPhone or Android. Start on the Free plan.</p>
+      <p class="lead">Android is on <a href="https://play.google.com/store/apps/details?id=com.twring.app">Google Play</a>. For iPhone, join with your email. Start on the Free plan.</p>
       <a class="btn btn-primary" id="accessBtn" href="/join/">Get Twring</a>
     </div>
   </section>
@@ -501,7 +502,7 @@
     <div class="giant" id="giant"><span>twring</span></div>
   </div>
   <div class="wrap">
-    <div class="legal"><span>Built by <a href="https://x.com/rishflips" rel="me">Rish</a> at <a href="https://saasage.in">SaaSage Labs</a>. Free plan, Plus and Pro. Self-host free.</span><span>© 2026 SaaSage Labs</span></div>
+    <div class="legal"><span>Built by <a href="https://x.com/rishflips" rel="me">Rish</a> at <a href="https://saasage.in">SaaSage Labs</a>. Free plan, Plus and Pro. Self-host free.</span><span>© 2027 SaaSage Labs</span></div>
   </div>
 </footer>
 
