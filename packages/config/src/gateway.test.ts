@@ -349,6 +349,9 @@ describe('loadGatewayEnv', () => {
       OFFICE_FILES_ENABLED: true,
       CHAT_CHOICES_ENABLED: true,
       PLANNED_RINGS_ENABLED: false,
+      GO_LINK_AGENTS: ['claude-code', 'hermes'],
+      GET_APP_EMAIL_ENABLED: false,
+      EMAIL_ME_ENABLED: false,
       SPEECH_KEYS_ENABLED: false,
       SPEECH_KEYS_IGNORED: false,
       SPEECH_KEY_WRITE_RATE_PER_MINUTE: 5,
@@ -380,6 +383,24 @@ describe('loadGatewayEnv', () => {
       CORD_DATA_DIR: './data',
       CORD_CREDENTIALS_KEY_VERSION: 1,
     });
+  });
+
+  it('takes only an https origin and known agents for the short line', () => {
+    const on = loadGatewayEnv({
+      GO_LINK_BASE: 'https://twring.com/',
+      GO_LINK_AGENTS: 'codex, codex',
+    });
+    expect(on.GO_LINK_BASE).toBe('https://twring.com');
+    expect(on.GO_LINK_AGENTS).toEqual(['codex']);
+    expect(loadGatewayEnv({}).GO_LINK_BASE).toBeUndefined();
+    for (const base of [
+      'http://twring.com',
+      'https://twring.com/x',
+      'https://a@b.com',
+      'https://a b',
+    ])
+      expect(() => loadGatewayEnv({ GO_LINK_BASE: base })).toThrow();
+    expect(() => loadGatewayEnv({ GO_LINK_AGENTS: 'claude-code,gemini' })).toThrow();
   });
 
   it('defaults xAI listening settings and bounds them', () => {

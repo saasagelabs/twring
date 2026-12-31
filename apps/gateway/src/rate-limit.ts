@@ -83,6 +83,12 @@ export class FixedWindowLimiter {
     return true;
   }
 
+  /** Gives back one attempt that came to nothing (an email that was never delivered). */
+  release(key: string): void {
+    const window = this.windows.get(key);
+    if (window !== undefined && window.count > 0) window.count -= 1;
+  }
+
   /** Whether `key` could still acquire in this window, without recording an attempt. */
   hasRoom(key: string): boolean {
     const window = this.windows.get(key);

@@ -2,11 +2,15 @@ import {
   accessResponseSchema,
   accessViaSchema,
   signupStatusResponseSchema,
+  type AccessVia,
   type ErrorCode,
 } from '@twring/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { PUBLIC_ROUTES, type ProfileResolver, type UserResolver } from '../auth';
+import { emailWithin, ownAddress } from '../email/email-me';
+import { getAppEmail } from '../email/first-hour-emails';
+import type { EmailSender } from '../email/sender';
 import { FixedWindowLimiter, ipKey } from '../rate-limit';
 import { nextUtcMidnight, type PlaceService } from './places';
 
@@ -19,10 +23,14 @@ function error(
   return reply.code(status).send({ error: { code, message, request_id: reply.request.id } });
 }
 
-const CORS_ROUTES: ReadonlySet<string> = new Set(['/v1/me/access', '/v1/signup/status']);
+const CORS_ROUTES: ReadonlySet<string> = new Set([
+  '/v1/me/access',
+  '/v1/signup/status',
+  '/v1/me/app-link-email',
+]);
 
 /**
- * CORS for the join page on the two routes it reads. An onRequest hook, registered before the
+ * CORS for the join page on the routes it uses. An onRequest hook, registered before the
  * auth hook, so the headers ride on every answer including 401, 403 and 429: the page can then
  * read why it was refused. Only an exact listed origin is allowed, and never credentials.
  */
@@ -52,7 +60,19 @@ export function registerPlaceRoutes(
     service: PlaceService;
     profileFor: ProfileResolver;
     userFor: UserResolver;
-    onMemberSeen?: (userId: string, email: string | undefined) => Promise<void>;
+    /** `joined`: this very ask made their place. */
+    onMemberSeen?: (
+      userId: string,
+      email: string | undefined,
+      from: { via: AccessVia; joined: boolean },
+    ) => Promise<void>;
+    /** "Email me the link" on the join page (ADR-083). Unset: no route, and nothing offers it. */
+    appLinkEmail?: {
+      send: EmailSender;
+      replyTo?: string;
+      /** It was sent, or may have been. */
+      onSent?: (userId: string) => Promise<void>;
+    };
     /** Deleted by the operator within the tombstone (ADR-058): never given a place again. */
     recentlyDeleted?: (userId: string) => boolean;
     userLimiter?: FixedWindowLimiter;
@@ -64,14 +84,60 @@ export function registerPlaceRoutes(
   const ipLimiter = options.ipLimiter ?? new FixedWindowLimiter(60, 60 * 60_000);
   const statusLimiter = options.statusLimiter ?? new FixedWindowLimiter(60, 60_000);
 
-  const preflight = (_request: FastifyRequest, reply: FastifyReply) => {
-    void reply.header('access-control-allow-methods', 'GET');
+  const preflightFor = (method: string) => (_request: FastifyRequest, reply: FastifyReply) => {
+    void reply.header('access-control-allow-methods', method);
     void reply.header('access-control-allow-headers', 'authorization');
     void reply.header('access-control-max-age', '600');
     return reply.code(204).send();
   };
-  app.options('/v1/me/access', preflight);
-  app.options('/v1/signup/status', preflight);
+  app.options('/v1/me/access', preflightFor('GET'));
+  app.options('/v1/signup/status', preflightFor('GET'));
+
+  const { appLinkEmail } = options;
+  if (appLinkEmail !== undefined) {
+    const perDay = new FixedWindowLimiter(2, 24 * 60 * 60_000);
+    // Every try counts here, so an address that keeps failing is not tried without end.
+    const triesPerHour = new FixedWindowLimiter(6, 60 * 60_000);
+    const triesPerIp = new FixedWindowLimiter(10, 60 * 60_000);
+    app.options('/v1/me/app-link-email', preflightFor('POST'));
+    app.post('/v1/me/app-link-email', async (request, reply) => {
+      const userId = options.userFor(request);
+      const to = ownAddress(options.profileFor, request);
+      if (to === undefined || options.recentlyDeleted?.(userId)) {
+        return error(reply, 404, 'not_found', 'There is no address to send to.');
+      }
+      const outcome = await emailWithin(
+        appLinkEmail.send,
+        {
+          to,
+          ...(appLinkEmail.replyTo !== undefined && { replyTo: appLinkEmail.replyTo }),
+          ...getAppEmail(),
+        },
+        {
+          sent: [[perDay, userId]],
+          tries: [
+            [triesPerHour, userId],
+            [triesPerIp, ipKey(request.ip)],
+          ],
+        },
+      );
+      request.log.info({ event: 'app_link_email', outcome }, 'app link email');
+      if (outcome === 'limited') {
+        return error(reply, 429, 'rate_limited', 'Too many emails. Try again later.');
+      }
+      if (outcome === 'sent' || outcome === 'unknown') {
+        await appLinkEmail
+          .onSent?.(userId)
+          .catch(() =>
+            request.log.warn({ event: 'agent_reminder_asked_failed' }, 'could not note the email'),
+          );
+      }
+      if (outcome !== 'sent') {
+        return error(reply, 503, 'service_unavailable', "We couldn't send the email.");
+      }
+      return reply.code(204).send();
+    });
+  }
 
   app.get('/v1/me/access', async (request, reply) => {
     const userId = options.userFor(request);
@@ -99,12 +165,20 @@ export function registerPlaceRoutes(
     if (result.status === 'joined') request.log.info({ event: 'places_joined', via });
     if (options.onMemberSeen !== undefined) {
       options
-        .onMemberSeen(userId, email)
+        .onMemberSeen(userId, email, { via, joined: result.status === 'joined' })
         .catch(() =>
           request.log.warn({ event: 'agent_reminder_seen_failed' }, 'could not note member'),
         );
     }
-    return reply.send(accessResponseSchema.parse({ member: true, ...(email && { email }) }));
+    return reply.send(
+      accessResponseSchema.parse({
+        member: true,
+        ...(email && { email }),
+        ...(via === 'site' &&
+          appLinkEmail !== undefined &&
+          ownAddress(options.profileFor, request) !== undefined && { can_email_app_link: true }),
+      }),
+    );
   });
 
   app.get('/v1/signup/status', async (request, reply) => {

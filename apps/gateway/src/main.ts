@@ -134,6 +134,7 @@ import {
   type RevenueCatWebhookOptions,
 } from './billing/revenuecat-webhook';
 import { BillingService } from './billing/service';
+import { readEmailStops } from './email/email-stops';
 import { createEmailSender } from './email/sender';
 import { NoAgentReminder, noAgentReminderRecordSchema } from './email/no-agent-reminder';
 import { bootstrapPlaces } from './places/legacy-import';
@@ -985,8 +986,9 @@ const placesCollection = new JsonFileCollection(
   join(env.CORD_DATA_DIR, 'places.json'),
   placeRecordSchema,
 );
-// One reminder to connect an agent, 24 h after a member first opens the app with none
-// (owner decision 2026-11-18). Hosted Twring only: it needs places and saved agents.
+// One email an hour after joining on the website without the app (ADR-083), and one reminder to
+// connect an agent, 24 h after a member first opens the app with none (owner decision 2026-11-18).
+// Hosted Twring only: they need places and saved agents.
 const AGENT_REMINDER_EVERY_MS = 10 * 60_000;
 const agentReminder =
   sendEmail && env.WAITLIST_NOTIFY_TO && placesEnabled && stores
@@ -997,9 +999,27 @@ const agentReminder =
         ),
         hasAgent: async (userId) => (await stores.agents.list(userId)).length > 0,
         hasCalled: async (userId) => (await stores.history.list(userId, 1)).length > 0,
+        hasPhone: async (userId) => (await ringStores.devices.list(userId)).length > 0,
+        getApp: env.GET_APP_EMAIL_ENABLED,
+        stops: () =>
+          readEmailStops(join(env.CORD_DATA_DIR, 'email-stops.json'), () =>
+            notifyLog.error(
+              { event: 'email_stops_invalid' },
+              'email-stops.json is not a list of account ids: no automatic email is sent',
+            ),
+          ),
+        onGetApp: (outcome) => notifyLog.info({ event: 'get_app_email', outcome }, 'get_app_email'),
         send: sendEmail,
         replyTo: env.WAITLIST_NOTIFY_TO,
       })
+    : undefined;
+// What people can have mailed to themselves (ADR-083); hosted Twring only.
+const emailMe =
+  env.EMAIL_ME_ENABLED && sendEmail && selfhost === undefined
+    ? {
+        send: sendEmail,
+        ...(env.WAITLIST_NOTIFY_TO !== undefined && { replyTo: env.WAITLIST_NOTIFY_TO }),
+      }
     : undefined;
 if (agentReminder !== undefined) {
   let busy = false;
@@ -1117,6 +1137,7 @@ const app = buildApp({
   env,
   places: { places: placesCollection },
   ...(agentReminder && { agentReminder }),
+  ...(emailMe && { appLinkEmail: emailMe }),
   logger: createLoggerOptions(env),
   readinessChecks,
   auth,
@@ -1302,6 +1323,12 @@ const app = buildApp({
     writeRatePerMinute: env.AGENT_WRITE_RATE_PER_MINUTE,
     claimRatePerMinute: env.CONNECTOR_CLAIM_RATE_PER_MINUTE,
     socketRatePerMinute: env.CONNECTOR_SOCKET_RATE_PER_MINUTE,
+    // The page the line names is the one mounted above.
+    ...(selfhost === undefined &&
+      env.GO_LINK_BASE !== undefined && {
+        goLink: { base: env.GO_LINK_BASE, agents: env.GO_LINK_AGENTS },
+      }),
+    ...(emailMe && { emailLine: { ...emailMe, server: env.CORD_PUBLIC_URL } }),
   },
   language: { store: languages, writeRatePerMinute: env.AGENT_WRITE_RATE_PER_MINUTE },
   ring: {

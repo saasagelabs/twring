@@ -110,6 +110,19 @@ Primary empty-state CTA: `Connect Agent`.
 
 ## 6. Connect Agent wizard
 
+### The first agent (ADR-082, ADR-083)
+
+- The app asks which agent the person uses, by name. No tech words.
+- Claude Code and Hermes get one short line to type, on its own two rows: "Set up Twring: read" and
+  `twring.com/go/XXXX-XXXX`. "Email it to me" and "Copy" sit under it. The server names the agents
+  that get it (`go_agents`); every other agent, and every server without the page, gets the long
+  message to paste.
+- On the join page, a computer shows a QR code that opens `twring.com/join/#app` on the phone, and
+  "Email me the link instead" when the server offers it. "Can't scan it?" keeps the store links one
+  tap away. A phone goes straight to its own store button.
+
+### An agent with an address
+
 Suggested steps:
 
 1. identity/name;

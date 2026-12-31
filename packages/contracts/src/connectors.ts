@@ -140,6 +140,27 @@ export type Connector = z.infer<typeof connectorSchema>;
 export const connectorListResponseSchema = z.object({ connectors: z.array(connectorSchema) });
 export type ConnectorListResponse = z.infer<typeof connectorListResponseSchema>;
 
+/** The agent a person picks in the app before connecting it (ADR-082). */
+export const connectAgentKeySchema = z.enum(['claude-code', 'codex', 'hermes', 'ai-app', 'other']);
+export type ConnectAgentKey = z.infer<typeof connectAgentKeySchema>;
+
+/** An agent this server does not know (a newer app) reads as none picked. */
+const pickedAgent = connectAgentKeySchema.optional().catch(undefined);
+
+/** `POST /v1/connectors/pairings` body. The pick is only counted. */
+export const pairingRequestSchema = z.object({ agent: pickedAgent });
+export type PairingRequest = z.infer<typeof pairingRequestSchema>;
+
+/**
+ * `POST /v1/connectors/pairings/:id/email`: mails the pairing's line to the signed-in person's own
+ * address. The app names the kind and the agent; the server writes every word.
+ */
+export const pairingEmailRequestSchema = z.object({
+  line: z.enum(['short', 'long']),
+  agent: pickedAgent,
+});
+export type PairingEmailRequest = z.infer<typeof pairingEmailRequestSchema>;
+
 /** `POST /v1/connectors/pairings`: a one-time code for `cord-connect --code`. */
 export const pairingResponseSchema = z.object({
   pairing_id: z.string().regex(/^pair_[a-z0-9]{20}$/),
@@ -147,6 +168,15 @@ export const pairingResponseSchema = z.object({
   expires_at: z.iso.datetime(),
   /** The server's clock when it answered: countdowns use `expires_at - server_time`. */
   server_time: z.iso.datetime().optional(),
+  /** The page to send an agent to (`https://…/go/<code>`); absent where the server has none. */
+  go_url: z
+    .url({ protocol: /^https$/ })
+    .max(300)
+    .optional(),
+  /** The agents that follow `go_url`; every other one gets the long message. */
+  go_agents: z.array(z.string().max(32)).max(20).optional(),
+  /** The server can mail the line to this person. */
+  can_email: z.boolean().optional(),
 });
 export type PairingResponse = z.infer<typeof pairingResponseSchema>;
 

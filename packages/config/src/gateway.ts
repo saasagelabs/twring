@@ -15,6 +15,9 @@ import { parseEnv, type EnvSource } from './parse';
 
 export { ConfigError } from './parse';
 
+/** Agents that follow the short line when GO_LINK_AGENTS is unset: the ones it was tested with. */
+const DEFAULT_GO_LINK_AGENTS = 'claude-code,hermes';
+const goLinkAgentSchema = z.enum(['claude-code', 'codex', 'hermes', 'ai-app', 'other']);
 /** Env booleans are strings; accept only unambiguous spellings. */
 const envBoolean = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
 
@@ -531,6 +534,34 @@ export const gatewayEnvSchema = z
     CHAT_CHOICES_ENABLED: envBoolean.default(true),
     /** "Ring me tomorrow" (ADR-081). Off: no routes, and what is planned waits in its file. */
     PLANNED_RINGS_ENABLED: envBoolean.default(false),
+    /**
+     * The short line people type to their agent (ADR-082): `<GO_LINK_BASE>/go/<code>`, an https
+     * origin whose web server passes /go/ to this server. Unset: the app shows the long message.
+     */
+    GO_LINK_BASE: z
+      .string()
+      .regex(/^https:\/\/[A-Za-z0-9.-]+(?::[1-9]\d{0,4})?\/?$/, 'must be an https origin')
+      .transform((value) => value.replace(/\/$/, ''))
+      .optional(),
+    /** Comma-separated agents that get the short line; every other one gets the long message. */
+    GO_LINK_AGENTS: z
+      .string()
+      .default(DEFAULT_GO_LINK_AGENTS)
+      .transform((value, ctx) => {
+        const agents = z.array(goLinkAgentSchema).safeParse(
+          value
+            .split(',')
+            .map((agent) => agent.trim())
+            .filter(Boolean),
+        );
+        if (agents.success) return [...new Set(agents.data)];
+        ctx.addIssue({ code: 'custom', message: 'must list known agents, split by commas' });
+        return z.NEVER;
+      }),
+    /** One email an hour after joining on the website to people without the app (ADR-083). */
+    GET_APP_EMAIL_ENABLED: envBoolean.default(false),
+    /** "Email it to me" in the app and "Email me the link" on the join page (ADR-083). */
+    EMAIL_ME_ENABLED: envBoolean.default(false),
     /** Private chats with computer agents (ADR-044): sealed messages relayed as opaque blobs. */
     PRIVATE_CHATS_ENABLED: envBoolean.default(false),
     /** Account ids allowed private chats, comma-separated; unset means everyone once enabled. */

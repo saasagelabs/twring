@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 
-import { PAIRING_CODE_ALPHABET } from '@twring/contracts';
+import { PAIRING_CODE_ALPHABET, type ConnectAgentKey } from '@twring/contracts';
 
 /** How long a pairing code works. */
 export const PAIRING_TTL_MS = 10 * 60_000;
@@ -52,6 +52,8 @@ export interface Pairing {
    * adds the advertised agents to the person's list. A code the phone made never sets this.
    */
   autoAgents?: true;
+  /** The agent the person picked in the app, for counting. */
+  agent?: ConnectAgentKey;
 }
 
 /**
@@ -64,7 +66,7 @@ export class PairingBook {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  create(userId: string, options: { autoAgents?: boolean } = {}): Pairing {
+  create(userId: string, options: { autoAgents?: boolean; agent?: ConnectAgentKey } = {}): Pairing {
     this.sweep();
     const mine = [...this.byId.values()]
       .filter((p) => p.userId === userId && p.connectorId === undefined)
@@ -78,6 +80,7 @@ export class PairingBook {
       code,
       expiresAt: this.now() + PAIRING_TTL_MS,
       ...(options.autoAgents === true && { autoAgents: true as const }),
+      ...(options.agent !== undefined && { agent: options.agent }),
     };
     this.byCode.set(code, pairing);
     this.byId.set(pairing.pairingId, pairing);

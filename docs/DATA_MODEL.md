@@ -37,6 +37,8 @@ The work list (ADR-064) is the `tasks` table in the same file: `id`, `thread_id`
 
 Planned rings (ADR-081) are `planned-rings.json` beside the other JSON files: `id`, `user_id`, `agent_id` (one row per user and agent), `due_at`, `created_at`, and `claimed_at` once the agent is about to be asked. No text of any kind. The row is deleted when it rings, when it cannot, when it is cancelled, and with the agent or the person's data.
 
+The emails of the first hour (ADR-083, hosted only) are `no-agent-reminders.json`, one row per account: `user_id`, `email` (only while an email is waited for), `first_seen_at`, `via` (`site` or `app`), `app_seen_at` (first sign-in in the app), `get_app_due_at` (only on people who joined on the website while `GET_APP_EMAIL_ENABLED` was on; without it that email is never sent), `get_app_settled_at`, `get_app_outcome`, and `settled_at` and `outcome` of the reminder to connect an agent. With `get_app_due_at`, the reminder's 24 hours count from `app_seen_at`, otherwise from `first_seen_at`. The row is deleted with the person's data. `email-stops.json` is written by the owner: a JSON list of account ids that get neither email, read at each run; no file means nobody, an unreadable one means nothing is sent.
+
 Twring IDs and usernames (ADR-066, hosted only) live in their own SQLite file, `identity.db`, behind `IdentityStore`. Three tables:
 
 - `accounts`: `user_id` (primary key), `public_id` (the Twring ID, unique), `username` (unique, null until chosen), `username_key` (the name without `.` and `_`, unique), `username_changed_at`, `correction_until` (24 hours after the first choice; null once used), `created_at`. The row is made the first time the app asks for it.

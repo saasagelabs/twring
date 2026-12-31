@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream';
 
 import type { GatewayEnv } from '@twring/config/gateway';
 import type {
+  AccessVia,
   ErrorCode,
   ErrorResponse,
   HealthLiveResponse,
@@ -38,6 +39,7 @@ import {
   registerConnectorSocket,
   rejectUpgrade,
   revokeAllConnectors,
+  type ConnectorRoutesOptions,
 } from './connectors/routes';
 import {
   createUserDataDeleter,
@@ -53,6 +55,7 @@ import type { AccountAdminDeps } from './me/account-admin';
 import { UserDeletions } from './me/user-deletions';
 import { registerNoticeRoute, type NoticeRouteOptions } from './me/notice-route';
 import { registerUsageRoutes, type UsageRoutesOptions } from './me/usage-routes';
+import type { EmailSender } from './email/sender';
 import { registerGoPage, type GoPageConfig } from './pages/go-page';
 import { registerPublicPages, type PublicPagesConfig } from './pages/public-pages';
 import { SafeMessageError, toSafeError } from './redact';
@@ -193,13 +196,22 @@ export interface BuildAppOptions {
     statusLimiter?: FixedWindowLimiter;
   };
   /**
-   * The one reminder to connect an agent (email/no-agent-reminder.ts): told of each person
-   * who opens the app, and forgets a person on Delete my data.
+   * The emails to get the app and to connect an agent (email/no-agent-reminder.ts): told of each
+   * person who joins or opens the app, and forgets a person on Delete my data.
    */
   agentReminder?: {
-    seen(userId: string, email: string | undefined, stillWanted?: () => boolean): Promise<void>;
+    seen(
+      userId: string,
+      email: string | undefined,
+      stillWanted?: () => boolean,
+      from?: { via: AccessVia; joined: boolean },
+    ): Promise<void>;
+    /** The person had the app's link mailed to them: the automatic email is not needed. */
+    asked?(userId: string): Promise<void>;
     deleteAllForUser(userId: string): Promise<number>;
   };
+  /** "Email me the link" on the join page (ADR-083); with places only. */
+  appLinkEmail?: { send: EmailSender; replyTo?: string };
   /**
    * Mounts /v1/connectors and the relay socket when provided (with `agents`, whose store keeps
    * the paired computers). ADR-023.
@@ -210,6 +222,9 @@ export interface BuildAppOptions {
     writeRatePerMinute: number;
     claimRatePerMinute: number;
     socketRatePerMinute: number;
+    /** The short line to an agent (ADR-082), and mailing the line (ADR-083). Hosted only. */
+    goLink?: ConnectorRoutesOptions['goLink'];
+    emailLine?: ConnectorRoutesOptions['emailLine'];
     /** Computer-first link requests (ADR-025). */
     links?: LinkBook;
     linkCreatePerHour?: number;
@@ -311,6 +326,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     ring,
     language,
     agentReminder,
+    appLinkEmail,
     threads,
     messageSpeech,
     files,
@@ -731,6 +747,8 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
         }),
         claimRatePerMinute: connectors.claimRatePerMinute,
         socketRatePerMinute: connectors.socketRatePerMinute,
+        ...(connectors.goLink !== undefined && { goLink: connectors.goLink }),
+        ...(connectors.emailLine !== undefined && { emailLine: connectors.emailLine }),
         ...(links !== undefined && { links }),
         ...(profileFor !== undefined && { profileFor }),
         ...(connectors.linkCreatePerHour !== undefined && {
@@ -925,11 +943,26 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       ...(places?.statusLimiter !== undefined && { statusLimiter: places.statusLimiter }),
       recentlyDeleted: (userId: string) => deletions.recentlyDeleted(userId),
       ...(agentReminder !== undefined && {
-        onMemberSeen: (userId: string, email: string | undefined) => {
+        onMemberSeen: (
+          userId: string,
+          email: string | undefined,
+          from: { via: AccessVia; joined: boolean },
+        ) => {
           // Opened while Delete my data runs: note nothing. One that starts later stops the write.
           const since = deletions.epoch(userId);
           if (deletions.interrupted(userId, since)) return Promise.resolve();
-          return agentReminder.seen(userId, email, () => !deletions.interrupted(userId, since));
+          return agentReminder.seen(
+            userId,
+            email,
+            () => !deletions.interrupted(userId, since),
+            from,
+          );
+        },
+      }),
+      ...(appLinkEmail !== undefined && {
+        appLinkEmail: {
+          ...appLinkEmail,
+          onSent: (userId: string) => agentReminder?.asked?.(userId) ?? Promise.resolve(),
         },
       }),
     });

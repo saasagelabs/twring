@@ -19,6 +19,7 @@ export function createResendSender(options: EmailSenderOptions): EmailSender {
           to: [email.to],
           subject: email.subject,
           text: email.text,
+          ...(email.html !== undefined && { html: email.html }),
           ...(email.replyTo !== undefined && { reply_to: email.replyTo }),
         }),
         signal,

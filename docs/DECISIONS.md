@@ -3502,3 +3502,73 @@ now ask for one ring at a time they pick. Twring must not become a scheduler or 
 
 **Rollback.** Unset `PLANNED_RINGS_ENABLED` and restart. The routes answer 404 and the app hides the offer. What was
 planned stays in its file, does not ring, and is still deleted with the agent or the person's data.
+
+## ADR-082: One short line sends an agent to a page that sets it up (2027-01-01)
+
+**Status:** Accepted for staging.
+
+**Context.** The message a person gives their agent (ADR-027) is long, so it has to travel from the phone to the
+computer. Many people stop there. A line short enough to type needs no copying.
+
+**Decision.**
+
+- The line is `Set up Twring: read twring.com/go/XXXX-XXXX`. `GET /go/:code` answers in plain text what Twring is, the
+  one command that links this computer, and what that command does.
+- The wording was tested on real agents. "Connect me to Twring: <address>" was refused by Claude Code in 1 of 5 runs.
+  "Set up Twring: read <address>" was followed in 4 of 4. Hermes read the page and ran the setup. Codex is untested.
+  A new wording needs a new test.
+- The server decides who gets it. The pairing answer carries `go_url` and `go_agents`, from `GO_LINK_BASE` and
+  `GO_LINK_AGENTS` (`claude-code,hermes` by default). Every other agent gets the long message, so an agent that starts
+  refusing the line is taken off without an app build.
+- The page never looks the code up, so it says nothing about which codes exist. Codes, their life and the claim are
+  unchanged (ADR-023, ADR-027).
+- Hosted Twring only.
+
+**Alternatives.**
+
+- Only shortening the message: any command is too long to type.
+- A command to type in a terminal: many people with an agent have never opened one.
+
+**Consequences.** The web server of `GO_LINK_BASE` must pass `/go/` to the gateway before the setting is turned on. An
+agent without web access cannot use the line; "It's not working" leads to the long message.
+
+**Rollback.** Unset `GO_LINK_BASE` and restart. The app shows the long message again; the page can stay.
+
+## ADR-083: The app's link by email, and emails people ask for (2027-01-01)
+
+**Status:** Accepted for staging.
+
+**Context.** People who join on a computer often never install the app, and then got a reminder a day later that told
+them to open it. People setting up an agent have the line on the phone and need it on the computer.
+
+**Decision.**
+
+- **One automatic email** an hour after someone joins on the website, if they have not signed in in the app, have no
+  phone registered for rings, no agent and no call. It is sent once for an account and not later than a day after
+  joining. Only people who get a new place on the website while `GET_APP_EMAIL_ENABLED` is on can be due it: turning it
+  on mails nobody who joined before.
+- `GET /v1/me/access` from anything but the website counts as having the app, so a doubt never mails.
+- For the same people the 24 hours before the reminder to connect an agent now start when they first open the app.
+  Everyone else's reminder is unchanged.
+- **Two emails on request** (`EMAIL_ME_ENABLED`): the app's link from the join page, and the line or long message from
+  the app. They go only to the address of the signed-in account, with words the server writes, within small limits.
+  Someone who asked for the link does not get the automatic one too.
+- All are plain black on white with at most one button: no images and no tracking (switched off for each email at
+  ZeptoMail).
+- A lost answer from the provider counts as sent (ADR-053), so it is not sent again. The one way to a second copy is the
+  server stopping between the send and the note that it was sent. A person who asked is told that it could not be sent,
+  since nobody knows.
+- `email-stops.json`, a list of account ids kept by the owner, stops both automatic emails. When it cannot be read,
+  none is sent.
+
+**Alternatives.**
+
+- An unsubscribe link: each automatic email comes at most once, so there would be nothing left to stop. A reply is
+  read by a person, who adds the account to the list.
+- A one-time ticket for the join page instead of keeping its sign-in in memory for 10 minutes: more state for the same
+  promise.
+
+**Consequences.** Bounces that arrive later are not seen. The limits are kept in memory, so a restart starts them
+again.
+
+**Rollback.** Unset both settings and restart. Rows already due are not mailed and lose their address after a day.

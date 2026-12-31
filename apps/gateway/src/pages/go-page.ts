@@ -2,8 +2,8 @@ import { CONNECTOR_CLI_NAME, normalizePairingCode } from '@twring/contracts';
 import type { FastifyInstance } from 'fastify';
 
 /**
- * `GET /go/:code` (ADR-082): the page behind the one line a person types to their agent, "Connect
- * me to Twring: twring.com/go/XXXX-XXXX". It tells the agent the one command that links its
+ * `GET /go/:code` (ADR-082): the page behind the one line a person types to their agent, "Set up
+ * Twring: read twring.com/go/XXXX-XXXX" (connectors/setup-line.ts). It tells the agent the one command that links its
  * computer. The code is never looked up here, so the page says nothing about which codes exist.
  */
 export interface GoPageConfig {
@@ -33,12 +33,12 @@ Run this on the computer you run on:
 
 It needs Node.js 20 or newer. On Windows PowerShell, write curl.exe instead of curl and run the two parts one after the other.
 
-Then tell the person the last line it prints. They finish in the app.
+Then tell the person what it said: the line that starts with "Twring is ready", or what went wrong. They finish in the app.
 
 ## What the command does
 
 - It downloads one file, ${file}, and links this computer to their Twring account.
-- It starts a small program in the background, so their calls and messages reach you. It opens no ports.
+- It starts a small program in the background, so their calls and messages reach you. The program starts again by itself when the computer restarts. It opens no ports.
 - It adds the Twring skill for Claude Code, Codex and Hermes: how to talk on a call.
 - To stop it and unlink: node ${file} uninstall --forget
 
