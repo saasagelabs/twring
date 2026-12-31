@@ -85,6 +85,26 @@ describe('call api', () => {
     expect((error as Error).message).not.toContain('internal detail');
   });
 
+  it("keeps the guide limit's sentence, which says whether the day or the month ran out", async () => {
+    const message =
+      "You've had this month's 10 demo calls. Connect your own agent to keep talking.";
+    const { client } = api(() =>
+      jsonResponse(429, {
+        error: {
+          code: 'demo_limit_reached',
+          message,
+          request_id: 'req-1',
+          resets_at: '2027-02-01T00:00:00.000Z',
+        },
+      }),
+    );
+    await expect(client.create(signal())).rejects.toMatchObject({
+      code: 'demo_limit_reached',
+      serverMessage: message,
+      resetsAt: new Date('2027-02-01T00:00:00.000Z'),
+    });
+  });
+
   it('classifies network failures and malformed bodies', async () => {
     const offline = createCallApi({
       baseUrl: 'https://api.cord.invalid',

@@ -170,6 +170,17 @@ describe('connectionSummary', () => {
     ).toBe('On your computer · Computer removed');
   });
 
+  it("says Ready for a connected computer's agent, which nothing ever tests", () => {
+    const agent = { protocol: 'cord-connector', status: 'untested' } as const;
+    expect(connectionSummary({ ...agent, connector_online: true }, now, true)).toBe(
+      'On your computer · Ready',
+    );
+    expect(connectionSummary(agent, now, true)).toBe('On your computer · Not tested');
+    expect(connectionSummary({ ...agent, connector_online: false }, now, true)).toBe(
+      'On your computer · Computer offline',
+    );
+  });
+
   it('covers offline, attention, untested and the AI app kind', () => {
     expect(
       connectionSummary(

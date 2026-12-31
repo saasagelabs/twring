@@ -18,7 +18,7 @@ import { MemoryCollection } from '../store/collection';
 import { createMemoryStores } from '../store/repositories';
 import type { SpeechResolver } from '../voice/speech-resolver';
 import { ThreadService } from './service';
-import { registerMessageSpeechRoute } from './speech';
+import { registerMessageSpeechRoute, type MessageSpeechOptions } from './speech';
 import { SqliteThreadStore } from './store';
 
 const NOW = new Date('2027-02-10T12:00:00Z');
@@ -67,7 +67,12 @@ async function leftAfterDebits(service: BillingService, userId: string, expected
   });
 }
 
-function listen(options: { service: BillingService; text?: string; ownKey?: boolean }) {
+function listen(options: {
+  service: BillingService;
+  text?: string;
+  ownKey?: boolean;
+  allowance?: MessageSpeechOptions['allowance'];
+}) {
   const app = Fastify();
   const fetcher = vi.fn(() =>
     Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 })),
@@ -90,6 +95,7 @@ function listen(options: { service: BillingService; text?: string; ownKey?: bool
     userFor: () => 'alice',
     fetch: fetcher,
     billing: options.service,
+    ...(options.allowance && { allowance: options.allowance }),
     planErrorMins: { android: 900 },
   });
   closers.push(() => app.close());
@@ -171,6 +177,20 @@ async function voiceNotes(service: BillingService) {
 }
 
 describe('Listen spends voice minutes when billing is on', () => {
+  it('the daily allowance holds in shadow and for testers, not where plan minutes count', async () => {
+    const reserve = vi.fn(() => Promise.resolve(() => undefined));
+    const { service: shadow } = billing('shadow');
+    await listen({ service: shadow, allowance: { reserve } }).app.inject(speechUrl);
+    expect(reserve).toHaveBeenCalledTimes(1);
+
+    const { service, makeTester } = billing();
+    await listen({ service, allowance: { reserve } }).app.inject(speechUrl);
+    expect(reserve).toHaveBeenCalledTimes(1);
+    await makeTester('alice');
+    await listen({ service, allowance: { reserve } }).app.inject(speechUrl);
+    expect(reserve).toHaveBeenCalledTimes(2);
+  });
+
   it('Listen on a 0-minute account is refused with minutes_used_up and is not synthesized', async () => {
     const { service } = billing();
     await service.debit('alice', 900, 'call');

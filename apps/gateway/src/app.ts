@@ -67,6 +67,7 @@ import type { E2eDeviceStore } from './e2e/devices-store';
 import { registerE2eRoutes } from './e2e/routes';
 import { registerSealedKeyRoutes } from './e2e/rewrap-routes';
 import { registerFileRoutes, type FileRoutesOptions } from './files/routes';
+import { ListenAllowance } from './threads/listen-allowance';
 import type { ThreadRoutesOptions } from './threads/routes';
 import { registerMessageSpeechRoute, type MessageSpeechOptions } from './threads/speech';
 import {
@@ -637,6 +638,13 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
           store: threads.store,
           agents: visibleAgents(stores.agents, sharedAgents),
           recordUsage,
+          // A self-hosted server speaks on its owner's own keys: no limit of ours there.
+          ...(env.TWRING_MODE !== 'selfhost' && {
+            allowance: new ListenAllowance({
+              charsPerDay: env.LISTEN_DAILY_CHARS_PER_USER,
+              usedOn: (userId, day) => speechUsage.listenChars(userId, day),
+            }),
+          }),
           ...messageSpeech,
           ...(billing !== undefined && { billing: billing.service, ...planErrors }),
           ...(userFor !== undefined && { userFor }),

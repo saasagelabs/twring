@@ -512,6 +512,7 @@ function keepsServerMessage(code: string): boolean {
     code === 'device_removed' ||
     code === 'auth_required' ||
     code === 'unsupported_file_type' ||
+    code === 'demo_limit_reached' || // read for which limit it was, never shown
     PLAN_CODES.has(code)
   );
 }

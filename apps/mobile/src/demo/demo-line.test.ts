@@ -159,6 +159,33 @@ describe('demo line store over time', () => {
     ).toBe(false);
   });
 
+  it("keeps a used-up month used up, whatever today's count says, until it resets", () => {
+    const c = clock();
+    const store = createDemoLine(c.deps);
+    const back = new Date(c.now() + 5 * 86_400_000);
+    const today = usage({ enabled: true, calls_used: 0, calls_allowed: 3, resets_at: RESET });
+    store.markExhausted(back, true);
+    store.apply(today);
+    expect(demoExhausted(store.state, c.now())).toBe(true);
+    expect(store.state).toMatchObject({ callsAllowed: 3, resetsAt: back });
+    c.advance(5 * 86_400_000 + 1);
+    store.apply(today);
+    expect(demoExhausted(store.state, c.now())).toBe(false);
+  });
+
+  it("another account does not inherit the used-up month, and today's limit never sets it", () => {
+    const c = clock();
+    const store = createDemoLine(c.deps);
+    const today = usage({ enabled: true, calls_used: 0, calls_allowed: 3, resets_at: RESET });
+    store.markExhausted(new Date(c.now() + 60_000), true);
+    store.reset();
+    store.apply(today);
+    expect(demoExhausted(store.state, c.now())).toBe(false);
+    store.markExhausted(new Date(c.now() + 60_000));
+    store.apply(today);
+    expect(demoExhausted(store.state, c.now())).toBe(false);
+  });
+
   it('clears the timer on reset', () => {
     const c = clock();
     const store = createDemoLine(c.deps);

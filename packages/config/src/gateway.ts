@@ -565,6 +565,11 @@ export const gatewayEnvSchema = z
       .default(3600),
     DAILY_CALLS_PER_USER: z.coerce.number().int().min(0).max(100_000).default(50),
     /**
+     * Characters of replies a person may have read aloud (Listen) on Twring's key each UTC day
+     * (0 = no limit). 30,000 is about 33 minutes of speech. Hosted Twring only.
+     */
+    LISTEN_DAILY_CHARS_PER_USER: z.coerce.number().int().min(0).max(10_000_000).default(30_000),
+    /**
      * Calling seconds a day for named people, replacing DAILY_CALL_SECONDS_PER_USER for them:
      * `userId=seconds` pairs separated by commas (0 = unlimited). Owner-granted exceptions.
      */

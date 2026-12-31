@@ -14,6 +14,8 @@ import {
   dailyLimitMessage,
   DEMO_UNAVAILABLE_MESSAGE,
   demoLimitMessage,
+  demoMonthLimitMessage,
+  isDemoMonthLimit,
   serviceBusyMessage,
 } from '../usage/copy';
 
@@ -191,7 +193,12 @@ export function apiErrorCopy(
     case 'daily_limit_reached':
       return withDetail({ message: dailyLimitMessage(error.resetsAt), retryable: false });
     case 'demo_limit_reached':
-      return withDetail({ message: demoLimitMessage(error.resetsAt), retryable: false });
+      return withDetail({
+        message: isDemoMonthLimit(error.serverMessage)
+          ? demoMonthLimitMessage(error.resetsAt)
+          : demoLimitMessage(error.resetsAt),
+        retryable: false,
+      });
     case 'demo_unavailable':
       return withDetail({ message: DEMO_UNAVAILABLE_MESSAGE, retryable: false });
     case 'service_busy':

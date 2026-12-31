@@ -28,6 +28,7 @@ import {
   type SpeechResolver,
 } from '../voice/speech-resolver';
 import { XaiSynthesisError, synthesizeWithXai } from '../voice/xai-rest';
+import { ListenLimitError, type ListenAllowance } from './listen-allowance';
 import type { SpeechUsageRecorder } from './speech-usage';
 import type { SqliteThreadStore } from './store';
 
@@ -48,6 +49,8 @@ export interface MessageSpeechOptions {
   onError?: (error: Error, context: { requestId: string }) => void;
   /** Counts each reply actually synthesized (pricing); never cache hits or joined requests. */
   recordUsage?: SpeechUsageRecorder;
+  /** Characters a day on Twring's key (cost guard); absent means no limit. */
+  allowance?: Pick<ListenAllowance, 'reserve'>;
   /**
    * Voice minutes (ADR-057): Listen on Twring's key spends them. Absent while BILLING_MODE is off
    * (and on self-hosted servers): Listen is exactly as before.
@@ -116,9 +119,10 @@ export class MessageSpeech {
     }
     const pending = this.inFlight.get(key);
     if (pending) return pending;
+    let release = (): void => undefined;
     const work = this.admit(userId)
-      .then(() => this.keysFor(userId))
-      .then((keys) => {
+      .then(async (metered) => ({ metered, keys: await this.keysFor(userId) }))
+      .then(async ({ metered, keys }) => {
         // A saved voice no longer on the list (Cartesia deleted Devansh, 2026-11-16) speaks
         // Twring's default voice, as calls already do.
         const saved = isListedVoice(voiceId) ? voiceId : this.defaultVoice(keys);
@@ -132,6 +136,9 @@ export class MessageSpeech {
             : xaiVoice(saved) !== undefined && keys.xai === undefined
               ? this.defaultVoice(keys)
               : saved;
+        // The person's own key, and minutes their plan counts, have their own limits.
+        if (!metered && this.primaryKey(voice, keys)?.source !== 'own')
+          release = (await this.options.allowance?.reserve(userId, text.length)) ?? release;
         return this.synthesize(voice, text, keys).catch((error: unknown) => {
           // A refused own key stops here: no other voice, and never Twring's key.
           if (error instanceof SpeechKeyRefusedError) throw error;
@@ -144,6 +151,7 @@ export class MessageSpeech {
         });
       })
       .then(({ bytes, provider, source }) => {
+        if (source === 'own') release();
         this.cache.set(key, { userId, bytes, expires: this.now() + CACHE_MS });
         try {
           this.options.recordUsage?.(userId, {
@@ -166,17 +174,26 @@ export class MessageSpeech {
         while (this.cache.size > 100) this.cache.delete(this.cache.keys().next().value!);
         return bytes;
       })
+      .catch((error: unknown) => {
+        // No audio, nothing used. (Already back when the reserve itself was refused.)
+        release();
+        throw error;
+      })
       .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, work);
     return work;
   }
 
-  /** Refuses with MinutesUsedUpError when the person's plan is enforced and has nothing left. */
-  private async admit(userId: string): Promise<void> {
+  /**
+   * Refuses with MinutesUsedUpError when the person's plan is enforced and has nothing left.
+   * True when the plan's own minutes count this Listen, so the daily allowance need not.
+   */
+  private async admit(userId: string): Promise<boolean> {
     const billing = this.options.billing;
-    if (billing?.enforcing(userId) !== true) return;
+    if (billing?.enforcing(userId) !== true) return false;
     const admission = await billing.admitSpeech(userId);
     if (!admission.admitted) throw new MinutesUsedUpError(admission.plan, admission.resetsAt);
+    return admission.secondsLeft !== undefined;
   }
 
   /** The person's keys (their own first, then Twring's); Twring's alone without a resolver. */
@@ -378,6 +395,17 @@ export function registerMessageSpeechRoute(
         if (cause instanceof MinutesUsedUpError) {
           const planErrors = supportsPlanErrors(request, options.planErrorMins ?? {});
           return reply.code(429).send(minutesUsedUpBody(cause, planErrors, request.id));
+        }
+        if (cause instanceof ListenLimitError) {
+          request.log.info({ event: 'listen_limit_reached' }, 'daily listen allowance used up');
+          return reply.code(429).send({
+            error: {
+              code: 'daily_limit_reached',
+              message: "You've reached today's Listen limit. It resets at midnight UTC.",
+              request_id: request.id,
+              resets_at: cause.resetsAt.toISOString(),
+            },
+          });
         }
         if (cause instanceof StoreCorruptError) {
           // Fail closed, as calls do: nobody can tell whose key is their own. No path, no key.

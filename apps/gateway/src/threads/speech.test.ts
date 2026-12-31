@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app';
 import { StoreCorruptError } from '../store/collection';
 import { SpeechKeyUnreadableError, type SpeechResolver } from '../voice/speech-resolver';
+import { ListenAllowance } from './listen-allowance';
 import { registerMessageSpeechRoute, type MessageSpeechOptions } from './speech';
 import { speechUsageRecorder } from './speech-usage';
 
@@ -22,6 +23,7 @@ function setup({
   fetcher = vi.fn(() => Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }))),
   withCartesia = true,
   recordUsage,
+  allowance,
 }: {
   voice?: string;
   text?: string;
@@ -30,6 +32,7 @@ function setup({
   fetcher?: typeof fetch;
   withCartesia?: boolean;
   recordUsage?: MessageSpeechOptions['recordUsage'];
+  allowance?: MessageSpeechOptions['allowance'];
 } = {}) {
   const app = Fastify();
   const options: MessageSpeechOptions = {
@@ -45,6 +48,7 @@ function setup({
     userFor: (request) => String(request.headers['x-user'] ?? 'alice'),
     fetch: fetcher,
     ...(recordUsage && { recordUsage }),
+    ...(allowance && { allowance }),
   };
   registerMessageSpeechRoute(app, options);
   return { app, fetcher };
@@ -158,6 +162,50 @@ describe('message speech route', () => {
     await app.close();
   });
 
+  describe('the daily allowance', () => {
+    const text = 'Hello there.';
+    const limit = (charsPerDay: number) =>
+      new ListenAllowance({
+        charsPerDay,
+        usedOn: () => Promise.resolve(0),
+        now: () => new Date('2026-12-31T12:00:00Z'),
+      });
+    const other = url.replace(messageId, `msg_${'c'.repeat(20)}`);
+
+    it('refuses past it with the reset time and asks no voice company', async () => {
+      const { app, fetcher } = setup({ text, allowance: limit(text.length) });
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+      const refused = await app.inject({ method: 'GET', url: other });
+      expect(refused.statusCode).toBe(429);
+      expect(refused.json()).toMatchObject({
+        error: { code: 'daily_limit_reached', resets_at: '2027-01-01T00:00:00.000Z' },
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      // Audio already made still plays.
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+      await app.close();
+    });
+
+    it('takes nothing when no audio was made', async () => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: 500 }))
+        .mockResolvedValueOnce(new Response(null, { status: 500 }))
+        .mockResolvedValue(new Response(new Uint8Array([1]), { status: 200 }));
+      const { app } = setup({ text, fetcher, allowance: limit(text.length) });
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(502);
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+      await app.close();
+    });
+
+    it('holds when only the backup voice can speak', async () => {
+      const { app, fetcher } = setup({ text, withCartesia: false, allowance: limit(5) });
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(429);
+      expect(fetcher).not.toHaveBeenCalled();
+      await app.close();
+    });
+  });
+
   it('is absent when chats are off', async () => {
     const app = buildApp({ env: loadGatewayEnv(gatewayEnvFixture()), userFor: () => 'alice' });
     expect((await app.inject({ method: 'GET', url })).statusCode).toBe(404);
@@ -166,7 +214,11 @@ describe('message speech route', () => {
 });
 
 describe('message speech with a person’s own keys', () => {
-  function ownSetup(resolve: SpeechResolver['resolve'], fetcher: typeof fetch) {
+  function ownSetup(
+    resolve: SpeechResolver['resolve'],
+    fetcher: typeof fetch,
+    allowance?: MessageSpeechOptions['allowance'],
+  ) {
     const lines: string[] = [];
     const app = Fastify({
       logger: { level: 'debug', stream: { write: (line: string) => lines.push(line) } },
@@ -183,6 +235,7 @@ describe('message speech with a person’s own keys', () => {
       userFor: () => 'alice',
       fetch: fetcher,
       speech: { resolve },
+      ...(allowance && { allowance }),
       onError,
     });
     return { app, lines, onError };
@@ -192,6 +245,17 @@ describe('message speech with a person’s own keys', () => {
       deepgram: { apiKey: 'deepgram-key', source: 'twring' as const },
       cartesia: { apiKey: 'own-cartesia-secret', source: 'own' as const },
     });
+
+  it('never takes from the daily allowance on the own key', async () => {
+    const reserve = vi.fn(() => Promise.resolve(() => undefined));
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(new Uint8Array([1, 2]), { status: 200 })),
+    );
+    const { app } = ownSetup(own, fetcher, { reserve });
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(200);
+    expect(reserve).not.toHaveBeenCalled();
+    await app.close();
+  });
 
   it('speaks with the own key and caches the audio as before', async () => {
     const fetcher = vi.fn<typeof fetch>(() =>

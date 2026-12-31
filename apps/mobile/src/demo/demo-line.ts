@@ -57,6 +57,8 @@ export function createDemoLine(deps: DemoLineDeps = systemDeps) {
   let lastEnabled: boolean | undefined;
   /** Bumped by every change that makes an in-flight load stale. */
   let generation = 0;
+  /** When the month's demo calls come back, once the server said they are used up. */
+  let monthBack: Date | undefined;
   let timer: unknown;
   let remember = deps.remember;
   const listeners = new Set<() => void>();
@@ -119,7 +121,7 @@ export function createDemoLine(deps: DemoLineDeps = systemDeps) {
     /** Takes an already fetched usage; dropped when a newer change happened since `started`. */
     apply(usage: MeUsageResponse, started: number = generation): void {
       if (started !== generation) return;
-      const next: DemoLineState =
+      const next: Exclude<DemoLineState, 'unknown'> =
         usage.demo === undefined
           ? { enabled: true }
           : {
@@ -128,7 +130,12 @@ export function createDemoLine(deps: DemoLineDeps = systemDeps) {
               callsAllowed: usage.demo.calls_allowed,
               resetsAt: new Date(usage.demo.resets_at),
             };
-      set(next);
+      // Usage counts today's calls only: a used-up month stays used up until it resets.
+      set(
+        next.enabled && monthBack !== undefined && monthBack.getTime() > deps.now()
+          ? { ...next, callsUsed: next.callsAllowed ?? DEMO_CALLS_PER_DAY, resetsAt: monthBack }
+          : next,
+      );
       remember?.(next.enabled);
     },
     /** A call was refused with `demo_unavailable`. */
@@ -137,9 +144,10 @@ export function createDemoLine(deps: DemoLineDeps = systemDeps) {
       set({ enabled: false });
       remember?.(false);
     },
-    /** A call was refused with `demo_limit_reached`. */
-    markExhausted(resetsAt: Date | undefined): void {
+    /** A call was refused with `demo_limit_reached`; `month`: the month's calls, not today's. */
+    markExhausted(resetsAt: Date | undefined, month = false): void {
       generation += 1;
+      monthBack = month ? resetsAt : undefined;
       const allowed = typeof state === 'string' ? undefined : (state.callsAllowed ?? undefined);
       const calls = allowed ?? DEMO_CALLS_PER_DAY;
       set({ enabled: true, callsUsed: calls, callsAllowed: calls, resetsAt });
@@ -147,6 +155,7 @@ export function createDemoLine(deps: DemoLineDeps = systemDeps) {
     /** Another account or server: forget this one's counts (the remembered flag stays). */
     reset(): void {
       generation += 1;
+      monthBack = undefined;
       set('unknown');
     },
     /** Where the last-known `enabled` flag is kept across launches. */

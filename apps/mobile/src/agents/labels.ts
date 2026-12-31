@@ -199,7 +199,8 @@ export function connectionState(agent: ConnectionFacts, phoneOnline: boolean): C
   if (agent.connector_removed === true) return 'removed';
   if (agent.connector_online === false) return 'offline';
   if (agent.status === 'failing') return 'failing';
-  if (agent.status === 'untested') return 'untested';
+  // Nothing ever tests a computer's agent: being connected is the proof (as in agentStatusFor).
+  if (agent.status === 'untested' && agent.connector_online !== true) return 'untested';
   return 'ready';
 }
 

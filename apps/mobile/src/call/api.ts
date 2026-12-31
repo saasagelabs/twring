@@ -62,6 +62,7 @@ function keepsServerMessage(code: string): boolean {
     code.startsWith('speech_key_') ||
     code === 'device_removed' ||
     code === 'auth_required' ||
+    code === 'demo_limit_reached' || // read for which limit it was, never shown
     PLAN_CODES.has(code)
   );
 }
