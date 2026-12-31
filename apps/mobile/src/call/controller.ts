@@ -31,6 +31,8 @@ import {
   dailyLimitMessage,
   DEMO_UNAVAILABLE_MESSAGE,
   demoLimitMessage,
+  demoMonthLimitMessage,
+  isDemoMonthLimit,
   serviceBusyMessage,
 } from '../usage/copy';
 
@@ -479,10 +481,14 @@ export class CallController {
     } catch (error) {
       if (this.current(attempt)) {
         const code = sessionErrorCode(error);
+        const monthUsedUp = error instanceof CallApiError && isDemoMonthLimit(error.serverMessage);
         // The Agents row must be right on return: the demo line is used up, or switched off.
         if (code === 'DEMO_UNAVAILABLE') demoLine.markUnavailable();
         if (code === 'DEMO_LIMIT_REACHED')
-          demoLine.markExhausted(error instanceof CallApiError ? error.resetsAt : undefined);
+          demoLine.markExhausted(
+            error instanceof CallApiError ? error.resetsAt : undefined,
+            monthUsedUp,
+          );
         this.fail(
           code,
           error instanceof CallApiError ? error.requestId : undefined,
@@ -493,7 +499,9 @@ export class CallController {
               : code === 'SERVICE_BUSY'
                 ? serviceBusyMessage(error.resetsAt)
                 : code === 'DEMO_LIMIT_REACHED'
-                  ? demoLimitMessage(error.resetsAt, new Date(), undefined, demoLine.callsAllowed)
+                  ? monthUsedUp
+                    ? demoMonthLimitMessage(error.resetsAt)
+                    : demoLimitMessage(error.resetsAt, new Date(), undefined, demoLine.callsAllowed)
                   : code === 'SPEECH_KEY_REFUSED'
                     ? (error.serverMessage ??
                       "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.")

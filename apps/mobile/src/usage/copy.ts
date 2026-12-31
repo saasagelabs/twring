@@ -1,6 +1,6 @@
-import { DEMO_CALLS_PER_DAY, type MeUsageResponse } from '@twring/contracts';
+import { DEMO_CALLS_PER_DAY, DEMO_CALLS_PER_MONTH, type MeUsageResponse } from '@twring/contracts';
 
-import { minutesLine } from '../billing/plan-copy';
+import { dayMonth, minutesLine } from '../billing/plan-copy';
 
 /** Formats a clock time in the phone's locale, e.g. "5:30 AM". Injectable for tests. */
 export type TimeFormatter = (date: Date) => string;
@@ -53,13 +53,20 @@ export function serviceBusyMessage(
   return `Twring is very busy today. Try again ${when}at ${format(reset)}.`;
 }
 
-/** Says when the demo line is back: "at 5:30 am", "tomorrow at 5:30 am", or "tomorrow" if unknown. */
+/**
+ * Says when the demo line is back: "at 5:30 am", "tomorrow at 5:30 am", "on 1 March" when it is
+ * further away (the month's calls are used up), or "tomorrow" if unknown.
+ */
 export function demoBackPhrase(
   resetsAt: Date | undefined,
   now: Date = new Date(),
   format: TimeFormatter = localTime,
 ): string {
   if (resetsAt === undefined || Number.isNaN(resetsAt.getTime())) return 'tomorrow';
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (!sameLocalDay(resetsAt, now) && !sameLocalDay(resetsAt, tomorrow)) {
+    return `on ${dayMonth(resetsAt.toISOString())}`;
+  }
   const when = sameLocalDay(resetsAt, now) ? '' : 'tomorrow ';
   return `${when}at ${format(resetsAt).toLowerCase()}`;
 }
@@ -72,6 +79,26 @@ export function demoLimitMessage(
   callsAllowed: number = DEMO_CALLS_PER_DAY,
 ): string {
   return `You've used today's ${callsAllowed} Twring guide calls. They're back ${demoBackPhrase(resetsAt, now, format)}.`;
+}
+
+/**
+ * Whether a `demo_limit_reached` answer is about the month's calls, not today's. Only the server's
+ * sentence says which ("this month's 10"); its route test pins those words.
+ */
+export function isDemoMonthLimit(serverMessage: string | undefined): boolean {
+  return serverMessage?.includes("this month's") ?? false;
+}
+
+/** What the phone says when this month's demo calls are used up. */
+export function demoMonthLimitMessage(
+  resetsAt: Date | undefined,
+  now: Date = new Date(),
+  format: TimeFormatter = localTime,
+): string {
+  const used = `You've used this month's ${DEMO_CALLS_PER_MONTH} Twring guide calls.`;
+  return resetsAt === undefined || Number.isNaN(resetsAt.getTime())
+    ? `${used} They're back next month.`
+    : `${used} They're back ${demoBackPhrase(resetsAt, now, format)}.`;
 }
 
 /** The screen reader label of the Agents demo row once today's demo calls are used up. */

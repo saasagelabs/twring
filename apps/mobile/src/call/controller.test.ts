@@ -813,6 +813,30 @@ describe('CallController failures', () => {
     });
   });
 
+  it("says the month's guide calls are used up, not today's", async () => {
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.reject(
+      new CallApiError(
+        'http',
+        'demo_limit_reached',
+        'req-9',
+        new Date('2099-02-01T00:00:00Z'),
+        "You've had this month's 10 demo calls. Connect your own agent to keep talking.",
+      ),
+    );
+    await settle();
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'FAILED',
+      error: {
+        code: 'DEMO_LIMIT_REACHED',
+        message: "You've used this month's 10 Twring guide calls. They're back on 1 February.",
+      },
+    });
+    demoLine.reset();
+  });
+
   it('explains a call refused for the daily limit, with when it resets', async () => {
     const ctx = setup();
     void ctx.controller.start();

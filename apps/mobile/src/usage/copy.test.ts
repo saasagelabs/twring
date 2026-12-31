@@ -12,6 +12,8 @@ import {
   demoExhaustedA11yLabel,
   demoBackPhrase,
   demoLimitMessage,
+  demoMonthLimitMessage,
+  isDemoMonthLimit,
   nextUtcMidnight,
   resetPhrase,
   usageResetLine,
@@ -109,6 +111,25 @@ describe('demo line copy', () => {
     );
     expect(DEMO_UNAVAILABLE_MESSAGE).toBe(
       "The Twring guide isn't available right now. Connect your own agent to keep talking.",
+    );
+  });
+
+  it('names the month when the month is used up', () => {
+    expect(isDemoMonthLimit("You've had this month's 10 demo calls. Connect your own agent.")).toBe(
+      true,
+    );
+    expect(isDemoMonthLimit("You've had today's 3 demo calls. Connect your own agent.")).toBe(
+      false,
+    );
+    expect(isDemoMonthLimit(undefined)).toBe(false);
+    expect(demoMonthLimitMessage(new Date(Date.UTC(2026, 10, 1)), now, lower)).toBe(
+      "You've used this month's 10 Twring guide calls. They're back on 1 November.",
+    );
+    expect(demoMonthLimitMessage(new Date(2026, 9, 1, 5, 30), now, lower)).toBe(
+      "You've used this month's 10 Twring guide calls. They're back tomorrow at 5:30 am.",
+    );
+    expect(demoMonthLimitMessage(undefined, now, lower)).toBe(
+      "You've used this month's 10 Twring guide calls. They're back next month.",
     );
   });
 
