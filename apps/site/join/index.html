@@ -30,6 +30,16 @@
 .join-steps { margin: 1.25rem 0 0; padding-left: 1.4rem; max-width: 36rem; color: var(--text-sec); line-height: 1.6; }
 .join-steps li + li { margin-top: 0.5rem; }
 .join-steps b { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+#in .pair { align-items: center; }
+#in .pair .btn { flex: 0 0 auto; min-width: 10.9rem; }
+/* 52px badge, as tall as the button beside it; the margins take back the picture's clear space. */
+.play-badge { display: block; border-radius: 8px; }
+.play-badge img { display: block; width: 12.5rem; max-width: none; height: auto; margin: -0.8rem; }
+@media (max-width: 40rem) {
+  #in .pair .btn { min-width: 12.2rem; min-height: 3.65rem; }
+  .play-badge img { width: 14rem; margin: -0.89rem; }
+}
+.play-legal { margin-top: 1.25rem; font-size: 0.8125rem; color: var(--text-ter); }
 .move-note { margin-top: 1.75rem; max-width: 36rem; font-size: 0.9375rem; line-height: 1.6; color: var(--text-sec); }
 .move-note b { color: var(--text); font-weight: 500; }
 .move-note a { color: var(--text); text-decoration: underline; text-decoration-color: var(--cyan-line); text-underline-offset: 0.2em; }
@@ -100,7 +110,8 @@
       <p class="lead" id="inLead">You're in.</p>
       <div class="pair">
         <a class="btn btn-apple" id="getIos" href="https://testflight.apple.com/join/qjYpm7dN">Get it for iPhone</a>
-        <a class="btn btn-primary" id="getAndroid" href="https://play.google.com/store/apps/details?id=com.twring.app">Get it on Google Play</a>
+        <!-- Google's official badge, unchanged (play.google.com/intl/en_us/badges). The picture has its own clear space around it. -->
+        <a class="play-badge" id="getAndroid" href="https://play.google.com/store/apps/details?id=com.twring.app"><img src="/assets/google-play-badge.png" width="646" height="250" alt="Get it on Google Play"></a>
       </div>
       <p class="signed-in" id="otherPhone" hidden>Different phone? <button type="button" id="showBoth">Show both</button></p>
       <ol class="join-steps" id="stepsIos" hidden>
@@ -117,7 +128,10 @@
         <li>Install Twring, open it and tap <b>Continue with email</b>.</li>
         <li>Use <b class="same-email">the same email</b>. The app sends its own code there.</li>
       </ol>
-      <p class="move-note" id="moveAndroid" hidden><b>Already have Twring from twring.com?</b> Your phone won't install the Google Play version over it. Delete the old Twring first, then install. Your agents and chats come back when you sign in. If you use private chats, <a href="/support/#android">save a recovery key first</a>.</p>
+      <div id="moveAndroid" hidden>
+      <p class="move-note"><b>Already have Twring from twring.com?</b> Your phone won't install the Google Play version over it. Delete the old Twring first, then install. Your agents and chats come back when you sign in. If you use private chats, <a href="/support/#android">save a recovery key first</a>.</p>
+      <p class="play-legal">Google Play and the Google Play logo are trademarks of Google LLC.</p>
+      </div>
     </section>
   </div>
 </main>
