@@ -18,7 +18,7 @@ Step away from your desk. Talk to Claude Code, Codex or Hermes from your phone. 
 [Get Twring](https://twring.com/join/)
 Try a sample ring
 
-Start on the Free plan · iPhone and Android
+Start on the Free plan · Android on [Google Play](https://play.google.com/store/apps/details?id=com.twring.app) · iPhone through TestFlight
 
 [Open source](https://github.com/saasagelabs/twring)
 [No call recordings](https://twring.com/security/)
@@ -154,11 +154,11 @@ A phone app for iPhone and Android that lets you call the AI agent you already r
 There are two groups. Talk live: agents you run yourself on your computer or server, like Hermes, Claude Code and Codex, and agents you can reach at their own web address. You call them and talk in a live call, and they can ring you. Rings and messages: AI apps (Claude, ChatGPT and Grok Bot) connect online. They can message you and ring you, but they do not take live calls: [connect an AI app](https://twring.com/connector/).
 
 **How do I install it?**
-Join with your email and a 6-digit code.
 
-- On iPhone, install TestFlight from the App Store, then open the link on the join page.
-- On Android, install Twring from Google Play, with the button on the join page.
-- Sign in with Google, or Apple on iPhone, using the email you gave us. Then connect your agent and press Call.
+- On Android, install Twring from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app) and sign in with Google or your email.
+- On iPhone, [join with your email](https://twring.com/join/) and a 6-digit code, install TestFlight from the App Store, then open the link on the join page and sign in with the same email.
+
+Then connect your agent and press Call.
 
 **Does Twring record my calls?**
 No. Twring listens only while a call is on, and never records or keeps your audio. The [privacy notice](https://twring.com/privacy) lists everything it does keep.
@@ -304,7 +304,7 @@ Connect itAt a glanceEditing filesRingsCompareFixesQuestions
 
 You need Claude Code installed and signed in on your computer, and [Node.js](https://nodejs.org/) 20 or newer, the free program that runs the link.
 
-- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android, install it from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app). Sign in with the email you joined with.
+- Install the app. On Android, install Twring from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app) and sign in with Google or your email. On iPhone, [join with your email](https://twring.com/join/) first: Twring comes through TestFlight, Apple's app for early releases. Then sign in with the same email.
 
 - Tap Connect Agent. Choose On my computer or server.
 
@@ -469,7 +469,7 @@ Connect itAt a glanceAll the waysWriting filesRingsFixesQuestions
 
 You need the Codex CLI installed and signed in on your computer, and [Node.js](https://nodejs.org/) 20 or newer, the free program that runs the link.
 
-- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android, install it from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app). Sign in with the email you joined with.
+- Install the app. On Android, install Twring from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app) and sign in with Google or your email. On iPhone, [join with your email](https://twring.com/join/) first: Twring comes through TestFlight, Apple's app for early releases. Then sign in with the same email.
 
 - Tap Connect Agent. Choose On my computer or server.
 
@@ -632,7 +632,7 @@ Connect itAt a glanceApprovalsRingsCompareCommandsFixesQuestions
 
 You need Hermes 0.23.1 or newer on your computer or server. Twring is in the [Hermes plugin catalog](https://hermes-agent.nousresearch.com/marketplace/twring), so there is nothing else to download there.
 
-- Install the app. [Join with your email](https://twring.com/join/). On iPhone, Twring comes through TestFlight, Apple's app for early releases. On Android, install it from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app). Sign in with the email you joined with.
+- Install the app. On Android, install Twring from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app) and sign in with Google or your email. On iPhone, [join with your email](https://twring.com/join/) first: Twring comes through TestFlight, Apple's app for early releases. Then sign in with the same email.
 
 - Add the plugin. On the computer or server where Hermes runs:
 
@@ -1182,7 +1182,6 @@ Right now self-hosting is free. If a yearly charge ever starts, you'll get at le
 
 - Notification contents sealed on your server for your phone. Twring passes them on and can't read them.
 
-
 Everything else stays on your server: your agents, chats, files, people and phones, and your speech key. Twring keeps what it receives while your server is registered. Running `twring uninstall` deletes it from the ring service too, or write to support@twring.com. The [privacy notice](https://twring.com/privacy) has the details.
 
 ### Sharing agents with your team
@@ -1222,7 +1221,7 @@ If you installed Twring from twring.com before, your phone won't install the Goo
 
 #### Signing in
 
-Sign in with Google, or Apple on iPhone, using the email address you joined with. If Twring says you're not in yet, write to us from that address.
+Sign in with Google, your email, or Apple on iPhone. On Android you can join right in the app. If you joined on this site, use the same email address. If Twring says you're not in yet, write to us from that address.
 
 ### Calls
 

@@ -28,13 +28,13 @@ Twring is made by SaaSage Labs. It has a Free plan with 15 voice minutes a month
 
 - [Home](https://twring.com/): what Twring does, how calls and rings work, FAQ
 - [Let your agent call you](https://twring.com/agent-calls-you/): how Claude Code, Codex, Hermes and AI apps ring your phone, full screen even when locked; setup per agent, quiet hours, limits
-- [Get Twring](https://twring.com/join/): join with your email on iPhone or Android
+- [Get Twring](https://twring.com/join/): Google Play for Android; join with your email for the iPhone TestFlight link
 - [Connect your agent](https://twring.com/agents/): Claude Code, Codex and Hermes side by side: how to connect each one, what works on a call, how it rings you, what you need
 - [Claude Code](https://twring.com/claude-code/): connect Claude Code in four steps and talk to it by voice from your phone; read-only by default; three ways it can ring you; compared with Anthropic's voice calls, /voice and Remote Control
 - [Codex](https://twring.com/codex/): connect the Codex CLI in four steps and call it from iPhone or Android; rings; compared with Codex in the ChatGPT app, ChatGPT Voice and /remote
 - [Hermes](https://twring.com/hermes/): the Twring plugin for Hermes: setup, live calls, approvals by voice or tap, rings from scheduled jobs, commands; compared with Hermes Mobile, /call-me and agentring
 - [Connect an AI app](https://twring.com/connector/): let Claude, ChatGPT, Grok Bot, Cursor or another AI app ring and message you
-- [Downloads](https://twring.com/downloads/): the app, the computer link, the agent guide, your own server
+- [Downloads](https://twring.com/downloads/): the app for Android (Google Play) and iPhone (TestFlight), the computer link, the agent guide, your own server
 - [Self-hosting](https://twring.com/self-hosting/): run Twring on your own server
 - [Server guide](https://twring.com/self-hosting/guide/): install, update, back up and fix a self-hosted server
 - [Support](https://twring.com/support/): installing, calls, rings, account and data questions
@@ -59,6 +59,7 @@ Twring is made by SaaSage Labs. It has a Free plan with 15 voice minutes a month
 ## Guides
 
 - [Blog](https://twring.com/blog/): all guides
+- [Twring is on Google Play: call your AI agents from Android](https://twring.com/blog/twring-on-google-play/): install on Android in five steps, move from the older twring.com app, what is new in 1.1.1, limits
 - [How to call your AI agent from your phone](https://twring.com/blog/call-your-ai-agent-from-your-phone/): Call Claude Code, Codex or Hermes from your iPhone or Android phone, with no phone number. Setup in five steps, live calls versus rings, and the limits.
 - [Every way to reach your coding agent from your phone, compared](https://twring.com/blog/reach-your-coding-agent-from-your-phone/): Type, dictate, talk live or get rung: the ways to reach Claude Code, Codex and other coding agents from your phone as of November 2026, and which to pick.
 - [MCP servers that can ring your phone, compared](https://twring.com/blog/mcp-servers-that-ring-your-phone/): Twring, CallMeMCP, agentring and Echobell: setup, how your answer gets back, phones and prices

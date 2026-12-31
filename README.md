@@ -89,7 +89,7 @@ Voice is input and output, not intelligence. Twring turns your speech into text 
 
 <br>
 
-1. Join at [twring.com/join](https://twring.com/join/) and install the app (iPhone through TestFlight, Android from the download link).
+1. Install the app: Android from [Google Play](https://play.google.com/store/apps/details?id=com.twring.app), iPhone through TestFlight after you join at [twring.com/join](https://twring.com/join/).
 2. Sign in, then connect your agent: the app shows the one command to run on the computer where your agent lives.
 3. Press **Call**.
 
