@@ -108,8 +108,8 @@ jobs:
           pnpm install --frozen-lockfile
       - name: Build Twring
         env:
-          # The same Firebase file as Twring Staging: it lists every Twring app.
-          GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_STAGING_GOOGLE_SERVICES_JSON }}
+          # Ships inside the app, so not a server secret.
+          GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
           EXPO_PUBLIC_SENTRY_DSN: ${{ secrets.ANDROID_SENTRY_DSN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: saasage-labs
