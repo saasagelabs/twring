@@ -53,6 +53,7 @@ import type { AccountAdminDeps } from './me/account-admin';
 import { UserDeletions } from './me/user-deletions';
 import { registerNoticeRoute, type NoticeRouteOptions } from './me/notice-route';
 import { registerUsageRoutes, type UsageRoutesOptions } from './me/usage-routes';
+import { registerGoPage, type GoPageConfig } from './pages/go-page';
 import { registerPublicPages, type PublicPagesConfig } from './pages/public-pages';
 import { SafeMessageError, toSafeError } from './redact';
 import { registerLanguageRoutes } from './language/routes';
@@ -180,6 +181,8 @@ export interface BuildAppOptions {
   };
   /** Mounts the public GET /privacy and GET /account-deletion pages when provided. */
   publicPages?: PublicPagesConfig;
+  /** The page an agent is sent to (`/go/:code`, ADR-082); hosted Twring only. */
+  goPage?: GoPageConfig;
   /**
    * Hosted Twring only (PLACES_ENABLED): where places are kept and the live daily limit is read.
    * Tests pass their own; the server uses places.json and signup-limit.json in CORD_DATA_DIR.
@@ -301,6 +304,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       new JsonFileCollection(join(env.CORD_DATA_DIR, 'speech-usage.json'), speechUsageRowSchema),
     ),
     publicPages,
+    goPage,
     places,
     auth,
     connectors,
@@ -911,6 +915,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerSelfhostRoutes(app, { ...selfhost, userFor: userFor ?? devUserResolver });
   }
   if (publicPages !== undefined) registerPublicPages(app, publicPages);
+  if (goPage !== undefined) registerGoPage(app, goPage);
   // Places are hosted Twring's; a self-hosted server never mounts them.
   if (auth !== undefined && placeService !== undefined)
     registerPlaceRoutes(app, {

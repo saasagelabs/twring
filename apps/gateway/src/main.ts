@@ -1286,6 +1286,8 @@ const app = buildApp({
       }),
     readRatePerMinute: env.API_READ_RATE_PER_MINUTE,
   },
+  ...(selfhost === undefined &&
+    env.CORD_PUBLIC_URL !== undefined && { goPage: { server: env.CORD_PUBLIC_URL } }),
   publicPages: {
     operatorName: env.CORD_OPERATOR_NAME,
     ...(env.CORD_OPERATOR_URL !== undefined && { operatorUrl: env.CORD_OPERATOR_URL }),
