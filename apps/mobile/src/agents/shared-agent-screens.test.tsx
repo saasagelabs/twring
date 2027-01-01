@@ -62,7 +62,7 @@ vi.mock('react-native', () => ({
   Linking: { openSettings: vi.fn() },
 }));
 vi.mock('expo-router', () => ({
-  router: { push: vi.fn() },
+  router: { push: vi.fn(), dismissTo: vi.fn() },
   useLocalSearchParams: () => ({ id: 'a1' }),
   useFocusEffect: () => undefined,
 }));
@@ -627,16 +627,16 @@ describe('agent detail screen', () => {
     await flush();
     expect(deleteAgent).toHaveBeenCalledWith('a1');
     expect(mocks.forgetAgent).toHaveBeenCalledWith('a1');
-    expect(mocks.goBack).toHaveBeenCalled();
+    expect(router.dismissTo).toHaveBeenCalledWith('/');
 
     mocks.state = [];
-    mocks.goBack.mockClear();
+    vi.mocked(router.dismissTo).mockClear();
     mocks.api = { deleteAgent: vi.fn().mockRejectedValue(new Error('no')) };
     find().props.onConfirm?.();
     await flush();
     mocks.cursor = 0;
     const s = elements((await screen('index'))()).find((e) => e.props.confirmLabel === 'Delete')!;
-    expect(mocks.goBack).not.toHaveBeenCalled();
+    expect(router.dismissTo).not.toHaveBeenCalled();
     expect(s.props.error).toEqual({ message: 'copy' });
     expect(s.props.busy).toBe(false);
   });

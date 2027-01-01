@@ -31,7 +31,7 @@ import { Icon } from '@/components/Icon';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { OfflineHelp } from '@/components/OfflineHelp';
 import { PrivateChatsRow } from '@/components/PrivateChatsRow';
-import { goBack, Screen } from '@/components/Screen';
+import { Screen } from '@/components/Screen';
 import { SettingsGroup, SettingsRow } from '@/components/SettingsGroup';
 import { StatusLabel } from '@/components/StatusLabel';
 import { useNow } from '@/hooks/useNow';
@@ -105,7 +105,8 @@ export default function AgentDetailScreen() {
         () => {
           setDeleteVisible(false);
           void chatController()?.forgetAgent(agent.id);
-          goBack();
+          // Past the agent's chat, which is usually underneath and has nobody left to talk to.
+          router.dismissTo('/');
         },
         (reason: unknown) => setDeleteError(apiErrorCopy(reason)),
       )
