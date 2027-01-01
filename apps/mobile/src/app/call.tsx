@@ -452,6 +452,7 @@ function ActiveCall({
         </View>
 
         <View
+          pointerEvents="box-none"
           style={[
             styles.notices,
             view.approval === undefined && styles.overWords,
@@ -1067,7 +1068,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  body: { flex: 1, minHeight: 0, justifyContent: 'space-evenly' },
+  // A layer of its own: with large text on a small phone it is too tall, and nothing in it may then lie
+  // over the buttons below and take their taps.
+  body: { flex: 1, minHeight: 0, justifyContent: 'space-evenly', zIndex: 0 },
   portrait: { alignItems: 'center', gap: 6 },
   ring: { borderWidth: 2, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
   name: { color: palette.textPrimary, textAlign: 'center' },
