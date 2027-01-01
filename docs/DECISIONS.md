@@ -3553,8 +3553,8 @@ them to open it. People setting up an agent have the line on the phone and need 
 - **Two emails on request** (`EMAIL_ME_ENABLED`): the app's link from the join page, and the line or long message from
   the app. They go only to the address of the signed-in account, with words the server writes, within small limits.
   Someone who asked for the link does not get the automatic one too.
-- All are plain black on white with at most one button: no images and no tracking (switched off for each email at
-  ZeptoMail).
+- They look like the other Twring emails: black, with Twring's mark on the blue card. That mark is one file, the same for
+  everyone. No tracking (switched off for each email at ZeptoMail).
 - A lost answer from the provider counts as sent (ADR-053), so it is not sent again. The one way to a second copy is the
   server stopping between the send and the note that it was sent. A person who asked is told that it could not be sent,
   since nobody knows.

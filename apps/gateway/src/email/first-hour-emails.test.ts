@@ -6,14 +6,18 @@ import { createZeptoMailSender } from './providers/zeptomail';
 
 const EM_DASH = String.fromCodePoint(0x2014);
 
+/** Nothing in an address may say who opened the email. */
+const pictures = (html: string) => [...html.matchAll(/<img src="([^"]*)"/g)].map((m) => m[1]);
+
 describe('the emails of the first hour', () => {
-  it('get the app: one button to the store buttons, no images, no scripts', () => {
+  it('get the app: one button to the store buttons, one fixed picture, no scripts', () => {
     const email = getAppEmail();
     expect(email.subject).toBe('Your Twring app is one tap away');
     expect(email.text).toContain(`Get the app: ${GET_APP_URL}`);
     expect([...email.html.matchAll(/<a /g)]).toHaveLength(1);
     expect(email.html).toContain(`href="${GET_APP_URL}"`);
-    expect(email.html).not.toMatch(/<img|<script|<style|url\(/);
+    expect(pictures(email.html)).toEqual(['https://twring.com/email/twring-mark.png']);
+    expect(email.html).not.toMatch(/<script|<style|url\(/);
     expect(email.html + email.text).not.toContain(EM_DASH);
   });
 
@@ -24,7 +28,11 @@ describe('the emails of the first hour', () => {
     expect(email.text).toBe(
       `On your computer, open Claude Code and type this:\n\n${line}\n\nIt stops working 10 minutes after Twring showed it. If that happens, open Twring, make a new one and email it again.`,
     );
-    expect(email.html).toContain(line);
+    // Whole once the tags are gone: that is what a copy gives.
+    expect(email.html.replace(/<[^>]*>/g, '')).toContain(line);
+    expect(email.html).toContain('href="https://twring.com/go/K7QM-2P9X"');
+    expect(pictures(email.html)).toHaveLength(1);
+    expect(email.html).not.toContain(EM_DASH);
     expect(connectLineEmail('hermes', 'short', line).text).toContain(
       'In the chat you use with Hermes, type this:',
     );
@@ -35,6 +43,7 @@ describe('the emails of the first hour', () => {
     expect(email.subject).toBe('Your Twring message for your agent');
     expect(email.text).toContain('a && b\n\nc <d>');
     expect(email.html).toContain('a &amp;&amp; b<br><br>c &lt;d&gt;');
+    expect(email.html).not.toContain('<a ');
   });
 
   it('both providers get the laid out part, and ZeptoMail is told not to track', async () => {
