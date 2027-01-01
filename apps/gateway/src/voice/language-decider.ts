@@ -111,6 +111,15 @@ export const MIXED = {
 } as const;
 
 /**
+ * Four words are a sentence too when every one is the language's own and the English model heard
+ * something it was unsure of (or less than half of it). The owner's first sentence of a call, four Tamil
+ * words at 0.99, had reached the agent as English nonsense (2027-01-02). Measured on synthetic voices: of
+ * 20 such sentences 19 switch; of 60 accented English ones of 3 or 4 words none does: 5 came in Tamil
+ * letters, and the English model was sure of each at 1.00.
+ */
+export const FOUR = { words: 4, confidence: 0.95 } as const;
+
+/**
  * Short turns switch it too, a sentence's worth of them in a row: real callers say 3 or 4 joined Tamil
  * words at a time, which the English model often does not hear at all. Every word must be the
  * language's, or all but one of four.
@@ -578,15 +587,16 @@ export class LanguageDecider {
     text: string,
     english: { words: number; mean?: number },
   ): SwitchLanguage | undefined {
+    const four = turn.words === FOUR.words && english.words > 0;
     if (
       turn.agentAudible ||
-      turn.words < ONE.minWords ||
-      (turn.confidence ?? 0) < MIXED.confidence ||
+      (turn.words < ONE.minWords && !four) ||
+      (turn.confidence ?? 0) < (four ? FOUR.confidence : MIXED.confidence) ||
       (english.words >= MIXED.englishShare * turn.words &&
         (english.mean === undefined || english.mean >= MIXED.englishMean))
     )
       return undefined;
-    return this.wordsIn(text, turn, MIXED.ownWords);
+    return this.wordsIn(text, turn, four ? FOUR.words : MIXED.ownWords);
   }
 
   private sentence(turn: DetectorTurn, text: string): SwitchLanguage | undefined {

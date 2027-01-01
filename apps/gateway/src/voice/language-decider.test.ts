@@ -976,6 +976,42 @@ describe('English mixed into another language, and English with an accent', () =
       undefined,
     ],
     [
+      'four Tamil words, the English model lost',
+      ['நாளைக்கு சென்னையில மழை வருமா?', { ta: 4 }, 0.99],
+      { words: 2, mean: 0.56 },
+      'ta',
+    ],
+    [
+      'four Tamil words, the English model as good as silent',
+      ['ரிப்போர்ட் ரெடி ஆயிடுச்சா? சொல்லு.', { ta: 4 }, 1],
+      { words: 1, mean: 1 },
+      'ta',
+    ],
+    [
+      'four Tamil words, nothing from the English model to go by',
+      ['நாளைக்கு சென்னையில மழை வருமா?', { ta: 4 }, 0.99],
+      { words: 0, mean: 0 },
+      undefined,
+    ],
+    [
+      'four English words in Tamil letters',
+      ['கால் மை மதர் நாவ்.', { ta: 4 }, 1],
+      { words: 4, mean: 1 },
+      undefined,
+    ],
+    [
+      'four words, one of them English',
+      ['நாளைக்கு meeting எப்போ இருக்கு?', { en: 1, ta: 3 }, 1],
+      { words: 2, mean: 0.6 },
+      undefined,
+    ],
+    [
+      'four Tamil words it is less sure of',
+      ['அந்த மேல படிச்சு சொல்லு.', { ta: 4 }, 0.9],
+      { words: 1, mean: 0.15 },
+      undefined,
+    ],
+    [
       'English whose last words the English model has not sent yet',
       ['Open the கேமரா செட்டிங்ஸ் பிளீஸ்', { en: 2, ta: 3 }, 0.95],
       { words: 3, mean: 0.99 },

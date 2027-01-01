@@ -3053,6 +3053,10 @@ Unset `LANGUAGE_DETECT` (or, on staging, set `shadow`) and restart with no live 
   model does not make them sure. In two short turns in a row, one word of four may be English. Of 37 turns
   half in English, by computer voices, 24 switched. An end of an English turn that sure never waits for a
   few words in other letters, so ordinary English is answered as fast as before.
+- **Four words** of the language, all in its own letters and sure (0.95), switch too when the English model
+  heard something and was unsure of it, or heard less than half. The owner's first Tamil sentence had
+  four words and reached the agent as English nonsense. Computer voices: 19 of 20 such sentences switch,
+  none of 60 accented English ones of 3 or 4 words.
 - **Accented English never switches:** the many-language model wrote 17 of 60 English sentences in Tamil,
   Hindi or Russian letters, and the English model was at least 0.99 sure of each. So a turn that one
   heard as English, by the rule above, never switches, and starts the count of short turns again.
