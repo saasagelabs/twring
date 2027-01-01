@@ -350,6 +350,8 @@ describe('loadGatewayEnv', () => {
       THREADS_ENABLED: false,
       FILES_ENABLED: false,
       OFFICE_FILES_ENABLED: true,
+      WORK_LINE_ENABLED: true,
+      AFTER_CALL_JOBS_ENABLED: false,
       CHAT_CHOICES_ENABLED: true,
       PLANNED_RINGS_ENABLED: false,
       GO_LINK_AGENTS: ['claude-code', 'hermes'],

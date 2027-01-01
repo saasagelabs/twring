@@ -548,6 +548,13 @@ export const gatewayEnvSchema = z
     OFFICE_FILES_ENABLED: envBoolean.default(true),
     /** Questions with answers to tap, and the `/` menu, in chats (ADR-074). */
     CHAT_CHOICES_ENABLED: envBoolean.default(true),
+    /** Agents write their jobs in a line of their reply, which the connector takes out (ADR-084). */
+    WORK_LINE_ENABLED: envBoolean.default(true),
+    /**
+     * Jobs still open when a call ends are given to the agent once, as a message in the chat
+     * (ADR-084). Off: they stay on the list and nothing is sent.
+     */
+    AFTER_CALL_JOBS_ENABLED: envBoolean.default(false),
     /** "Ring me tomorrow" (ADR-081). Off: no routes, and what is planned waits in its file. */
     PLANNED_RINGS_ENABLED: envBoolean.default(false),
     /**

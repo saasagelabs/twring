@@ -112,6 +112,11 @@ export const nativeSessionReadySchema = z.object({
     approvals: z.boolean().optional(),
     resume: z.boolean().optional(),
   }),
+  /**
+   * The agent is still working on a turn from an earlier channel, such as a call that ended. Twring
+   * then waits before it asks for the jobs left open by that call (ADR-084). Absent: not known.
+   */
+  busy: z.boolean().optional(),
 });
 export const nativeSessionErrorSchema = z.object({
   type: z.literal('session.error'),

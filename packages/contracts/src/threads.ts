@@ -103,6 +103,12 @@ export const threadMessageSchema = z.discriminatedUnion('kind', [
       /** The message this one answers, in the same thread. */
       reply_to: threadMessageIdSchema.optional(),
       /**
+       * Not typed by the person: Twring wrote it after a call, to have the agent do the jobs that
+       * call left open (ADR-084). An app that does not know the field shows an ordinary message, so
+       * the text itself says where it comes from. A value added later reads as absent.
+       */
+      auto: z.literal('after_call').optional().catch(undefined),
+      /**
        * Server-made snapshot of the answered message when it was sent: its text as plain text
        * (markdown is not rendered), cut to MAX_QUOTE_CHARS. `from` says who wrote it.
        */
