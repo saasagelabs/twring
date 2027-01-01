@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { MAX_HELD_CHARS, WorkLineFilter, workTag, type WorkMark } from './task-markers';
 
@@ -28,11 +32,32 @@ function same(input: string, tag: string | null = TAG) {
 const docs: WorkMark = { name: 'docs', state: 'working', text: 'Update the docs' };
 
 describe('the tag', () => {
-  it('is four plain characters made from the token, and never the token', () => {
-    const tag = workTag(`cct_${'a'.repeat(43)}`);
+  const folder = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'twring-tag-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+  };
+
+  it('is four plain characters, and stays the same for this computer', () => {
+    const dir = join(folder(), 'new');
+    const tag = workTag(dir);
     expect(tag).toMatch(/^[a-z2-7]{4}$/);
-    expect(workTag(`cct_${'a'.repeat(43)}`)).toBe(tag);
-    expect(workTag(`cct_${'b'.repeat(43)}`)).not.toBe(tag);
+    expect(workTag(dir)).toBe(tag);
+    expect(readFileSync(join(dir, 'work-tag'), 'utf8')).toBe(`${tag}\n`);
+  });
+
+  it('is made again when the file is damaged', () => {
+    const dir = folder();
+    writeFileSync(join(dir, 'work-tag'), 'not a tag');
+    const tag = workTag(dir);
+    expect(tag).toMatch(/^[a-z2-7]{4}$/);
+    expect(workTag(dir)).toBe(tag);
+  });
+
+  it('works for this run when it cannot be saved', () => {
+    const file = join(folder(), 'a-file');
+    writeFileSync(file, '');
+    expect(workTag(file)).toMatch(/^[a-z2-7]{4}$/);
   });
 });
 

@@ -124,9 +124,9 @@ describe('the work line in the instructions', () => {
       '⟪work k3x7 short-name working: what they asked, in their words⟫ (one line per job, never two jobs in one)',
     );
     expect(told).toContain('Copy k3x7 exactly.');
-    expect(told).not.toContain('after the call, Twring asks');
+    expect(told).not.toContain('once the call ends');
     expect(callPreamble('ring', undefined, { ...work, afterCall: true })).toContain(
-      'Twring asks you to start it once the call ends.',
+      'once the call ends Twring sends you a message to start it.',
     );
     expect(twringSystemPrompt(undefined, work)).toContain('⟪work k3x7 short-name working:');
   });

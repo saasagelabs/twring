@@ -3638,10 +3638,14 @@ not do it after the hang-up, because nothing starts it again. Both belong in Twr
 **Decision.**
 
 - **Any agent can keep the list.** One on a computer writes a work line in its reply, which the connector takes out and
-  sends (`WORK_LINE_ENABLED`, on by default), or uses the connector's `note_work`. The line carries a tag only that agent
-  was told, so text it reads cannot make or close a job; at most five count in a turn. A connected AI app has the MCP tool
+  sends (`WORK_LINE_ENABLED`, on by default), or uses the connector's `note_work`. The line carries a tag only the
+  agents on that computer are told, so text they read cannot make or close a job; at most five count in a turn. The tag
+  stays the same after a new link: an agent copies it from earlier in its conversation, which goes on. A connected AI app has the MCP tool
   `note_work`, with the limits and the refusals of ADR-064. Its key is made from the name or title as the Hermes plugin
   makes one.
+- **A conversation from before is told.** Agents keep the instructions a conversation began with (Claude Code ignores new
+  ones when it continues a session, Hermes stores them), so the first turn after such a start carries them, for new
+  requests only.
 - **After a call Twring gives the agent what it left open, once** (`AFTER_CALL_JOBS_ENABLED`, off by default). 20 seconds
   after a call the person was on, the tasks noted on it that are still `working` go to the agent as one message in the
   chat. It starts with "From Twring, after your call", names at most 10 and says how many more there are. `needs_you`

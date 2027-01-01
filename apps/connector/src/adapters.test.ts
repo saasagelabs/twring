@@ -197,6 +197,52 @@ describe('claude-code adapter', () => {
     adapter.close();
   });
 
+  // Claude Code keeps the system prompt a session began with, whatever a resume passes.
+  it.each([
+    { name: 'a continued session', resume: 'old', scope: undefined, sealed: false, told: true },
+    { name: 'a new session', resume: undefined, scope: undefined, sealed: false, told: false },
+    { name: 'a team member', resume: 'old', scope: 'a'.repeat(32), sealed: false, told: false },
+    { name: 'a private turn', resume: 'old', scope: undefined, sealed: true, told: false },
+  ])('tells $name of the work list in the turn: $told', async ({ resume, scope, sealed, told }) => {
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new ClaudeCodeAdapter({
+      command: 'claude',
+      cwd: '/work',
+      tools: READ_ONLY_TOOLS,
+      spawn,
+      ...(resume !== undefined && { resume }),
+      ...(scope !== undefined && { scope }),
+      workLine: () => ({ tag: 'k3x7', afterCall: true }),
+    });
+    const turn = async (text: string) => {
+      const events = collect(adapter.sendTurn(text, new AbortController().signal, { sealed }));
+      const child = await spawned[0]!;
+      if (text === 'one') {
+        const init = await child.next((m) => m.type === 'control_request');
+        child.out({
+          type: 'control_response',
+          response: { subtype: 'success', request_id: init.request_id },
+        });
+      }
+      const said = (m: Record<string, unknown>) =>
+        m.type === 'user' ? (m.message as { content: string }).content : '';
+      const user = await child.next((m) => said(m).startsWith(text));
+      child.out({ type: 'result', subtype: 'success' });
+      await events;
+      return said(user);
+    };
+    const first = await turn('one');
+    if (told) {
+      expect(first).toMatch(/^one\n\n\[Note from Twring, not from your owner: /);
+      expect(first).toContain('⟪work k3x7 short-name working:');
+    } else {
+      expect(first).toBe('one');
+    }
+    // Once for each process.
+    expect(await turn('two')).toBe('two');
+    adapter.close();
+  });
+
   it('captures a valid init session id and ignores invalid ids', async () => {
     const { spawn, spawned } = fakeSpawner();
     const adapter = new ClaudeCodeAdapter({

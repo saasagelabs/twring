@@ -1,4 +1,6 @@
-import { createHmac } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import {
   HANGUP_MARKERS,
@@ -22,13 +24,32 @@ export interface WorkMark {
 
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
+const WORK_TAG_FILE = 'work-tag';
+
 /**
- * The four characters a work line must carry to count, made from this computer's token. A line in
- * a file or web page the agent repeats does not know them.
+ * The four characters a work line must carry to count. A line in a file or web page the agent
+ * repeats does not know them. Made once and kept beside the saved conversations, not with the link:
+ * an agent copies the code from earlier in its conversation, and that goes on after a new link.
  */
-export function workTag(token: string): string {
-  const mac = createHmac('sha256', token).update('twring-work-line-v1').digest();
-  return Array.from(mac.subarray(0, 4), (byte) => BASE32[byte & 31]).join('');
+export function workTag(dir: string): string {
+  const path = join(dir, WORK_TAG_FILE);
+  const saved = () => {
+    try {
+      return /^[a-z2-7]{4}$/.exec(readFileSync(path, 'utf8').trim())?.[0];
+    } catch {
+      return undefined;
+    }
+  };
+  const known = saved();
+  if (known !== undefined) return known;
+  const tag = Array.from(randomBytes(4), (byte) => BASE32[byte & 31]).join('');
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(path, `${tag}\n`, { mode: 0o600 });
+  } catch {
+    // A folder that cannot be written is not a reason to stop calls: the code is good for this run.
+  }
+  return tag;
 }
 
 /** Text held back to see whether it is a work line; longer than this it is ordinary text. */

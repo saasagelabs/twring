@@ -561,7 +561,7 @@ function run(config: ConnectorConfig): Promise<number> {
   });
   // Jobs agents write in their replies (ADR-084). With the link down the server is asked anyway: a
   // turn that goes on after a call may outlive the link.
-  const tag = workTag(config.token);
+  const tag = workTag(dir);
   const workList = new WorkList({
     config,
     offered: () => !client.ready || client.supports(WORK_LINE_FEATURE),

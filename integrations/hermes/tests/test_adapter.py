@@ -124,7 +124,7 @@ async def linked(monkeypatch, server_features):
         monkeypatch.setattr(adapter, "handle_message", capture)
         monkeypatch.setattr(adapter, "_message_handler", capture)  # the gateway attaches one in real runs
         # Its conversation knows the work list; the TASKS_NOTE tests give it other stores.
-        adapter.set_session_store(Store("s", "... twring_task ..."))
+        adapter.set_session_store(Store("s", twring.CALL_HINT))
         monkeypatch.setattr(adapter, "_acquire_platform_lock", lambda *a, **k: True)
         monkeypatch.setattr(adapter, "_release_platform_lock", lambda *a, **k: None)
         assert await adapter.connect()
@@ -3979,11 +3979,18 @@ async def test_each_older_conversation_is_told(linked):
     assert twring.TASKS_NOTE in (await turn(fake, events, "Two", turn_id="t2")).text
 
 
-@pytest.mark.parametrize("store", [Store(None, None), Store("new", None), Store("new", "use twring_task")])
+@pytest.mark.parametrize("store", [Store(None, None), Store("new", None), Store("new", twring.CALL_HINT)])
 async def test_a_conversation_that_has_the_hint_is_not_told(linked, store):
     adapter, fake, events = linked
     adapter.set_session_store(store)
     assert (await turn(fake, events, "Hello")).text == "Hello"
+
+
+async def test_a_conversation_from_before_the_jobs_after_a_call_is_told(linked):
+    adapter, fake, events = linked
+    adapter.set_session_store(Store("old", "use twring_task"))
+    assert (await turn(fake, events, "Hello")).text == f"Hello\n{twring.TASKS_NOTE}"
+    assert "after the call" in twring.TASKS_NOTE and "earlier requests" in twring.TASKS_NOTE
 
 
 async def test_a_hermes_that_does_not_show_its_instructions_is_told_once(linked):

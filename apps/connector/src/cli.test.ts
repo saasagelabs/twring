@@ -662,7 +662,8 @@ describe('cord-connect', () => {
     cleanups.push(() => new Promise((resolve) => wss.close(() => http.close(() => resolve()))));
     const server = `http://localhost:${(http.address() as AddressInfo).port}`;
     const base = config(server, dir);
-    const line = `⟪work ${workTag(base.token)} docs working: Update the docs⟫`;
+    // The folder the connector below runs with.
+    const line = `⟪work ${workTag(dir)} docs working: Update the docs⟫`;
     wss.on('connection', (ws) => {
       const message = (body: object) =>
         ws.send(JSON.stringify({ type: 'channel.message', channel: 'ch_1', message: body }));

@@ -191,8 +191,13 @@ FILES_NOTE = (
 # The same for the work list, on calls too: most owners update the plugin and then just call.
 TASKS_NOTE = (
     "[Twring: you have a work list now. When your owner asks for something that takes more than your "
-    "reply, write it down with twring_task in the same turn, then start. Don't mention this note.]"
+    "reply, write it down with twring_task in the same turn, then start. You can also take on a job for "
+    "after the call, even if you said earlier that you cannot: write it down, and Twring may give it "
+    "back to you once the call ends. Only for what they ask from now on: do not bring up or take on "
+    "earlier requests by yourself. Don't mention this note.]"
 )
+# Words of CALL_HINT that a conversation from before the jobs after a call does not have.
+AFTER_CALL_WORDS = "Twring may give you the jobs"
 #: How long a new conversation waits for work still running in the old one, and how long Hermes may
 #: then take to start it (its own cleanup steps get up to 30 and 10 s). On a call it is all silence.
 FRESH_WAIT_S, FRESH_CALL_WAIT_S = 20.0, 5.0
@@ -1208,8 +1213,8 @@ class TwringAdapter(BasePlatformAdapter):
             return True
 
     def _needs_tasks_note(self) -> bool:
-        """Whether this conversation began on a plugin without a work list and was not told since
-        this start. Hermes stores the instructions a session began with: one indexed read, once per
+        """Whether this conversation began on a plugin without a work list, or without the jobs after
+        a call, and was not told since this start. Hermes stores the instructions a session began with: one indexed read, once per
         session. Where they cannot be read, the session is told once."""
         session = self._session_id()
         if session is None or session in self._tasks_told:
@@ -1221,7 +1226,7 @@ class TwringAdapter(BasePlatformAdapter):
             prompt = (self._session_store._db.get_session(session) or {}).get("system_prompt")
         except Exception:
             return True
-        return bool(prompt) and "twring_task" not in prompt
+        return bool(prompt) and not ("twring_task" in prompt and AFTER_CALL_WORDS in prompt)
 
     def _owner_source(self):
         return self.build_source(chat_id=CHAT_ID, chat_name="Twring", chat_type="dm", user_id=OWNER_ID, user_name="Owner")

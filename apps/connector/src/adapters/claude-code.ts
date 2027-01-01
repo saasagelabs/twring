@@ -205,6 +205,8 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
   private resume: string | undefined;
   private sessionId: string | undefined;
   private newSession = false;
+  /** The next turn carries the work line's instructions: this process continues a session. */
+  private tellWorkLine = false;
 
   constructor(private readonly options: ClaudeCodeOptions) {
     this.resume = options.resume;
@@ -228,6 +230,14 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     if (this.turn !== null) throw new Error('a turn is already running');
     const child = await this.ensureStarted(options?.sealed === true);
     if (signal.aborted) return;
+    // Claude Code continues a session with the system prompt it began with, so an older one would
+    // never hear of the work list (seen with 2.1.332).
+    const work =
+      this.tellWorkLine && options?.sealed !== true ? this.options.workLine?.() : undefined;
+    if (work !== undefined) {
+      this.tellWorkLine = false;
+      text = `${text}\n\n[Note from Twring, not from your owner: answer only what stands above it. ${workLineInstructions(work)}]`;
+    }
     const turn: Turn = {
       queue: new EventQueue(),
       blocks: new Map(),
@@ -333,6 +343,7 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
       cwd: this.options.cwd,
     });
     this.child = child;
+    this.tellWorkLine = this.resume !== undefined && scope === undefined;
     child.stdin.on('error', () => undefined);
     child.stderr.resume();
     readLines(
