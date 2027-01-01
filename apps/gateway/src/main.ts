@@ -809,13 +809,16 @@ const ringService = new RingService({
   messageWaits: (userId, agentId, messageId) =>
     threadStore?.awaitsOwner(userId, agentId, messageId) ?? true,
   onSettled: async (invite) => {
-    if (threadService && invite.status !== 'pending') {
-      const cardId = await threadService.recordRing({ ...invite, status: invite.status });
-      if (invite.status === 'missed' && neverRang(invite))
-        await threadService.pushMissedRing(invite, cardId);
-      await threadService.pushSettledResult(invite);
+    try {
+      if (threadService && invite.status !== 'pending') {
+        const cardId = await threadService.recordRing({ ...invite, status: invite.status });
+        if (invite.status === 'missed' && neverRang(invite))
+          await threadService.pushMissedRing(invite, cardId);
+        await threadService.pushSettledResult(invite);
+      }
+    } finally {
+      await plannedRings?.ringSettled(invite);
     }
-    await plannedRings?.ringSettled(invite);
   },
 });
 

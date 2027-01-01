@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { namedTaskKey, nameOfTaskKey, NoteEcho, WorkLineFilter, workNote } from './work-line';
+import {
+  namedTaskKey,
+  nameOfTaskKey,
+  NoteEcho,
+  withWorkNote,
+  WorkLineFilter,
+  workNote,
+} from './work-line';
 
 const TAG = 'k3x7';
 const note = workNote({ tag: TAG, afterCall: true });
@@ -10,6 +17,12 @@ const pieces = (text: string, size: number) =>
   );
 
 describe('the note for an agent without instructions', () => {
+  it('is left out of a turn it would make too long', () => {
+    const note = 'n'.repeat(100);
+    expect(withWorkNote('a'.repeat(8_090), note)).toHaveLength(8_192);
+    expect(withWorkNote('a'.repeat(8_091), note)).toBe('a'.repeat(8_091));
+  });
+
   it('names at most ten open jobs and nothing that could close the note or a line', () => {
     const open = Array.from({ length: 12 }, (_, i) => ({
       name: `job${i}`,

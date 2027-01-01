@@ -103,6 +103,22 @@ async function iosDevice(g: ConnectorGateway) {
 }
 
 describe('ringing', () => {
+  it('keeps the late answer to a question no chat showed out of the chat', async () => {
+    const g = await gateway({ threads: {} });
+    const { token, agentId } = await setupAgent(g);
+    const post = (turnId: string) =>
+      g.send('POST', '/v1/connectors/messages', {
+        headers: { ...bearer(token), 'idempotency-key': turnId },
+        body: { local_agent: 'claude-code', text: 'Hi', origin: 'text_turn', turn_id: turnId },
+      });
+    const quiet = await post('turn_quiet_1');
+    expect(quiet.statusCode).toBe(200);
+    expect(connectorMessageResponseSchema.parse(quiet.json()).delivery).toBe('none');
+    expect((await post('turn_1')).statusCode).toBe(201);
+    const page = await g.threads!.store.listMessages('alice', agentId, { limit: 50 });
+    expect(page.messages.filter((message) => message.kind === 'agent_text')).toHaveLength(1);
+  });
+
   it('accepts connector messages once and keeps older settings writes compatible', async () => {
     const g = await gateway({ threads: {} });
     const { token, agentId } = await setupAgent(g);

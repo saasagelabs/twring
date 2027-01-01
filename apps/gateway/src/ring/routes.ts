@@ -64,7 +64,7 @@ import {
   sendSealedBytes,
 } from '../files/sealed';
 import type { FileService } from '../files/service';
-import { FileStoreError } from '../threads/store';
+import { FileStoreError, newId } from '../threads/store';
 import type { E2eDeviceStore } from '../e2e/devices-store';
 import type { Stores } from '../store/repositories';
 import { addAgentWords } from '../agents/words';
@@ -72,6 +72,7 @@ import type { SharedAgents } from '../agents/shared';
 
 import { supportsPlanErrors } from '../billing/client-version';
 import type { RingRefusal, RingService } from './service';
+import { isQuietTurn } from './quiet-turn';
 import { isHeld, type InviteRecord, type RingStores } from './store';
 import type { DeliveredResult, ThreadService } from '../threads/service';
 import { ThreadServiceError } from '../threads/service';
@@ -543,6 +544,14 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
         otherMemberSession(connector, parsed.data.session_scope, parsed.data.session_ref)
       )
         return sendError(reply, 400, 'bad_request', SCOPE_REFUSED);
+      // Accepted, so the computer does not send it again, and kept nowhere.
+      if (isQuietTurn(parsed.data.turn_id)) {
+        request.log.info({ event: 'quiet_result_dropped', connector_id: connector.id });
+        return messageResponse(
+          { messageId: newId('msg'), delivery: 'none', created: false },
+          false,
+        );
+      }
       const target = {
         connectorId: connector.id,
         localAgent: parsed.data.local_agent,

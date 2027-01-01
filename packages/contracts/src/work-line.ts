@@ -66,9 +66,16 @@ export function workNote(
   );
 }
 
-/** `text` with the note after it: the person's own words stay first. */
+/** The most text a turn to a web address may have (native and REST). */
+const MAX_TURN_CHARS = 8192;
+
+/**
+ * `text` with the note after it: the person's own words stay first. A turn so long that the note would
+ * take it over the limit goes without one, as the agent would refuse the whole turn.
+ */
 export function withWorkNote(text: string, note: string): string {
-  return `${text}\n\n${note}`;
+  const noted = `${text}\n\n${note}`;
+  return noted.length > MAX_TURN_CHARS ? text : noted;
 }
 
 /**

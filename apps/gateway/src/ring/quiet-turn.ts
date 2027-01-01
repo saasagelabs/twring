@@ -12,6 +12,16 @@ export const MAX_QUIET_REPLY_CHARS = 2_000;
 /** An adapter whose close hangs does not hold the caller for longer. */
 const CLOSE_MS = 5_000;
 
+const QUIET_TURN = 'turn_quiet_';
+
+/**
+ * A computer whose connection dropped during such a turn finishes it and posts the answer like any
+ * other result. It was never the person's question: it must not reach their chat.
+ */
+export function isQuietTurn(turnId: string | undefined): boolean {
+  return turnId?.startsWith(QUIET_TURN) === true;
+}
+
 export type QuietTurnResult =
   | {
       ok: true;
@@ -45,7 +55,7 @@ export async function runQuietTurn(options: {
   scheduler: Pick<Scheduler, 'setTimeout'>;
 }): Promise<QuietTurnResult> {
   const { userId, agentId, record, scheduler } = options;
-  const turnId = `turn_${randomUUID()}`;
+  const turnId = `${QUIET_TURN}${randomUUID()}`;
   const controller = new AbortController();
   let adapter: TwringAgentAdapter | undefined;
   let sent = false;

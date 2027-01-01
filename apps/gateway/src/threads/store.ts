@@ -188,7 +188,7 @@ export class ThreadStoreError extends Error {
 }
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
-function newId(prefix: 'thr' | 'msg' | 'tsk'): string {
+export function newId(prefix: 'thr' | 'msg' | 'tsk'): string {
   return `${prefix}_${[...randomBytes(20)].map((byte) => ALPHABET[byte & 31]).join('')}`;
 }
 

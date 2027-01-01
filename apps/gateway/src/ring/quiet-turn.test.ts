@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { flushMicrotasks, ManualScheduler } from '../calls/testing';
 import type { AgentRecord } from '../store/repositories';
 
-import { MAX_QUIET_REPLY_CHARS, runQuietTurn } from './quiet-turn';
+import { isQuietTurn, MAX_QUIET_REPLY_CHARS, runQuietTurn } from './quiet-turn';
 
 const record = { id: 'a', user_id: 'u' } as AgentRecord;
 const never = new Promise<never>(() => undefined);
@@ -78,6 +78,18 @@ async function* silent(): AsyncIterable<AgentEvent> {
 }
 
 describe('runQuietTurn', () => {
+  it('has a turn id that tells it from a question of the person', async () => {
+    const ids: string[] = [];
+    const t = start(async function* (turn) {
+      ids.push(turn.turnId);
+      await flushMicrotasks();
+      yield done(turn);
+    });
+    await t.result;
+    expect(ids.map(isQuietTurn)).toEqual([true]);
+    expect([isQuietTurn('turn_1'), isQuietTurn(undefined)]).toEqual([false, false]);
+  });
+
   it('sends one control turn, refuses what the agent asks, and closes', async () => {
     const t = start(async function* (turn) {
       yield {
