@@ -610,6 +610,7 @@ function run(config: ConnectorConfig): Promise<number> {
             store: persistE2e,
             hasOpenChannel: (id, scope) => client.hasOpenChannel(id, scope),
             supports: (feature) => client.supports(feature),
+            linked: () => client.ready,
             signal: client.stopSignal,
             print: log,
           },

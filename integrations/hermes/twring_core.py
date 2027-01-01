@@ -195,7 +195,9 @@ class TurnState:
         self.arrival = 0  # its place among the turns and channels that came to the plugin
         self.asked_on: str | None = None  # the call, or typed message, it came on
         self.worked = False  # Hermes ran a tool, sent a file or had other work going while it was open
+        self.came_at: float | None = None  # when it came to the plugin (loop time)
         self.hung_up_at: float | None = None  # when the owner hung up on it (loop time)
+        self.waited = False  # the caller had waited long without a word when they hung up
 
     def event(self, event_type: str, /, **fields: Any) -> dict[str, Any]:
         """One event for this turn; `fields` may include Twring's own `kind` (activity events)."""

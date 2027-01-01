@@ -927,6 +927,20 @@ so it continues from there without repeating it.
   delivered only if it used a tool or ran 15 s or more after the call ended. A goodbye ("Okay,
   bye! ⟪hangup⟫") is talk; it is dropped, so it can't start a loop of ring-backs. Hang-up markers
   are removed before a result is saved as a chat message.
+- Amended 2027-01-01 (nothing gets lost after hang-up). This replaces "no ring ... for a turn that
+  failed" and "no ring while a call to that agent is open" above with a quiet chat message:
+  - Work from a call that fails after the call, or that the 30 minute limit stops, leaves one chat
+    message (origin `text_turn`, so never a ring): what it had said since the hang-up, then a fixed
+    line. The agent's own error is never in it. A turn the owner stopped, talk, and typed turns leave
+    none.
+  - A turn is also work when the caller had waited 15 s or more without a word of answer at the
+    hang-up. Once the answer had begun, its tail still does not ring.
+  - If the owner has called back, the result is saved in the chat as `text_turn` instead of dropped.
+    A server without messages still drops it: there is no ring over a call.
+  - While the link is down a result waits in the connector's outbox until the next `connector.ready`.
+  - In the Hermes plugin, Hermes itself tells the owner when a run fails, so the plugin adds no line:
+    it only saves the words a failed run had brought. A failure that Hermes words as its answer looks
+    like any answer to the plugin, and may ring.
 
 ---
 

@@ -31,6 +31,7 @@ import {
   uninstallCodexNotify,
 } from './hooks';
 import { RelayClient } from './relay';
+import { ResultOutbox } from './outbox';
 import { AgentPool } from './pool';
 import {
   CONNECTOR_VERSION,
@@ -284,6 +285,96 @@ describe('detached result delivery', () => {
       hasOpenChannel: () => true,
     });
     expect(t.ring).not.toHaveBeenCalled();
+  });
+
+  it('called back: saves the result without a ring, and looks again at each try', async () => {
+    vi.useFakeTimers();
+    try {
+      let open = true;
+      const t = run({ hasOpenChannel: () => open });
+      t.fetch.mockResolvedValueOnce(new Response('', { status: 503 }));
+      const pending = deliverBackgroundResult(config(), 'codex', 'Done.', undefined, turn, t.deps);
+      await vi.advanceTimersByTimeAsync(0);
+      open = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await pending).toBe('delivered');
+      const again = run({ hasOpenChannel: () => open });
+      again.fetch.mockResolvedValueOnce(new Response('', { status: 503 }));
+      const second = deliverBackgroundResult(
+        config(),
+        'codex',
+        'Done.',
+        undefined,
+        turn,
+        again.deps,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      open = true;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await second).toBe('delivered');
+      const sent = [...t.fetch.mock.calls, ...again.fetch.mock.calls].map(([, init]) => ({
+        origin: (JSON.parse(init.body as string) as { origin: string }).origin,
+        key: (init.headers as Record<string, string>)['Idempotency-Key'],
+      }));
+      expect(sent.map((s) => s.origin)).toEqual([
+        'text_turn',
+        'call_turn',
+        'call_turn',
+        'text_turn',
+      ]);
+      expect(new Set(sent.map((s) => s.key))).toEqual(new Set(['turn-7']));
+      expect(t.ring).not.toHaveBeenCalled();
+      expect(again.ring).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('called back with an old server: dropped, never a ring over the call', async () => {
+    const t = run({ hasOpenChannel: () => true });
+    t.fetch.mockResolvedValue(new Response('', { status: 404 }));
+    expect(await deliverBackgroundResult(config(), 'codex', 'Done.', undefined, turn, t.deps)).toBe(
+      'dropped',
+    );
+    const older = run({ hasOpenChannel: () => true, supports: () => false });
+    expect(
+      await deliverBackgroundResult(config(), 'codex', 'Done.', undefined, turn, older.deps),
+    ).toBe('dropped');
+    expect(older.fetch).not.toHaveBeenCalled();
+    expect([t.ring.mock.calls, older.ring.mock.calls]).toEqual([[], []]);
+    expect(t.lines).toEqual(['background result not delivered: channel open']);
+  });
+
+  it('held while the link is down, then sent once from the outbox by what is open then', async () => {
+    let linked = false;
+    let open = false;
+    const t = run({
+      linked: () => linked,
+      // As the relay does: nothing is supported until the next ready.
+      supports: () => linked,
+      hasOpenChannel: () => open,
+    });
+    const deliver = () =>
+      deliverBackgroundResult(config(), 'codex', 'Done.', undefined, turn, t.deps);
+    expect(await deliver()).toBe('retry');
+    expect(t.fetch).not.toHaveBeenCalled();
+    expect(t.ring).not.toHaveBeenCalled();
+    const outbox = new ResultOutbox();
+    outbox.hold(turn.turnId, deliver);
+    linked = true;
+    open = true;
+    await outbox.flush();
+    await outbox.flush();
+    expect(t.requests).toHaveLength(1);
+    expect(JSON.parse(t.requests[0]?.init.body as string)).toMatchObject({ origin: 'text_turn' });
+  });
+
+  it('sends nothing when the connector is stopping', async () => {
+    const t = run({ signal: AbortSignal.abort(), linked: () => false });
+    expect(await deliverBackgroundResult(config(), 'codex', 'Done.', undefined, turn, t.deps)).toBe(
+      'dropped',
+    );
+    expect(t.fetch).not.toHaveBeenCalled();
   });
 
   it('stop cancels a pending retry', async () => {
@@ -1746,6 +1837,30 @@ describe("the computer's own messages into a private chat", () => {
     expect(held).toBe('retry');
     expect(unpairedLines).toEqual(['private_post_unpaired']);
     expect(lone.calls).toHaveLength(1);
+  });
+
+  it('called back: a call result into a private chat is sealed and marked not to ring', async () => {
+    const fixture = pairedFixture();
+    const t = scripted([json(201, { message_id: `msg_${'a'.repeat(20)}`, delivery: 'none' })]);
+    const result = await deliverBackgroundResult(
+      fixture.config,
+      'claude-code',
+      'Secret.',
+      undefined,
+      { turnId: 'turn-5', surface: 'call' },
+      {
+        hasOpenChannel: () => true,
+        supports: () => true,
+        print: () => undefined,
+        fetch: t.fetch,
+        store: fixture.store,
+      },
+    );
+    expect(result).toBe('delivered');
+    expect(t.calls).toHaveLength(1);
+    expect(isSealed(t.calls[0]!)).toBe(true);
+    expect(t.calls[0]!.body as string).not.toContain('Secret.');
+    expect(JSON.parse(t.calls[0]!.body as string)).toMatchObject({ origin: 'text_turn' });
   });
 
   it('a background result refused sealed then seal_required stays in the outbox', async () => {

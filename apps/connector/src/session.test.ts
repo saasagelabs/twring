@@ -3,9 +3,14 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { TEXT_TURN_TAG } from '@twring/contracts';
 
-import { EventQueue, type LocalAgentAdapter, type LocalAgentEvent } from './events';
+import {
+  EventQueue,
+  LocalAgentError,
+  type LocalAgentAdapter,
+  type LocalAgentEvent,
+} from './events';
 import { MAX_LINE_CHARS, lineTooLongError, readLines } from './process';
-import { ChannelSession } from './session';
+import { ChannelSession, WORK_FAILED_LINE, WORK_LIMIT_LINE } from './session';
 import { UploadError } from './upload';
 
 /** An agent whose turn stays open until the test ends it; the test pushes its events. */
@@ -416,26 +421,151 @@ describe('channel session: work after a call', () => {
       t.session.close();
       await vi.advanceTimersByTimeAsync(50);
       expect(t.signal?.aborted).toBe(true);
-      expect(t.results).toEqual([]);
+      expect(t.results).toEqual([
+        { text: WORK_LIMIT_LINE, turn: { turnId: 't1', surface: 'text' } },
+      ]);
       expect(t.logs).toContain('background turn ended without a result');
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('does not report empty or failed turns', async () => {
+  it('does not report an empty turn', async () => {
     const empty = running();
     await waitFor(() => empty.signal !== undefined);
     empty.session.close();
     empty.adapter.queue.end();
     await waitFor(() => empty.logs.includes('background turn ended without a result'));
     expect(empty.results).toEqual([]);
-    const failed = running();
-    await waitFor(() => failed.signal !== undefined);
-    failed.session.close();
-    failed.adapter.queue.end(new Error('failed'));
-    await waitFor(() => failed.logs.includes('background turn ended without a result'));
-    expect(failed.results).toEqual([]);
+  });
+
+  /** Ends the agent's turn and waits until the session has dealt with it. */
+  const end = async (t: ReturnType<typeof running>, error?: Error) => {
+    t.adapter.queue.end(error);
+    await waitFor(() => t.logs.some((l) => /^background .*(done|result|not delivered)/.test(l)));
+  };
+  const failure = () => new LocalAgentError('agent_failed', 'secret detail from the agent');
+  const quietly = { turnId: 't1', surface: 'text' };
+
+  it('says in the chat, without a ring, that work failed after the hang-up', async () => {
+    const t = running(30 * 60_000, 'call', 60_000);
+    await waitFor(() => t.signal !== undefined);
+    t.adapter.queue.push({ type: 'text', text: 'On it. ' });
+    t.adapter.queue.push({ type: 'tool.start', id: 'x', name: 'Bash' });
+    await waitFor(() => t.sent.some((m) => m.type === 'tool.start'));
+    t.session.close();
+    t.adapter.queue.push({ type: 'text', text: 'Two of three files are done.' });
+    await end(t, failure());
+    expect(t.results).toEqual([
+      { text: `Two of three files are done.\n\n${WORK_FAILED_LINE}`, turn: quietly },
+    ]);
+    expect(t.logs).toContain('background turn failed (agent_failed)');
+  });
+
+  it('sends the fixed line alone when failed work had said nothing', async () => {
+    const t = running();
+    await waitFor(() => t.signal !== undefined);
+    t.session.close();
+    await end(t, failure());
+    expect(t.results).toEqual([{ text: WORK_FAILED_LINE, turn: quietly }]);
+  });
+
+  it('keeps the whole answer in the failure message when the link dropped', async () => {
+    const t = running();
+    await waitFor(() => t.signal !== undefined);
+    t.adapter.queue.push({ type: 'text', text: 'Step one ' });
+    await waitFor(() => t.sent.some((m) => m.type === 'text.delta'));
+    t.session.close('link');
+    t.adapter.queue.push({ type: 'text', text: 'is done.' });
+    await end(t, failure());
+    expect(t.results).toEqual([
+      { text: `Step one is done.\n\n${WORK_FAILED_LINE}`, turn: quietly },
+    ]);
+  });
+
+  it('keeps what was collected when the time limit stops the work', async () => {
+    const t = running(30);
+    await waitFor(() => t.signal !== undefined);
+    t.session.close();
+    t.adapter.queue.push({ type: 'text', text: 'Half done.' });
+    await waitFor(() => t.results.length === 1);
+    expect(t.results).toEqual([{ text: `Half done.\n\n${WORK_LIMIT_LINE}`, turn: quietly }]);
+    await sleep(20);
+    expect(t.results).toHaveLength(1);
+  });
+
+  it('says nothing about failed talk or a failed typed turn', async () => {
+    for (const [surface, talkMs, reason] of [
+      ['call', 60_000, 'hangup'],
+      ['call', 60_000, 'link'],
+      ['text', 0, 'link'],
+    ] as const) {
+      const t = running(30 * 60_000, surface, talkMs);
+      await waitFor(() => t.signal !== undefined);
+      t.session.close(reason);
+      t.adapter.queue.push({ type: 'text', text: 'Okay, b' });
+      await end(t, failure());
+      expect(t.results).toEqual([]);
+    }
+  });
+
+  it('says nothing when the owner stopped the work before hanging up, even if it then fails', async () => {
+    const t = running();
+    await waitFor(() => t.signal !== undefined);
+    t.adapter.queue.push({ type: 'tool.start', id: 'x', name: 'Bash' });
+    await waitFor(() => t.sent.some((m) => m.type === 'tool.start'));
+    t.adapter.queue.end(failure());
+    t.session.handle({ type: 'turn.cancel', turn_id: 't1', reason: 'barge_in' });
+    t.session.close();
+    await waitFor(() => t.logs.includes('background turn ended without a result'));
+    expect(t.results).toEqual([]);
+  });
+
+  it('never reports a turn twice when delivering its result throws', async () => {
+    const adapter = new ManualAdapter();
+    const logs: string[] = [];
+    const onBackgroundResult = vi.fn(() => {
+      throw new Error('broken');
+    });
+    const session = new ChannelSession({
+      adapter,
+      send: () => undefined,
+      log: (line) => logs.push(line),
+      onBackgroundResult,
+      backgroundTalkMs: 0,
+    });
+    session.handle(turn);
+    await waitFor(() => adapter.prompts.length === 1);
+    session.close();
+    adapter.queue.push({ type: 'text', text: 'Done.' });
+    adapter.queue.end();
+    await waitFor(() => logs.some((line) => line.startsWith('background turn failed')));
+    expect(onBackgroundResult).toHaveBeenCalledTimes(1);
+  });
+
+  it('delivers a quick answer as a result when the caller had waited in silence', async () => {
+    const t = running(30 * 60_000, 'call', 40);
+    await waitFor(() => t.signal !== undefined);
+    await sleep(60);
+    t.session.close();
+    t.adapter.queue.push({ type: 'text', text: 'It is at nine.' });
+    await end(t);
+    expect(t.results).toEqual([
+      { text: 'It is at nine.', turn: { turnId: 't1', surface: 'call' } },
+    ]);
+  });
+
+  it('does not ring back with the tail of a long answer the caller hung up on', async () => {
+    const t = running(30 * 60_000, 'call', 300);
+    await waitFor(() => t.signal !== undefined);
+    t.adapter.queue.push({ type: 'text', text: 'First, the history. ' });
+    await waitFor(() => t.sent.some((m) => m.type === 'text.delta'));
+    await sleep(320);
+    t.session.close();
+    t.adapter.queue.push({ type: 'text', text: 'And so on.' });
+    await end(t);
+    expect(t.results).toEqual([]);
+    expect(t.logs).toContain('background turn was only talk; not delivered');
   });
 });
 

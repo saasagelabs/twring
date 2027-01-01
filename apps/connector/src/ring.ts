@@ -73,7 +73,8 @@ const DELIVERY_RETRY_MS = [1_000, 5_000, 30_000, 120_000] as const;
 /**
  * Delivers a detached turn through chats when supported, falling back to the original call ring.
  * Resolves `retry` when Twring could not be reached at all, so the caller can hold the result and
- * send it again after the link is back (the turn id is the idempotency key).
+ * send it again after the link is back (the turn id is the idempotency key). While the same person
+ * has a channel open again (they called back), a result is only saved in the chat and never rings.
  */
 export async function deliverBackgroundResult(
   config: ConnectorConfig,
@@ -84,6 +85,8 @@ export async function deliverBackgroundResult(
   deps: {
     hasOpenChannel(agentId: string, scope?: string): boolean;
     supports(feature: string): boolean;
+    /** False while the link is down: what the server supports is then unknown. */
+    linked?(): boolean;
     print(line: string): void;
     ring?: typeof ringOwner;
     fetch?: FetchFn;
@@ -92,20 +95,20 @@ export async function deliverBackgroundResult(
     store?: SealedPostOptions['store'];
   },
 ): Promise<OutboxSendResult> {
-  // Only a call in the same person's session holds the result back.
-  if (deps.hasOpenChannel(agentId, turn.scope)) {
-    deps.print('background result not delivered: channel open');
-    return 'dropped';
-  }
+  // Asked anew before each try: the same person may call back, or hang up, while one waits.
+  const channelOpen = () => deps.hasOpenChannel(agentId, turn.scope);
   if (deps.signal?.aborted) {
     deps.print('background result not delivered: connector stopped');
     return 'dropped';
+  }
+  if (deps.linked?.() === false) {
+    deps.print('background result not delivered yet: not connected');
+    return 'retry';
   }
   if (deps.supports('messages')) {
     const server = checkServerUrl(config.server);
     const fields = {
       local_agent: agentId,
-      origin: turn.surface === 'call' ? 'call_turn' : 'text_turn',
       turn_id: turn.turnId,
       ...(turn.scope !== undefined && { session_scope: turn.scope }),
       ...(sessionRef !== undefined &&
@@ -113,7 +116,7 @@ export async function deliverBackgroundResult(
           session_ref: sessionRef,
         }),
     };
-    let body = JSON.stringify({ ...fields, text });
+    let content: Record<string, unknown> = { text };
     let idempotencyKey = turn.turnId;
     let sealed = false;
     /** Sealing was tried (or is not possible): a plain post is final, never sealed afterwards. */
@@ -135,7 +138,7 @@ export async function deliverBackgroundResult(
           sessionScope: turn.scope,
           ...(deps.signal !== undefined && { signal: deps.signal }),
         });
-        body = JSON.stringify({ ...fields, sealed: post.sealed });
+        content = { sealed: post.sealed };
         idempotencyKey = `${turn.turnId}:sealed`;
         sealed = true;
         known ||= post.private;
@@ -170,7 +173,12 @@ export async function deliverBackgroundResult(
             'Idempotency-Key': idempotencyKey,
             ...(!sealed && CAN_SEAL),
           },
-          body,
+          body: JSON.stringify({
+            ...fields,
+            // Only `call_turn` may ring.
+            origin: turn.surface === 'call' && !channelOpen() ? 'call_turn' : 'text_turn',
+            ...content,
+          }),
           redirect: 'error',
           signal: withTimeout(deps.signal, REQUEST_TIMEOUT_MS),
         });
@@ -197,7 +205,7 @@ export async function deliverBackgroundResult(
           return 'retry';
         }
         // An ordinary chat, or a gateway too old for sealed posts: plain, exactly as before.
-        body = JSON.stringify({ ...fields, text });
+        content = { text };
         idempotencyKey = turn.turnId;
         sealed = false;
         attempt--;
@@ -237,6 +245,10 @@ export async function deliverBackgroundResult(
   if (isKnownPrivate(config.e2e, agentId, turn.scope)) {
     deps.print('background result not delivered yet: chat is private');
     return 'retry';
+  }
+  if (channelOpen()) {
+    deps.print('background result not delivered: channel open');
+    return 'dropped';
   }
   // A ring would reach the computer's owner, not the person this result is for.
   if (turn.surface === 'text' || turn.scope !== undefined) {

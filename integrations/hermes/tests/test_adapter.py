@@ -313,6 +313,66 @@ async def test_a_short_answer_a_tool_worked_for_still_rings(linked, hooks, monke
     assert await hang_up_then_answer(linked, monkeypatch, "Tests passed.", **{when: tool}) == "call_turn"
 
 
+async def test_a_short_answer_after_a_long_silent_wait_still_rings(linked, hooks, monkeypatch):
+    monkeypatch.setattr(twring, "SILENT_WAIT_S", 0.05)
+
+    async def wait():
+        await asyncio.sleep(0.1)
+
+    assert await hang_up_then_answer(linked, monkeypatch, "It is at nine.", before=wait) == "call_turn"
+
+
+async def test_the_short_end_of_an_answer_the_caller_had_heard_does_not_ring(linked, hooks, call_results, monkeypatch):
+    monkeypatch.setattr(twring, "SILENT_WAIT_S", 0.05)
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Tell me the story", turn_id="t62")
+    await adapter.on_processing_start(event)
+    await adapter.send_draft("owner", 1, "Once upon a time.")
+    await asyncio.sleep(0.1)
+    await fake.send({"type": "channel.close", "channel": "ch_1"})
+    await until(lambda: "ch_1" not in adapter._channels)
+    await adapter.send("owner", "Once upon a time. The end.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert call_results == [("The end.", "text_turn", "t62")]
+
+
+@pytest.mark.parametrize("end", ["hangup", "drop"])
+async def test_work_that_fails_after_the_call_keeps_its_words_and_hermes_says_it_failed(
+    linked, hooks, call_results, monkeypatch, end
+):
+    """Hermes ends the run as failed first, then sends its own notice with no turn or job named."""
+    notices = []
+
+    async def fake_deliver(http, server, token, content, *, ring, exact):
+        notices.append((content, ring))
+        return {"success": True, "message_id": "m"}
+
+    monkeypatch.setattr(twring, "deliver", fake_deliver)
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Move the files", turn_id="t63")
+    await adapter.on_processing_start(event)
+    await call_hook(hooks, "pre_tool_call", tool_name="terminal", args={}, tool_call_id="c1")
+    if end == "hangup":
+        await fake.send({"type": "channel.close", "channel": "ch_1"})
+        await until(lambda: "ch_1" not in adapter._channels)
+    else:
+        adapter._drop_open_turns()
+    await adapter.send_draft("owner", 1, "Two of three are moved.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.FAILURE)
+    await adapter.send("owner", "Something failed.", metadata={})
+    assert call_results == [("Two of three are moved.", "text_turn", "t63")]
+    assert notices == [("Something failed.", False)]
+    assert not adapter._orphan_text and not adapter._unsure and not adapter._turns
+
+
+async def test_work_the_owner_stopped_says_nothing_after_the_call(linked, call_results):
+    adapter, fake, events = linked
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    await adapter.send_draft("owner", 1, "Half of it.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.CANCELLED)
+    assert call_results == []
+
+
 async def test_a_goodbye_that_ends_in_a_polite_question_is_a_message(linked, hooks, monkeypatch):
     said = "Sounds good, no rush. Anything else you need?"
     assert await hang_up_then_answer(linked, monkeypatch, said) == "text_turn"
