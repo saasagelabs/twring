@@ -36,6 +36,23 @@ export const HEARD_LINE_AFTER_MS = 3_000;
  * minutes is never all silence.
  */
 export const HEARD_GENERIC_GAPS_MS = [45_000, 90_000, 180_000] as const;
+/**
+ * How Twring reaches the person with work that goes on after they hang up: what they chose for it
+ * (`after_call_result`), when that can reach them now.
+ */
+export type WorkReach = 'ring' | 'message';
+/**
+ * Said once a call in place of a turn's second "Still working on it.", only when it is true (ADR-028,
+ * 2027-01-02). English only.
+ */
+export const HANG_UP_OFFER: Record<WorkReach, string> = {
+  ring: "Still working on it. You can hang up, and I'll ring you when it's done.",
+  message: "Still working on it. You can hang up, and I'll message you when it's done.",
+};
+/** Whether it is true is looked up this long before the line is due, so the line never waits. */
+export const HANG_UP_OFFER_LEAD_MS = 3_000;
+/** An answer older than this is not used: the plain line is said. */
+export const HANG_UP_OFFER_FRESH_MS = 10_000;
 /** No progress line in an answered ring's opening turn before this (the agent speaks first). */
 export const OPENING_TURN_QUIET_MS = 2_000;
 

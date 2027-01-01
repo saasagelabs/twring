@@ -264,6 +264,25 @@ export class RingService {
     return (await this.whyNotAt(userId, agentId, at)) === undefined;
   }
 
+  /**
+   * How work of this agent that is done after the person's call reaches them: as they chose, or
+   * undefined when that could not happen now. A ring must also not fall into quiet hours that begin
+   * within `aheadMs`, while the work may still go on.
+   */
+  async workReach(
+    userId: string,
+    agentId: string,
+    aheadMs: number,
+  ): Promise<'ring' | 'message' | undefined> {
+    if (this.options.push === undefined || (await this.phones(userId)).length === 0)
+      return undefined;
+    const settings = await this.options.stores.settings.get(userId);
+    if (settings.after_call_result === 'message') return 'message';
+    const now = this.now();
+    if (ownerUnavailable(settings, new Date(now.getTime() + aheadMs))) return undefined;
+    return (await this.couldRingAt(userId, agentId, now)) ? 'ring' : undefined;
+  }
+
   /** Why a ring by this agent at `at` could not reach the owner, or undefined when it could. */
   async whyNotAt(userId: string, agentId: string, at: Date): Promise<RingBlock | undefined> {
     const { settings, invites } = this.options.stores;

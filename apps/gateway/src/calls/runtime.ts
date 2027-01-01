@@ -25,6 +25,7 @@ import {
 import { SttAudioCapture } from '../audio/capture';
 import { ConversationController } from '../conversation/controller';
 import type { LineLanguage } from '../conversation/lines';
+import type { WorkReach } from '../conversation/presence';
 import { toSafeError } from '../redact';
 import {
   DUCK_GAIN,
@@ -224,6 +225,8 @@ export interface CallRuntimeOptions {
   ackAfterMs?: number;
   /** "Still working on it." goes on for as long as the agent works in silence (ADR-028). */
   longWaitLines?: boolean;
+  /** Whether work that goes on after the hang-up reaches the person, and how (ADR-028). */
+  workReach?: () => Promise<WorkReach | undefined>;
   /** "About one minute left." also before the call's or the day's limit, not only plan minutes. */
   limitWarning?: boolean;
   /** The line that says words waiting behind a working turn were heard (ADR-028). */
@@ -552,7 +555,7 @@ export class CallRuntime {
     this.flushTrace();
     const episode = this.voiceEpisode.close();
     if (episode !== undefined) this.conversation?.callerVoiceEnded(episode);
-    this.conversation?.close();
+    this.conversation?.close(reason === 'hangup' || reason === 'caller_left' ? reason : undefined);
     await this.voice?.close();
     this.capture?.close();
 
@@ -1049,6 +1052,7 @@ export class CallRuntime {
       acknowledge: this.options.acknowledge === true,
       ...(this.options.ackAfterMs !== undefined && { ackAfterMs: this.options.ackAfterMs }),
       longWaitLines: this.options.longWaitLines === true,
+      ...(this.options.workReach !== undefined && { workReach: this.options.workReach }),
       heardLine: this.options.heardLine === true,
       sharedAgent: this.options.sharedAgent === true,
       callerPresent: () => this.callerPresent,

@@ -56,6 +56,7 @@ import { agentFactoryFor } from './calls/agents';
 import { DailyLimits, dailyUsageRowSchema, utcDay } from './calls/daily-limits';
 import { LivekitMonth, livekitMonthRowSchema } from './calls/livekit-month';
 import { systemScheduler } from './calls/scheduler';
+import { createWorkReach } from './calls/work-reach';
 import {
   createLiveKitCalls,
   disposeLiveKit,
@@ -666,6 +667,16 @@ const calls: LiveKitCalls | undefined =
       ringService.callEnded(call.ownerId, call.agentId);
       afterCallJobs?.callOver(call);
     },
+    ...(stores && {
+      workReach: createWorkReach({
+        ...threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents),
+        // Not the ones a server's owner shares: only a person's own agents.
+        agents: stores.agents,
+        // Both are created below.
+        threads: () => threadService,
+        ring: () => ringService,
+      }),
+    }),
   });
 // The owner hears when live calls near CALL_MAX_CONCURRENT: time to plan a bigger server.
 if (calls !== undefined && ownerAlert !== undefined) {

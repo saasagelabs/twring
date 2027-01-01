@@ -28,6 +28,8 @@ import {
 import type { Scheduler } from './scheduler';
 import type { MediaTransportFactory } from './transport';
 import { usageRates, type RateEnv } from './usage';
+import type { WorkReachCall } from './work-reach';
+import type { WorkReach } from '../conversation/presence';
 import type { RoomService } from '../livekit/rooms';
 import {
   CallAudioError,
@@ -65,6 +67,7 @@ export interface CallRegistryOptions {
         | 'PRESENCE_ACK'
         | 'PRESENCE_ACK_AFTER_MS'
         | 'PRESENCE_LONG_WAIT'
+        | 'HANG_UP_OFFER_ENABLED'
         | 'CALL_LIMIT_WARNING'
         | 'PRESENCE_HEARD'
         | 'PRESENCE_GREETING'
@@ -141,6 +144,11 @@ export interface CallRegistryOptions {
    * at once.
    */
   onCallOver?: (call: { ownerId: string; agentId?: string; callId?: string }) => void;
+  /**
+   * Whether work that goes on after this call reaches the person now, and how (ADR-028). Asked only
+   * for a person's own agent on a computer, with HANG_UP_OFFER_ENABLED.
+   */
+  workReach?: (call: WorkReachCall) => Promise<WorkReach | undefined>;
   scheduler: Scheduler;
   logger: CallLogger;
   /** The voice pause's speech gate per call (ADR-015); absent keeps the level-only rule. */
@@ -722,6 +730,13 @@ export class CallRegistry {
     clearTimeout(timer);
   }
 
+  /** Calling seconds the person would have left if this call ended now; Infinity without a limit. */
+  private secondsLeft(record: CallRecord): number {
+    const from = record.answeredAt ?? record.createdAt;
+    const left = Math.min(record.minutesLeft ?? Infinity, record.dailySecondsLeft ?? Infinity);
+    return left - (this.now().getTime() - from.getTime()) / 1000;
+  }
+
   private startRuntime(record: CallRecord, gatewayToken: string): void {
     const { env, transports, scheduler, logger } = this.options;
     const { audio } = this;
@@ -816,6 +831,12 @@ export class CallRegistry {
     const dailyCapMs =
       record.dailySecondsLeft === undefined ? Infinity : record.dailySecondsLeft * 1000;
     const minutesCapMs = record.minutesLeft === undefined ? Infinity : record.minutesLeft * 1000;
+    const { workReach } = this.options;
+    const mayOffer =
+      env.HANG_UP_OFFER_ENABLED === true &&
+      agent?.protocol === 'cord-connector' &&
+      agent.agentOwnerId === undefined &&
+      agent.sessionScope === undefined;
     const runtime = new CallRuntime({
       callId: ids.callId,
       transport: transports({
@@ -863,6 +884,15 @@ export class CallRegistry {
       acknowledge: env.PRESENCE_ACK !== 'off',
       ...((env.PRESENCE_ACK_AFTER_MS ?? 0) > 0 && { ackAfterMs: env.PRESENCE_ACK_AFTER_MS }),
       longWaitLines: env.PRESENCE_LONG_WAIT !== 'off',
+      ...(workReach !== undefined &&
+        mayOffer && {
+          workReach: () =>
+            workReach({
+              userId: agent.userId,
+              agentId: agent.agentId,
+              secondsLeft: this.secondsLeft(record),
+            }),
+        }),
       limitWarning: env.CALL_LIMIT_WARNING !== 'off',
       heardLine: env.PRESENCE_HEARD !== 'off',
       speakerQuietDb: env.SPEAKER_QUIET_DB ?? 0,

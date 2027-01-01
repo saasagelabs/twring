@@ -32,6 +32,7 @@ import { placeholderRingService } from '../selfhost/routes';
 import { CredentialCipher, messageKeys } from '../store/cipher';
 import { DailyLimits, type DailyAllowance, type DailyUsageRow } from '../calls/daily-limits';
 import { CallRegistry } from '../calls/registry';
+import { createWorkReach } from '../calls/work-reach';
 import { FakeTransport, ManualScheduler, recordingLogger } from '../calls/testing';
 import type { PushOutcome, PushPayload, PushSender } from '@twring/push';
 import { PlannedRings } from '../ring/planned';
@@ -82,6 +83,8 @@ export interface ConnectorGateway {
     transports: FakeTransport[];
     scheduler: ManualScheduler;
     stt: FakeSttProvider;
+    tts: FakeTtsProvider;
+    logger: ReturnType<typeof recordingLogger>;
   };
   /** With `ring`: rings, devices, and invites (ADR-024) on a manual clock with a fake push. */
   ring?: {
@@ -241,6 +244,8 @@ export async function startConnectorGateway(
     const scheduler = new ManualScheduler();
     const transports: FakeTransport[] = [];
     const stt = new FakeSttProvider();
+    const tts = new FakeTtsProvider();
+    const logger = recordingLogger();
     const daily = new DailyLimits(
       new MemoryCollection<DailyUsageRow>(),
       options.calls.allowance ?? { callSeconds: 0, calls: 0 },
@@ -262,7 +267,7 @@ export async function startConnectorGateway(
         transports.push(transport);
         return transport;
       },
-      voice: { stt, tts: new FakeTtsProvider() },
+      voice: { stt, tts },
       history: stores.history,
       onCallStarted: ({ ownerId, agentId }) => {
         threads?.service.callStarted(ownerId, agentId);
@@ -272,10 +277,16 @@ export async function startConnectorGateway(
         afterCall?.jobs.callOver(call);
         ring?.service.callEnded(call.ownerId, call.agentId);
       },
+      workReach: createWorkReach({
+        ...threadAgentAccess(stores, policy, hub, shared),
+        agents: stores.agents,
+        threads: () => threads?.service,
+        ring: () => ring!.service,
+      }),
       scheduler,
-      logger: recordingLogger(),
+      logger,
     });
-    calls = { registry, daily, transports, scheduler, stt };
+    calls = { registry, daily, transports, scheduler, stt, tts, logger };
   }
   if (options.ring !== undefined) {
     const scheduler = calls?.scheduler ?? new ManualScheduler();
