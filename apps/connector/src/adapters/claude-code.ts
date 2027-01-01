@@ -205,7 +205,7 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
   private resume: string | undefined;
   private sessionId: string | undefined;
   private newSession = false;
-  /** The next turn carries the work line's instructions: this process continues a session. */
+  /** The next turn carries the work line's instructions: the session's system prompt may not. */
   private tellWorkLine = false;
 
   constructor(private readonly options: ClaudeCodeOptions) {
@@ -234,10 +234,9 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     // never hear of the work list (seen with 2.1.332).
     const work =
       this.tellWorkLine && options?.sealed !== true ? this.options.workLine?.() : undefined;
-    if (work !== undefined) {
-      this.tellWorkLine = false;
-      text = `${text}\n\n[Note from Twring, not from your owner: answer only what stands above it. ${workLineInstructions(work)}]`;
-    }
+    const note =
+      work &&
+      `[Note from Twring, not from your owner: answer only what stands above it. ${workLineInstructions(work)}]`;
     const turn: Turn = {
       queue: new EventQueue(),
       blocks: new Map(),
@@ -259,7 +258,9 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     try {
       content =
         files.length === 0
-          ? text
+          ? note === undefined
+            ? text
+            : `${text}\n\n${note}`
           : [
               { type: 'text', text: prompt },
               ...(await Promise.all(
@@ -272,6 +273,7 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
                   },
                 })),
               )),
+              ...(note === undefined ? [] : [{ type: 'text', text: note }]),
             ];
     } catch (error) {
       signal.removeEventListener('abort', onAbort);
@@ -289,6 +291,8 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     } finally {
       signal.removeEventListener('abort', onAbort);
       clearTimeout(turn.interruptTimer);
+      // A turn cut off may not stay in the conversation: then the next one says it again.
+      if (note !== undefined && !turn.cancelling) this.tellWorkLine = false;
       if (this.turn === turn) this.turn = null;
     }
   }
@@ -343,7 +347,8 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
       cwd: this.options.cwd,
     });
     this.child = child;
-    this.tellWorkLine = this.resume !== undefined && scope === undefined;
+    // Also one that starts with a private turn: its system prompt has no work list.
+    this.tellWorkLine = scope === undefined && (this.resume !== undefined || sealed);
     child.stdin.on('error', () => undefined);
     child.stderr.resume();
     readLines(

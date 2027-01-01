@@ -132,7 +132,7 @@ export function workLineInstructions(work: WorkLine): string {
     (work.afterCall
       ? ' You can take on a job for after the call: write its line, and once the call ends Twring sends you a message to start it. ' +
         'This is new: it holds even if you said earlier in this conversation that you cannot work or start anything after a call. ' +
-        'Only for what they ask from now on: do not bring up or take on earlier requests by yourself.'
+        'Only for what they ask from now on: do not bring up or take on earlier requests by yourself, unless Twring gives you one.'
       : '')
   );
 }

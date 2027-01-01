@@ -194,7 +194,7 @@ TASKS_NOTE = (
     "reply, write it down with twring_task in the same turn, then start. You can also take on a job for "
     "after the call, even if you said earlier that you cannot: write it down, and Twring may give it "
     "back to you once the call ends. Only for what they ask from now on: do not bring up or take on "
-    "earlier requests by yourself. Don't mention this note.]"
+    "earlier requests by yourself, unless Twring gives you one. Don't mention this note.]"
 )
 # Words of CALL_HINT that a conversation from before the jobs after a call does not have.
 AFTER_CALL_WORDS = "Twring may give you the jobs"

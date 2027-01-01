@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -42,12 +42,14 @@ export function workTag(dir: string): string {
   };
   const known = saved();
   if (known !== undefined) return known;
+  rmSync(path, { force: true }); // damaged
   const tag = Array.from(randomBytes(4), (byte) => BASE32[byte & 31]).join('');
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(path, `${tag}\n`, { mode: 0o600 });
+    writeFileSync(path, `${tag}\n`, { mode: 0o600, flag: 'wx' });
   } catch {
-    // A folder that cannot be written is not a reason to stop calls: the code is good for this run.
+    // Another copy made it just now, or the folder cannot be written: then it is good for this run.
+    return saved() ?? tag;
   }
   return tag;
 }

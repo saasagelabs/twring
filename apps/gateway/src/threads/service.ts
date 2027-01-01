@@ -3003,7 +3003,7 @@ export class ThreadService {
         run.requeued = true;
       } else {
         errorCode = isAdapterError(error) ? error.code : 'agent_failed';
-        lineLost = sent;
+        lineLost = sent && isAdapterError(error);
       }
     } finally {
       run.open = false;

@@ -202,6 +202,7 @@ describe('claude-code adapter', () => {
     { name: 'a continued session', resume: 'old', scope: undefined, sealed: false, told: true },
     { name: 'a new session', resume: undefined, scope: undefined, sealed: false, told: false },
     { name: 'a team member', resume: 'old', scope: 'a'.repeat(32), sealed: false, told: false },
+    { name: 'a new private turn', resume: undefined, scope: undefined, sealed: true, told: false },
     { name: 'a private turn', resume: 'old', scope: undefined, sealed: true, told: false },
   ])('tells $name of the work list in the turn: $told', async ({ resume, scope, sealed, told }) => {
     const { spawn, spawned } = fakeSpawner();
@@ -214,8 +215,10 @@ describe('claude-code adapter', () => {
       ...(scope !== undefined && { scope }),
       workLine: () => ({ tag: 'k3x7', afterCall: true }),
     });
-    const turn = async (text: string) => {
-      const events = collect(adapter.sendTurn(text, new AbortController().signal, { sealed }));
+    const turn = async (text: string, hidden = sealed) => {
+      const events = collect(
+        adapter.sendTurn(text, new AbortController().signal, { sealed: hidden }),
+      );
       const child = await spawned[0]!;
       if (text === 'one') {
         const init = await child.next((m) => m.type === 'control_request');
@@ -238,9 +241,54 @@ describe('claude-code adapter', () => {
     } else {
       expect(first).toBe('one');
     }
-    // Once for each process.
-    expect(await turn('two')).toBe('two');
+    // Once for each process; a private first turn leaves it for the next one.
+    if (sealed) expect(await turn('two', false)).toContain('⟪work k3x7 short-name working:');
+    else expect(await turn('two')).toBe('two');
+    expect(await turn('three')).toBe('three');
     adapter.close();
+  });
+
+  it('puts the note after the files, and again when the turn was cut off', async () => {
+    const temp = await testFiles();
+    const { spawn, spawned } = fakeSpawner();
+    const adapter = new ClaudeCodeAdapter({
+      command: 'claude',
+      cwd: '/work',
+      tools: READ_ONLY_TOOLS,
+      spawn,
+      resume: 'old',
+      workLine: () => ({ tag: 'k3x7', afterCall: true }),
+    });
+    const abort = new AbortController();
+    const files = [await temp.make('note.txt', 'text/plain')];
+    try {
+      const cut = collect(adapter.sendTurn('look', abort.signal, { files }));
+      const child = await spawned[0]!;
+      const init = await child.next((m) => m.type === 'control_request');
+      child.out({
+        type: 'control_response',
+        response: { subtype: 'success', request_id: init.request_id },
+      });
+      const user = await child.next((m) => m.type === 'user');
+      const content = (user.message as { content: { text: string }[] }).content;
+      expect(content[0]!.text).toBe(`look\nSaved on this computer: ${files[0]!.path}`);
+      expect(content.at(-1)!.text).toMatch(/^\[Note from Twring/);
+      abort.abort();
+      child.out({ type: 'result', subtype: 'success' });
+      await cut;
+      const again = collect(adapter.sendTurn('hi', new AbortController().signal));
+      const next = await child.next(
+        (m) =>
+          m.type === 'user' &&
+          String((m.message as { content: unknown }).content).startsWith('hi\n\n[Note'),
+      );
+      expect(next).toBeDefined();
+      child.out({ type: 'result', subtype: 'success' });
+      await again;
+    } finally {
+      adapter.close();
+      await temp.cleanup();
+    }
   });
 
   it('captures a valid init session id and ignores invalid ids', async () => {
