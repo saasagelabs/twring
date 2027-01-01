@@ -2,6 +2,7 @@
 // structured FAQ must say exactly what its visible FAQ says (search and answer engines quote it).
 // Every page in the sitemap must exist.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const SITE = 'apps/site';
@@ -115,6 +116,16 @@ const pricing = readFileSync(path.join(SITE, 'pricing', 'index.html'), 'utf8');
 for (const [price] of pricing.matchAll(/(\$)\s?[0-9][0-9,]*(\.[0-9]+)?/g)) {
   if (!PRICES.has(price)) fail(`pricing/index.html: ${price} is not an approved price.`);
 }
+
+// The join page's code is drawn into the page: it must be the one for this address.
+const APP_LINK = 'https://twring.com/join/#app';
+const { renderSVG } = createRequire(path.resolve('apps/connector/package.json'))('uqr');
+if (
+  !readFileSync(path.join(SITE, 'join', 'index.html'), 'utf8').includes(
+    `>${renderSVG(APP_LINK, { border: 4 })}</div>`,
+  )
+)
+  fail(`join/index.html: the QR code is not the one for ${APP_LINK}.`);
 
 const sitemap = readFileSync(path.join(SITE, 'sitemap.xml'), 'utf8');
 for (const [, loc] of sitemap.matchAll(/<loc>https:\/\/twring\.com\/([^<]*)<\/loc>/g)) {
