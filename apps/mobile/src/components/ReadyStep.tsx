@@ -85,7 +85,9 @@ export function ReadyStep({
             <PrimaryButton label={testLabel} disabled={sending} onPress={startTest} />
           )}
           {actions.quiet.includes('test') && (
-            <TextButton label={testLabel} disabled={sending} onPress={startTest} />
+            <View style={styles.quiet}>
+              <TextButton label={testLabel} disabled={sending} onPress={startTest} />
+            </View>
           )}
         </View>
       }
@@ -134,4 +136,5 @@ const styles = StyleSheet.create({
   logo: { borderWidth: 2, borderRadius: 34, padding: 6, boxShadow: glow.card },
   card: { gap: space.sm, borderWidth: 1, borderRadius: radius.card, padding: 18 },
   footer: { gap: space.sm },
+  quiet: { alignItems: 'center' },
 });
