@@ -156,9 +156,12 @@ describe('relay client', () => {
     const statuses: RelayStatus[] = [];
     const c = client(url, statuses);
     c.start();
+    expect(c.ready).toBe(false);
     await waitFor(() => c.supports(SEALED_WORKING_FEATURE));
+    expect(c.ready).toBe(true);
     await waitFor(() => connections === 2);
     expect(c.supports(SEALED_WORKING_FEATURE)).toBe(false);
+    expect(c.ready).toBe(false);
   });
   it('sends no working frame between reconnect and ready', async () => {
     let connections = 0;

@@ -98,6 +98,7 @@ export class RelayClient {
   >();
   private stopped = false;
   private features = new Set<string>();
+  private isReady = false;
   private readonly stopController = new AbortController();
   private attempt = 0;
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -119,6 +120,11 @@ export class RelayClient {
     return [...this.sessions.values()].some(
       (open) => open.agent === agentId && open.scope === scope,
     );
+  }
+
+  /** The gateway has said ready on this link, so `supports` is known. */
+  get ready(): boolean {
+    return this.isReady;
   }
 
   supports(feature: string): boolean {
@@ -198,6 +204,7 @@ export class RelayClient {
       this.ws = null;
       // The next gateway may be older: until its ready, assume it supports nothing new.
       this.features = new Set();
+      this.isReady = false;
       clearTimeout(this.silenceTimer);
       this.closeSessions('link');
       if (code === RELAY_CLOSE.revoked) fatal = 'revoked';
@@ -220,6 +227,7 @@ export class RelayClient {
       case 'connector.ready':
         this.attempt = 0;
         this.features = new Set(frame.features ?? []);
+        this.isReady = true;
         this.options.onStatus?.({ kind: 'connected', name: frame.name });
         return;
       case 'channel.open': {

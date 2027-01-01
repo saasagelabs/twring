@@ -274,6 +274,8 @@ AWAIT_ANSWER_S = 600.0
 #: A reply this short, this soon after the hang-up, that no tool worked for is the end of the talk.
 PARTING_CHARS = 80
 PARTING_S = 10.0
+#: A caller who waited this long without a word before hanging up wants even a short, quick answer.
+SILENT_WAIT_S = 15.0
 #: How long fetching all the files of one turn may take before Hermes gets the turn without the rest.
 OPEN_FILES_S = 150.0
 #: How long a scheduled job sent without the gateway may spend uploading its files: Hermes gives the
@@ -741,6 +743,9 @@ class TwringAdapter(BasePlatformAdapter):
         if key not in self._orphan_text:  # not after a dropped link, or a second time
             self._orphan_text[key] = ""
             turn.hung_up_at = asyncio.get_running_loop().time()
+            turn.waited = (
+                not turn.answered and turn.came_at is not None and turn.hung_up_at - turn.came_at >= SILENT_WAIT_S
+            )
 
     async def _on_turn_cancel(self, channel: str, message: dict[str, Any]) -> None:
         """Twring cancels a running turn only when the owner's next turn replaces it (`superseded`;
@@ -1232,6 +1237,7 @@ class TwringAdapter(BasePlatformAdapter):
         surface = "text" if message.get("surface") == "text" else "call"
         turn = TurnState(channel, turn_id, surface)
         turn.arrival = next(self._arrivals)
+        turn.came_at = asyncio.get_running_loop().time()
         turn.asked_on = self._call_ids.get(channel)
         turn.takes_detail = (
             surface == "text" and self._server_takes_detail and says(message.get("app_features"), APPROVAL_DETAIL)
@@ -1649,6 +1655,10 @@ class TwringAdapter(BasePlatformAdapter):
                 text, answered = "", live
             if text.strip() and status == "completed":
                 posted = (await self._post_kept(key, turn, text))[0]
+            elif text.strip() and status == "failed" and turn.surface == "call":
+                # What the work had brought before it failed. Hermes tells the owner itself that it
+                # failed, in a message of its own right after this.
+                posted = (await self._post_kept(key, turn, text, may_ring=False))[0]
             self._unsure.pop(key, None)
         else:
             await self._emit(turn, turn.finish(status))
@@ -1722,24 +1732,29 @@ class TwringAdapter(BasePlatformAdapter):
 
     def _is_parting(self, turn: TurnState, text: str) -> bool:
         """Whether an answer after the hang-up only ends the talk ("Fair enough, no rush."): a
-        message in the chat, not worth a ring. Anything Hermes worked on, or that is not certain, rings."""
+        message in the chat, not worth a ring. Anything Hermes worked on, that the caller had long
+        waited for, or that is not certain, rings."""
         if turn.hung_up_at is None:
             return False
         after = asyncio.get_running_loop().time() - turn.hung_up_at
         size = len(text.strip())
-        parting = _TOOL_HOOKS and not turn.worked and after < PARTING_S and size < PARTING_CHARS
+        worked = turn.worked or turn.waited
+        parting = _TOOL_HOOKS and not worked and after < PARTING_S and size < PARTING_CHARS
         logger.info(
             "Twring: answer of %d chars %.1f s after the hang-up (worked: %s): %s",
-            size, after, turn.worked, "message" if parting else "may ring",
+            size, after, worked, "message" if parting else "may ring",
         )
         return parting
 
-    async def _post_kept(self, key: str, turn: TurnState, kept: str) -> tuple[Optional[Posted], str]:
+    async def _post_kept(
+        self, key: str, turn: TurnState, kept: str, *, may_ring: bool = True
+    ) -> tuple[Optional[Posted], str]:
         """Posts reply text kept for the turn `key`; returns the message and the text still to post
         (all of `kept`, or what follows the part Twring confirmed). Text whose first try got no
         answer goes again under its own idempotency key, apart from what was added since, so the
         owner never reads it twice."""
-        origin = "call_turn" if turn.surface == "call" and not self._is_parting(turn, kept) else "text_turn"
+        rings = may_ring and turn.surface == "call" and not self._is_parting(turn, kept)
+        origin = "call_turn" if rings else "text_turn"
         start, sent_as, origin = self._unsure.pop(key, None) or (kept, uuid.uuid4().hex, origin)
         posted = await self._post_result(turn, start.strip(), sent_as, origin)
         if posted is None:
