@@ -8,6 +8,7 @@ import concurrent.futures
 import contextlib
 import importlib.util
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -392,7 +393,10 @@ async def test_a_failed_run_of_another_chat_marks_nothing(linked, hooks, call_re
     adapter, fake, events = linked
     event = await hang_up_before_a_word(adapter, fake, events, "c1")
     await call_hook(hooks, "pre_tool_call", tool_name="terminal", args={}, tool_call_id="c1")
-    await call_hook(hooks, "on_session_end", platform="telegram", completed=False, failed=True)
+    other = SimpleNamespace(
+        message_id=event.message_id, source=SimpleNamespace(platform=SimpleNamespace(value="telegram"))
+    )
+    await run_ends(hooks, other, completed=False, failed=True)
     await adapter.send("owner", "11 GB are free.")
     await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
     assert call_results == [("11 GB are free.", "call_turn", "c1")]
@@ -410,6 +414,25 @@ async def test_hermes_status_notes_are_never_part_of_an_answer(linked, call_resu
     await adapter.send("owner", "It is 9:15.")
     await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
     assert call_results == [("It is 9:15.", "call_turn", "c1")]
+
+
+async def test_a_hermes_warning_is_a_quiet_chat_message(linked, monkeypatch):
+    sent = []
+
+    async def fake_deliver(http, server, token, content, *, ring, exact):
+        sent.append((content, ring))
+        return {"success": True, "message_id": "m"}
+
+    monkeypatch.setattr(twring, "deliver", fake_deliver)
+    adapter, fake, events = linked
+    event = await turn(fake, events, "Go on", turn_id="t70")
+    await adapter.on_processing_start(event)
+    for key in ("s:run:1:warn", "warn", "s:run:1:lifecycle"):
+        assert (await adapter.send_or_update_status("owner", key, f"note {key}")).success
+    assert sent == [("note s:run:1:warn", False), ("note warn", False)]
+    await adapter.send("owner", "Done.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert not any("note" in str(frame) for frame in fake.agent_frames())
 
 
 async def test_work_the_owner_stopped_says_nothing_after_the_call(linked, call_results):
@@ -3508,7 +3531,7 @@ async def test_work_that_outlives_its_call_is_not_stopped_by_a_new_conversation(
     adapter, fake, events = linked
     kept = []
 
-    async def post(key, turn, text):
+    async def post(key, turn, text, may_ring=True):
         kept.append(text)
         return None, ""
 

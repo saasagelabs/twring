@@ -1723,6 +1723,7 @@ class TwringAdapter(BasePlatformAdapter):
             self._own_ids.clear()
         if len(self._stopped) > 200:
             self._stopped.clear()
+        self._failed.intersection_update(self._turns)
 
     async def _deliver_text(self, turn: TurnState, delta: str) -> bool:
         """Whether `delta` went out on the turn, not kept for later."""
@@ -1863,8 +1864,12 @@ class TwringAdapter(BasePlatformAdapter):
     ) -> SendResult:
         """Hermes's notes about its own running ("Waiting for network...", "Retry recovered..."), which it
         sends here when an adapter has this method, else as ordinary text. Never part of an answer: one
-        was the first thing a caller heard when Hermes rang back with a result."""
+        was the first thing a caller heard when Hermes rang back with a result. A warning (the key ends in
+        the kind, `...:warn`), such as a conversation too long to go on, is a quiet message in the chat."""
+        if str(status_key or "").rsplit(":", 1)[-1] == "warn":
+            return await self._deliver_proactive(content)
         logger.info("Twring: kept Hermes's status note of %d chars off the phone", len(content or ""))
+        logger.debug("Twring: that status note: %s", content)
         return SendResult(success=True)
 
     async def _deliver_proactive(self, content: str, metadata: Optional[dict] = None) -> SendResult:

@@ -939,8 +939,9 @@ so it continues from there without repeating it.
     A server without messages still drops it: there is no ring over a call.
   - While the link is down a result waits in the connector's outbox until the next `connector.ready`.
   - In the Hermes plugin, Hermes itself tells the owner when a run fails, so the plugin adds no line:
-    it only saves the words a failed run had brought. A failure that Hermes words as its answer looks
-    like any answer to the plugin, and may ring.
+    it only saves the words a failed run had brought. A failure that Hermes words as its answer is
+    told apart by its `on_session_end` hook (`failed`) and is a message too. Hermes's status notes
+    ("Waiting for network") are never part of an answer.
 
 ---
 
