@@ -103,6 +103,12 @@ export function apiErrorCopy(
         message: 'The message you replied to is gone. Send yours without the reply.',
         retryable: false,
       });
+    case 'voice_note_empty':
+      return withDetail({
+        message:
+          'No words were heard in this voice note. Record it again, or check Language you speak in Settings.',
+        retryable: false,
+      });
     case 'not_starrable':
       return withDetail({ message: "This message can't be starred.", retryable: false });
     case 'message_in_progress':

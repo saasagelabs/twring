@@ -537,6 +537,7 @@ describe('a stuck message after a restart', () => {
       'too_long',
       'file_too_large',
       'unsupported_file_type',
+      'voice_note_empty',
     ]) {
       expect(canRetry({ errorCode: code })).toBe(false);
     }

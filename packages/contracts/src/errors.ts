@@ -117,6 +117,11 @@ export const errorCodeSchema = z.enum([
   'thread_queue_full',
   /** A reply named a message that is not in this chat (deleted, or never there) (400). */
   'reply_to_not_found',
+  /**
+   * No words were heard in a voice note; the same recording will not do better (400). Only to an
+   * app that announces VOICE_NOTE_EMPTY_FEATURE; older apps get `bad_request`.
+   */
+  'voice_note_empty',
   /** A message cannot be deleted while its agent is still answering it; stop it first (409). */
   'message_in_progress',
   /** Only a typed or written message of a chat that is not private takes a star (409, ADR-076). */

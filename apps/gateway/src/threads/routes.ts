@@ -25,6 +25,7 @@ import {
   threadListResponseSchema,
   threadMessageIdSchema,
   threadMessageSchema,
+  VOICE_NOTE_EMPTY_FEATURE,
   voiceNoteQuerySchema,
   type ThreadMessage,
 } from '@twring/contracts';
@@ -258,7 +259,14 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     if (refusal) return error(reply, refusal.status, refusal.code, refusal.message);
     if (cause instanceof PrerecordedTranscriptionError)
       return cause.code === 'empty'
-        ? error(reply, 400, 'bad_request', "Couldn't hear anything in that voice note.")
+        ? error(
+            reply,
+            400,
+            clientFeatures(reply.request.headers).has(VOICE_NOTE_EMPTY_FEATURE)
+              ? 'voice_note_empty'
+              : 'bad_request',
+            "Couldn't hear anything in that voice note.",
+          )
         : error(
             reply,
             502,
@@ -648,6 +656,17 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
           created = result.created;
           return reply.code(created ? 201 : 200).send(messageBody(request, result.message));
         } catch (cause) {
+          // Why a note was refused, for the log: its size and length tell a silent recording.
+          if (cause instanceof PrerecordedTranscriptionError && cause.code === 'empty')
+            request.log.warn(
+              {
+                event: 'voice_note_empty',
+                language: language ?? 'en',
+                duration_ms: durationMs,
+                bytes: request.body.length,
+              },
+              'no words heard in a voice note',
+            );
           return sendFailure(reply, cause);
         } finally {
           if (!created) {

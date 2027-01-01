@@ -415,6 +415,24 @@ describe('voice notes: failures', () => {
     expect(await s.list()).toHaveLength(0);
   });
 
+  it('an app that knows the code is told no words were heard; an older one as before', async () => {
+    const s = await setup({ transcribe: () => Promise.resolve('') });
+    const send = async (features?: string) =>
+      (
+        await s.app.inject({
+          method: 'POST',
+          url: `/v1/agents/${s.agentId}/voice-notes?client_id=${randomUUID()}&duration_ms=5000`,
+          headers: {
+            'content-type': 'audio/mp4',
+            ...(features !== undefined && { 'x-twring-features': features }),
+          },
+          payload: Buffer.from('note'),
+        })
+      ).json<{ error: { code: string } }>().error.code;
+    expect(await send('voice_note_empty')).toBe('voice_note_empty');
+    expect(await send()).toBe('bad_request');
+  });
+
   it('a provider failure is 502, nothing is stored, and the same client_id can retry', async () => {
     const s = await setup();
     const id = randomUUID();

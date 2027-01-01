@@ -40,10 +40,10 @@ describe('private chats in the api client', () => {
     await api.listThreads();
     await api.listMessages(AGENT_ID);
     expect(headers(0)['x-twring-features']).toBe(
-      'sealed_chat,approval_detail,office_files,choices,stars',
+      'sealed_chat,approval_detail,office_files,choices,stars,voice_note_empty',
     );
     expect(headers(1)['x-twring-features']).toBe(
-      'sealed_chat,approval_detail,office_files,choices,stars',
+      'sealed_chat,approval_detail,office_files,choices,stars,voice_note_empty',
     );
   });
 
@@ -77,7 +77,7 @@ describe('private chats in the api client', () => {
     expect(calls[0]?.init.method).toBe('PUT');
     expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ on: true });
     expect(headers(0)['x-twring-features']).toBe(
-      'sealed_chat,approval_detail,office_files,choices,stars',
+      'sealed_chat,approval_detail,office_files,choices,stars,voice_note_empty',
     );
   });
 

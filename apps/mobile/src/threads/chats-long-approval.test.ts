@@ -78,7 +78,8 @@ describe('long approvals', () => {
     await start();
     expect(sockets.at(-1)?.headers()).toEqual({
       authorization: 'Bearer t',
-      'x-twring-features': 'sealed_chat,approval_detail,office_files,choices,stars',
+      'x-twring-features':
+        'sealed_chat,approval_detail,office_files,choices,stars,voice_note_empty',
     });
   });
 

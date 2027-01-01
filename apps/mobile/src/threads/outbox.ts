@@ -159,6 +159,8 @@ const NOT_RETRYABLE: ReadonlySet<string> = new Set([
   'file_too_large',
   'unsupported_file_type',
   'private_office_file',
+  // The same recording would be heard the same way: record it again.
+  'voice_note_empty',
 ]);
 
 /**

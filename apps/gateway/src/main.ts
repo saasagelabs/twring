@@ -1131,11 +1131,25 @@ if (sendEmail && env.WAITLIST_NOTIFY_TO) {
 // person's own Deepgram key.
 const deepgramNotes =
   deepgram || xaiKey !== undefined
-    ? createPrerecordedTranscriber(deepgram?.apiKey ?? '', fetch, undefined, (status) =>
-        notifyLog.warn(
-          { event: 'voice_note_keyterms_refused', status },
-          'voice note words refused by the provider; transcribed without them',
-        ),
+    ? createPrerecordedTranscriber(
+        deepgram?.apiKey ?? '',
+        fetch,
+        undefined,
+        (status) =>
+          notifyLog.warn(
+            { event: 'voice_note_keyterms_refused', status },
+            'voice note words refused by the provider; transcribed without them',
+          ),
+        (heard) =>
+          notifyLog.info(
+            {
+              event: 'voice_note_heard_again',
+              language: heard.first,
+              first_empty: heard.firstEmpty,
+              used: heard.used,
+            },
+            'voice note heard again in other languages',
+          ),
       )
     : undefined;
 // Voice notes on Twring's key fall back like calls (ADR-056): backup key, then Cartesia batch.

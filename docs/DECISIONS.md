@@ -3752,3 +3752,23 @@ not do it after the hang-up, because nothing starts it again. Both belong in Twr
 
 **Rollback.** Set `AFTER_CALL_JOBS_ENABLED=false` or `WORK_LINE_ENABLED=false` and restart. The `after_call_asks` table is
 new, so an older gateway works with the file, and shows the messages as ordinary ones.
+
+## ADR-085: A voice note is heard again when the chosen language does not fit (2027-01-02)
+
+**Context.** 13% of voice notes on the live server were refused because no words were heard, and for most of those people
+none ever worked. A voice note is heard in the chosen language, English until someone chooses. On synthetic speech, Spanish,
+Portuguese, Russian, Arabic, Chinese and Tamil heard as English came back empty, and others as a few wrong words that went
+to the agent.
+
+**Decision.**
+
+- When the first hearing is empty or under 0.95 sure, the same note is heard again by the same provider with the same
+  key, in `multi` and in Tamil at the same time.
+- A second hearing is used only when it is at least 0.9 sure and surer than the first. Otherwise the first one stands, and
+  an empty note is still refused: an agent acts on words, so a guess is worse than asking again.
+- The chosen language is not changed, and a sure first hearing costs no second request.
+- The log says that a note was heard again or had no words, with lengths and language codes, never the words.
+- An app that announces `voice_note_empty` gets that error code, says what to do, and offers Delete instead of Retry.
+
+**Consequences.** A note that needs it takes one more request time and is sent to Deepgram up to three times. Korean, and some
+short sentences, are still not heard without choosing the language. Notes heard with a person's own xAI key are as before.

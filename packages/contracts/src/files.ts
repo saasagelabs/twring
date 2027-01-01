@@ -33,6 +33,8 @@ export const OFFICE_MIME_TYPES = [
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ] as const satisfies readonly FileMimeType[];
+/** An app that says this (`x-twring-features`) knows the error code `voice_note_empty`. */
+export const VOICE_NOTE_EMPTY_FEATURE = 'voice_note_empty';
 /**
  * An app (`x-twring-features`) or a computer (`connector.hello`) that says this takes Word and Excel
  * files. One that does not never gets them: it would drop the whole page or turn.
