@@ -243,6 +243,14 @@ describe('NativeWsAdapter', () => {
     expect(turns[0]).not.toHaveProperty('surface');
     expect(turns[1]).toHaveProperty('surface', 'text');
   });
+  it.each([true, false, undefined])('tells what session.ready said of busy: %s', async (busy) => {
+    server = await startFakeNativeServer({ token: TOKEN, ...(busy !== undefined && { busy }) });
+    adapter = new NativeWsAdapter({ url: server.url, token: TOKEN });
+    expect(adapter.busy).toBeUndefined();
+    await adapter.connect(ctx, signal());
+    expect(adapter.busy).toBe(busy);
+  });
+
   it('sends delivery only when set', async () => {
     server = await startFakeNativeServer({ token: TOKEN, script: frames((id) => answer(id, [])) });
     adapter = new NativeWsAdapter({ url: server.url, token: TOKEN });

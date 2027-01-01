@@ -45,6 +45,8 @@ export interface FakeNativeServerOptions {
   /** How the agent answers `session.hello`. */
   handshake?: 'ok' | 'silent' | 'bad_protocol' | 'session_error';
   capabilities?: NativeSessionReady['capabilities'];
+  /** Sent in `session.ready` when set. */
+  busy?: boolean;
   script?: FakeTurnScript;
   /** Answer pings (default true); false lets tests exercise the pong timeout. */
   answerPings?: boolean;
@@ -157,6 +159,7 @@ export async function startFakeNativeServer(
               tools: true,
               resume: false,
             },
+            ...(options.busy !== undefined && { busy: options.busy }),
           });
       }
     }

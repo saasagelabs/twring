@@ -49,6 +49,7 @@ import { MemoryCollection, type Collection } from '../store/collection';
 import { createMemoryStores, type Stores } from '../store/repositories';
 import { FileBlobStore } from '../files/blobs';
 import { FileService } from '../files/service';
+import { AfterCallJobs } from '../threads/after-call-jobs';
 import { ThreadService } from '../threads/service';
 import { SqliteThreadStore } from '../threads/store';
 import { FakeSttProvider, FakeTtsProvider } from '../voice/testing';
@@ -93,6 +94,8 @@ export interface ConnectorGateway {
     plannedStore: PlannedRingRepository;
   };
   threads?: { service: ThreadService; store: SqliteThreadStore };
+  /** With `afterCallJobs`, on the calls' manual clock, and what it logged. */
+  afterCall?: { jobs: AfterCallJobs; logger: ReturnType<typeof recordingLogger> };
   /** Frames the thread service pushed to phone sockets, with the account they went to. */
   threadFrames: { userId: string; frame: ThreadSocketFrame }[];
   /** Private chat device keys (routes mounted only with `PRIVATE_CHATS_ENABLED` in `env`). */
@@ -166,6 +169,8 @@ export interface ConnectorGatewayOptions {
     writeRatePerMinute?: number;
     readRatePerMinute?: number;
     messagesPerDay?: number;
+    /** Gives an agent the jobs a call left open (ADR-084); needs `calls`. */
+    afterCallJobs?: boolean;
   };
   /** The Fastify logger (default off), e.g. a stream to assert no request logs an error. */
   logger?: FastifyServerOptions['logger'];
@@ -231,6 +236,7 @@ export async function startConnectorGateway(
   let calls: ConnectorGateway['calls'];
   let ring: ConnectorGateway['ring'];
   let threads: ConnectorGateway['threads'];
+  let afterCall: ConnectorGateway['afterCall'];
   if (options.calls !== undefined) {
     const scheduler = new ManualScheduler();
     const transports: FakeTransport[] = [];
@@ -262,7 +268,10 @@ export async function startConnectorGateway(
         threads?.service.callStarted(ownerId, agentId);
         ring?.planned?.callStarted(ownerId, agentId);
       },
-      onCallOver: ({ ownerId, agentId }) => ring?.service.callEnded(ownerId, agentId),
+      onCallOver: (call) => {
+        afterCall?.jobs.callOver(call);
+        ring?.service.callEnded(call.ownerId, call.agentId);
+      },
       scheduler,
       logger: recordingLogger(),
     });
@@ -338,6 +347,7 @@ export async function startConnectorGateway(
         calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
       callAgent: (userId, callId) => calls?.registry.callAgent(userId, callId),
       ...(ring && { ring: ring.service }),
+      chatGone: (userId, agentId) => afterCall?.jobs.forget(userId, agentId),
       notify: (userId, frame) => threadFrames.push({ userId, frame }),
       privateChats: privateChatAccess(env, hub),
       sweepIntervalMs: options.threads.sweepIntervalMs ?? 20,
@@ -348,6 +358,22 @@ export async function startConnectorGateway(
     await service.start();
     hub.setSealedReplyListener((from, frame) => void service.receiveSealed(from, frame));
     threads = { service, store };
+    if (options.threads.afterCallJobs === true && calls !== undefined) {
+      const { registry, scheduler } = calls;
+      const logger = recordingLogger();
+      const jobs = new AfterCallJobs({
+        ...threadAgentAccess(stores, policy, hub, shared),
+        threads: service,
+        agents: stores.agents,
+        ...(shared && { isShared: (record) => shared.isShared(record) }),
+        hasLiveCallToAgent: (userId, agentId) => registry.hasLiveCallToAgent(userId, agentId),
+        scheduler,
+        // The store runs on the real clock.
+        now: () => new Date(Date.now() + scheduler.now()),
+        logger,
+      });
+      afterCall = { jobs, logger };
+    }
     if (ring !== undefined && options.ring?.planned === 'on') {
       const { clock } = ring;
       ring.planned = new PlannedRings({
@@ -536,6 +562,7 @@ export async function startConnectorGateway(
     ...(calls !== undefined && { calls }),
     ...(ring !== undefined && { ring }),
     ...(threads !== undefined && { threads }),
+    ...(afterCall !== undefined && { afterCall }),
     threadFrames,
     send,
     pair,
@@ -567,6 +594,8 @@ export async function startConnectorGateway(
       await calls?.registry.shutdown();
       ring?.planned?.close();
       await ring?.planned?.idle();
+      afterCall?.jobs.close();
+      await afterCall?.jobs.idle();
       ring?.service.close();
       await app.close();
       await admin?.close();

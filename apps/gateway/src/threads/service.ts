@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
 import { isAdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import {
@@ -45,6 +45,13 @@ import type { AgentFactory } from '../calls/agents';
 import { stripHangupMarkers as stripStreamedMarkers } from '../conversation/controller';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { newInviteId, ownerUnavailable, type RingService } from '../ring/service';
+import {
+  AFTER_CALL_FAILED_TEXT,
+  AFTER_CALL_NOTE,
+  afterCallClientId,
+  afterCallText,
+  keyedUuid,
+} from './after-call-text';
 import { ApprovalDetails, detailDigest } from './approval-details';
 import { ApprovalRings, approvalLine } from './approval-rings';
 import { ChoiceCards, choiceLine, type ChoiceCard } from './choice-cards';
@@ -68,6 +75,12 @@ export interface DeliveredResult {
   ring?: MessageRing;
   created: boolean;
 }
+
+/** What came of giving an agent the jobs its calls left open (ADR-084). Only `sent` stored a message. */
+export type AfterCallSent =
+  | { kind: 'sent'; count: number }
+  /** `none`: no job is open any more, or the agent was asked before. */
+  | { kind: 'none' | 'private' | 'on_call' | 'offline' | 'moved_on' };
 
 /** How long a `soon` message may still ring after it was sent, however long a call goes on. */
 export const SOON_RING_GIVE_UP_MS = 30 * 60_000;
@@ -121,6 +134,8 @@ export interface ThreadServiceOptions {
   isFocused?: (userId: string, agentId: string) => boolean;
   /** Checks that a focused phone still answers before a push is skipped; falls back to `isFocused`. */
   confirmFocused?: (userId: string, agentId: string) => Promise<boolean>;
+  /** A chat's content is being deleted: one agent's, or all of this person's. Must not throw. */
+  chatGone?: (userId: string, agentId?: string) => void;
   /** `feature`: only to apps that said they have it. */
   notify(userId: string, frame: ThreadSocketFrame, feature?: string): void;
   log?: {
@@ -294,11 +309,7 @@ function firstSentence(text: string): string {
  * stores one message, and the phone's random client ids never collide with it.
  */
 function sealedPostClientId(userId: string, agentId: string, key: string): string {
-  const hex = createHash('sha256')
-    .update(`twring-sealed-post\0${userId}\0${agentId}\0${key}`)
-    .digest('hex');
-  const variant = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  return keyedUuid(`twring-sealed-post\0${userId}\0${agentId}\0${key}`);
 }
 
 export class ThreadService {
@@ -414,8 +425,16 @@ export class ThreadService {
         created: false,
       };
     this.upsert(userId, saved.message);
+    let afterCall = false;
     if (input.turnId) {
       const turn = await this.options.store.findUserMessageByTurn(userId, input.turnId);
+      // The connection or the server went away during the jobs of a call: still that call's work.
+      afterCall =
+        input.origin === 'text_turn' &&
+        turn?.kind === 'user_text' &&
+        turn.agent_id === agentId &&
+        turn.auto === 'after_call' &&
+        turn.status !== 'stopped';
       if (
         turn?.kind === 'user_text' &&
         turn.agent_id === agentId &&
@@ -430,7 +449,7 @@ export class ThreadService {
     const { delivery, why, ring } = await this.announceResult(userId, agentId, {
       messageId,
       text,
-      ring: input.origin === 'call_turn' && text.trim() !== '',
+      ring: (input.origin === 'call_turn' || afterCall) && text.trim() !== '',
       ...(input.urgency !== undefined && { urgency: input.urgency }),
       sessionRef: input.sessionRef,
       target: input.target,
@@ -1397,6 +1416,96 @@ export class ThreadService {
     return { tasks: await this.options.store.openTasks(userId, agentId) };
   }
 
+  /** Calls that ended after `since` and left jobs the agent was not asked about (ADR-084). */
+  callsLeftOpen(
+    since: Date,
+  ): { userId: string; agentId: string; callId: string; endedAt: string }[] {
+    return this.options.store.callsLeftOpen(since);
+  }
+
+  /** How many jobs of these calls the agent still has in hand and was not asked about (ADR-084). */
+  openAfterCall(userId: string, agentId: string, callIds: readonly string[]): number | 'private' {
+    const open = this.options.store.openAfterCall(userId, agentId, callIds);
+    return open.private ? 'private' : open.titles.length;
+  }
+
+  /**
+   * Gives the agent the jobs these calls left open, as one message from Twring in the chat (ADR-084).
+   * It then runs as a typed turn. `wanted` is asked last: false when something newer took over.
+   * Everything from there to the stored message happens at once, so no call, deletion or second
+   * request can come in between.
+   */
+  async sendAfterCall(
+    userId: string,
+    agentId: string,
+    callIds: readonly string[],
+    wanted: () => boolean,
+  ): Promise<AfterCallSent> {
+    return this.inSendOrder(userId, agentId, async () => {
+      const { store } = this.options;
+      const record = await this.options.agents.get(userId, agentId);
+      if (!record || record.protocol === 'mcp-app') return { kind: 'none' };
+      const canStart = await this.canStart(userId, agentId, record);
+      if (!wanted()) return { kind: 'moved_on' };
+      if (this.options.hasLiveCallToAgent(userId, agentId)) return { kind: 'on_call' };
+      if (this.options.agentStatus(userId, record) !== 'online') return { kind: 'offline' };
+      const open = store.openAfterCall(userId, agentId, callIds);
+      if (open.private) return { kind: 'private' };
+      const count = open.titles.length;
+      if (count === 0) return { kind: 'none' };
+      const ready = canStart && !this.running.has(keyOf(userId, agentId));
+      const message = store.appendAfterCall(userId, agentId, {
+        clientId: afterCallClientId(open.callIds),
+        text: afterCallText(open.titles),
+        status: ready ? 'sent' : 'queued',
+        callIds: open.callIds,
+      });
+      if (!message) return { kind: 'none' };
+      this.upsert(userId, message);
+      if (ready) this.launch(userId, agentId, record, message);
+      return { kind: 'sent', count };
+    });
+  }
+
+  /** The jobs of a call are done: the owner hears of it as of work finished after a call. */
+  private async announceAfterCall(
+    userId: string,
+    record: AgentRecord,
+    message: ThreadMessage,
+  ): Promise<void> {
+    if (message.kind !== 'agent_text') return;
+    try {
+      const endpoint = parseConnectorEndpoint(record.endpoint_url);
+      await this.announceResult(userId, record.id, {
+        messageId: message.id,
+        text: message.text,
+        ring: message.text.trim() !== '',
+        target: { agentName: record.name, ...endpoint },
+      });
+    } catch {
+      /* The answer is in the chat. */
+    }
+  }
+
+  /** The jobs of a call failed: a quiet message, never a ring. */
+  private async noteAfterCallFailed(
+    userId: string,
+    record: AgentRecord,
+    messageId: string,
+  ): Promise<void> {
+    try {
+      await this.deliverResult(userId, record.id, {
+        text: AFTER_CALL_FAILED_TEXT,
+        origin: 'agent',
+        urgency: 'normal',
+        idempotencyKey: `after-call-failed:${messageId}`,
+        target: { agentName: record.name },
+      });
+    } catch {
+      /* The message itself shows that it failed. */
+    }
+  }
+
   /** The owner takes a task off the list. The agent is not told, and its work goes on. */
   async removeTask(userId: string, agentId: string, taskId: string): Promise<boolean> {
     if (!(await this.options.store.removeTask(userId, agentId, taskId))) return false;
@@ -1520,10 +1629,21 @@ export class ThreadService {
       serverReadable?: true;
     },
   ): Promise<{ message: ThreadMessage; created: boolean }> {
-    const key = keyOf(userId, agentId);
     // Written while this question waited, even if a tap ends it before the message is stored.
-    const run = this.running.get(key);
+    const run = this.running.get(keyOf(userId, agentId));
     const question = this.choices.waiting(run);
+    return this.inSendOrder(userId, agentId, () =>
+      this.sendUnlocked(userId, agentId, input, run && question && { run, question }),
+    );
+  }
+
+  /** One message of a chat at a time. */
+  private async inSendOrder<T>(
+    userId: string,
+    agentId: string,
+    send: () => Promise<T>,
+  ): Promise<T> {
+    const key = keyOf(userId, agentId);
     const prior = this.sendLocks.get(key);
     let release!: () => void;
     const current = new Promise<void>((resolve) => {
@@ -1532,8 +1652,7 @@ export class ThreadService {
     this.sendLocks.set(key, current);
     await prior;
     try {
-      const seen = run && question && { run, question };
-      return await this.sendUnlocked(userId, agentId, input, seen);
+      return await send();
     } finally {
       if (this.sendLocks.get(key) === current) this.sendLocks.delete(key);
       release();
@@ -2255,6 +2374,7 @@ export class ThreadService {
   }
 
   async deleteAgent(userId: string, agentId: string): Promise<number> {
+    this.options.chatGone?.(userId, agentId);
     // Before the chat goes: a stopped ring leaves a card in it.
     await this.endAllAsking(userId, agentId);
     this.discard(userId, agentId);
@@ -2266,6 +2386,7 @@ export class ThreadService {
   }
 
   async deleteAllForUser(userId: string): Promise<number> {
+    this.options.chatGone?.(userId);
     // Before the chat goes: a stopped ring leaves a card in it.
     await this.endAllAsking(userId);
     this.heldTranscripts.deleteFor(userId);
@@ -2326,6 +2447,7 @@ export class ThreadService {
   }
 
   async clear(userId: string, agentId: string): Promise<number> {
+    this.options.chatGone?.(userId, agentId);
     // Before the chat goes: a stopped ring leaves a card in it.
     await this.endAllAsking(userId, agentId);
     this.discard(userId, agentId);
@@ -2637,6 +2759,7 @@ export class ThreadService {
           (file) =>
             `[Attached: ${file.name} (${fileLabels[file.mime_type]}, ${fileSize(file.size_bytes)})]`,
         ),
+        message.auto === 'after_call' ? `\n${AFTER_CALL_NOTE}` : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -2913,7 +3036,10 @@ export class ThreadService {
             });
             this.upsert(userId, saved);
             // The owner may have left the chat while the agent worked: tell them, as for a result.
-            if (status === 'answered') void this.notifyReply(userId, agentId, record.name, saved);
+            if (status === 'answered' && message.auto === 'after_call')
+              void this.announceAfterCall(userId, record, saved);
+            else if (status === 'answered')
+              void this.notifyReply(userId, agentId, record.name, saved);
           } catch {
             // The reply could not be saved: say so rather than report an answer that is not there.
             if (status === 'answered') {
@@ -2931,6 +3057,8 @@ export class ThreadService {
         } catch {
           // Left as is; the next start() marks anything still in flight as interrupted.
         }
+        if (status === 'failed' && message.auto === 'after_call')
+          void this.noteAfterCallFailed(userId, record, message.id);
         // The command's own messages must not take the running turn's Working line and Stop away.
         if (run.control) this.resendProgress(run);
       }

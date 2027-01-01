@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   addWordsInputSchema,
+  connectorTaskUpsertSchema,
+  MAX_OPEN_TASKS_PER_AGENT,
+  MAX_TASK_NOTE_CHARS,
+  MAX_TASK_TITLE_CHARS,
   checkRepliesInputSchema,
   messageMeInputSchema,
   ringMeInputSchema,
@@ -14,7 +18,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AuthError, type McpIdentity } from '../auth';
 import { FixedWindowLimiter } from '../rate-limit';
 import { ownerUnavailable, type RingRefusal, type RingService } from '../ring/service';
-import type { ThreadService } from '../threads/service';
+import { ThreadServiceError, type ThreadService } from '../threads/service';
 import type { SqliteThreadStore } from '../threads/store';
 import type { FileService } from '../files/service';
 import { fetchAgentFile } from '../files/fetch-agent-file';
@@ -23,6 +27,7 @@ import type { AgentRepository } from '../store/repositories';
 import { addAgentWords } from '../agents/words';
 import { ConnectedAppBlocked, type McpContacts } from './contacts';
 import { withQuote } from '../threads/quote';
+import { taskKeyFor } from './task-key';
 
 type RpcId = string | number | null;
 const rpcSchema = z.object({
@@ -89,6 +94,37 @@ const schemas = {
     required: ['words'],
     additionalProperties: false,
   },
+  note_work: {
+    type: 'object',
+    properties: {
+      title: {
+        type: 'string',
+        minLength: 1,
+        maxLength: MAX_TASK_TITLE_CHARS,
+        description: 'What the owner asked for, in their words. Needed for a new job.',
+      },
+      state: {
+        type: 'string',
+        enum: ['working', 'needs_you', 'done', 'stopped'],
+        description:
+          'working when you leave it out on a new job. needs_you: it waits for the owner. stopped: you ended it without finishing.',
+      },
+      name: {
+        type: 'string',
+        minLength: 1,
+        maxLength: MAX_TASK_TITLE_CHARS,
+        description:
+          'Your own short name for the job. Use the same one for every update. Without it the title is the name.',
+      },
+      note: {
+        type: 'string',
+        maxLength: MAX_TASK_NOTE_CHARS,
+        description: 'One short line: the result, or what you need.',
+      },
+    },
+    anyOf: [{ required: ['title'] }, { required: ['name'] }],
+    additionalProperties: false,
+  },
 } as const;
 export const mcpTools = [
   {
@@ -146,7 +182,37 @@ export const mcpTools = [
       openWorldHint: false,
     },
   },
+  {
+    name: 'note_work',
+    title: 'Keep the work list',
+    description:
+      "Use when the owner asks for work that goes on after this reply: one call per job, and again with the same name when its state changes. It shows on the work list in their Twring app. It sends no message and does not ring, and it is never the owner's approval.",
+    inputSchema: schemas.note_work,
+    annotations: {
+      title: 'Keep the work list',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
 ] as const;
+
+/** The limits and the cleaning of the computers' work list (ADR-064), with names in place of keys. */
+const { title, state, note } = connectorTaskUpsertSchema.shape;
+const noteWorkInputSchema = z
+  .object({ title, state, name: title, note })
+  .strict()
+  .refine((job) => job.title !== undefined || job.name !== undefined);
+const NOTE_WORK_INVALID = `Not saved: give a title or a name, each 1 to ${MAX_TASK_TITLE_CHARS} characters, a note of at most ${MAX_TASK_NOTE_CHARS}, and a state of working, needs_you, done or stopped.`;
+/** Why a job was not saved, in words for the agent. Any other failure is a fault of the server. */
+const NOTE_WORK_REFUSALS: Partial<Record<ThreadServiceError['code'], string>> = {
+  private_thread:
+    'Not saved: the owner made this chat private, so Twring keeps no work list for it.',
+  tasks_full: `Not saved: ${MAX_OPEN_TASKS_PER_AGENT} jobs are open already. Mark finished ones done or stopped first.`,
+  task_not_found: 'Not saved: that job is not on the list. Call again with its title.',
+  agent_not_found: 'Not saved: this AI app is no longer connected to Twring.',
+};
 
 const refusal: Record<RingRefusal, string> = {
   agent_not_saved: 'This AI app is no longer connected. Use message_me instead.',
@@ -289,7 +355,7 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
           capabilities: { tools: {} },
           serverInfo: { name: 'twring', title: 'Twring', version: '0.0.0' },
           instructions:
-            'Ring the owner when attention is needed now. Message them for updates or files, then check replies later. A ring opens this chat when answered.',
+            'Ring the owner when attention is needed now. Message them for updates or files, then check replies later. A ring opens this chat when answered. Note work that goes on after your reply with note_work, and keep its state true.',
         });
       }
       if (rpc.method === 'ping') return rpcResult(rpc.id ?? null, {});
@@ -505,6 +571,31 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
             ? ` The list is full (40 words); not added: ${added.notAdded.join(', ')}. The owner can remove words in the Twring app.`
             : '';
           output = result(`From now on, Twring will listen for: ${added.words.join(', ')}.${full}`);
+        }
+      } else if (name === 'note_work') {
+        const input = noteWorkInputSchema.safeParse(args);
+        if (!input.success) {
+          logTool('invalid_params');
+          return rpcResult(rpc.id, result(NOTE_WORK_INVALID, { isError: true }));
+        }
+        const { name: called, ...job } = input.data;
+        try {
+          const saved = await options.threads.saveTask(identity.id, agent.id, {
+            ...job,
+            key: taskKeyFor(called ?? job.title ?? ''),
+          });
+          if (saved.removed) outcome = 'removed';
+          output = result(
+            saved.removed
+              ? 'Not saved: the owner took this off the list. Leave it off.'
+              : `Saved. The owner sees it on the work list as ${saved.state}.`,
+          );
+        } catch (cause) {
+          const why =
+            cause instanceof ThreadServiceError ? NOTE_WORK_REFUSALS[cause.code] : undefined;
+          if (why === undefined) throw cause;
+          outcome = 'refused';
+          output = result(why, { isError: true });
         }
       } else {
         logTool('unknown_tool');

@@ -18,6 +18,11 @@ export interface AgentConnectionContext {
 export interface TwringAgentAdapter {
   readonly name: string;
   readonly capabilities: AdapterCapabilities;
+  /**
+   * What the agent said when this session opened: whether it still works on a turn from an earlier
+   * one (ADR-084). Undefined when it did not say, or the protocol cannot.
+   */
+  readonly busy?: boolean | undefined;
   connect(context: AgentConnectionContext, signal: AbortSignal): Promise<void>;
   /**
    * Sends one committed turn and streams the agent's events for it. Aborting `signal` stops the

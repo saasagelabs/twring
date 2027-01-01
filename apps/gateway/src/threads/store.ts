@@ -202,6 +202,8 @@ function cutText(text: string): { text: string; cut: boolean } {
 
 /** Starred messages kept past the per-thread message cap. */
 const KEPT_STARS = 500;
+/** How long a call is known as dealt with; only a restart within half an hour asks (ADR-084). */
+const AFTER_CALL_ASKS_KEPT_MS = 24 * 60 * 60_000;
 
 export class SqliteThreadStore {
   private readonly db: DatabaseSync;
@@ -268,6 +270,12 @@ export class SqliteThreadStore {
       CREATE TABLE IF NOT EXISTS message_stars(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
         user_id TEXT NOT NULL, thread_id TEXT NOT NULL, created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS message_stars_list ON message_stars(thread_id, created_at, message_id);
+    `);
+    // Calls whose open jobs the agent was asked to do (ADR-084): each at most once, also when the
+    // message itself is deleted. Rows go with their thread, also when an older server deletes it.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS after_call_asks(thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        call_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(thread_id, call_id));
     `);
     this.starOf = this.db.prepare('SELECT 1 FROM message_stars WHERE message_id=?');
     this.tasks = new TaskTable(this.db, cipher, now, () => newId('tsk'));
@@ -796,14 +804,8 @@ export class SqliteThreadStore {
         .prepare('SELECT * FROM messages WHERE thread_id=? AND user_id=? AND client_id=?')
         .get(thread.id, userId, input.clientId) as Row | undefined;
       if (existing) return { message: this.decode(existing, agentId), created: false };
-      if (input.status === 'queued') {
-        const count = this.db
-          .prepare(
-            "SELECT count(*) AS n FROM messages WHERE thread_id=? AND user_id=? AND status='queued'",
-          )
-          .get(thread.id, userId) as { n: number };
-        if (count.n >= MAX_QUEUED_PER_THREAD) throw new ThreadStoreError('queue_full');
-      }
+      if (input.status === 'queued' && this.queueFull(thread.id, userId))
+        throw new ThreadStoreError('queue_full');
       let quote: Quote | undefined;
       if (input.replyTo !== undefined) {
         // Only this person's thread with this agent: another thread's text never leaks.
@@ -830,6 +832,89 @@ export class SqliteThreadStore {
       });
       return { message, created: true };
     });
+  }
+
+  /**
+   * The jobs still in hand from `callIds`, leaving out calls the agent was already asked about
+   * (ADR-084). Synchronous, so a caller can look and store with nothing in between.
+   */
+  openAfterCall(
+    userId: string,
+    agentId: string,
+    callIds: readonly string[],
+  ): { private: true } | { private: false; callIds: string[]; titles: string[] } {
+    const thread = this.thread(userId, agentId);
+    if (thread?.private === 1) return { private: true };
+    if (!thread) return { private: false, callIds: [], titles: [] };
+    const asked = this.db.prepare('SELECT 1 FROM after_call_asks WHERE thread_id=? AND call_id=?');
+    const open = callIds.filter((callId) => asked.get(thread.id, callId) === undefined);
+    const titles = this.tasks.workingFrom(userId, thread.id, open);
+    return { private: false, callIds: open, titles };
+  }
+
+  /**
+   * Twring's own message after a call (ADR-084), and the note that these calls are dealt with, in
+   * one write. Undefined when it is there already or the chat is gone. Synchronous, as above.
+   */
+  appendAfterCall(
+    userId: string,
+    agentId: string,
+    input: { clientId: string; text: string; status: 'sent' | 'queued'; callIds: string[] },
+  ): ThreadMessage | undefined {
+    return this.transaction(() => {
+      const thread = this.thread(userId, agentId);
+      if (!thread || thread.private === 1) return undefined;
+      const existing = this.db
+        .prepare('SELECT 1 FROM messages WHERE thread_id=? AND client_id=?')
+        .get(thread.id, input.clientId);
+      if (existing !== undefined) return undefined;
+      if (input.status === 'queued' && this.queueFull(thread.id, userId))
+        throw new ThreadStoreError('queue_full');
+      const now = this.now();
+      this.db
+        .prepare('DELETE FROM after_call_asks WHERE created_at<?')
+        .run(new Date(now.getTime() - AFTER_CALL_ASKS_KEPT_MS).toISOString());
+      const claim = this.db.prepare(
+        'INSERT INTO after_call_asks(thread_id,call_id,created_at) VALUES(?,?,?)',
+      );
+      for (const callId of input.callIds) claim.run(thread.id, callId, now.toISOString());
+      return this.insert(userId, thread, 'user_text', {
+        text: input.text,
+        status: input.status,
+        clientId: input.clientId,
+        meta: { auto: 'after_call' },
+      });
+    });
+  }
+
+  /** Calls that ended after `since` with jobs in hand the agent was not asked about (ADR-084). */
+  callsLeftOpen(
+    since: Date,
+  ): { userId: string; agentId: string; callId: string; endedAt: string }[] {
+    return this.db
+      .prepare(
+        `SELECT t.user_id AS userId, t.agent_id AS agentId, k.source AS callId, max(c.created_at) AS endedAt
+          FROM messages c JOIN threads t ON t.id=c.thread_id
+          JOIN tasks k ON k.thread_id=t.id AND k.source=json_extract(c.meta,'$.call_id')
+          WHERE c.kind='call' AND c.created_at>? AND t.private=0 AND k.state='working' AND k.body IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM after_call_asks a WHERE a.thread_id=t.id AND a.call_id=k.source)
+          GROUP BY t.id, k.source`,
+      )
+      .all(since.toISOString()) as {
+      userId: string;
+      agentId: string;
+      callId: string;
+      endedAt: string;
+    }[];
+  }
+
+  private queueFull(threadId: string, userId: string): boolean {
+    const { n } = this.db
+      .prepare(
+        "SELECT count(*) AS n FROM messages WHERE thread_id=? AND user_id=? AND status='queued'",
+      )
+      .get(threadId, userId) as { n: number };
+    return n >= MAX_QUEUED_PER_THREAD;
   }
 
   /** Whether this person's chat with the agent is private (ADR-044). */
@@ -1843,7 +1928,8 @@ export class SqliteThreadStore {
           `SELECT 1 FROM messages m JOIN threads t ON t.id=m.thread_id
            WHERE m.id=? AND m.user_id=? AND t.user_id=? AND t.agent_id=? AND m.seq>t.read_seq
              AND NOT EXISTS (SELECT 1 FROM messages later WHERE later.thread_id=t.id AND later.seq>m.seq
-               AND (later.kind IN ('user_text','call')
+               AND (later.kind='call'
+                 OR (later.kind='user_text' AND json_extract(later.meta,'$.auto') IS NULL)
                  OR (later.kind='sealed' AND json_extract(later.meta,'$.author')='user')))`,
         )
         .get(messageId, userId, userId, agentId) !== undefined

@@ -12,12 +12,14 @@ import {
 import {
   DEMO_CALLS_PER_DAY,
   TEST_RINGS_PER_DAY,
+  AFTER_CALL_JOBS_FEATURE,
   APPROVAL_DETAIL_FEATURE,
   CHOICES_FEATURE,
   OFFICE_FILES_FEATURE,
   SEALED_CHAT_FEATURE,
   SEALED_FILES_FEATURE,
   SEALED_WORKING_FEATURE,
+  WORK_LINE_FEATURE,
   type CallTranscript,
 } from '@twring/contracts';
 
@@ -144,6 +146,7 @@ import { EncryptedSpeechKeyVault } from './store/speech-keys';
 import { CredentialCipher, messageKeys } from './store/cipher';
 import { ThreadService } from './threads/service';
 import { PhoneSocketHub } from './threads/socket';
+import { AfterCallJobs } from './threads/after-call-jobs';
 import { SqliteThreadStore } from './threads/store';
 import { AvatarStore } from './agents/avatars';
 import { FileBlobStore } from './files/blobs';
@@ -269,6 +272,7 @@ const stores = keys && createFileStores(env.CORD_DATA_DIR, keys);
 // eslint-disable-next-line prefer-const
 let threadService: ThreadService | undefined;
 let plannedRings: PlannedRings | undefined;
+let afterCallJobs: AfterCallJobs | undefined;
 // Every email goes through one sender for the configured provider (EMAIL_PROVIDER, ADR-053).
 const emailLog = pino(createLoggerOptions(env)).child({ component: 'email' });
 const sendEmail =
@@ -467,6 +471,8 @@ const connectorHub = new ConnectorHub({
         APPROVAL_DETAIL_FEATURE,
         ...(env.FILES_ENABLED && env.OFFICE_FILES_ENABLED ? [OFFICE_FILES_FEATURE] : []),
         ...(env.CHAT_CHOICES_ENABLED ? [CHOICES_FEATURE] : []),
+        ...(env.WORK_LINE_ENABLED ? [WORK_LINE_FEATURE] : []),
+        ...(env.AFTER_CALL_JOBS_ENABLED ? [AFTER_CALL_JOBS_FEATURE] : []),
         ...(env.PRIVATE_CHATS_ENABLED
           ? [SEALED_CHAT_FEATURE, SEALED_WORKING_FEATURE, SEALED_FILES_FEATURE]
           : []),
@@ -639,8 +645,11 @@ const calls: LiveKitCalls | undefined =
       threadService?.callStarted(ownerId, agentId);
       plannedRings?.callStarted(ownerId, agentId);
     },
-    // A ring held for after this call (ADR-063).
-    onCallOver: ({ ownerId, agentId }) => ringService.callEnded(ownerId, agentId),
+    // The jobs this call left open (ADR-084), and a ring held for after it (ADR-063).
+    onCallOver: (call) => {
+      afterCallJobs?.callOver(call);
+      ringService.callEnded(call.ownerId, call.agentId);
+    },
   });
 // The owner hears when live calls near CALL_MAX_CONCURRENT: time to plan a bigger server.
 if (calls !== undefined && ownerAlert !== undefined) {
@@ -864,6 +873,7 @@ threadService =
         isFocused: (userId, agentId) => phoneSocketHub?.isFocused(userId, agentId) ?? false,
         confirmFocused: (userId, agentId) =>
           phoneSocketHub?.confirmFocused(userId, agentId) ?? Promise.resolve(false),
+        chatGone: (userId, agentId) => afterCallJobs?.forget(userId, agentId),
         notify: (userId, frame, feature) => phoneSocketHub?.publish(userId, frame, feature),
         ...(env.PRIVATE_CHATS_ENABLED && {
           privateChats: privateChatAccess(env, connectorHub),
@@ -954,6 +964,21 @@ if (env.PLANNED_RINGS_ENABLED && threadService && stores) {
     logger: ringLogger,
   });
   await plannedRings.recover();
+}
+// The jobs a call left open (ADR-084): calls that ended shortly before a restart are taken up here.
+if (env.AFTER_CALL_JOBS_ENABLED && threadService && stores) {
+  afterCallJobs = new AfterCallJobs({
+    ...threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents),
+    threads: threadService,
+    // Not the ones a server's owner shares: only a person's own agents.
+    agents: stores.agents,
+    ...(sharedAgents && { isShared: (record) => sharedAgents.isShared(record) }),
+    hasLiveCallToAgent: (userId, agentId) =>
+      calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
+    scheduler: systemScheduler,
+    logger: pino(createLoggerOptions(env)).child({ component: 'threads' }),
+  });
+  afterCallJobs.recover();
 }
 
 const readinessChecks: ReadinessCheck[] = [];
@@ -1401,6 +1426,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
         calls?.registry.drain();
         ringService.drain();
         plannedRings?.close();
+        afterCallJobs?.close();
       },
       liveCalls: () => calls?.registry.activeCount ?? 0,
       endCalls: async () => {
@@ -1412,6 +1438,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       closeRest: async () => {
         // Its last writes need the chats and the rings.
         await plannedRings?.idle();
+        await afterCallJobs?.idle();
         threadService?.stop();
         if (fileSweepTimer) clearInterval(fileSweepTimer);
         await threadStore?.close();

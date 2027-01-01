@@ -244,6 +244,17 @@ export class TaskTable {
     });
   }
 
+  /** Titles of the tasks still in hand that were asked for on one of `calls`, oldest first. */
+  workingFrom(userId: string, threadId: string, calls: readonly string[]): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT ${COLUMNS} FROM tasks WHERE thread_id=? AND user_id=? AND body IS NOT NULL AND state='working'
+          AND source IN (SELECT value FROM json_each(?)) ORDER BY created_at, rowid`,
+      )
+      .all(threadId, userId, JSON.stringify(calls)) as Row[];
+    return rows.flatMap((row) => this.unseal(row)?.title ?? []);
+  }
+
   /** Every task, as the phone sees them. */
   list(userId: string, agentId: string, threadId: string): Task[] {
     const rows = this.rows(userId, threadId);

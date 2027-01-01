@@ -152,6 +152,7 @@ interface ActiveTurn {
 export class NativeWsAdapter implements TwringAgentAdapter {
   readonly name = 'cord-native';
   private caps: AdapterCapabilities = NO_CAPABILITIES;
+  private readyBusy: boolean | undefined;
   private socket: WebSocket | null = null;
   private context: AgentConnectionContext | null = null;
   private active: ActiveTurn | null = null;
@@ -185,6 +186,11 @@ export class NativeWsAdapter implements TwringAgentAdapter {
   /** What the agent declared in `session.ready`; all false until connected. */
   get capabilities(): AdapterCapabilities {
     return this.caps;
+  }
+
+  /** `busy` of the last `session.ready`; a snapshot, not kept up to date. */
+  get busy(): boolean | undefined {
+    return this.readyBusy;
   }
 
   async connect(context: AgentConnectionContext, signal: AbortSignal): Promise<void> {
@@ -478,6 +484,7 @@ export class NativeWsAdapter implements TwringAgentAdapter {
   /** Moves a handshaken socket into the steady state. */
   private attach(ws: WebSocket, ready: NativeSessionReady): void {
     const declared = ready.capabilities;
+    this.readyBusy = ready.busy;
     this.caps = {
       ...NO_CAPABILITIES,
       streamingText: declared.streaming_text === true,

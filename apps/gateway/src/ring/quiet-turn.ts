@@ -168,7 +168,8 @@ export async function runQuietTurn(options: {
   }
 }
 
-async function closeBounded(
+/** Closes an adapter without waiting for one whose close hangs. Never rejects. */
+export async function closeBounded(
   adapter: TwringAgentAdapter | undefined,
   scheduler: Pick<Scheduler, 'setTimeout'>,
 ): Promise<void> {

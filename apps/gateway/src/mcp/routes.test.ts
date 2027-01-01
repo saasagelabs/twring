@@ -14,13 +14,14 @@ import { MAX_AGENTS_PER_USER } from '../store/record-limits';
 import { newAgentId } from '../calls/ids';
 import { CollectionAgentRepository, type AgentRepository } from '../store/repositories';
 import type { RingService } from '../ring/service';
-import type { ThreadService } from '../threads/service';
+import { ThreadServiceError, type ThreadService } from '../threads/service';
 import type { SqliteThreadStore } from '../threads/store';
 import type { FileService } from '../files/service';
 import { checkFile } from '../files/sniff';
 import type { fetchAgentFile } from '../files/fetch-agent-file';
 import { displayName, mcpClientKind, McpContacts, type ConnectedAppBlock } from './contacts';
 import { mcpTools, registerConnectedAppRoutes, registerMcpRoutes } from './routes';
+import { taskKeyFor } from './task-key';
 
 const USER = '8f1c2a52-0000-4000-8000-000000000001';
 const apps: ReturnType<typeof Fastify>[] = [];
@@ -40,6 +41,11 @@ function setup(options: { deleted?: readonly string[] } = {}) {
   };
   const delivered: Array<{ user: string; agent: string; text: string; key: string }> = [];
   const threads = {
+    saveTask: vi.fn<ThreadService['saveTask']>(async (_user, _agent, { key, state }) => ({
+      key,
+      state: state ?? 'working',
+      created: true,
+    })),
     deleteAgent: vi.fn(() => Promise.resolve(1)),
     deliverResult: vi.fn(
       async (user: string, agent: string, input: { text: string; idempotencyKey: string }) => {
@@ -360,6 +366,63 @@ describe('MCP transport and contacts', () => {
     expect(blocked.body).toContain('This app was removed from Twring');
     await contacts.allow(USER, 'app-a');
     expect((await post('ping')).statusCode).toBe(200);
+  });
+
+  it('keeps the work list for an app, and says plainly why a job was not saved', async () => {
+    const { post, threads } = setup();
+    const note = async (args: Record<string, unknown>) =>
+      (await post('tools/call', { name: 'note_work', arguments: args })).json().result as {
+        content: { text: string }[];
+        isError?: boolean;
+      };
+    const saved = await note({ title: 'Send the report.' });
+    expect(saved.content[0]!.text).toBe('Saved. The owner sees it on the work list as working.');
+    await note({ name: '  send the REPORT', state: 'done', note: 'Sent' });
+    const [first, second] = threads.saveTask.mock.calls;
+    expect(first!.slice(0, 1).concat(first![2] as never)).toEqual([
+      USER,
+      { title: 'Send the report.', key: taskKeyFor('send the report') },
+    ]);
+    expect(second![2]).toEqual({ state: 'done', note: 'Sent', key: first![2].key });
+
+    for (const args of [
+      {},
+      { state: 'done' },
+      { title: '' },
+      { title: 'x'.repeat(141) },
+      { title: 'x', note: 'x'.repeat(281) },
+      { title: 'x', state: 'finished' },
+      { title: 'x', source: 'call_1' },
+    ]) {
+      const refused = await note(args);
+      expect([refused.isError, refused.content[0]!.text]).toEqual([
+        true,
+        expect.stringContaining('Not saved: give a title or a name'),
+      ]);
+    }
+    expect(threads.saveTask).toHaveBeenCalledTimes(2);
+
+    for (const [code, words] of [
+      ['private_thread', 'made this chat private'],
+      ['tasks_full', '20 jobs are open already'],
+      ['task_not_found', 'not on the list'],
+      ['agent_not_found', 'no longer connected'],
+    ] as const) {
+      threads.saveTask.mockRejectedValueOnce(new ThreadServiceError(code));
+      const refused = await note({ name: 'x' });
+      expect([refused.isError, refused.content[0]!.text]).toEqual([
+        true,
+        expect.stringContaining(words),
+      ]);
+    }
+    threads.saveTask.mockResolvedValueOnce({
+      key: 'k',
+      state: 'working',
+      created: false,
+      removed: true,
+    });
+    const removed = await note({ title: 'x' });
+    expect(removed.content[0]!.text).toContain('the owner took this off the list');
   });
 
   it('hands on how soon a message is needed and says what the phone does', async () => {

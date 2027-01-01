@@ -136,9 +136,10 @@ export interface CallRegistryOptions {
   onCallStarted?: (call: { ownerId: string; agentId: string }) => void;
   /**
    * Told once when a call with an owner no longer holds their line, however it ended (one that
-   * never started included). `agentId` only when the owner was on the call. Must return at once.
+   * never started included). `agentId` and `callId` only when the owner was on the call. Must return
+   * at once.
    */
-  onCallOver?: (call: { ownerId: string; agentId?: string }) => void;
+  onCallOver?: (call: { ownerId: string; agentId?: string; callId?: string }) => void;
   scheduler: Scheduler;
   logger: CallLogger;
   /** The voice pause's speech gate per call (ADR-015); absent keeps the level-only rule. */
@@ -908,7 +909,8 @@ export class CallRegistry {
     try {
       this.options.onCallOver?.({
         ownerId,
-        ...(agent !== undefined && record.callerJoined === true && { agentId: agent.agentId }),
+        ...(agent !== undefined &&
+          record.callerJoined === true && { agentId: agent.agentId, callId: record.ids.callId }),
       });
     } catch (error) {
       this.options.logger.warn(

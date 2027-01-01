@@ -54,6 +54,8 @@ Agent:
 }
 ```
 
+It may add `"busy": true` while the agent still works on a turn of an earlier session (ADR-084).
+
 User turn:
 
 ```json

@@ -2601,6 +2601,7 @@ ring for every step.
   `updated_at` moves when it is 5 minutes old or more. So "no update since" on the phone means the
   agent said nothing, to within 5 minutes.
 - Tasks make no message, notification or ring.
+- A work line in an agent's reply (ADR-084) is the agent declaring a task: the connector only carries it.
 - The Hermes plugin (0.4.0) has two tools for it, `twring_task` and `twring_tasks`. Hermes writes a
   request down in the turn it is made and starts without a confirm; its own file is only for when
   Twring did not save. Without a key from Hermes the plugin makes one from a hash of the title, so
@@ -3625,3 +3626,52 @@ them to open it. People setting up an agent have the line on the phone and need 
 again.
 
 **Rollback.** Unset both settings and restart. Rows already due are not mailed and lose their address after a day.
+
+## ADR-084: One rule for the work list, and the jobs a call left open (2027-01-01)
+
+**Status:** Accepted for staging.
+**Amends:** ADR-064 (who can declare a task, and what follows from one)
+
+**Context.** Only the Hermes plugin could keep the work list. And an agent that promised something on a call often did
+not do it after the hang-up, because nothing starts it again. Both belong in Twring, the same for any agent.
+
+**Decision.**
+
+- **Any agent can keep the list.** One on a computer writes a work line in its reply, which the connector takes out and
+  sends (`WORK_LINE_ENABLED`, on by default), or uses the connector's `note_work`. A connected AI app has the MCP tool
+  `note_work`, with the limits and the refusals of ADR-064. Its key is made from the name or title as the Hermes plugin
+  makes one.
+- **After a call Twring gives the agent what it left open, once** (`AFTER_CALL_JOBS_ENABLED`, off by default). 20 seconds
+  after a call the person was on, the tasks noted on it that are still `working` go to the agent as one message in the
+  chat. It starts with "From Twring, after your call", names at most 10 and says how many more there are. `needs_you`
+  waits for the person and is left alone.
+- It is an ordinary typed turn: Stop, approvals, the queue and files are as they are. A note only the agent reads says
+  that the message is not from the owner and is no approval, and that work already finished or running must not be
+  started again.
+- **Never on top of other work.** With another call to that agent, it waits for the end of that one and takes both
+  together. A computer that is off is looked for every minute for 30 minutes. An agent that says `busy` in
+  `session.ready`, because the call's own work still runs (ADR-030), is asked again every 30 seconds for 31 minutes.
+- **Once per call** is a row written together with the message, so a restart, a second hang-up event or a deleted message
+  makes no second one. After a restart, calls that ended in the last 30 minutes are taken up after a minute.
+- Its answer is work finished after a call, so the person's own setting, Do Not Disturb and quiet hours decide whether it
+  rings. When it fails, a silent message says that the jobs stopped. When the person stops it, nothing is said.
+- Not for private chats, shared computers, other people's agents or AI apps.
+- Twring never changes a task. What it says about the list is what the agent wrote there.
+
+**Alternatives.**
+
+- Waiting inside the call until the work is done: it holds the line and costs minutes.
+- Asking the model at the hang-up what it still has to do: one more turn for every call, mostly for nothing.
+- Starting the jobs again when they fail: an action could happen twice.
+
+**Consequences.**
+
+- An agent that does the work but does not update its list is asked about it once. The note tells it not to repeat it.
+- A job noted more than 20 seconds after the hang-up, by work that still runs, is seen only if another open job of that
+  call kept Twring waiting.
+- If the server stops during such a turn, the message shows as interrupted and nothing else is said, unless the computer
+  delivers the result later.
+- App versions that do not know `auto` show the message as the person's own. Its first words say who wrote it.
+
+**Rollback.** Set `AFTER_CALL_JOBS_ENABLED=false` or `WORK_LINE_ENABLED=false` and restart. The `after_call_asks` table is
+new, so an older gateway works with the file, and shows the messages as ordinary ones.
