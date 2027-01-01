@@ -600,6 +600,24 @@ describe('the phone shows the switch, and can take it back (ADR-069)', () => {
     await c.runtime.end('hangup');
   });
 
+  it('a tap while Twring says something: it is said again, in English', async () => {
+    const c = await call({ steps: [[{ text: 'Hi.' }], [{ text: 'Done.' }]] });
+    await c.greet();
+    await tamil(c, 'listener');
+    await c.finishAnswer(c.newVoice);
+    // Until the line is being said, and no longer: a voice that stays silent is given up.
+    for (let i = 0; i < 60 && spoken(c.newVoice).length < 2; i += 1) {
+      c.scheduler.advance(1_000);
+      await settle();
+    }
+    expect(spoken(c.newVoice)).toEqual(['Done.', LINES.ta.minuteLeft]);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.']);
+    c.transport.emit({ type: 'wrong_language', language: 'ta' });
+    await settle();
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.minuteLeft]);
+    await c.runtime.end('hangup');
+  });
+
   it('a tap with nothing switched, and a lost voice: the line is gone, nothing else', async () => {
     const c = await call();
     await c.greet();

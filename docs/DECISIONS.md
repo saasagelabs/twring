@@ -3047,9 +3047,12 @@ Unset `LANGUAGE_DETECT` (or, on staging, set `shadow`) and restart with no live 
   `ne`, which counts as Hindi when a word of the turn is tagged `hi`. Measured on computer voices only:
   Hindi and Russian need a real speaker's call before they are turned on in production.
 - **Mixed speech:** a turn of 5 words or more with 3 sure words in the language's own letters and tags
-  (confidence 0.90) switches too, though the rest is English, unless the English model heard most of it
-  (over 60% of the words, mean 0.95 or more) or did not say how sure it was. In two short turns in a row, one
-  word of four may be English. On 36 first sentences half in English, by computer voices, 28 switched.
+  (confidence 0.90) switches too, though the rest is English, unless the English model heard half of it or
+  more (its last words may still be on their way) at a mean of 0.93 or more, or did not say how sure it
+  was. Only its words over this turn count: a long English sentence before them in the same turn of that
+  model does not make them sure. In two short turns in a row, one word of four may be English. Of 37 turns
+  half in English, by computer voices, 24 switched. An end of an English turn that sure never waits for a
+  few words in other letters, so ordinary English is answered as fast as before.
 - **Accented English never switches:** the many-language model wrote 17 of 60 English sentences in Tamil,
   Hindi or Russian letters, and the English model was at least 0.99 sure of each. So a turn that one
   heard as English, by the rule above, never switches, and starts the count of short turns again.
@@ -3060,10 +3063,12 @@ Unset `LANGUAGE_DETECT` (or, on staging, set `shadow`) and restart with no live 
 - **On the phone:** each change sends a `language` status (the language, and whether the call `switched` to it),
   sent again when a phone that was away is back. The call screen then says "Hearing you in Tamil. Not
   right?" until the call is in English again. A tap sends `wrong_language`: voice, lines and hearing go back
-  at once, and the call does not switch to that language by itself again, only when asked.
+  at once, and the call does not switch to that language by itself again, only when asked. This holds too
+  when the hearing is reconnecting at that moment, a line of Twring's own that the tap cut is said again in
+  English, and a tap that could not be sent brings the line back.
 - **A call that begins in Tamil, Hindi, Russian or Japanese** has no English voice behind its own one any more: it would read
   those letters. When its voice cannot open or is gone for good, the call goes on in English, voice and
-  lines, as after a switch that failed, and an answer it cannot read is said to be on the screen. One
+  lines (after two tries, as the phone waits 20 s), as after a switch that failed, and an answer it cannot read is said to be on the screen. One
   silent answer does not do that, two in a row do. A refused key of the person's own still ends the call.
 - The language setting says what calls switch to (`switches_to`), for the line on the language screen.
 

@@ -1098,7 +1098,7 @@ export class CallRuntime {
       ...(this.options.ttsForLanguage !== undefined && {
         onLanguage: (language: SpeakerLanguage) =>
           this.switchLanguage(language, conversation, pipeline),
-        undoLanguage: () => this.undoLanguage(conversation, pipeline),
+        undoLanguage: (tapped: boolean) => this.undoLanguage(conversation, pipeline, tapped),
         ownVoice: (text: string) => conversation.isOwnVoice(text),
       }),
       ...(holdSecond !== 'off' && {
@@ -1191,13 +1191,17 @@ export class CallRuntime {
   }
 
   /** The switch was wrong (ADR-069): the first lines and voice again. False when neither is away. */
-  private undoLanguage(conversation: ConversationController, pipeline: VoicePipeline): boolean {
+  private undoLanguage(
+    conversation: ConversationController,
+    pipeline: VoicePipeline,
+    tapped: boolean,
+  ): boolean {
     const from = this.switchedTo;
     if (from === undefined || this.ending !== undefined) return false;
     this.switchedTo = undefined;
     this.tellLanguage();
     pipeline.undoReplaceTts();
-    conversation.leaveLanguage(from, this.options.language ?? 'en', 'undone');
+    conversation.leaveLanguage(from, this.options.language ?? 'en', tapped ? 'tapped' : 'undone');
     return true;
   }
 

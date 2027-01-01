@@ -595,6 +595,24 @@ describe('the call’s hearing after the switch', () => {
     expectRising(t.events);
   });
 
+  it('a tap while the Tamil hearing reopens: English hears the call, not the new one', async () => {
+    const t = await setup();
+    detectorFirst(t);
+    t.listener.send({ type: 'error', error: DROP });
+    await t.session.close();
+    const opening = t.open();
+    expect(t.usage?.takeBack?.('ta')).toBe(true);
+    await opening;
+    const before = t.events.length;
+    t.hearing.send(started(0));
+    t.hearing.send(ended(0, 'சரி'));
+    t.english.send(started(0));
+    t.english.send(ended(0, 'open the file'));
+    expect(t.short().slice(before)).toEqual(['speech_started 1', 'turn_ended 1 open the file']);
+    expect(t.hearing.closed).toBe(1);
+    expectRising(t.events);
+  });
+
   it('Tamil hearing refused, or gone twice: English hears the call rather than ending it', async () => {
     const refused = await setup();
     detectorFirst(refused);

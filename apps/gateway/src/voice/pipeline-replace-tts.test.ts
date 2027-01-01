@@ -373,6 +373,23 @@ describe('a first voice with another to fall back to (ADR-069)', () => {
     expect(p.next.closed).toBe(1);
   });
 
+  it('a first voice that hangs is tried twice, so the phone is still waiting', async () => {
+    const p = await setup({ fallback: true, starts: false });
+    const open = p.old.open.bind(p.old);
+    p.old.open = (onEvent) => {
+      p.old.failNextOpen = { code: 'connection_lost', recoverable: true };
+      return open(onEvent);
+    };
+    const started = p.pipeline.start();
+    for (let i = 0; i < 5; i += 1) {
+      await flushMicrotasks();
+      p.scheduler.advance(250);
+    }
+    await started;
+    expect([p.old.opens, p.next.opens, p.failed()]).toEqual([2, 1, 1]);
+    await p.pipeline.close();
+  });
+
   it('one drop reconnects the first voice', async () => {
     const p = await setup({ fallback: true });
     p.old.send({ type: 'error', error: DROP });

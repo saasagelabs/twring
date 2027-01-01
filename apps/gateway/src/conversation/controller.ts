@@ -2192,12 +2192,13 @@ export class ConversationController {
   /**
    * Back from `left` to `language` (ADR-069), whose voice cannot read `left`. When the voice failed,
    * whatever waits for it is dropped and one line says so. When the switch was undone, the caller's
-   * turn comes right after this: only words in `left` are dropped, without a line.
+   * turn comes right after this: only words in `left` are dropped, without a line. After a tap on the
+   * phone no turn does, so a line of Twring's own that was cut is said again.
    */
   leaveLanguage(
     left: LineLanguage,
     language: LineLanguage,
-    reason: 'voice_failed' | 'undone',
+    reason: 'voice_failed' | 'undone' | 'tapped',
   ): void {
     if (this.closed) return;
     this.language = language;
@@ -2243,7 +2244,7 @@ export class ConversationController {
       this.turn.timers.get('cue')?.();
       this.turn.timers.delete('cue');
       this.releaseAfterCue(this.turn);
-    } else if (failed && cueLost && this.cue === undefined && !this.userSpeaking) {
+    } else if (reason !== 'undone' && cueLost && this.cue === undefined && !this.userSpeaking) {
       this.speakCue(cue.line, cue.kind, cue.turnId === this.turn?.id ? this.turn : undefined);
     }
   }

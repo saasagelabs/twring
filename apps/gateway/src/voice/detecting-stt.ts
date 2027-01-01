@@ -172,7 +172,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
     // Hearing goes back whatever the voice does.
     let undone = false;
     try {
-      undone = call?.undoLanguage?.() === true;
+      undone = call?.undoLanguage?.(reason === 'tapped') === true;
     } finally {
       state.hears = 'going';
       state.voiceLost = !undone;
@@ -252,7 +252,7 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
   /** An event of the English session while it hears the call. */
   function inEnglish(event: SttEvent, route: LiveRoute, along: Detection | undefined): void {
     if (along?.asked(event) === true) return;
-    route.english(event, () => along?.liveSoFar() === true);
+    route.english(event, () => along?.liveSoFar(event) === true);
     tell(event, along);
   }
 
@@ -346,6 +346,8 @@ export function createDetectingStt(options: DetectingSttOptions): SttProvider {
       state.failures = 0;
       hearing = switchedHearing(session, onEvent, signal);
       state.session = hearing;
+      // Undone while this was opening.
+      if ((state.hears as string) !== 'many') hearing.goBack(true);
       return hearing;
     } catch (error) {
       if (signal.aborted) throw error;
@@ -531,8 +533,8 @@ class Detection {
   }
 
   /** A turn that sounds like a live language is going on: an English turn may wait for its end. */
-  liveSoFar(): boolean {
-    return !this.done && this.decider.liveSoFar();
+  liveSoFar(ending: SttEvent): boolean {
+    return !this.done && this.decider.liveSoFar(ending);
   }
 
   audio(samples: Int16Array): void {

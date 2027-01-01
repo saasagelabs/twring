@@ -976,6 +976,18 @@ describe('English mixed into another language, and English with an accent', () =
       undefined,
     ],
     [
+      'English whose last words the English model has not sent yet',
+      ['Open the கேமரா செட்டிங்ஸ் பிளீஸ்', { en: 2, ta: 3 }, 0.95],
+      { words: 3, mean: 0.99 },
+      undefined,
+    ],
+    [
+      'English with one word it was unsure of',
+      ['Call Ravi about the சர்வர் பேக்கப் பைல்', { en: 4, ta: 3 }, 0.95],
+      { words: 7, mean: 0.94 },
+      undefined,
+    ],
+    [
       'Marathi alone',
       ['सर्वर चा स्टेटस तपासा आणि अहवाल पाठवा', { mr: 7 }, 1],
       { words: 0, mean: 0 },
@@ -983,6 +995,54 @@ describe('English mixed into another language, and English with an accent', () =
     ],
   ])('%s', (_name, heard, english, language) => {
     expect(decide(heard, english.words === 0 ? undefined : english)).toBe(language);
+  });
+
+  it('Tamil right after English in one turn of the English model: only its own words count', () => {
+    let now = 0;
+    const decider = new LanguageDecider(() => now);
+    const say = (words: number[], turnIndex = 0) =>
+      decider.english({
+        ...{ type: 'partial', turnIndex, text: words.map(() => 'word').join(' ') },
+        wordConfidences: words,
+      });
+    const sure = Array.from({ length: 15 }, () => 0.995);
+    say(sure);
+    now = 10_000;
+    decider.detector({ type: 'speech_started', turnIndex: 1 }, () => false);
+    now = 12_000;
+    say([...sure, 0.8, 0.8, 0.8, 0.8]);
+    const text = 'நாளைக்கு சென்னையில் மழை பெய்யுமா சொல்லு';
+    const turn = decider.detector(
+      {
+        ...{ type: 'turn_ended', turnIndex: 1, text, confidence: summary(0.96) },
+        languages: { codes: ['ta'], words: 5, byCode: { ta: 5 } },
+      },
+      () => false,
+    )!;
+    expect(decider.takeoverNow(turn, text)?.language).toBe('ta');
+  });
+
+  it('English the model is sure of never waits for a few words in other letters', () => {
+    const decider = new LanguageDecider(() => 0);
+    const soFar = (text: string, byCode: Record<string, number>, words: number) =>
+      decider.detector(
+        {
+          ...{ type: 'partial', turnIndex: 0, text },
+          languages: { codes: Object.keys(byCode), words, byCode },
+        },
+        () => false,
+      );
+    const ends = (mean: number, text = 'turn on the lights in the room') =>
+      decider.liveSoFar({
+        ...{ type: 'turn_ended', turnIndex: 0, text },
+        confidence: summary(mean),
+      });
+    soFar('Turn on the லைட்ஸ் இன் living', { en: 4, ta: 2 }, 6);
+    expect(ends(0.99)).toBe(false);
+    expect(ends(0.8)).toBe(true);
+    expect(ends(0.99, 'turn on')).toBe(true);
+    soFar('எனக்கு நாளைக்கு சென்னையில் மழை', { ta: 4 }, 4);
+    expect(ends(0.99)).toBe(true);
   });
 
   it('only into a language the server switches to', () => {

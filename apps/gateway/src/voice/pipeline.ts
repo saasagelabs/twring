@@ -292,9 +292,12 @@ export class VoicePipeline {
     const seqAtStart = { ...this.sessionSeq };
     const [stt, tts] = await Promise.allSettled([
       this.openInitially('stt', () => this.openStt()),
-      this.openInitially('tts', () => this.openTts()).catch((error: unknown) =>
-        this.openFallback(error),
-      ),
+      // With another voice ready, two tries: each may take 5 s, and the phone waits 20 s for the call.
+      this.openInitially(
+        'tts',
+        () => this.openTts(),
+        this.options.fallback === undefined ? undefined : 1,
+      ).catch((error: unknown) => this.openFallback(error)),
     ]);
     if (this.closed) {
       await Promise.all([
@@ -344,10 +347,14 @@ export class VoicePipeline {
     this.ttsProvider = fallback.provider;
     this.log('tts_restored');
     fallback.onFailed();
-    return this.openInitially('tts', () => this.openTts());
+    return this.openInitially('tts', () => this.openTts(), 1);
   }
 
-  private async openInitially<T>(which: 'stt' | 'tts', open: () => Promise<T>): Promise<T> {
+  private async openInitially<T>(
+    which: 'stt' | 'tts',
+    open: () => Promise<T>,
+    retries: number = RECONNECT_DELAYS_MS.length,
+  ): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await open();
@@ -357,7 +364,8 @@ export class VoicePipeline {
           this.closed ||
           !(error instanceof VoiceProviderError) ||
           !error.error.recoverable ||
-          delay === undefined
+          delay === undefined ||
+          attempt >= retries
         )
           throw error;
         this.log(`${which}_connect_retry`, { attempt: attempt + 1 });

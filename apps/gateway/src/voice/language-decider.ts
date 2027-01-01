@@ -99,8 +99,13 @@ export const ONE_UNHEARD = {
 export const MIXED = {
   ownWords: 3,
   confidence: 0.9,
-  /** The English model heard more than this share of the words: then it must be unsure of them. */
-  englishShare: 0.6,
+  /**
+   * The English model heard this share of the words or more: then it must be unsure of them. Its last
+   * words may still be on their way, so not much more than half.
+   */
+  englishShare: 0.5,
+  /** Unsure is below this: accented English was never below 0.94, sentences of both mostly under 0.92. */
+  englishMean: 0.93,
   /** An unfinished turn with this many words of the language makes the English turn wait. */
   holdWords: 2,
 } as const;
@@ -401,15 +406,17 @@ interface EnglishTurn {
   counts: { at: number; words: number }[];
   ended: boolean;
   confidence?: number;
-  /** How sure it is of its words so far. */
-  mean?: number;
+  /** How sure it is of each of its words so far; absent when it did not say. */
+  sure?: readonly number[];
 }
 
 export class LanguageDecider {
   private readonly englishTurns: EnglishTurn[] = [];
   private current: { startedAt: number; agentAudible: boolean } | undefined;
   /** The turn in progress sounds like a live language so far. */
-  private live = false;
+  /** The turn so far sounds like a live language: all of it, or a few of its words. */
+  private live: 'all' | 'some' | undefined;
+  private wordsSoFar = 0;
   /** Short turns in a live language, one after another. */
   private short:
     | { language: SwitchLanguage; since: number; endedAt: number; turns: number; words: number }
@@ -504,20 +511,19 @@ export class LanguageDecider {
     if (event.type === 'speech_discarded') {
       this.lastEnded = event.turnIndex;
       this.current = undefined;
-      this.live = false;
+      this.live = undefined;
       return undefined;
     }
     const current = (this.current ??= { startedAt: this.began(), agentAudible: agentAudible() });
-    this.live =
-      event.type === 'partial' &&
-      !current.agentAudible &&
-      (this.wordsIn(event.text, event.languages, MIXED.holdWords) !== undefined ||
-        this.language(
-          event.text,
-          event.languages,
-          this.short === undefined ? ONE.holdWords : RUN.minWords,
-          ONE.share,
-        ) !== undefined);
+    this.live = undefined;
+    if (event.type === 'partial' && !current.agentAudible) {
+      const least = this.short === undefined ? ONE.holdWords : RUN.minWords;
+      if (this.language(event.text, event.languages, least, ONE.share) !== undefined)
+        this.live = 'all';
+      else if (this.wordsIn(event.text, event.languages, MIXED.holdWords) !== undefined)
+        this.live = 'some';
+      this.wordsSoFar = event.languages?.words ?? countWords(event.text);
+    }
     if (event.type !== 'turn_ended') return undefined;
     this.lastEnded = event.turnIndex;
     this.current = undefined;
@@ -531,9 +537,19 @@ export class LanguageDecider {
     };
   }
 
-  /** The many-language model is in the middle of a turn that sounds like a live language. */
-  liveSoFar(): boolean {
-    return this.live;
+  /**
+   * The many-language model is in the middle of a turn that sounds like a live language, so this end of
+   * the English model's turn waits for it. Not when only some words do and the English model is sure:
+   * such a turn never switches, and ordinary English must not wait.
+   */
+  liveSoFar(ending?: SttEvent): boolean {
+    if (this.live !== 'some' || ending?.type !== 'turn_ended') return this.live !== undefined;
+    const words = countWords(ending.text);
+    return !(
+      words >= HEARD.minWords &&
+      words >= MIXED.englishShare * this.wordsSoFar &&
+      (ending.confidence?.mean ?? 0) >= MIXED.englishMean
+    );
   }
 
   /**
@@ -566,8 +582,8 @@ export class LanguageDecider {
       turn.agentAudible ||
       turn.words < ONE.minWords ||
       (turn.confidence ?? 0) < MIXED.confidence ||
-      (english.words > MIXED.englishShare * turn.words &&
-        (english.mean === undefined || english.mean >= HEARD.mean))
+      (english.words >= MIXED.englishShare * turn.words &&
+        (english.mean === undefined || english.mean >= MIXED.englishMean))
     )
       return undefined;
     return this.wordsIn(text, turn, MIXED.ownWords);
@@ -720,9 +736,8 @@ export class LanguageDecider {
   ): void {
     if (turn.ended) return;
     const words = countWords(event.text);
-    const sure = event.wordConfidences ?? [];
-    if (sure.length > 0) turn.mean = sure.reduce((sum, one) => sum + one, 0) / sure.length;
-    else delete turn.mean;
+    if (event.wordConfidences === undefined) delete turn.sure;
+    else turn.sure = event.wordConfidences;
     if (turn.counts.at(-1)?.words !== words) turn.counts.push({ at: this.now(), words });
   }
 
@@ -730,7 +745,7 @@ export class LanguageDecider {
   private englishOver(turn: DetectorTurn): {
     words: number;
     confidence?: number;
-    /** As `confidence`, its unfinished turns too. */
+    /** Of these words alone, its unfinished turns too: others of the same turn may be surer. */
     mean?: number;
     pending: boolean;
   } {
@@ -747,7 +762,10 @@ export class LanguageDecider {
       const heard = Math.max(0, upTo - before);
       if (heard === 0) continue;
       words += heard;
-      const mean = (english.ended ? english.confidence : undefined) ?? english.mean;
+      const total = english.counts.at(-1)?.words;
+      const sure =
+        english.sure?.length === total ? english.sure?.slice(before, upTo) : english.sure;
+      const mean = average(sure) ?? (english.ended ? english.confidence : undefined);
       soFar = soFar === undefined || mean === undefined ? undefined : soFar + mean * heard;
       if (!english.ended) pending = true;
       if (!english.ended || english.confidence === undefined) known = false;
@@ -760,6 +778,12 @@ export class LanguageDecider {
       ...(soFar !== undefined && words > 0 && { mean: soFar / words }),
     };
   }
+}
+
+function average(numbers: readonly number[] = []): number | undefined {
+  return numbers.length === 0
+    ? undefined
+    : numbers.reduce((sum, one) => sum + one, 0) / numbers.length;
 }
 
 function englishSentence({ words, byCode }: Pick<DetectorTurn, 'words' | 'byCode'>): boolean {
