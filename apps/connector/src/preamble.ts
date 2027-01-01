@@ -1,4 +1,9 @@
-import { CONNECTOR_CLI_NAME, STAY_ON_CALL_RULE, TEXT_TURN_TAG } from '@twring/contracts';
+import {
+  CONNECTOR_CLI_NAME,
+  STAY_ON_CALL_RULE,
+  TEXT_TURN_TAG,
+  type WorkLine,
+} from '@twring/contracts';
 
 /**
  * The one-time call preamble (hang-up marker, ADR-024; ringing the owner). Claude Code gets it as
@@ -112,13 +117,6 @@ export function memberInstructions(ring: string, scope: string): string {
     `Write down requests this person makes on a call in ${requestsFile(scope)}, not in twring-requests.md. ` +
     'If the call ends while you are still working on something they asked for, keep going and finish it; your final reply is saved in your Twring chat with them.'
   );
-}
-
-/** What the server does with work lines now (ADR-084), and the tag this computer's lines carry. */
-export interface WorkLine {
-  tag: string;
-  /** Twring gives the agent its open jobs once after the call. */
-  afterCall: boolean;
 }
 
 /** How an agent puts its owner's jobs on the work list without a tool. */

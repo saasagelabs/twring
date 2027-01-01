@@ -123,10 +123,18 @@ The `openai-chat` option accepts an HTTPS API base URL such as `/v1`, or a full
 `/chat/completions` URL. Plain HTTP is allowed only under the existing development
 endpoint policy. The gateway sends one streamed chat completion per user turn with
 an optional bearer key and model, defaulting to `default`. It sends a surface-specific
-system instruction and the current user turn, including attachment links. The agent
+system instruction (with the work list note, below) and the current user turn, including attachment links. The agent
 server owns conversation history using the saved agent's `twring-` user key. Starting
 a new conversation replaces that key. The gateway reads `choices[0].delta.content`
 from SSE and applies the same endpoint guard and stream limits as REST.
+
+### The work list note
+
+With `WORK_LINE_ENABLED` (on by default) Twring tells an agent behind a web address how to keep the owner's work list
+(ADR-084). `openai-chat` gets it in the system message; `cord-rest` and `cord-native` get it in `text`, after an
+empty line: `[Note from Twring, not the user's words. Work list: ...]`. The person's words always come first. The
+agent writes `⟪work <code> <name> working: <the job>⟫` on a line of its own, and later the same name with `done`,
+`needs_you` or `stopped`. Twring takes these lines out of the answer. An agent that ignores the note loses nothing.
 
 ## 5. AG-UI compatibility
 

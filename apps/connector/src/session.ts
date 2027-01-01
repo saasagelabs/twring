@@ -10,10 +10,10 @@ import {
   nativeClientMessageSchema,
   type AgentEvent,
   type TurnAttachment,
+  type WorkMark,
 } from '@twring/contracts';
 
 import { LocalAgentError, type LocalAgentAdapter } from './events';
-import type { WorkMark } from './task-markers';
 import { downloadTurnFiles } from './turn-files';
 import { UploadError, type UploadFileOptions } from './upload';
 

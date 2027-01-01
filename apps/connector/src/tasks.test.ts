@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ConnectorConfig } from './config';
 import type { FetchFn } from './ring';
-import type { WorkMark } from './task-markers';
-import { noteWork, postTask, taskText, titleKey, WorkList, workLineKey } from './tasks';
+import { taskText, type WorkMark } from '@twring/contracts';
+import { noteWork, postTask, titleKey, WorkList, workLineKey } from './tasks';
 
 const TOKEN = `cct_${'t'.repeat(43)}`;
 const agent = { kind: 'claude-code' as const, command: 'claude', args: [], cwd: '/w' };
@@ -229,6 +229,53 @@ describe('the work list', () => {
     await on.add('codex', 's1', mark());
     expect(server.calls).toHaveLength(1);
     expect(on.takeUnsaved('codex', 's1')).toBeUndefined();
+  });
+});
+
+describe('the list of an agent told with every turn', () => {
+  const named = () => true;
+
+  it('keeps jobs by the agent’s own names and knows what is open', async () => {
+    const server = twring(
+      () => saved('working'),
+      () => saved('needs_you'),
+      () => saved('done'),
+    );
+    const list = new WorkList({ config, ...server, named });
+    await list.add('codex', 's1', mark({ name: 'Docs' }));
+    expect(list.open('codex')).toEqual([
+      { name: 'docs', state: 'working', title: 'Update the docs' },
+    ]);
+    await list.add('codex', 's2', mark({ state: 'needs_you', text: 'Which ones?' }));
+    expect(list.open('codex')).toEqual([
+      { name: 'docs', state: 'needs_you', title: 'Update the docs' },
+    ]);
+    await list.add('codex', undefined, mark({ state: 'done', text: '' }));
+    expect(list.open('codex')).toEqual([]);
+    expect(server.calls.map((call) => call.body.key)).toEqual(['a.docs', 'a.docs', 'a.docs']);
+  });
+
+  it('reads the open jobs after a restart, but a job written down meanwhile wins', async () => {
+    const task = { key: 'a.trip', title: 'Book it', state: 'working', updated_at: '2027-01-01T00:00:00.000Z' }; // prettier-ignore
+    const answer = () => json(200, { tasks: [task, { ...task, key: 't-123' }] });
+    const list = new WorkList({ config, fetch: () => Promise.resolve(answer()), named });
+    await list.refresh('codex');
+    expect(list.open('codex')).toEqual([{ name: 'trip', state: 'working', title: 'Book it' }]);
+
+    let release!: () => void;
+    const late = new Promise<void>((resolve) => (release = resolve));
+    const fetch: FetchFn = (_url, init) =>
+      init.method === 'POST' ? Promise.resolve(saved()) : late.then(answer);
+    const busy = new WorkList({ config, fetch, named });
+    const reading = busy.refresh('codex');
+    await busy.add('codex', undefined, mark());
+    release();
+    await reading;
+    expect(busy.open('codex').map((job) => job.name)).toEqual(['docs']);
+
+    const broken = new WorkList({ config, fetch: () => Promise.reject(new Error('x')), named });
+    await broken.refresh('codex');
+    expect(broken.open('codex')).toEqual([]);
   });
 });
 

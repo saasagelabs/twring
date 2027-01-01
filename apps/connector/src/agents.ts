@@ -3,7 +3,13 @@ import {
   localAgentKindSchema,
   SESSION_REF_PATTERN,
   TEXT_TURN_TAG,
+  NoteEcho,
+  WorkLineFilter,
+  withWorkNote,
+  workNote,
   type LocalAgent,
+  type OpenWork,
+  type WorkLine,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -18,9 +24,8 @@ import { CodexAdapter } from './adapters/codex';
 import { CommandAdapter } from './adapters/command';
 import { OpenAIAdapter } from './adapters/openai';
 import type { LocalAgentAdapter, LocalAgentEvent } from './events';
-import { callPreamble, type WorkLine } from './preamble';
+import { callPreamble } from './preamble';
 import { findExecutable, type SpawnFn } from './process';
-import { WorkLineFilter } from './task-markers';
 import type { Unsaved } from './tasks';
 
 /**
@@ -117,7 +122,18 @@ export interface AgentWork {
   offered(): WorkLine | undefined;
   /** What could not be saved for this session, to tell the agent once. */
   takeUnsaved(sessionRef: string | undefined): Unsaved | undefined;
+  /** Only for an agent told with every turn (`TOLD_EACH_TURN`): its open jobs, by its own names. */
+  open?(): readonly OpenWork[];
+  /** That agent repeats what it reads, so it is told no more. */
+  muted?(): boolean;
+  mute?(): void;
 }
+
+/**
+ * Kinds Twring has no instructions for: a command that only reads stdin, and an address that may
+ * keep no conversation. They are told about the work list after the words of every turn.
+ */
+export const TOLD_EACH_TURN: ReadonlySet<LocalAgentConfig['kind']> = new Set(['command', 'openai']);
 
 /** A turn's text with a note from Twring in front; the typed-message tag stays first. */
 function withNote(note: string, text: string): string {
@@ -137,15 +153,29 @@ const ENDS_MESSAGE: ReadonlySet<LocalAgentEvent['type']> = new Set([
  * Takes the work lines out of every answer of `adapter`, whoever reads it (a call, the chat, a
  * private chat, a result after the call), and gives them as `task` events. Everything else about the
  * adapter stays its own. `wholeMessages`: each text event is a complete message of the agent.
+ * `eachTurn`: the agent is told about the list with every turn.
  */
 export function withWorkLines<T extends LocalAgentAdapter>(
   adapter: T,
   work: AgentWork | undefined,
   wholeMessages = false,
+  eachTurn = false,
 ): T {
   const sendTurn = adapter.sendTurn.bind(adapter);
   adapter.sendTurn = async function* (text, signal, options) {
     const filter = new WorkLineFilter(work?.tag);
+    const offered =
+      eachTurn && options?.sealed !== true && work?.muted?.() !== true
+        ? work?.offered()
+        : undefined;
+    const note = offered && workNote(offered, work?.open?.());
+    const echo = new NoteEcho(note);
+    const finish = () => {
+      const rest = filter.push(echo.flush());
+      const end = filter.flush();
+      if (echo.echoed) work?.mute?.();
+      return { text: rest.text + end.text, marks: [...rest.marks, ...end.marks] };
+    };
     const passed = function* (
       found: ReturnType<WorkLineFilter['flush']>,
     ): Generator<LocalAgentEvent> {
@@ -155,25 +185,26 @@ export function withWorkLines<T extends LocalAgentAdapter>(
     const unsaved = work?.takeUnsaved(adapter.sessionRef?.());
     let reached = false;
     try {
-      const turn = unsaved === undefined ? text : withNote(unsaved.line, text);
+      const told = note === undefined ? text : withWorkNote(text, note);
+      const turn = unsaved === undefined ? told : withNote(unsaved.line, told);
       for await (const event of sendTurn(turn, signal, options)) {
         reached = true;
         if (event.type === 'text') {
-          yield* passed(filter.push(event.text));
-          if (wholeMessages) yield* passed(filter.flush());
+          yield* passed(filter.push(echo.push(event.text)));
+          if (wholeMessages) yield* passed(finish());
           continue;
         }
-        if (ENDS_MESSAGE.has(event.type)) yield* passed(filter.flush());
+        if (ENDS_MESSAGE.has(event.type)) yield* passed(finish());
         yield event;
       }
     } catch (error) {
-      yield* passed(filter.flush());
+      yield* passed(finish());
       // The agent never got this turn, so it did not read the note either.
       if (!reached) unsaved?.putBack();
       throw error;
     }
     if (!reached && signal.aborted) unsaved?.putBack();
-    yield* passed(filter.flush());
+    yield* passed(finish());
   };
   return adapter;
 }
@@ -202,6 +233,7 @@ export function createAdapter(
     mine,
     // `codex exec` reports each message whole.
     config.kind === 'codex',
+    TOLD_EACH_TURN.has(config.kind),
   );
 }
 

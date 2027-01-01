@@ -21,7 +21,8 @@ import {
   type ChildLike,
   type SpawnFn,
 } from '../process';
-import { memberInstructions, ringCommand, workLineInstructions, type WorkLine } from '../preamble';
+import { memberInstructions, ringCommand, workLineInstructions } from '../preamble';
+import type { WorkLine } from '@twring/contracts';
 import { memberFilesFolder, withFilePaths } from '../turn-files';
 import { claudeFileSettings, memberAllowedTools } from './claude-files';
 

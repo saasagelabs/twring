@@ -1,4 +1,4 @@
-import { STAY_ON_CALL_RULE, TEXT_TURN_TAG } from '@twring/contracts';
+import { STAY_ON_CALL_RULE, TEXT_TURN_TAG, type WorkLine } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { AcpAdapter } from './adapters/acp';
@@ -20,7 +20,6 @@ import {
   ringCommand,
   withPreamble,
   type Launch,
-  type WorkLine,
 } from './preamble';
 
 async function collect(stream: AsyncIterable<LocalAgentEvent>): Promise<LocalAgentEvent[]> {

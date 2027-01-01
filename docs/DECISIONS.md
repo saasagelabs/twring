@@ -3643,6 +3643,12 @@ not do it after the hang-up, because nothing starts it again. Both belong in Twr
   stays the same after a new link: an agent copies it from earlier in its conversation, which goes on. A connected AI app has the MCP tool
   `note_work`, with the limits and the refusals of ADR-064. Its key is made from the name or title as the Hermes plugin
   makes one.
+- **Also an agent Twring cannot give lasting instructions** (amended 2027-01-02): a custom command or an OpenAI address on
+  a computer, and an agent behind a web address (`openai-chat`, `cord-rest`, `cord-native`), where the gateway does what
+  the connector does. It may keep no conversation, so a note comes with every turn: how to write a job down and which
+  ones are open. `openai-chat` gets it in the system message, every other one after the person's words. Its jobs are
+  kept by the agent's own names, one list whatever the conversation. One that repeats its input word for word is never
+  heard saying the note and is told no more until the process restarts.
 - **A conversation from before is told.** Agents keep the instructions a conversation began with (Claude Code ignores new
   ones when it continues a session, Hermes stores them), so the first turn after such a start carries them, for new
   requests only.
@@ -3675,6 +3681,10 @@ not do it after the hang-up, because nothing starts it again. Both belong in Twr
 
 **Consequences.**
 
+- A script behind a custom command, or a REST or native agent, now reads a note after the words. One that compares
+  the whole input with fixed words has to look at the first line.
+- A web address has no work after the hang-up of its own: an answer still streaming then is cut off, and only a job whose
+  line had arrived is given to the agent after the call.
 - An agent that does the work but does not update its list is asked about it once. The note tells it not to repeat it.
 - A job noted more than 20 seconds after the hang-up, by work that still runs, is seen only if another open job of that
   call kept Twring waiting.

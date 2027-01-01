@@ -88,10 +88,12 @@ uninstall claude|codex` removes it.
 Your agent's page in the app shows what you asked it to do and where each job stands. Nothing to set
 up: when your Twring server supports it, the connector tells each of your agents to write a job on a
 line of its own in its reply, takes that line out again (it is never spoken or shown) and puts the
-job on the list (ADR-084). The line counts only with a short tag made from this computer's token. If a
+job on the list (ADR-084). The line counts only with a short tag this computer keeps. If a
 job could not be saved, the agent is told at the start of its next turn, so it can write it down
-itself. Agents connected with `--command` or `--openai-url` get no instructions from Twring, so tell
-them yourself to use the command below. Nothing is put on the list from a private chat or for a team
+itself. Agents connected with `--command` or `--openai-url` are told with
+every turn, in a note after your words (`[Note from Twring, ...]`): a script that compares its whole
+input with fixed words should read the first line only. A command that just repeats its input is told
+no more. Nothing is put on the list from a private chat or for a team
 member on a shared computer.
 
 An agent you run yourself can use the `note_work` tool of `node twring-connect.mjs mcp`, or:

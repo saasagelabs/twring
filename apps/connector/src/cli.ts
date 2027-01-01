@@ -20,6 +20,7 @@ import {
 
 import {
   createAdapter,
+  TOLD_EACH_TURN,
   detectAgents,
   keepNewest,
   publicAgent,
@@ -565,6 +566,10 @@ function run(config: ConnectorConfig): Promise<number> {
   const workList = new WorkList({
     config,
     offered: () => !client.ready || client.supports(WORK_LINE_FEATURE),
+    named: (id) => {
+      const kind = byId.get(id)?.kind;
+      return kind !== undefined && TOLD_EACH_TURN.has(kind);
+    },
     get signal() {
       return client.stopSignal;
     },
@@ -574,6 +579,7 @@ function run(config: ConnectorConfig): Promise<number> {
     dir,
     createAdapter: (id, resumeRef, scope) => {
       const agent = byId.get(id);
+      if (scope === undefined) void workList.refresh(id);
       return agent === undefined
         ? undefined
         : createAdapter(agent, systemSpawn, resumeRef, scope, log, {
@@ -583,6 +589,9 @@ function run(config: ConnectorConfig): Promise<number> {
                 ? { tag, afterCall: client.supports(AFTER_CALL_JOBS_FEATURE) }
                 : undefined,
             takeUnsaved: (ref) => workList.takeUnsaved(id, ref),
+            open: () => workList.open(id),
+            muted: () => workList.muted(id),
+            mute: () => workList.mute(id),
           });
     },
     log,

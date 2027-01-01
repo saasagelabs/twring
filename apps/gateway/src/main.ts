@@ -29,6 +29,7 @@ import { basename, join } from 'node:path';
 
 import { pino } from 'pino';
 
+import { AddressWorkLists } from './agents/work-lines';
 import { savedAgentResolver } from './agents/routes';
 import { peopleSpace, sessionScopeKey, SharedAgents, threadAgentAccess } from './agents/shared';
 import { VoiceSampleCache, createOwnKeySample, sampleSynthesizer } from './agents/voice-samples';
@@ -506,7 +507,21 @@ async function loadSelfhostOrExit() {
 const selfhost = await loadSelfhostOrExit();
 // Tells a self-hosted server's admins when a newer Twring is out; it never updates anything.
 const updateCheck = selfhost && startUpdateCheck(env);
-const endpointPolicy = { env: env.CORD_ENV, connectors: connectorHub };
+// Agents behind a web address keep the same work list as those on a computer (ADR-084).
+const workLists =
+  env.WORK_LINE_ENABLED && env.THREADS_ENABLED && keys
+    ? new AddressWorkLists({
+        keys,
+        afterCall: env.AFTER_CALL_JOBS_ENABLED,
+        threads: () => threadService,
+        log: pino(createLoggerOptions(env)).child({ component: 'work_list' }),
+      })
+    : undefined;
+const endpointPolicy = {
+  env: env.CORD_ENV,
+  connectors: connectorHub,
+  ...(workLists && { workLists }),
+};
 // Self-hosted only: server agents shared with the space, each person in their own session.
 const sharedAgents =
   selfhost && stores && keys

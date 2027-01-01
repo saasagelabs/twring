@@ -643,7 +643,7 @@ describe('cord-connect', () => {
 
   it('a job in an agent’s reply goes on the work list, and the agent hears when it did not', async () => {
     const dir = await tempDir();
-    // An agent that answers with the words it got.
+    // An agent that answers with the words it got: also the note about the list, which nobody hears.
     const script = join(dir, 'agent.mjs');
     await writeFile(script, 'process.stdin.pipe(process.stdout);');
     const posted: unknown[] = [];
@@ -652,6 +652,7 @@ describe('cord-connect', () => {
       let body = '';
       req.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
       req.on('end', () => {
+        if (req.method === 'GET') return void res.writeHead(503).end();
         posted.push({ url: req.url, body: JSON.parse(body) as unknown });
         res.writeHead(409, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: { code: 'tasks_full', message: 'Full.' } }));
@@ -718,7 +719,7 @@ describe('cord-connect', () => {
         url: '/v1/connectors/tasks',
         body: {
           local_agent: 'echo',
-          key: expect.stringMatching(/^w-[0-9a-f]{24}$/) as string,
+          key: 'a.docs',
           state: 'working',
           title: 'Update the docs',
           source: 'call_1',
@@ -726,9 +727,10 @@ describe('cord-connect', () => {
       },
     ]);
     expect(heard.join('')).toBe(
-      'On it.\n[Twring could not put "Update the docs" on the work list. Write it in twring-requests.md instead.]\nWhat is next?',
+      'On it.\n\n[Twring could not put "Update the docs" on the work list. Write it in twring-requests.md instead.]\nWhat is next?',
     );
     expect(stdout).toContain('a job was not saved (tasks_full)');
+    expect(stdout).toContain('echo repeats what it reads');
     expect(stdout + stderr).not.toContain('Update the docs');
   }, 30_000);
 

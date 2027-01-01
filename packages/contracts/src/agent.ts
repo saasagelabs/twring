@@ -253,6 +253,12 @@ export interface UserTurn {
   turnId: string;
   role: 'user';
   text: string;
+  /**
+   * What Twring tells the agent with this turn, never the person's words (the work list, ADR-084).
+   * Only for agents behind a web address: an `openai-chat` one gets it as a system message, the
+   * others after the text.
+   */
+  note?: string;
   /** Absent means a spoken call turn. */
   surface?: 'call' | 'text';
   /** A command sent while another turn of this chat runs (ADR-065); typed turns only. */

@@ -28,6 +28,7 @@ import { CALL_TIMEOUTS } from '../calls/limits';
 import type { ConnectorHub } from '../connectors/hub';
 import { ConnectorRelayAdapter } from '../connectors/relay-adapter';
 import { revisionOf, type AgentRecord, type Stores } from '../store/repositories';
+import { withAddressWork, type AddressWorkLists } from './work-lines';
 
 export interface AgentTarget {
   protocol: AgentProtocol;
@@ -56,6 +57,8 @@ export interface EndpointPolicy {
   lookupTimeoutMs?: number;
   /** Live connector sockets, for `cord-connector` agents (ADR-023). */
   connectors?: ConnectorHub;
+  /** The work list for agents behind a web address (ADR-084); unset: they hear nothing of it. */
+  workLists?: Pick<AddressWorkLists, 'for'>;
 }
 
 function guardOptions(policy: EndpointPolicy): EndpointGuardOptions {
@@ -205,7 +208,11 @@ export function savedAgentFactory(
         ...(caller !== undefined && { sessionScope: caller.scope }),
       }),
     };
-    return targetAgentFactory(target, policy)(callId);
+    const adapter = await targetAgentFactory(target, policy)(callId);
+    // The connector does this for the agents on a computer.
+    return policy.workLists === undefined || current.protocol === 'cord-connector'
+      ? adapter
+      : withAddressWork(adapter, policy.workLists.for(userId, agent.id));
   };
 }
 

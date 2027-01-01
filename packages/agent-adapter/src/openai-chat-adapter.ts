@@ -102,7 +102,10 @@ export class OpenAiChatAdapter implements TwringAgentAdapter {
       stream: true,
       user: this.options.sessionKey,
       messages: [
-        { role: 'system', content: instructions(turn.surface) },
+        {
+          role: 'system',
+          content: [instructions(turn.surface), turn.note].filter(Boolean).join('\n\n'),
+        },
         { role: 'user', content: userContent(turn) },
       ],
     });

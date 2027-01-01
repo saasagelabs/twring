@@ -13,12 +13,12 @@ import {
   type RelayConnectorMessage,
   type RelayGatewayMessage,
   type RelayRefusal,
+  type WorkMark,
 } from '@twring/contracts';
 import WebSocket from 'ws';
 
 import type { AgentPool } from './pool';
 import { ChannelSession } from './session';
-import type { WorkMark } from './task-markers';
 import { uploadFile } from './upload';
 
 /**

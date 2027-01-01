@@ -1,21 +1,26 @@
 import { createHash } from 'node:crypto';
 
 import {
+  connectorTaskListSchema,
   connectorTaskSavedSchema,
   errorResponseSchema,
   isOpenTask,
   MAX_OPEN_TASKS_PER_AGENT,
   MAX_TASK_NOTE_CHARS,
   MAX_TASK_TITLE_CHARS,
+  namedTaskKey,
+  nameOfTaskKey,
   sanitizeRingText,
   taskStateSchema,
+  taskText,
   type ConnectorTaskUpsert,
+  type OpenWork,
   type TaskState,
+  type WorkMark,
 } from '@twring/contracts';
 
 import { apiUrl, checkServerUrl, type ConnectorConfig } from './config';
 import { envSessionScope, pickAgent, withTimeout, type FetchFn } from './ring';
-import type { WorkMark } from './task-markers';
 
 /**
  * The work list (ADR-064, ADR-084): saves the jobs an agent writes down, in its reply or with the
@@ -76,17 +81,31 @@ export async function postTask(
   return { saved: false, code: 'unsure' };
 }
 
-const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-
-/** As the server cleans it, without half characters, and cut to `max` at a word. */
-export function taskText(text: string, max: number): string {
-  const clean = sanitizeRingText(text.replace(LONE_SURROGATE, ''));
-  if (clean.length <= max) return clean;
-  let short = clean.slice(0, max - 1).replace(/[\ud800-\udbff]$/, '');
-  const space = short.lastIndexOf(' ');
-  if (clean[short.length] !== ' ' && space >= (short.length * 2) / 3) short = short.slice(0, space);
-  return `${short.replace(/(?:[ ,;:-]|\u200d)+$/, '')}…`;
+/** This agent's open jobs that it can name; undefined when the server did not say. Never throws. */
+async function fetchOpen(
+  config: Pick<ConnectorConfig, 'server' | 'token'>,
+  localAgentId: string,
+  deps: TaskDeps,
+): Promise<OpenWork[] | undefined> {
+  try {
+    const url = new URL(apiUrl(checkServerUrl(config.server), '/v1/connectors/tasks'));
+    url.searchParams.set('local_agent', localAgentId);
+    const response = await (deps.fetch ?? fetch)(url.toString(), {
+      headers: { authorization: `Bearer ${config.token}` },
+      redirect: 'error',
+      signal: withTimeout(deps.signal, TASK_TRY_MS),
+    });
+    if (!response.ok) return undefined;
+    return connectorTaskListSchema.parse(await response.json()).tasks.flatMap((task) => {
+      const name = nameOfTaskKey(task.key);
+      return name === undefined ? [] : [{ name, state: task.state, title: task.title }];
+    });
+  } catch {
+    return undefined;
+  }
 }
+
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 24);
 
@@ -133,6 +152,8 @@ export interface WorkListOptions extends TaskDeps {
   config: Pick<ConnectorConfig, 'server' | 'token'>;
   /** False while the server says it takes no work lines: nothing is sent then. */
   offered?(): boolean;
+  /** An agent told about the list with every turn: its jobs are kept by its own names. */
+  named?(agentId: string): boolean;
   log?(line: string): void;
 }
 
@@ -144,7 +165,48 @@ export class WorkList {
   private readonly queues = new Map<string, Promise<void>>();
   private readonly unsaved = new Map<string, string[]>();
 
+  /** Open jobs of agents told with every turn, newest first, and how often each list changed here. */
+  private readonly jobs = new Map<string, { open: OpenWork[]; changes: number }>();
+  private readonly mutes = new Set<string>();
+
   constructor(private readonly options: WorkListOptions) {}
+
+  /** What is open as far as this computer knows; never waits. */
+  open(agentId: string): readonly OpenWork[] {
+    return this.jobs.get(agentId)?.open ?? [];
+  }
+
+  /** Reads the open jobs again in the background, for after a restart. Never throws. */
+  async refresh(agentId: string): Promise<void> {
+    if (this.options.named?.(agentId) !== true || this.options.offered?.() === false) return;
+    const before = this.jobs.get(agentId)?.changes ?? 0;
+    const open = await fetchOpen(this.options.config, agentId, this.options);
+    // A job written down meanwhile is newer than this answer.
+    if (open === undefined || (this.jobs.get(agentId)?.changes ?? 0) !== before) return;
+    this.jobs.set(agentId, { open, changes: before });
+  }
+
+  muted = (agentId: string) => this.mutes.has(agentId);
+
+  /** For as long as this process runs: the command repeats its input, so a note would be read out. */
+  mute(agentId: string): void {
+    if (this.mutes.has(agentId)) return;
+    this.mutes.add(agentId);
+    this.options.log?.(
+      `work list: ${agentId} repeats what it reads, so it is not told about the list`,
+    );
+  }
+
+  /** Keeps the local list true after a save; `state` undefined: the job is not on the list. */
+  private noted(agentId: string, name: string, title: string, state: TaskState | undefined): void {
+    const list = this.jobs.get(agentId) ?? { open: [], changes: 0 };
+    const key = name.toLowerCase();
+    const before = list.open.find((job) => job.name === key);
+    const open = list.open.filter((job) => job !== before);
+    if (state !== undefined && isOpenTask(state))
+      open.unshift({ name: key, state, title: title || before?.title || name });
+    this.jobs.set(agentId, { open, changes: list.changes + 1 });
+  }
 
   /** Never throws and is never waited for by a turn; resolves once the job was dealt with. */
   add(
@@ -179,6 +241,7 @@ export class WorkList {
   ): Promise<void> {
     const title = mark.state === 'working' ? taskText(mark.text, MAX_TASK_TITLE_CHARS) : '';
     const note = mark.state === 'working' ? '' : taskText(mark.text, MAX_TASK_NOTE_CHARS);
+    const named = this.options.named?.(agentId) === true;
     const result: TaskResult =
       this.options.offered?.() === false
         ? { saved: false, code: 'not_offered' }
@@ -186,7 +249,7 @@ export class WorkList {
             this.options.config,
             agentId,
             {
-              key: workLineKey(sessionRef ?? agentId, mark.name),
+              key: named ? namedTaskKey(mark.name) : workLineKey(sessionRef ?? agentId, mark.name),
               state: mark.state,
               ...(title !== '' && { title }),
               ...(note !== '' && { note }),
@@ -194,6 +257,8 @@ export class WorkList {
             },
             this.options,
           );
+    if (named && (result.saved || result.code === 'removed' || result.code === 'task_not_found'))
+      this.noted(agentId, mark.name, title, result.saved ? result.state : undefined);
     if (result.saved) return;
     this.options.log?.(`work list: a job was not saved (${result.code})`);
     // The owner took it off the list: that is their word, not a failure to work around.

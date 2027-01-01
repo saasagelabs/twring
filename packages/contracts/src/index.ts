@@ -28,6 +28,7 @@ export * from './server-proof';
 export * from './ring';
 export * from './planned-ring';
 export * from './speech-keys';
+export * from './work-line';
 export * from './threads';
 export * from './tasks';
 export * from './replay-window';

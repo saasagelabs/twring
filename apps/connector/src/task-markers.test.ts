@@ -4,7 +4,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { MAX_HELD_CHARS, WorkLineFilter, workTag, type WorkMark } from './task-markers';
+import { MAX_HELD_CHARS, WorkLineFilter, type WorkMark } from '@twring/contracts';
+import { workTag } from './task-markers';
 
 const TAG = 'k3x7';
 

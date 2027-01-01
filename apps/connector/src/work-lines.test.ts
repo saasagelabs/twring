@@ -175,6 +175,64 @@ describe('withWorkLines', () => {
     ]);
   });
 
+  describe('an agent with no instructions of its own (a command)', () => {
+    const config = {
+      id: 'a',
+      label: 'A',
+      kind: 'command' as const,
+      command: 'a',
+      args: [],
+      cwd: '/',
+    };
+    const offered = () => ({ tag: TAG, afterCall: true });
+    const run = async (
+      over: Partial<AgentWork>,
+      reply: (input: string) => string,
+      options?: { sealed?: boolean },
+      scope?: string,
+    ) => {
+      const { spawn, spawned } = fakeSpawner();
+      const adapter = createAdapter(config, spawn, undefined, scope, undefined, work(over));
+      const turn = collect(adapter.sendTurn('hi', signal(), options));
+      const child = await spawned[0]!;
+      await waitFor(() => child.stdinText !== '');
+      const input = child.stdinText;
+      child.stdout.write(reply(input));
+      child.exit(0);
+      return { input, events: await turn };
+    };
+
+    it('is told after the words of every turn, with what is open, and its job counts', async () => {
+      const open = [{ name: 'trip', state: 'working' as const, title: 'Book "the" [trip]' }];
+      const { input, events } = await run({ offered, open: () => open }, () => `Ok.\n${LINE}\n`);
+      expect(input.startsWith('hi\n\n[Note from Twring')).toBe(true);
+      expect(input).toContain(`⟪work ${TAG} <name> working:`);
+      expect(input).toContain('once the call ends Twring sends you a message');
+      expect(input).toContain('Open now: k3x7 trip (working): "Book the trip".');
+      expect(events).toEqual([{ type: 'text', text: 'Ok.\n' }, TASK]);
+    });
+
+    it('gets its words alone when the server has no list, in a private chat, and for a team member', async () => {
+      for (const result of [
+        await run({}, () => 'Ok.'),
+        await run({ offered }, () => 'Ok.', { sealed: true }),
+        await run({ offered }, () => 'Ok.', undefined, 'ab'.repeat(16)),
+        await run({ offered, muted: () => true }, () => 'Ok.'),
+      ])
+        expect(result.input).toBe('hi');
+    });
+
+    it('one that prints what it reads never says the note, makes no job, and is told no more', async () => {
+      let muted = 0;
+      const { events } = await run(
+        { offered, mute: () => muted++ },
+        (input) => `You said: ${input}`,
+      );
+      expect(events).toEqual([{ type: 'text', text: 'You said: hi\n\n' }]);
+      expect(muted).toBe(1);
+    });
+  });
+
   it('a team member’s line is taken out and never counts', async () => {
     const { spawn, spawned } = fakeSpawner();
     const config = {
