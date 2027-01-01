@@ -81,6 +81,11 @@ def test_session_ready_declares_tools_only_when_asked():
     assert session_ready()["capabilities"]["tools"] is False
 
 
+def test_session_ready_says_busy_only_when_it_is():
+    assert session_ready(busy=True)["busy"] is True
+    assert "busy" not in session_ready()
+
+
 @pytest.mark.parametrize(
     ("hermes", "twring"),
     [("ok", "success"), (None, "success"), ("error", "error"), ("blocked", "error"),

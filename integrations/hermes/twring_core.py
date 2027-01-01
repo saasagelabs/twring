@@ -121,10 +121,11 @@ def control_command(message: dict[str, Any]) -> str | None:
     return word[1:] if word.startswith("/") and word[1:] in CONTROL_COMMANDS else None
 
 
-def session_ready(tools: bool = False) -> dict[str, Any]:
+def session_ready(tools: bool = False, busy: bool = False) -> dict[str, Any]:
     """The answer to a channel's `session.hello`. Hermes runs its own tools; `tools` says only
-    whether the plugin reports when one starts and ends (Hermes's tool hooks are registered)."""
-    return {
+    whether the plugin reports when one starts and ends (Hermes's tool hooks are registered).
+    `busy` says Hermes still works on an earlier turn, and is left out otherwise (ADR-084)."""
+    ready: dict[str, Any] = {
         "type": "session.ready",
         "protocol": AGENT_PROTOCOL,
         "capabilities": {
@@ -135,6 +136,9 @@ def session_ready(tools: bool = False) -> dict[str, Any]:
             "approvals": True,
         },
     }
+    if busy:
+        ready["busy"] = True
+    return ready
 
 
 #: Twring's limits for tool events (tool.start / tool.end).

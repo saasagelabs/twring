@@ -1,6 +1,11 @@
 import { createHmac } from 'node:crypto';
 
-import { taskStateSchema, type TaskState } from '@twring/contracts';
+import {
+  HANGUP_MARKERS,
+  stripHangupMarkers,
+  taskStateSchema,
+  type TaskState,
+} from '@twring/contracts';
 
 /**
  * The work line (ADR-084): an agent writes a job its owner gave it on a line of its own in its
@@ -75,6 +80,13 @@ function canBecome(inside: string, tag: string | undefined): boolean {
   const rest = /^work[ \t]+(.*)$/i.exec(body)?.[1];
   if (rest === undefined) return false;
   return rest === '' || (tag !== undefined && tagOf(body) === tag) || SHAPE_START.test(rest);
+}
+
+/** Whether a hang-up marker starts here: it may share a job's line ("bye" and the job in one). */
+function hangup(rest: string): 'yes' | 'maybe' | 'no' {
+  const text = rest.toLowerCase();
+  if (HANGUP_MARKERS.some((marker) => text.startsWith(marker))) return 'yes';
+  return HANGUP_MARKERS.some((marker) => marker.startsWith(text)) ? 'maybe' : 'no';
 }
 
 type Decision =
@@ -192,6 +204,13 @@ export class WorkLineFilter {
           continue;
         }
         if (this.ending !== undefined && /[⟪[]/.test(next)) {
+          const ends = hangup(this.held.slice(gap));
+          if (ends === 'maybe' && !end) return;
+          if (ends === 'yes') {
+            this.act();
+            this.ending = undefined;
+            continue;
+          }
           // Two jobs on one line, and nothing else: both count.
           const decision = decide(this.held.slice(gap), this.tag);
           if (decision.kind === 'more' && !end) return;
@@ -222,7 +241,7 @@ export class WorkLineFilter {
           else this.pass(1);
           break;
         case 'remove': {
-          const alone = this.line.trim() === '';
+          const alone = stripHangupMarkers(this.line) === '';
           this.held = this.held.slice(decision.length);
           if (alone)
             this.ending =

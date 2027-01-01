@@ -99,6 +99,16 @@ describe('work lines that count', () => {
     });
   });
 
+  it.each([
+    ['Bye.\n⟪work k3x7 docs working: Update the docs⟫⟪hangup⟫'],
+    ['Bye.\n⟪work k3x7 docs working: Update the docs⟫ [[hangup]]'],
+    ['Bye.\n⟪hangup⟫ ⟪work k3x7 docs working: Update the docs⟫'],
+  ])('counts on one line with the hang-up marker: %s', (input) => {
+    const { text, marks } = same(input);
+    expect(marks).toEqual([docs]);
+    expect(text).toMatch(/^Bye\.\n\s*(⟪hangup⟫|\[\[hangup\]\])\s*$/);
+  });
+
   it('stands beside the hang-up marker', () => {
     expect(same('Bye.\n⟪work k3x7 docs working: Update the docs⟫\n⟪hangup⟫')).toEqual({
       text: 'Bye.\n⟪hangup⟫',

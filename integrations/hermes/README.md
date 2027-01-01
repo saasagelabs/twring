@@ -43,7 +43,7 @@ From any chat (Telegram, Discord, the terminal) or a scheduled job, Hermes can s
 
 ### What you asked for, on a list
 
-When you ask Hermes to do something, on a call or in the chat, it writes that down in the same turn (`twring_task`) and starts. You see the list in the Twring app: what Hermes is working on, what needs you, what is done and what was stopped. A task written down on a call shows with that call. Hermes keeps each one up to date, and reads what is still open after a restart or when you ask (`twring_tasks`). A call where you asked for nothing leaves nothing. When Twring cannot save a task (no internet, a private chat, a server without the list), Hermes keeps it in its own file instead.
+When you ask Hermes to do something, on a call or in the chat, it writes that down in the same turn (`twring_task`) and starts. You see the list in the Twring app: what Hermes is working on, what needs you, what is done and what was stopped. A task written down on a call shows with that call. Hermes keeps each one up to date, and reads what is still open after a restart or when you ask (`twring_tasks`). If a call ends with something from it still open, Twring can give it back to Hermes once, as a message in your chat, so that it is done and not forgotten. A call where you asked for nothing leaves nothing. When Twring cannot save a task (no internet, a private chat, a server without the list), Hermes keeps it in its own file instead.
 
 ### Ring me when a scheduled job finishes
 
@@ -138,6 +138,7 @@ Twring links agents on your own machine through one outbound WebSocket (`cord-re
 | `approval.resolved` | your answer, here or somewhere else; Hermes no longer waiting is always a no |
 | a ring and a chat message | cron delivery to `twring` |
 | the work list | the `twring_task` and `twring_tasks` tools |
+| `busy` in `session.ready` | Hermes still runs an earlier turn, such as one from a call that ended |
 | `user.turn` with `delivery: "control"` (`/stop`, `/status`) | the same command, past the running turn; its reply ends that turn |
 | `choice.required` / `choice.answer`, `choice.cancel` (typed turns) | Hermes's `clarify` question (`send_clarify`) / `resolve_gateway_clarify` |
 | `choice.resolved` | your answer, or Hermes no longer waiting (`retire_clarify_card`) |
