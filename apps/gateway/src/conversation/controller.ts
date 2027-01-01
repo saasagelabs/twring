@@ -137,6 +137,8 @@ export const AGENT_TIMEOUTS = {
 const TEXT_UPDATE_MS = 150;
 /** A turn with a silence at least this long is logged with its length (`turn_silence`). */
 const SILENCE_LOGGED_MS = 10_000;
+/** "About one minute left." comes at least this long after another line of Twring's. */
+const NOTICE_AFTER_LINE_MS = 2_000;
 /**
  * How late speech recognition may say speech began: about 750 ms is the median (ADR-015), so more.
  * The question's last sentence, how to answer, lasts longer: who hears it out never meets this.
@@ -982,6 +984,8 @@ export class ConversationController {
   private greetingTurn: Turn | undefined;
   /** Acknowledgements spoken this call, to take turns between the lines (ADR-032). */
   private acks = 0;
+  /** When Twring's own last line ended: a notice does not follow right on it. */
+  private lastCueEndedAt = -Infinity;
   private language: LineLanguage;
   /** A language the call was in and left (ADR-069): its words are never given to the voice again. */
   private left: LineLanguage | undefined;
@@ -2218,6 +2222,11 @@ export class ConversationController {
     if (approval !== undefined && (cueLost || !failed)) {
       this.cutCue('superseded');
       this.speakCue(approval.prompt, 'approval', this.turn);
+    } else if (cueLost && this.turn?.timers.has('cue') === true) {
+      // The answer waited for the line that was just cut: it does not wait for another one.
+      this.turn.timers.get('cue')?.();
+      this.turn.timers.delete('cue');
+      this.releaseAfterCue(this.turn);
     } else if (failed && cueLost && this.cue === undefined && !this.userSpeaking) {
       this.speakCue(cue.line, cue.kind, cue.turnId === this.turn?.id ? this.turn : undefined);
     }
@@ -3065,19 +3074,21 @@ export class ConversationController {
       if (state !== 'playing') {
         const ended = this.cue;
         this.cue = undefined;
+        this.lastCueEndedAt = this.options.scheduler.now();
         // "One moment" counts as speech the owner heard: a line about a real activity comes 4 s
-        // after it ends, not right after it (owner, 2026-10-24).
+        // after it ends, not right after it (owner, 2026-10-24). So does "About one minute left."
         const turnOfLine = this.turn;
+        const ack = ended.kind === 'ack' && ended.turnId === turnOfLine?.id;
+        const notice = ended.kind === 'notice' && this.options.longWaitLines === true;
         if (
-          ended.kind === 'ack' &&
+          (ack || notice) &&
           state === 'finished' &&
           turnOfLine !== undefined &&
-          ended.turnId === turnOfLine.id &&
           !turnOfLine.agentDone
         ) {
           turnOfLine.lastTextAt = this.options.scheduler.now();
           turnOfLine.lastHeardAt = turnOfLine.lastTextAt;
-          turnOfLine.heardSinceQueued = true;
+          if (ack) turnOfLine.heardSinceQueued = true;
           this.scheduleProgress(turnOfLine);
         }
         // Words that waited for this line (or for the approval it was about) to end play now.
@@ -4056,7 +4067,8 @@ export class ConversationController {
       this.options.speech.callerActive?.() === true ||
       turn?.generationId !== undefined ||
       (turn !== undefined && turn.heldSpeech.trim() !== '') ||
-      turn?.approval !== undefined
+      turn?.approval !== undefined ||
+      this.options.scheduler.now() - this.lastCueEndedAt < NOTICE_AFTER_LINE_MS
     )
       return false;
     return this.speakCue(() => LINES[this.language][kind], 'notice') !== undefined;
@@ -4145,6 +4157,7 @@ export class ConversationController {
   private handOver(turn: Turn): undefined {
     this.turn = undefined;
     this.clearTimers(turn);
+    this.logSilence(turn);
     // Its answer plays on under the next turn: its captions and transcript line are whole now.
     this.stopCaptionTicker(turn);
     this.sendText(turn, true, 'whole');
@@ -4266,6 +4279,7 @@ export class ConversationController {
   private acknowledge(turn: Turn): void {
     if (this.closed || this.turn !== turn || turn.agentDone || turn.muted || turn.yielded) return;
     if (turn.acked || turn.approval !== undefined || turn.visible !== '') return;
+    if (this.options.callerPresent?.() === false) return;
     if (
       turn.generationId !== undefined ||
       turn.heldSpeech.trim() !== '' ||
@@ -4364,11 +4378,11 @@ export class ConversationController {
   }
 
   /**
-   * Since when the turn's silence counts. After a heard-line, from what the caller really heard:
+   * Since when the turn's silence counts. Where the lines go on, from what the caller really heard:
    * the text of a muted answer, or a code block only the screen shows, ends no silence.
    */
   private silentSince(turn: Turn): number {
-    return turn.heardLineAt === undefined ? turn.lastTextAt : turn.lastHeardAt;
+    return this.linesGoOn(turn) ? turn.lastHeardAt : turn.lastTextAt;
   }
 
   /** Someone is speaking, or words wait to be spoken: no line of Twring's now. */
@@ -4412,6 +4426,14 @@ export class ConversationController {
       if (!goesOn && turn.progressLines >= MAX_PROGRESS_LINES) return;
       if (turn.muted || turn.yielded) return;
     } else if (turn.quietAsked || (turn.muted && this.queued === undefined)) return;
+    // An agent without activity events only falls silent: what it said so far ends here, or it would
+    // count as speaking for as long as it works.
+    if (
+      goesOn &&
+      !turn.inherited &&
+      this.options.scheduler.now() - turn.lastTextAt >= PROGRESS_LINE_AFTER_MS
+    )
+      this.endGeneration(turn);
     // A loud room alone does not hold back a plain wait's line: it would be all silence there.
     const away = goesOn && this.options.callerPresent?.() === false;
     if (this.lineMustWait(turn) || away || (heardAt !== undefined && this.callerBusyOrAway())) {

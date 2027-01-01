@@ -103,9 +103,8 @@ describe('"One moment" at a fixed time (ADR-032, 2027-01-01)', () => {
     expect(t.inside.cue).toBeUndefined();
     t.conversation.userTurn('and what is the weather');
     await t.wait(10_000);
-    // Either the answer was spoken, or the new turn carries the unanswered request with it.
-    const carried = t.sent().at(-1)?.includes(REQUEST) === true;
-    expect(t.answers().length === 1 || carried).toBe(true);
+    expect(t.answers()).toHaveLength(1);
+    expect(t.sent()).toHaveLength(2);
   });
 
   it('a stop request ends it and its turn', async () => {
@@ -215,16 +214,74 @@ describe('a long wait is never all silence (ADR-028, 2027-01-01)', () => {
     expect(t.lines().map((l) => l.kind)).toEqual(['generic', 'generic']);
   });
 
+  it('an agent that only falls silent after its first words gets the lines too', async () => {
+    const t = await asked();
+    await t.wait(1_000);
+    await t.runs[0]!.text('Let me look that up. ');
+    await t.pass(600_000);
+    expect(t.lines()).toHaveLength(5);
+    await t.runs[0]!.text(ANSWER);
+    await t.runs[0]!.done();
+    await t.wait(3_000);
+    expect(t.answers()).toHaveLength(1);
+    expect(t.events('turn_silence')).toHaveLength(1);
+  });
+
+  it('a pause inside an answer loses and repeats nothing', async () => {
+    const t = await asked();
+    await t.runs[0]!.text('You have two meetings today, one at ');
+    await t.wait(7_000);
+    await t.runs[0]!.text('nine and one at ten. ');
+    await t.runs[0]!.done();
+    await t.wait(6_000);
+    const said = t.spoken.map((s) => s.text).join('');
+    expect(said).toBe('You have two meetings today, one at nine and one at ten. ');
+  });
+
+  it('text that only the screen shows is silence', async () => {
+    const t = await asked();
+    await t.runs[0]!.tool();
+    for (let n = 0; n < 30; n += 1) {
+      await t.runs[0]!.text('```\ncode\n```\n');
+      await t.pass(10_000);
+    }
+    expect(t.lines().filter((l) => l.kind === 'generic').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('"about one minute left" keeps its distance from the other lines', async () => {
+    const t = await asked();
+    await t.runs[0]!.tool();
+    await t.wait(start + 1_650); // "Still working on it." ended 50 ms ago
+    expect(t.conversation.sayNotice('minuteLeft')).toBe(false);
+    await t.wait(2_000);
+    expect(t.conversation.sayNotice('minuteLeft')).toBe(true);
+    const at = t.now();
+    await t.pass(50_000);
+    expect(t.lines().at(-1)!.at - at).toBeGreaterThanOrEqual(GENERIC_PROGRESS_LINE_AFTER_MS);
+  });
+
+  it('a turn whose waiting words go out early is logged too', async () => {
+    const t = await asked();
+    await t.runs[0]!.tool();
+    await t.pass(100_000);
+    await t.say('and what is the weather');
+    await t.pass(20_000);
+    await t.runs[0]!.text(ANSWER);
+    await t.runs[0]!.done();
+    await t.wait(1_000);
+    expect(t.runs).toHaveLength(2);
+    expect(t.events('turn_silence')).toHaveLength(1);
+  });
+
   it('nothing is said while the phone is away, and one line when it is back', async () => {
     const t = await asked();
     await t.runs[0]!.tool();
-    await t.wait(10_000);
     t.phone.present = false;
     await t.pass(300_000);
-    expect(t.at()).toEqual([['ack', 5_000]]);
+    expect(t.lines()).toEqual([]);
     t.phone.present = true;
     await t.pass(10_000);
-    expect(t.lines().map((l) => l.kind)).toEqual(['ack', 'generic']);
+    expect(t.lines().map((l) => l.kind)).toEqual(['generic']);
   });
 
   it('a loud room does not silence it', async () => {
@@ -279,6 +336,10 @@ describe('a long wait is never all silence (ADR-028, 2027-01-01)', () => {
     await t.say('hello?');
     await t.wait(1_000);
     expect(t.lines()).toHaveLength(2);
+    await t.pass(25_000);
+    await t.say('hello?');
+    await t.wait(1_000);
+    expect(t.lines()).toHaveLength(3);
   });
 
   it('words that wait behind the job are answered as before', async () => {
