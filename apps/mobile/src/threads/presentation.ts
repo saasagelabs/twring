@@ -5,6 +5,7 @@ import {
   type ThreadSummary,
   type UserMessageStatus,
 } from '@twring/contracts';
+import { afterCallJobs, isFromTwring } from './after-call';
 import { filesPreview } from './files';
 
 export function callDuration(seconds: number): string {
@@ -72,6 +73,7 @@ export function rowSecondLine(message: ThreadMessage | null | undefined, opened?
   if (message.kind === 'user_text') {
     if (!message.text && message.attachments?.length) return filesPreview(message.attachments);
     if (message.status === 'sent' || message.status === 'working') return 'Working…';
+    if (isFromTwring(message)) return `Twring: start ${afterCallJobs(message.text)}`;
     return `You: ${message.text}`;
   }
   if (message.kind === 'agent_text')

@@ -32,6 +32,7 @@ vi.mock('@/theme/tokens', () => ({
   space: {},
   type: new Proxy({}, { get: () => ({}) }),
 }));
+vi.mock('@/threads/after-call', () => import('./after-call'));
 vi.mock('@/threads/message-actions', () => import('./message-actions'));
 vi.mock('@/threads/presentation', () => ({ rowTime: () => 'Yesterday' }));
 vi.mock('@/threads/starred', () => ({

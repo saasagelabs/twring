@@ -16,6 +16,7 @@ import { GhostButton } from '@/components/GhostButton';
 import { Icon } from '@/components/Icon';
 import { goBack, Screen } from '@/components/Screen';
 import { space, type, usePalette } from '@/theme/tokens';
+import { isFromTwring } from '@/threads/after-call';
 import { starFailureCopy, UNSTAR_FAILED } from '@/threads/message-actions';
 import { rowTime } from '@/threads/presentation';
 import { starredText, useStarred } from '@/threads/starred';
@@ -49,7 +50,7 @@ export default function StarredScreen() {
   };
 
   const row = ({ message }: StarredItem) => {
-    const who = message.kind === 'user_text' ? 'You' : agentName;
+    const who = isFromTwring(message) ? 'Twring' : message.kind === 'user_text' ? 'You' : agentName;
     const when = rowTime(message.created_at);
     const text = starredText(message);
     return (

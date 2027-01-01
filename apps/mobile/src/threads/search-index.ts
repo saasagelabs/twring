@@ -1,5 +1,6 @@
 import type { ThreadMessage } from '@twring/contracts';
 
+import { isFromTwring } from './after-call';
 import { choiceText } from './choice';
 
 /**
@@ -48,6 +49,8 @@ const defaultLog: Log = (event, counts) => {
 export function searchRow(message: ThreadMessage): SearchRow | undefined {
   if (message.kind !== 'user_text' && message.kind !== 'agent_text' && message.kind !== 'choice')
     return undefined;
+  // Its jobs are in the work list; as a hit it would read as the person's own words.
+  if (isFromTwring(message)) return undefined;
   const text: unknown = message.kind === 'choice' ? choiceText(message) : message.text;
   if (typeof text !== 'string' || !text.trim()) return undefined;
   if (typeof message.id !== 'string' || typeof message.agent_id !== 'string') return undefined;

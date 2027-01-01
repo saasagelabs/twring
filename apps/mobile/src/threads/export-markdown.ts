@@ -7,6 +7,7 @@ import {
 
 import { fileMarker } from '../e2e/sealed-files';
 import type { OpenedMessage } from '../e2e/sealed-thread';
+import { isFromTwring } from './after-call';
 import { CHOICE_ANSWERED } from './choice';
 import { STATE_LABELS, taskGroups } from './tasks';
 
@@ -157,6 +158,7 @@ function body(message: ThreadMessage, opened?: ReadonlyMap<string, OpenedMessage
 
 function speaker(message: ThreadMessage, agentName: string): string {
   if (message.kind === 'sealed') return message.author === 'user' ? 'You' : agentName;
+  if (isFromTwring(message)) return 'Twring';
   return message.kind === 'user_text' || message.kind === 'call' ? 'You' : agentName;
 }
 

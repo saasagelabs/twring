@@ -86,6 +86,7 @@ import {
   SERVER_READABLE_MARK,
 } from '@/e2e/private-state';
 import { PrivateBanner, VoiceNoteWarning } from '@/components/chat/PrivateChat';
+import { FromTwringCard } from '@/components/chat/FromTwringCard';
 import { GhostButton } from '@/components/GhostButton';
 import { IconButton } from '@/components/IconButton';
 import { Skeleton } from '@/components/Skeleton';
@@ -103,6 +104,7 @@ import {
   useChat,
   useDraft,
 } from '@/threads/chats';
+import { askAgainText, isFromTwring } from '@/threads/after-call';
 import { canRetry } from '@/threads/outbox';
 import {
   firstUnreadSeq,
@@ -986,6 +988,37 @@ export default function ChatScreen() {
       );
     }
     if (message.kind !== 'agent_text' && message.kind !== 'user_text') return null;
+    if (isFromTwring(message))
+      return (
+        <View>
+          <FromTwringCard
+            {...actionProps(
+              {
+                id: message.id,
+                text: message.text,
+                from: 'Twring',
+                actions: messageActions({
+                  kind: 'message',
+                  message,
+                  stars: chat.starsAvailable,
+                }),
+              },
+              message.id,
+            )}
+            text={message.text}
+            name={name}
+            time={timeOf(message.created_at)}
+            highlighted={message.id === highlightId}
+          />
+          {message.status === 'interrupted' && (
+            <Notice
+              text={`Interrupted: ${name} may have started this. Its answer will appear here if it finishes.`}
+              action="Ask again"
+              onPress={() => setDraft(askAgainText(message.text))}
+            />
+          )}
+        </View>
+      );
     const own = message.kind === 'user_text';
     const target: ActionTarget = {
       id: message.id,

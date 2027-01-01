@@ -2,6 +2,7 @@ import type { ThreadMessage } from '@twring/contracts';
 
 import { ApiError } from '../api/client';
 import { apiErrorCopy } from '../api/errors';
+import { isFromTwring } from './after-call';
 
 export type MessageAction =
   'reply' | 'copy' | 'select' | 'listen' | 'star' | 'unstar' | 'share' | 'delete' | 'report';
@@ -38,6 +39,13 @@ export function messageActions(
   }
   const message = target.message;
   if (message.kind !== 'user_text' && message.kind !== 'agent_text') return actions;
+  // Twring wrote it, nobody to reply to. A star is only taken off: an older app could set one.
+  if (isFromTwring(message)) {
+    actions.push('copy');
+    if (target.stars === true && message.starred) actions.push('unstar');
+    if (message.status !== 'sent' && message.status !== 'working') actions.push('delete');
+    return actions;
+  }
   actions.push('reply');
   if (message.text) actions.push('copy', 'select');
   if (message.text && message.kind === 'agent_text') actions.push('listen');

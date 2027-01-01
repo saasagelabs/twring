@@ -304,6 +304,9 @@ is no tab, setting or notification for it, and private chats never show it.
   stop are left out, because the message box is off.
 - **Call card**: "Written down on this call" with that call's tasks, each with its state in words. A
   tap opens the same actions.
+- **From Twring** (ADR-084): when Twring gives the agent the jobs a call left open, the chat shows a small
+  card like the call card, with the Twring mark: "From Twring" and "Asked Hermes to start your job" ("your
+  3 jobs"). Never a bubble: neither the person nor the agent wrote it. A long press offers Copy and Delete.
 - The agent's words are plain text everywhere, never markdown or links.
 
 ## 13. Approval

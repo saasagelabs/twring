@@ -258,6 +258,8 @@ vi.mock('@/threads/presentation', async () => ({
   messageStatus: () => '',
 }));
 vi.mock('@/threads/tasks', () => import('./tasks'));
+vi.mock('@/threads/after-call', () => import('./after-call'));
+vi.mock('@/components/chat/FromTwringCard', () => ({ FromTwringCard: 'FromTwringCard' }));
 vi.mock('@/threads/message-actions', () => import('./message-actions'));
 vi.mock('@/threads/outbox', () => import('./outbox'));
 
@@ -437,6 +439,29 @@ describe('an ordinary chat (flag on or off) is unchanged', () => {
     return sheet.props.onDismiss as () => void;
   };
   const player = () => of(render().items, 'ListenButton')[0].props.playRequest;
+
+  it('Twring’s message after a call is a card, never the person’s own bubble', () => {
+    const asked = (status: string): ThreadMessage =>
+      ({
+        ...userText('t1', 1, 'From Twring, after your call. Still to do:\n- Call the bank'),
+        auto: 'after_call',
+        status,
+      }) as ThreadMessage;
+    setChat({ private: false, messages: [asked('answered'), agentText('m2', 2, 'Done.')] });
+    const { items } = render();
+    const card = of(items, 'FromTwringCard')[0];
+    expect(card.props).toMatchObject({ name: 'Hermes' });
+    expect((card.props.actions as { name: string }[]).map((a) => a.name)).toEqual([
+      'copy',
+      'delete',
+    ]);
+    expect(of(items, 'Bubble').map((b) => b.props.own)).toEqual([false]);
+
+    mocks.state = [];
+    setChat({ private: false, messages: [asked('interrupted')] });
+    const again = of(render().items, 'Notice').find((n) => n.props.action === 'Ask again');
+    expect(again?.props.text).toContain('Interrupted');
+  });
 
   it('Listen in the menu starts the player under that message, each time it is chosen', () => {
     expect(player()).toBeUndefined();
