@@ -3038,6 +3038,35 @@ Waiting for a second sentence would mean a first answer to nonsense.
 
 Unset `LANGUAGE_DETECT` (or, on staging, set `shadow`) and restart with no live calls. Nothing is stored.
 
+### More languages, mixed speech, and a way to say it was wrong (2027-01-02)
+
+- **`LANGUAGE_SWITCH_TO`** lists what a live call switches to by itself: `ta` (the default), `hi`, `ru`. All
+  three have letters of their own, which the rules above count; Japanese has too, but no spaces between
+  words, and the others share the letters of English, so none of those is possible this way. With more
+  than one on, the language with the most words in the turn is judged. Some Hindi comes tagged `mr` or
+  `ne`, which counts as Hindi when a word of the turn is tagged `hi`. Measured on computer voices only:
+  Hindi and Russian need a real speaker's call before they are turned on in production.
+- **Mixed speech:** a turn of 5 words or more with 3 sure words in the language's own letters and tags
+  (confidence 0.90) switches too, though the rest is English, unless the English model heard most of it
+  (over 60% of the words, mean 0.95 or more) or did not say how sure it was. In two short turns in a row, one
+  word of four may be English. On 36 first sentences half in English, by computer voices, 28 switched.
+- **Accented English never switches:** the many-language model wrote 17 of 60 English sentences in Tamil,
+  Hindi or Russian letters, and the English model was at least 0.99 sure of each. So a turn that one
+  heard as English, by the rule above, never switches, and starts the count of short turns again.
+  None of the 58 that ran did.
+- **Hearing:** Hindi calls expect `en` and `hi`, as Tamil ones do, also when the person chose Hindi. With `hi`
+  alone "check the server" came out as "check डी सर्वर"; with both, all pure, mixed and English test
+  sentences were right.
+- **On the phone:** each change sends a `language` status (the language, and whether the call `switched` to it),
+  sent again when a phone that was away is back. The call screen then says "Hearing you in Tamil. Not
+  right?" until the call is in English again. A tap sends `wrong_language`: voice, lines and hearing go back
+  at once, and the call does not switch to that language by itself again, only when asked.
+- **A call that begins in Tamil, Hindi, Russian or Japanese** has no English voice behind its own one any more: it would read
+  those letters. When its voice cannot open or is gone for good, the call goes on in English, voice and
+  lines, as after a switch that failed, and an answer it cannot read is said to be on the screen. One
+  silent answer does not do that, two in a row do. A refused key of the person's own still ends the call.
+- The language setting says what calls switch to (`switches_to`), for the line on the language screen.
+
 ## ADR-070: iPhone builds on the iOS 27 SDK, with a React start that needs no scene (2026-12-28)
 
 **Status:** Accepted for a staging build. Not proven until a real iPhone passes the tests below.

@@ -92,6 +92,7 @@ class FakeTransport implements CallTransport {
     return this.connected.promise;
   }
 
+  send?: CallTransport['send'];
   muteCalls: boolean[] = [];
   failMute = false;
   /** Holds every mute change until it settles, to queue work behind one. */
@@ -706,6 +707,34 @@ describe('CallController happy path', () => {
     expect(ctx.controller.getView().reply).toBeUndefined();
     expect(ctx.controller.getView().notice).toBeUndefined();
     expect(ctx.controller.getView().call.status).toBe('USER_SPEAKING');
+  });
+
+  it('shows the language a call switched to, and sends that it is wrong', async () => {
+    const ctx = setup();
+    const sent: unknown[] = [];
+    ctx.transport.send = (message) => {
+      sent.push(message);
+      return Promise.reject(new Error('gone'));
+    };
+    ctx.controller.wrongLanguage();
+    await connect(ctx);
+    const language = (code: 'ta' | 'en', switched: boolean) =>
+      ctx.transport.emit({
+        type: 'status',
+        message: { v: 1, type: 'language', call_id: CALL_ID, language: code, switched },
+      });
+    language('ta', true);
+    expect(ctx.controller.getView().hearing).toBe('ta');
+    language('en', false);
+    expect(ctx.controller.getView().hearing).toBeUndefined();
+    ctx.controller.wrongLanguage();
+    expect(sent).toEqual([]);
+    language('ta', true);
+    ctx.controller.wrongLanguage();
+    ctx.controller.wrongLanguage();
+    await settle();
+    expect(ctx.controller.getView().hearing).toBeUndefined();
+    expect(sent).toEqual([{ v: 1, type: 'wrong_language', language: 'ta' }]);
   });
 
   it('shows a line of Twring’s own until the agent’s next words or the caller’s', async () => {

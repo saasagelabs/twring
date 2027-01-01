@@ -13,6 +13,7 @@ import {
   languageAccessibilityLabel,
   languageName,
   offeredLanguages,
+  switchesNote,
 } from '@/language/language';
 import { languageStore, useLanguageState } from '@/language/store';
 import { playCallFeedback } from '@/platform/haptics';
@@ -28,6 +29,7 @@ export default function LanguageScreen() {
   const languages = offeredLanguages(
     current.status === 'loaded' ? current.trialLanguages : undefined,
   );
+  const switches = current.status === 'loaded' ? switchesNote(current.switchesTo ?? []) : undefined;
   // The server's voices: the note under the list needs the default voice. Read again when a trial
   // language is chosen, since only then does the server list the voices that speak it (ADR-059).
   const trial = selected !== undefined && isTrialLanguage(selected);
@@ -77,6 +79,9 @@ export default function LanguageScreen() {
   return (
     <Screen back title="Language you speak">
       <Text style={[type.body, { color: palette.textSecondary }]}>{LANGUAGE_EXPLANATION}</Text>
+      {switches !== undefined && (
+        <Text style={[type.body, { color: palette.textSecondary }]}>{switches}</Text>
+      )}
       {error !== undefined && (
         <ErrorNotice error={error.copy} onRetry={() => choose(error.language)} />
       )}

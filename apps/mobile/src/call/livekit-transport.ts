@@ -5,7 +5,7 @@ import {
   MAX_STATUS_MESSAGE_BYTES,
   PHONE_TOPIC,
   STATUS_TOPIC,
-  type DeviceInfoMessage,
+  type PhoneMessage,
   gatewayEndReasonSchema,
   parseStatusMessage,
 } from '@twring/contracts';
@@ -284,13 +284,16 @@ export class LiveKitCallTransport implements CallTransport {
     }, LEVEL_INTERVAL_MS);
   }
 
-  async sendDeviceInfo(info: DeviceInfoMessage): Promise<void> {
+  async send(message: PhoneMessage): Promise<void> {
     if (this.room.state !== ConnectionState.Connected) return;
-    await this.room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(info)), {
-      reliable: true,
-      topic: PHONE_TOPIC,
-      destinationIdentities: [GATEWAY_IDENTITY],
-    });
+    await this.room.localParticipant.publishData(
+      new TextEncoder().encode(JSON.stringify(message)),
+      {
+        reliable: true,
+        topic: PHONE_TOPIC,
+        destinationIdentities: [GATEWAY_IDENTITY],
+      },
+    );
   }
 
   async setMicrophoneMuted(muted: boolean): Promise<void> {

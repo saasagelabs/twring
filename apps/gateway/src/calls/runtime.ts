@@ -362,6 +362,8 @@ export class CallRuntime {
   private conversation: ConversationController | undefined;
   /** The language this call switched to by itself (ADR-069), while it is in it. */
   private switchedTo: SpeakerLanguage | undefined;
+  /** The phone was told a language: it is told again when it comes back. */
+  private languageTold = false;
   /** The second listener's audio (language detection, ADR-068), when this call may have one. */
   private languageDetect: AttachedStt | undefined;
   private capture: SttAudioCapture | undefined;
@@ -793,6 +795,8 @@ export class CallRuntime {
         if (!this.everJoined) this.options.onCallerJoined?.();
         else {
           this.conversation?.callerBack();
+          // The last one may have gone out while the phone was away.
+          if (this.languageTold) this.tellLanguage();
           this.timer('caller_hears', CALL_TIMEOUTS.callerHearsMs, () => this.callerHears());
         }
         this.everJoined = true;
@@ -1177,6 +1181,7 @@ export class CallRuntime {
     const { callId, transport } = this.options;
     const language = this.switchedTo ?? this.options.language ?? 'en';
     const switched = this.switchedTo !== undefined;
+    this.languageTold = true;
     transport
       .sendStatus(
         { v: 1, type: 'language', call_id: callId, language, switched },

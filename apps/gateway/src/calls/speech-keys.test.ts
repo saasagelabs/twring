@@ -438,7 +438,8 @@ describe('which speech providers each call used (speech_providers)', () => {
   ) {
     const { registry, history, ttss } = setup(false, false, serverXai);
     const call = await registry.create(agentFor('alice', voiceId), 'alice', { speech });
-    await vi.waitFor(() => expect(ttss).toHaveLength(1));
+    // A call in letters an English voice cannot read has a second voice ready (ADR-069).
+    await vi.waitFor(() => expect(ttss.length).toBeGreaterThan(0));
     if (failedOver) Object.defineProperty(ttss[0]!.tts, 'name', { value: 'cartesia→deepgram' });
     await registry.end(call.call_id);
     await flushMicrotasks();

@@ -368,6 +368,12 @@ When user starts speaking during agent speech:
 
 It should feel normal, not like issuing a system command.
 
+### When the call changes language by itself (ADR-069)
+
+One quiet line over the words: "Hearing you in Tamil. Not right?" It stays while the call is in that language, gives
+way to a notice, and is said aloud once. A tap anywhere on it takes it away at once and the call goes on in English.
+Its place is always kept, so nothing on the screen moves.
+
 ## 15. Reconnecting
 
 Short outage:

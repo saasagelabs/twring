@@ -21,6 +21,7 @@ import {
   type FloorMessage,
   type NoticeMessage,
   type MicProfile,
+  type SpeakerLanguage,
   type StatusMessage,
   type ApprovalAction,
   type DeviceInfoMessage,
@@ -85,6 +86,8 @@ export interface CallView {
   notice?: NoticeMessage['code'];
   /** Why, when the server knows. */
   noticeReason?: AgentFailureReason;
+  /** The language the call switched to by itself, until it goes back (ADR-069). */
+  hearing?: SpeakerLanguage;
   /** When the call first reached LISTENING (for the duration clock). */
   connectedAt?: number;
   /** When the call ended or failed. */
@@ -663,7 +666,26 @@ export class CallController {
 
   /** Sends the phone's device and audio route to the gateway (diagnostics); dropped on failure. */
   reportDevice(info: DeviceInfoMessage): void {
-    void this.transport?.sendDeviceInfo?.(info).catch(() => undefined);
+    void this.transport?.send?.(info).catch(() => undefined);
+  }
+
+  /** "Not right?": the language Twring says it hears is wrong. The line goes at once. */
+  wrongLanguage(): void {
+    const { hearing } = this.view;
+    if (hearing === undefined) return;
+    this.track('wrong_language');
+    this.setHearing(undefined);
+    void this.transport
+      ?.send?.({ v: 1, type: 'wrong_language', language: hearing })
+      .catch(() => undefined);
+  }
+
+  private setHearing(language: SpeakerLanguage | undefined): void {
+    const view = { ...this.view };
+    if (language === undefined) delete view.hearing;
+    else view.hearing = language;
+    this.view = view;
+    this.emit();
   }
 
   /**
@@ -1008,6 +1030,9 @@ export class CallController {
       case 'approval_resolved':
         if (this.view.approval?.id !== message.approval_id) return;
         this.clearApproval();
+        return;
+      case 'language':
+        this.setHearing(message.switched ? message.language : undefined);
         return;
       case 'mic_profile':
         this.deps.rememberMicProfile?.(message.profile);

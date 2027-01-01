@@ -173,6 +173,8 @@ vi.mock('@/components/call/UsedUp', () => ({
 vi.mock('@/platform/haptics', () => ({ playCallFeedback: () => undefined }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/NoticeLine', () => ({ NoticeLine: 'NoticeLine' }));
+vi.mock('@/components/call/HearingLine', () => ({ HearingLine: 'HearingLine' }));
+vi.mock('@/language/language', () => import('../language/language'));
 vi.mock('@/components/OfflineHelp', () => ({ OfflineHelp: 'OfflineHelp' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
 vi.mock('@/components/ReportSheet', () => ({ ReportSheet: 'ReportSheet' }));

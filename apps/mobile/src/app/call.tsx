@@ -93,6 +93,7 @@ import { CallScreenFrame, useCallFramePadding } from '@/components/call/CallScre
 import { CallFeedback } from '@/components/call/CallFeedback';
 import { CallWork } from '@/components/call/CallWork';
 import { RouteMenu } from '@/components/call/RouteMenu';
+import { HearingLine } from '@/components/call/HearingLine';
 import { PLANNED_RING_WINDOW_MS, PlannedRingCard } from '@/components/call/PlannedRingCard';
 import { RingMeWhenDone } from '@/components/call/RingMeWhenDone';
 import { WordsSwitch } from '@/components/call/WordsSwitch';
@@ -101,6 +102,7 @@ import { UsedUpBuy, UsedUpChoices, useUsedUp } from '@/components/call/UsedUp';
 import { playCallFeedback } from '@/platform/haptics';
 import { GhostButton } from '@/components/GhostButton';
 import { NoticeLine } from '@/components/NoticeLine';
+import { englishName } from '@/language/language';
 import { OfflineHelp } from '@/components/OfflineHelp';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ReportSheet } from '@/components/ReportSheet';
@@ -238,6 +240,8 @@ const WORDS_LINE_HEIGHT = type.callWords.lineHeight;
  */
 const RULER = 'x\nx\nx';
 const MEASURE_WAIT_MS = 400;
+/** How far the line above the words can be touched beyond itself, each way. */
+const NOTICE_TOUCH = 12;
 const STATUS_SIZE = 17;
 
 /** The call behind the open audio menu: a screen reader must not wander into it. */
@@ -447,9 +451,18 @@ function ActiveCall({
           )}
         </View>
 
-        <View style={{ minHeight: 24 * fontScale, justifyContent: 'center' }}>
-          {view.notice !== undefined && (
+        <View style={[styles.notices, { minHeight: 24 * fontScale + 2 * NOTICE_TOUCH }]}>
+          {view.notice !== undefined ? (
             <NoticeLine text={noticeText(view.notice, view.noticeReason)} tone="warning" />
+          ) : (
+            view.hearing !== undefined &&
+            polling &&
+            status !== 'RECONNECTING' && (
+              <HearingLine
+                language={englishName(view.hearing)}
+                onWrong={() => callController()?.wrongLanguage()}
+              />
+            )
           )}
         </View>
 
@@ -1051,6 +1064,8 @@ const styles = StyleSheet.create({
   statusLabel: { fontFamily: font.body, fontSize: STATUS_SIZE, textAlign: 'center' },
   detail: { color: palette.textSecondary, textAlign: 'center' },
   waveFrame: { width: '100%', justifyContent: 'center' },
+  // Taller than its line, over the space above and below it: a full touch target moves nothing.
+  notices: { justifyContent: 'center', marginVertical: -NOTICE_TOUCH, zIndex: 1 },
   // Gives way first where a short phone or very large text leaves too little room.
   words: { flexShrink: 1, overflow: 'hidden' },
   wholeLines: { overflow: 'hidden' },

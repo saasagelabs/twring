@@ -548,12 +548,17 @@ describe('the phone shows the switch, and can take it back (ADR-069)', () => {
     await tamil(c, 'listener');
     expect(shown(c)).toEqual(['ta true']);
     await c.finishAnswer(c.newVoice);
+    // A phone that was away may have missed it.
+    c.transport.emit({ type: 'caller_left' });
+    c.transport.emit({ type: 'caller_joined' });
+    expect(shown(c)).toEqual(['ta true', 'ta true']);
+    c.transport.reliableStatuses.length = 0;
     // A late tap for another language undoes nothing.
     c.transport.emit({ type: 'wrong_language', language: 'hi' });
-    expect(shown(c)).toHaveLength(1);
+    expect(shown(c)).toEqual([]);
     c.transport.emit({ type: 'wrong_language', language: 'ta' });
     await settle();
-    expect(shown(c)).toEqual(['ta true', 'en false']);
+    expect(shown(c)).toEqual(['en false']);
     expect(reverted(c)[0]!.fields).toMatchObject({ reason_code: 'tapped', language: 'ta' });
     c.transport.emit({ type: 'wrong_language', language: 'ta' });
     expect(reverted(c)).toHaveLength(1);
@@ -567,7 +572,7 @@ describe('the phone shows the switch, and can take it back (ADR-069)', () => {
     await settle();
     c.scheduler.advance(1_500);
     await settle();
-    expect(shown(c)).toHaveLength(2);
+    expect(shown(c)).toHaveLength(1);
     expect(c.heard.at(-1)).toBe(NONSENSE);
     expect(c.ended).toEqual([]);
     await c.runtime.end('hangup');

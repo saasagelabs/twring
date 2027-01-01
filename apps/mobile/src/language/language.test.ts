@@ -7,6 +7,7 @@ import {
   languageAccessibilityLabel,
   languageName,
   offeredLanguages,
+  switchesNote,
   voiceLanguageNote,
   voicesForLanguage,
 } from './language';
@@ -35,6 +36,19 @@ describe('offeredLanguages', () => {
     expect(offeredLanguages([])).toEqual(SPEAKER_LANGUAGES);
     expect(offeredLanguages(['id'])).toEqual([...SPEAKER_LANGUAGES, 'id']);
     expect(offeredLanguages(['id', 'id', 'en'])).toEqual([...SPEAKER_LANGUAGES, 'id']);
+  });
+
+  it('has Tamil right after English', () => {
+    const [first, ...rest] = SPEAKER_LANGUAGES;
+    expect(offeredLanguages(['id', 'ta'])).toEqual([first, 'ta', ...rest, 'id']);
+  });
+});
+
+describe('switchesNote', () => {
+  it('names what a call switches to by itself', () => {
+    expect(switchesNote([])).toBeUndefined();
+    expect(switchesNote(['ta'])).toContain(' switches to Tamil by itself');
+    expect(switchesNote(['ta', 'hi', 'ru'])).toContain(' switches to Tamil, Hindi or Russian by');
   });
 });
 

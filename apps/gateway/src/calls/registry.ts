@@ -796,11 +796,12 @@ export class CallRegistry {
         ? (language: SpeakerLanguage) =>
             ttsForVoice(agent.voiceId, { ...speech, language }, { noBackup: true })
         : undefined;
-    const { language: _language, ...inEnglish } = speech ?? {};
+    const inEnglish = { ...speech };
+    delete inEnglish.language;
     const englishTts =
       inOwnLetters && agent !== undefined && ttsForVoice !== undefined
         ? {
-            provider: ttsForVoice(agent.voiceId, inEnglish as ResolvedSpeech),
+            provider: ttsForVoice(agent.voiceId, inEnglish),
             // A refused key of the person's own ends the call, so the phone can say so (ADR-037).
             unless: (error: VoiceError) =>
               sides?.tts.source === 'own' && error.code === 'auth_failed',
