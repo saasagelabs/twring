@@ -114,8 +114,29 @@ export function memberInstructions(ring: string, scope: string): string {
   );
 }
 
-/** What every agent is told about the call, in plain sentences. */
-export function callInstructions(ring: string, scope?: string): string {
+/** What the server does with work lines now (ADR-084), and the tag this computer's lines carry. */
+export interface WorkLine {
+  tag: string;
+  /** Twring gives the agent its open jobs once after the call. */
+  afterCall: boolean;
+}
+
+/** How an agent puts its owner's jobs on the work list without a tool. */
+export function workLineInstructions(work: WorkLine): string {
+  return (
+    `Work list: when your owner asks for work that goes on after this reply, put each job on a line of its own: ⟪work ${work.tag} short-name working: what they asked, in their words⟫ (one line per job, never two jobs in one). ` +
+    'Twring removes the line and shows the job in their app. ' +
+    'When it is finished, or stuck, write the same short name with done, needs_you or stopped and a short note. ' +
+    `Copy ${work.tag} exactly. No line for small talk or a question you answer right away, and never mention the line. ` +
+    'If you have a Twring task tool, use that instead.' +
+    (work.afterCall
+      ? ' If you say you will do a job after the call, Twring asks you to start it once the call ends.'
+      : '')
+  );
+}
+
+/** What every agent is told about the call, in plain sentences. A team member has no work list. */
+export function callInstructions(ring: string, scope?: string, work?: WorkLine): string {
   if (scope !== undefined) return memberInstructions(ring, scope);
   return (
     'You are connected to your owner through Twring, by live voice calls and by typed messages. ' +
@@ -123,13 +144,25 @@ export function callInstructions(ring: string, scope?: string): string {
     `A turn that starts with ${TEXT_TURN_TAG} was typed in the Twring chat: answer in normal written text; markdown, lists and code are fine there, and the call rules do not apply. ` +
     'To ring your owner later (for example when a ' +
     `long task finishes), run: ${ring} "<short reason>". ` +
-    'If the call ends while you are still working on something the owner asked for, keep going and finish it; your final reply is saved in your Twring chat with them, and they may get a call or a notification.'
+    'If the call ends while you are still working on something the owner asked for, keep going and finish it; your final reply is saved in your Twring chat with them, and they may get a call or a notification.' +
+    (work === undefined ? '' : ` ${workLineInstructions(work)}`)
   );
 }
 
 /** The preamble put in front of an ACP or Codex session's first user turn. */
-export function callPreamble(ring: string = ringCommand(), scope?: string): string {
-  return `[${callInstructions(ring, scope)}]`;
+export function callPreamble(
+  ring: string = ringCommand(),
+  scope?: string,
+  work?: WorkLine,
+): string {
+  return `[${callInstructions(ring, scope, work)}]`;
+}
+
+/** A preamble, or how to make one for the turn that carries it (`sealed`: a private chat's). */
+export type Preamble = string | ((sealed: boolean) => string);
+
+export function preambleFor(preamble: Preamble, sealed: boolean | undefined): string {
+  return typeof preamble === 'string' ? preamble : preamble(sealed === true);
 }
 
 /** `text` with the preamble in front. */

@@ -318,6 +318,79 @@ describe('relay client', () => {
     expect(c.hasOpenChannel('echo')).toBe(false);
   });
 
+  it("hands over the owner's jobs, never a team member's, and says when an earlier turn runs", async () => {
+    const frames: Record<string, unknown>[] = [];
+    const url = await server((ws) => {
+      ws.on('message', (data: Buffer) => {
+        const frame = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+        frames.push(frame);
+        if (frame.type !== 'connector.hello') return;
+        ws.send(readyFrame([]));
+        const open = (channel: string, scope?: string) => {
+          ws.send(
+            JSON.stringify({
+              type: 'channel.open',
+              channel,
+              agent: 'echo',
+              ...(scope !== undefined && { session_scope: scope }),
+            }),
+          );
+          const message = (body: object) =>
+            ws.send(JSON.stringify({ type: 'channel.message', channel, message: body }));
+          message({
+            type: 'session.hello',
+            protocol: 'cord-agent/1',
+            session_id: 's',
+            call_id: `call_${channel}`,
+            capabilities_requested: [],
+          });
+          message({
+            type: 'user.turn',
+            session_id: 's',
+            turn_id: channel,
+            text: 'go',
+            started_at: 'x',
+            committed_at: 'x',
+          });
+        };
+        open('ch_member', 'ab'.repeat(16));
+        open('ch_first');
+        open('ch_second');
+      });
+    });
+    const ends: (() => void)[] = [];
+    const jobs: unknown[][] = [];
+    const c = client(url, [], {
+      pool: new AgentPool({
+        dir: 'nonexistent-relay-test-config',
+        createAdapter: () => ({
+          async *sendTurn(): AsyncIterable<LocalAgentEvent> {
+            yield { type: 'task', name: 'docs', state: 'working', text: 'Update the docs' };
+            await new Promise<void>((resolve) => ends.push(resolve));
+          },
+          close: () => undefined,
+        }),
+      }),
+      onTask: (...job) => jobs.push(job),
+    });
+    c.start();
+    await waitFor(() => ends.length === 2);
+    const mark = { name: 'docs', state: 'working', text: 'Update the docs' };
+    expect(jobs).toEqual([
+      ['echo', undefined, mark, { turnId: 'ch_first', surface: 'call', source: 'call_ch_first' }],
+    ]);
+    const ready = (channel: string) =>
+      frames
+        .filter((f) => f.channel === channel)
+        .map((f) => f.message as { type: string; busy?: boolean })
+        .find((m) => m.type === 'session.ready');
+    await waitFor(() => ready('ch_second') !== undefined);
+    expect(ready('ch_member')).not.toHaveProperty('busy');
+    expect(ready('ch_first')).not.toHaveProperty('busy');
+    expect(ready('ch_second')).toMatchObject({ busy: true });
+    for (const end of ends) end();
+  });
+
   it('says sealed_chat only when told, hands sealed messages over, and sends sealed replies', async () => {
     const frames: Record<string, unknown>[] = [];
     let features = ['scoped_sessions'];

@@ -13,6 +13,7 @@ import {
 } from '@twring/contracts';
 
 import { LocalAgentError, type LocalAgentAdapter } from './events';
+import type { WorkMark } from './task-markers';
 import { downloadTurnFiles } from './turn-files';
 import { UploadError, type UploadFileOptions } from './upload';
 
@@ -35,6 +36,16 @@ export interface ChannelSessionOptions {
   runExclusive?(fn: () => Promise<void>): Promise<void>;
   /** `surface` is how to deliver it: `text` is saved in the chat and never rings. */
   onBackgroundResult?(text: string, turn: { turnId: string; surface: 'call' | 'text' }): void;
+  /**
+   * A job the agent wrote down in its reply (ADR-084), also while it works on after the call.
+   * `source` is the call, or the typed message, it was asked on.
+   */
+  onTask?(
+    mark: WorkMark,
+    turn: { turnId: string; surface: 'call' | 'text'; source?: string },
+  ): void;
+  /** Turns this agent has running or waiting now, this channel's own included. */
+  turnsInHand?(): number;
   backgroundTurnMaxMs?: number;
   /**
    * A call turn that used no tool and ends this soon after the hang-up is talk, not work, unless
@@ -102,6 +113,10 @@ export class ChannelSession {
   private linkLost = false;
   /** A turn cancelled while it still waited for the previous one to wind down. */
   private cancelledEarly: string | null = null;
+  /** `session.hello.call_id`: the call, or the owner's message on a typed turn. */
+  private source: string | undefined;
+  /** This channel's own turns, running or waiting. */
+  private ownTurns = 0;
 
   constructor(private readonly options: ChannelSessionOptions) {
     if (options.runExclusive !== undefined) {
@@ -127,6 +142,7 @@ export class ChannelSession {
           this.options.send({ type: 'session.error', code: 'agent_error' });
           return;
         }
+        this.source = message.call_id;
         this.options.send({
           type: 'session.ready',
           protocol: NATIVE_PROTOCOL,
@@ -137,6 +153,7 @@ export class ChannelSession {
             tools: true,
             approvals: true,
           },
+          ...((this.options.turnsInHand?.() ?? 0) > this.ownTurns && { busy: true }),
         });
         return;
       case 'ping':
@@ -185,6 +202,7 @@ export class ChannelSession {
           }, keepAliveMs);
         };
         waitQuietly();
+        this.ownTurns += 1;
         void this.runExclusive(() => {
           clearTimeout(queued.timer);
           return this.run(
@@ -195,7 +213,7 @@ export class ChannelSession {
             message.attachments,
             message.app_features?.includes(APPROVAL_DETAIL_FEATURE) === true,
           );
-        });
+        }).finally(() => (this.ownTurns -= 1));
         return;
       }
     }
@@ -380,6 +398,16 @@ export class ChannelSession {
           ...(approvalDetail && surface === 'text' && { approvalDetail }),
         },
       )) {
+        // Before the abort check: a job written down stands, also when the owner talks over the rest.
+        // Nothing for the phone here, and no answer: a turn with only this said nothing.
+        if (event.type === 'task') {
+          const { name, state, text: said } = event;
+          this.options.onTask?.(
+            { name, state, text: said },
+            { turnId, surface, ...(this.source !== undefined && { source: this.source }) },
+          );
+          continue;
+        }
         if (controller.signal.aborted) break;
         // An adapter learns it had to replace the session it was asked to continue while it opens
         // the agent, i.e. by its first event. Say so once, before that event, so the chat can show

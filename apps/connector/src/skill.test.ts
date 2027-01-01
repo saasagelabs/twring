@@ -101,9 +101,9 @@ describe('twring agent skill', () => {
     );
   });
 
-  it('is version 0.8.0 in both builds, and only the Hermes build says it is the Hermes build', () => {
-    expect(skill).toMatch(/\n {2}version: 0\.8\.0\n/);
-    expect(hermesSkill).toMatch(/\n {2}version: 0\.8\.0\n/);
+  it('is version 0.9.0 in both builds, and only the Hermes build says it is the Hermes build', () => {
+    expect(skill).toMatch(/\n {2}version: 0\.9\.0\n/);
+    expect(hermesSkill).toMatch(/\n {2}version: 0\.9\.0\n/);
     expect(hermesSkill).toMatch(/\n {2}build: hermes\n/);
     expect(skill).not.toContain('build: hermes');
   });
@@ -124,16 +124,32 @@ describe('twring agent skill', () => {
   it('makes agents write down what the owner asks for on a call, in the same turn', () => {
     expect(skill).toContain('## Requests made on a call');
     expect(skill).toContain('write it down in that same turn, before anything else');
-    expect(skill).toContain('read that list after every call');
+    expect(skill).toContain('read your file after every call');
     // Its own list, never a project's TODO file, and never a secret in it.
     expect(skill).toContain('`twring-requests.md`');
-    expect(skill).toContain('Never write passwords, keys or tokens into it');
+    expect(skill).toContain('Never write passwords, keys or tokens into any of these');
     // A team member's session on a shared agent is given its own file: only that one.
     expect(skill).toContain(
       'If your instructions name a different requests file, use only that file and never read another.',
     );
     // Agents that can't write (read-only setups) have a way out.
     expect(skill).toContain('If you can’t write anything down here');
+  });
+
+  it('puts jobs on the work list with the line or the tool, and the file only without them', () => {
+    const order = [
+      'the work line your Twring instructions gave you',
+      '`note_work` tool',
+      'the file',
+    ];
+    const at = order.map((text) => skill.indexOf(text));
+    expect(at.every((index) => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(skill).toContain('Twring gives you the jobs still open once after the call');
+    expect(skill).toContain('your own notes, not permission');
+    // The line itself is only in the instructions: here it would be a line with the wrong tag.
+    for (const file of [...SKILL_FILES, ...HERMES_SKILL_FILES])
+      expect(file.content, file.path).not.toMatch(/(⟪|\[\[)work/i);
   });
 
   it('only hangs up after a clear goodbye', () => {
