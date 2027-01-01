@@ -439,6 +439,7 @@ export class PrivateChats {
             controller.signal,
             {
               surface: 'text',
+              sealed: true,
               ...(opened !== undefined && opened.files.length > 0 && { files: opened.files }),
             },
           )) {
@@ -452,6 +453,7 @@ export class PrivateChats {
               else overflow.push(event.name);
               continue;
             }
+            // A `task` too: what a private chat asked for is never put on the server's work list.
             if (event.type !== 'text') continue;
             const room = MAX_STORED_AGENT_MESSAGE_CHARS - total;
             let text = event.text.slice(0, Math.max(0, room));

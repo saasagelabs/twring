@@ -17,6 +17,7 @@ import {
 } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
+import { withWorkLines, type AgentWork } from '../agents';
 import { LocalAgentError, type LocalAgentAdapter, type LocalAgentEvent } from '../events';
 import { ResultOutbox } from '../outbox';
 import { e2eConfigSchema, ensureDeviceKey, type E2eConfig, type TrustedDevice } from './keys';
@@ -50,6 +51,7 @@ interface FakeRunOptions {
   down?: boolean;
   agentThrows?: boolean | Error;
   now?: () => number;
+  work?: AgentWork;
 }
 
 function fakeRun(options: FakeRunOptions = {}) {
@@ -85,16 +87,19 @@ function fakeRun(options: FakeRunOptions = {}) {
   let dropped = false;
   let up = options.down !== true;
   const outbox = new ResultOutbox();
-  const adapter: LocalAgentAdapter = {
+  const turnOptions: unknown[] = [];
+  const bare: LocalAgentAdapter = {
     // eslint-disable-next-line @typescript-eslint/require-await
-    async *sendTurn(text: string): AsyncIterable<LocalAgentEvent> {
+    async *sendTurn(text, _signal, turn): AsyncIterable<LocalAgentEvent> {
       inputs.push(text);
+      turnOptions.push(turn);
       if (options.agentThrows instanceof Error) throw options.agentThrows;
       if (options.agentThrows) throw new Error('agent crashed');
       for (const piece of options.agentSays ?? ['ok']) yield { type: 'text', text: piece };
     },
     close: () => undefined,
   };
+  const adapter = withWorkLines(bare, options.work);
   const chats = new PrivateChats({
     connectorId: baseConfig.connector_id,
     e2e: () => e2e,
@@ -149,6 +154,7 @@ function fakeRun(options: FakeRunOptions = {}) {
     receive: (frame: Parameters<PrivateChats['receive']>[0]) => chats.receive(frame),
     agentInput: () => inputs.at(-1),
     agentTurns: () => inputs.length,
+    agentTurnOptions: () => turnOptions.at(-1),
     sent: (type: 'sealed.reply') => sent.filter((f): f is Reply => f.type === type),
     phoneOpens: (frame: Reply) => {
       const opened = openIncoming({ ...phoneCtx, seen: new ReplayWindow() }, frame.sealed);
@@ -171,6 +177,19 @@ function fakeRun(options: FakeRunOptions = {}) {
   };
   return run;
 }
+
+describe('work lines in a private chat', () => {
+  it('takes them out of the answer and marks the turn as private for the agent', async () => {
+    const run = fakeRun({
+      agentSays: ['On it.\n⟪wo', 'rk abcd docs working: Update the docs⟫\nStarting now.'],
+      work: { tag: 'abcd', offered: () => undefined, takeUnsaved: () => undefined },
+    });
+    const frame = run.sealedFromPhone({ text: 'update the docs' });
+    await run.receive(frame);
+    expect(run.phoneReads(frame.message_id)).toBe('On it.\nStarting now.');
+    expect(run.agentTurnOptions()).toMatchObject({ surface: 'text', sealed: true });
+  });
+});
 
 describe('forged messages', () => {
   it('limits config writes and replies for a burst from one unknown sender', async () => {

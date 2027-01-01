@@ -10,6 +10,7 @@ import {
   LocalAgentError,
   type LocalAgentAdapter,
   type LocalAgentEvent,
+  type LocalTurnOptions,
 } from '../events';
 import {
   isRecord,
@@ -20,8 +21,8 @@ import {
   type ChildLike,
   type SpawnFn,
 } from '../process';
-import { memberInstructions, ringCommand } from '../preamble';
-import { memberFilesFolder, withFilePaths, type LocalFile } from '../turn-files';
+import { memberInstructions, ringCommand, workLineInstructions, type WorkLine } from '../preamble';
+import { memberFilesFolder, withFilePaths } from '../turn-files';
 import { claudeFileSettings, memberAllowedTools } from './claude-files';
 
 /**
@@ -43,8 +44,11 @@ export const TWRING_SYSTEM_PROMPT = [
 ].join(' ');
 
 /** The system prompt for one session: the owner's, or (a shared server agent) a team member's. */
-export function twringSystemPrompt(scope?: string): string {
-  return scope === undefined ? TWRING_SYSTEM_PROMPT : memberInstructions(ringCommand(), scope);
+export function twringSystemPrompt(scope?: string, work?: WorkLine): string {
+  if (scope !== undefined) return memberInstructions(ringCommand(), scope);
+  return work === undefined
+    ? TWRING_SYSTEM_PROMPT
+    : `${TWRING_SYSTEM_PROMPT}. ${workLineInstructions(work)}`;
 }
 
 /** Safe default: read and search only. No shell, no edits, no MCP. */
@@ -64,6 +68,8 @@ export interface ClaudeCodeOptions {
   resume?: string;
   /** A team member's own session on a shared server agent. */
   scope?: string;
+  /** What to tell about the work list, asked when the process starts; undefined: nothing. */
+  workLine?: () => WorkLine | undefined;
 }
 
 export function buildClaudeArgs(
@@ -74,6 +80,7 @@ export function buildClaudeArgs(
   cwd: string = process.cwd(),
   /** A team member's folder for the files they send. */
   filesFolder?: string,
+  work?: WorkLine,
 ): string[] {
   const allowed = scope === undefined ? tools : memberAllowedTools(tools);
   return [
@@ -107,7 +114,7 @@ export function buildClaudeArgs(
     'low',
     ...(model === undefined ? [] : ['--model', model]),
     '--append-system-prompt',
-    twringSystemPrompt(scope),
+    twringSystemPrompt(scope, work),
   ];
 }
 
@@ -216,10 +223,10 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
   async *sendTurn(
     text: string,
     signal: AbortSignal,
-    options?: { files?: LocalFile[] },
+    options?: LocalTurnOptions,
   ): AsyncIterable<LocalAgentEvent> {
     if (this.turn !== null) throw new Error('a turn is already running');
-    const child = await this.ensureStarted();
+    const child = await this.ensureStarted(options?.sealed === true);
     if (signal.aborted) return;
     const turn: Turn = {
       queue: new EventQueue(),
@@ -283,16 +290,16 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     this.kill();
   }
 
-  private ensureStarted(): Promise<ChildLike> {
+  private ensureStarted(sealed: boolean): Promise<ChildLike> {
     if (this.closed) return Promise.reject(new LocalAgentError('closed', 'agent closed'));
     if (this.child !== null && this.starting === null) return Promise.resolve(this.child);
-    this.starting ??= this.start()
+    this.starting ??= this.start(sealed)
       .catch(async (error: unknown) => {
         if (this.resume === undefined || this.closed) throw error;
         // The session could not be resumed (unknown id, other folder): start a new one.
         this.resume = undefined;
         this.sessionId = undefined;
-        const child = await this.start();
+        const child = await this.start(sealed);
         this.newSession = true;
         return child;
       })
@@ -302,7 +309,7 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     return this.starting;
   }
 
-  private async start(): Promise<ChildLike> {
+  private async start(sealed: boolean): Promise<ChildLike> {
     // A replacement process (slow stop, crash, line too long) continues this adapter's session,
     // then reports its own id.
     if (this.sessionId !== undefined) {
@@ -321,6 +328,7 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
         scope,
         this.options.cwd,
         filesFolder,
+        sealed ? undefined : this.options.workLine?.(),
       ),
       cwd: this.options.cwd,
     });

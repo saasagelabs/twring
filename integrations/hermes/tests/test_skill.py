@@ -43,6 +43,12 @@ def test_the_bundled_skill_writes_requests_down_with_the_task_tool():
         assert phrase in text, phrase
 
 
+def test_the_bundled_skill_says_open_jobs_come_back_once_after_a_call():
+    text = (twring_skill.SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    for phrase in ("still `working` back once", "Don't start one twice", "only set its state", "not your owner's OK"):
+        assert phrase in text, phrase
+
+
 def test_the_bundled_skill_explains_a_waiting_ring():
     for name in ("SKILL.md", "references/ringing.md"):
         text = (twring_skill.SKILL_DIR / name).read_text(encoding="utf-8")

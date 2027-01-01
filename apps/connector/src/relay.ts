@@ -18,6 +18,7 @@ import WebSocket from 'ws';
 
 import type { AgentPool } from './pool';
 import { ChannelSession } from './session';
+import type { WorkMark } from './task-markers';
 import { uploadFile } from './upload';
 
 /**
@@ -64,6 +65,13 @@ export interface RelayClientOptions {
     sessionRef: string | undefined,
     /** `scope`: the person's session on a shared server agent; unset for the owner. */
     turn: { turnId: string; surface: 'call' | 'text'; scope?: string },
+  ): void;
+  /** A job one of the owner's agents wrote down in its reply (ADR-084); never a team member's. */
+  onTask?(
+    agentId: string,
+    sessionRef: string | undefined,
+    mark: WorkMark,
+    turn: { source?: string },
   ): void;
   onStatus?(status: RelayStatus): void;
   /** What this computer says it supports, read at each hello (default: scoped sessions). */
@@ -263,6 +271,11 @@ export class RelayClient {
           ...(adapter !== undefined && {
             runExclusive: (fn: () => Promise<void>) =>
               this.options.pool.runExclusive(frame.agent, fn, scope),
+            turnsInHand: () => this.options.pool.turnsInHand(frame.agent, scope),
+          }),
+          ...(scope === undefined && {
+            onTask: (mark: WorkMark, turn: { source?: string }) =>
+              this.options.onTask?.(frame.agent, adapter?.sessionRef?.(), mark, turn),
           }),
           onBackgroundResult: (text, turn) =>
             this.options.onBackgroundResult(

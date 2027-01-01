@@ -25,6 +25,7 @@ describe('stdio MCP', () => {
         },
         status: () => Promise.resolve('Linked; online.'),
         words: () => Promise.resolve('Calls will listen for: Gowri.'),
+        work: () => Promise.resolve('Saved.'),
       },
       '0.4.0',
     );
@@ -65,7 +66,7 @@ describe('stdio MCP', () => {
       (lines[1]?.result?.tools as { name: string; inputSchema: unknown }[]).map(
         (tool) => tool.name,
       ),
-    ).toEqual(['ring_owner', 'message_owner', 'twring_status', 'add_words']);
+    ).toEqual(['ring_owner', 'message_owner', 'twring_status', 'add_words', 'note_work']);
     expect(
       (lines[1]?.result?.tools as { inputSchema: { type: string } }[]).every(
         (tool) => tool.inputSchema.type === 'object',
@@ -77,7 +78,7 @@ describe('stdio MCP', () => {
     expect(lines[7]?.error?.code).toBe(-32601);
   });
 
-  it('adds words the agent’s calls should hear right, and refuses an empty list', async () => {
+  it('adds words and writes down jobs, and refuses arguments that say nothing', async () => {
     const input = new PassThrough();
     const output = new PassThrough();
     const chunks: string[] = [];
@@ -95,6 +96,12 @@ describe('stdio MCP', () => {
           calls.push(words.join('|'));
           return Promise.resolve(`Calls will listen for: ${words.join(', ')}.`);
         },
+        work: (work) => {
+          calls.push(JSON.stringify(work));
+          return work.title === 'full'
+            ? Promise.reject(new Error('Not saved: 20 jobs are open already.'))
+            : Promise.resolve('Saved on the work list.');
+        },
       },
       '0.4.0',
     );
@@ -103,6 +110,10 @@ describe('stdio MCP', () => {
     send(1, { name: 'add_words', arguments: { words: ['Gowri', 'Lightsail'] } });
     send(2, { name: 'add_words', arguments: { words: [] } });
     send(3, { name: 'add_words', arguments: { words: ['x'.repeat(51)] } });
+    send(4, { name: 'note_work', arguments: { title: 'Docs', state: 'done', note: 'Merged.' } });
+    send(5, { name: 'note_work', arguments: { title: 'full' } });
+    send(6, { name: 'note_work', arguments: { state: 'done' } });
+    send(7, { name: 'note_work', arguments: { title: 'Docs', state: 'finished' } });
     input.end();
     await running;
     const lines = chunks
@@ -113,7 +124,18 @@ describe('stdio MCP', () => {
         (line) =>
           JSON.parse(line) as { result?: { isError?: boolean; content: { text: string }[] } },
       );
-    expect(calls).toEqual(['Gowri|Lightsail']);
+    expect(calls).toEqual([
+      'Gowri|Lightsail',
+      '{"title":"Docs","state":"done","note":"Merged."}',
+      '{"title":"full"}',
+    ]);
+    expect(lines[3]?.result?.content[0]?.text).toBe('Saved on the work list.');
+    expect(lines[4]?.result).toMatchObject({
+      isError: true,
+      content: [{ text: 'Not saved: 20 jobs are open already.' }],
+    });
+    expect(lines[5]?.result?.isError).toBe(true);
+    expect(lines[6]?.result?.isError).toBe(true);
     expect(lines[0]?.result?.content[0]?.text).toBe('Calls will listen for: Gowri, Lightsail.');
     expect(lines[1]?.result?.isError).toBe(true);
     expect(lines[2]?.result?.isError).toBe(true);

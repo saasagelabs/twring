@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 
 import {
+  AFTER_CALL_JOBS_FEATURE,
   CONNECTOR_CLI_NAME,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_STORED_AGENT_MESSAGE_CHARS,
@@ -14,6 +15,7 @@ import {
   errorResponseSchema,
   messageUrgencySchema,
   relinkResponseSchema,
+  WORK_LINE_FEATURE,
 } from '@twring/contracts';
 
 import {
@@ -66,6 +68,8 @@ import { currentLaunch, relaunchFlags } from './preamble';
 import { uploadFile, UploadError } from './upload';
 import { systemSpawn } from './process';
 import { AgentPool } from './pool';
+import { workTag } from './task-markers';
+import { WORK_EXIT, WorkList, noteWork } from './tasks';
 import { ResultOutbox } from './outbox';
 import { refusalLines } from './refusal';
 import { RelayClient } from './relay';
@@ -185,6 +189,10 @@ Send your phone a message (no ring):
 Teach Twring words it mishears in calls and voice notes (names, people, projects, places):
   node ${CONNECTOR_CLI_NAME}.mjs words "Gowri" "Lightsail" [--agent <id>]
   Up to 40 per agent; your owner can change them on the agent's Words page in the app.
+
+Write down a job in the work list your owner sees in the app (no notification):
+  node ${CONNECTOR_CLI_NAME}.mjs work "Update the docs" [--state working|needs_you|done|stopped]
+  --name <name>: change the job with that name; --note "<text>": one line about it; --agent <id>.
 
 Let Claude Code or Codex ring you by themselves, if you have not answered within about 2 minutes:
   node ${CONNECTOR_CLI_NAME}.mjs hooks install claude       (when Claude needs permission or input)
@@ -551,13 +559,31 @@ function run(config: ConnectorConfig): Promise<number> {
   const outbox = new ResultOutbox({
     onDrop: (reason) => log(`A held result was dropped (${reason}).`),
   });
+  // Jobs agents write in their replies (ADR-084). With the link down the server is asked anyway: a
+  // turn that goes on after a call may outlive the link.
+  const tag = workTag(config.token);
+  const workList = new WorkList({
+    config,
+    offered: () => !client.ready || client.supports(WORK_LINE_FEATURE),
+    get signal() {
+      return client.stopSignal;
+    },
+    log,
+  });
   const pool = new AgentPool({
     dir,
     createAdapter: (id, resumeRef, scope) => {
       const agent = byId.get(id);
       return agent === undefined
         ? undefined
-        : createAdapter(agent, systemSpawn, resumeRef, scope, log);
+        : createAdapter(agent, systemSpawn, resumeRef, scope, log, {
+            tag,
+            offered: () =>
+              client.supports(WORK_LINE_FEATURE)
+                ? { tag, afterCall: client.supports(AFTER_CALL_JOBS_FEATURE) }
+                : undefined,
+            takeUnsaved: (ref) => workList.takeUnsaved(id, ref),
+          });
     },
     log,
   });
@@ -583,7 +609,7 @@ function run(config: ConnectorConfig): Promise<number> {
     outbox,
     log,
   });
-  const client = new RelayClient({
+  const client: RelayClient = new RelayClient({
     url: socketUrl(checkServerUrl(config.server)),
     features: () => helloFeatures(e2e),
     onSealedMessage: (frame) =>
@@ -598,6 +624,8 @@ function run(config: ConnectorConfig): Promise<number> {
     agents: config.agents.map(publicAgent),
     version: VERSION,
     pool,
+    onTask: (agentId, sessionRef, mark, turn) =>
+      void workList.add(agentId, sessionRef, mark, turn.source),
     onBackgroundResult: (agentId, text, sessionRef, turn) => {
       const deliver = () =>
         deliverBackgroundResult(
@@ -1285,6 +1313,8 @@ async function main(): Promise<void> {
         file: { type: 'string', multiple: true },
         urgency: { type: 'string' },
         session: { type: 'string' },
+        state: { type: 'string' },
+        note: { type: 'string' },
         wait: { type: 'boolean' },
         cancel: { type: 'boolean' },
         message: { type: 'boolean' },
@@ -1390,6 +1420,14 @@ async function main(): Promise<void> {
             throw new Error(lines.join(' ') || 'Could not add the words.');
           return lines.join(' ');
         },
+        work: async (work) => {
+          const result = await noteWork(await linked(), {
+            ...work,
+            ...(typeof commandValues.agent === 'string' && { agent: commandValues.agent }),
+          });
+          if (!result.saved) throw new Error(result.line);
+          return result.line;
+        },
       },
       VERSION,
     );
@@ -1410,6 +1448,23 @@ async function main(): Promise<void> {
         { print },
       ),
     );
+  }
+  if (command === 'work') {
+    const config = await loadConfig(configPath());
+    if (config === undefined) {
+      print(`Not linked yet. Link this computer first: node ${CONNECTOR_CLI_NAME}.mjs`);
+      return exitWhenDrained(WORK_EXIT.error);
+    }
+    const { agent, name, state, note } = values;
+    const result = await noteWork(config, {
+      title: rest.join(' '),
+      ...(agent !== undefined && { agent }),
+      ...(name !== undefined && { name }),
+      ...(state !== undefined && { state }),
+      ...(note !== undefined && { note }),
+    });
+    print(result.line);
+    return exitWhenDrained(result.saved ? WORK_EXIT.saved : WORK_EXIT.error);
   }
   if (command === 'ring') return exitWhenDrained(await ringCommand(commandValues, rest));
   if (command === 'message')

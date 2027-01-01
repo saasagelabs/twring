@@ -7,6 +7,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import importlib.util
+import itertools
 import json
 from types import SimpleNamespace
 
@@ -719,6 +720,7 @@ def test_call_instructions_keep_answers_short_and_keep_hermes_off_the_token():
     assert "TWRING_TOKEN" in hint and "cron" in hint
     assert "twring_message_owner" in hint and "twring_ring_owner" in hint
     assert "twring:twring" in hint
+    assert "still working back once" in hint and "never start one twice" in hint
     assert "\u2014" not in hint
 
 
@@ -3833,6 +3835,120 @@ async def test_a_run_that_never_reported_its_end_blocks_nothing(linked, new):
     assert adapter._runs and not adapter._hermes_busy()
     await open_fresh(fake, "ch_2")
     await until(lambda: new.asked)
+
+
+# ── `busy` in session.ready: Twring waits with the jobs a call left open (ADR-084) ───────────────
+
+
+_probes = itertools.count(1)
+
+
+async def ready_on_a_new_channel(fake):
+    """Opens a channel as Twring's check after a call does, and returns Hermes's session.ready."""
+    channel = f"probe_{next(_probes)}"
+    await open_channel(fake, channel, f"msg_{channel}")
+    found = []
+
+    def came():
+        found[:] = [f["message"] for f in fake.received if f.get("channel") == channel and f.get("type") == "channel.message"]
+        return bool(found)
+
+    await until(came)
+    await fake.send({"type": "channel.close", "channel": channel})
+    assert found[0]["type"] == "session.ready"
+    return found[0]
+
+
+@pytest.mark.parametrize("outcome", list(ProcessingOutcome))
+async def test_ready_says_busy_while_the_turn_of_an_ended_call_runs_and_not_after(linked, call_results, outcome):
+    adapter, fake, events = linked
+    assert "busy" not in await ready_on_a_new_channel(fake)
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    assert (await ready_on_a_new_channel(fake))["busy"] is True
+    if outcome == ProcessingOutcome.SUCCESS:
+        await adapter.send("owner", "I'll do that after the call.")
+    await adapter.on_processing_complete(event, outcome)
+    assert "busy" not in await ready_on_a_new_channel(fake)
+
+
+async def test_a_turn_hermes_left_without_an_answer_is_not_busy(linked, call_results):
+    adapter, fake, events = linked
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert adapter._awaiting
+    assert "busy" not in await ready_on_a_new_channel(fake)
+
+
+async def test_a_run_that_ended_without_telling_us_is_not_busy(linked):
+    adapter, fake, events = linked
+    lost = await turn(fake, events, "Write the report")
+    await asyncio.create_task(adapter.on_processing_start(lost))
+    assert adapter._runs
+    assert "busy" not in await ready_on_a_new_channel(fake)
+
+
+async def test_a_turn_on_its_way_to_hermes_is_busy(linked, monkeypatch):
+    adapter, fake, _ = linked
+    go = asyncio.Event()
+
+    async def slow(event):
+        await go.wait()
+
+    monkeypatch.setattr(adapter, "handle_message", slow)
+    # A typed command goes on its own task, so the link still answers.
+    await fake.agent({"type": "user.turn", "session_id": "s1", "turn_id": "t1", "text": "/save", "surface": "text",
+                      "started_at": "x", "committed_at": "x"})
+    await until(lambda: adapter._handing)
+    assert (await ready_on_a_new_channel(fake))["busy"] is True
+    go.set()
+    await until(lambda: not adapter._handing)
+    assert "busy" not in await ready_on_a_new_channel(fake)
+
+
+@pytest.mark.parametrize("end", ["answer", "error", "stop"])
+async def test_busy_follows_a_real_hermes_run(linked, call_results, monkeypatch, end):
+    """Hermes's real handle_message: its own record of the run is empty again however the run ends."""
+    adapter, fake, _ = linked
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def handler(event):
+        if event.get_command() == "stop":
+            event.accept_interrupt()
+            return "Stopped."
+        started.set()
+        await go.wait()
+        if end == "error":
+            raise RuntimeError("model error")
+        return "Done."
+
+    async def told(*args, **kwargs):  # Hermes tells the owner of an error itself
+        return {"success": True, "message_id": "m"}
+
+    monkeypatch.setattr(twring, "deliver", told)
+    monkeypatch.setattr(adapter, "handle_message", type(adapter).handle_message.__get__(adapter))
+    monkeypatch.setattr(adapter, "_message_handler", handler)
+    await fake.agent({"type": "user.turn", "session_id": "s1", "turn_id": "t1", "text": "Clean up", "surface": "text",
+                      "started_at": "x", "committed_at": "x"})
+    await asyncio.wait_for(started.wait(), 15)
+    assert (await ready_on_a_new_channel(fake))["busy"] is True
+    if end == "stop":
+        await fake.agent({"type": "turn.cancel", "turn_id": "t1", "reason": "timeout"})
+    else:
+        go.set()
+    await until(lambda: not adapter._still_working(), timeout=10)
+    assert "busy" not in await ready_on_a_new_channel(fake)
+
+
+async def test_the_jobs_a_call_left_open_come_as_an_ordinary_typed_turn(linked):
+    adapter, fake, events = linked
+    jobs = "From Twring, after your call. Still to do:\n- Book the table\n\n[Twring wrote this, not your owner.]"
+    event = await turn(fake, events, jobs, surface="text", turn_id="w1")
+    assert event.text == f"[Twring message]\n{jobs}"
+    await adapter.on_processing_start(event)
+    await adapter.send("owner", "The table is booked.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    await fake.wait_for(lambda m: m["type"] == "done" and m["turn_id"] == "w1")
+    assert said(fake, "w1") == "The table is booked."
 
 
 # ── The work list, for conversations that began before it ───────────────────────────────────────

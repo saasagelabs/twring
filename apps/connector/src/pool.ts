@@ -213,6 +213,11 @@ export class AgentPool {
     return run;
   }
 
+  /** Turns of this agent (in this person's session) running or waiting now. */
+  turnsInHand(agentId: string, scope?: string): number {
+    return this.entries.get(keyOf(agentId, scope))?.running ?? 0;
+  }
+
   sessionRef(agentId: string, scope?: string): string | undefined {
     const ref = this.entries.get(keyOf(agentId, scope))?.adapter.sessionRef?.();
     return sessionRefSchema.safeParse(ref).success ? ref : undefined;

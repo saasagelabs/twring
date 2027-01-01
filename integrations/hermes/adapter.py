@@ -325,7 +325,9 @@ CALL_HINT = (
     "your words arrive. To reach your owner later, use "
     "the twring_message_owner tool, or twring_ring_owner when they must act now; a cron job that "
     "delivers to twring also rings them. When they ask for something that takes "
-    "more than your reply, write it down with twring_task in the same turn, then start. Your full Twring instructions are in the skill "
+    "more than your reply, write it down with twring_task in the same turn, then start. After a call, "
+    "Twring may give you the jobs on that list that are still working back once, in a typed turn that "
+    "says so: do them in that turn, never start one twice, and set the state of each. Your full Twring instructions are in the skill "
     "twring:twring. Never read or use TWRING_TOKEN, and never call the Twring server yourself."
 )
 
@@ -726,7 +728,7 @@ class TwringAdapter(BasePlatformAdapter):
             call_id = message.get("call_id")
             if isinstance(call_id, str) and 0 < len(call_id) <= MAX_CALL_ID_CHARS:
                 self._call_ids[channel] = call_id
-            await self._send(channel_message(channel, session_ready(tools=_TOOL_HOOKS)))
+            await self._send(channel_message(channel, session_ready(tools=_TOOL_HOOKS, busy=self._still_working())))
         elif kind == "ping":
             await self._send(channel_message(channel, {"type": "pong", "id": message.get("id")}))
         elif kind == "user.turn":
@@ -1028,6 +1030,18 @@ class TwringAdapter(BasePlatformAdapter):
             for key, turn in self._turns.items()
             if key != but and key not in self._opening
         )
+
+    def _still_working(self) -> bool:
+        """Whether Hermes really runs a turn now, asked as a channel opens, so it came on an earlier
+        one: a call that has ended, or Hermes's own work in this chat. Twring holds the jobs a call left
+        open until it is False (ADR-084), so it must never stick: a run counts only until its task
+        ends, however it ends, and a turn Hermes returned from without an answer does not count."""
+        # Hermes's own record too: it has the task before the run starts, and between two queued turns.
+        runs = [*self._runs, *getattr(self, "_session_tasks", {}).values()]
+        if any(not task.done() for task in runs):
+            return True
+        # Not with Hermes yet: its files are opening, or it is being handed over.
+        return any(key in self._opening or key in self._handing.values() for key in self._turns)
 
     async def _start_fresh(self, channel: str) -> None:
         """Starts the new conversation the owner asked for, or leaves a note for Hermes to say that

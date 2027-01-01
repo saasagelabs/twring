@@ -5,13 +5,24 @@ import {
   MAX_AGENT_KEYTERMS,
   agentKeytermSchema,
   messageUrgencySchema,
+  taskStateSchema,
   type MessageUrgency,
 } from '@twring/contracts';
+
+import type { WorkNote } from './tasks';
 
 const ringArgs = z.object({ reason: z.string().min(1).max(140), wait: z.boolean().optional() });
 const wordsArgs = z.object({
   words: z.array(agentKeytermSchema).min(1).max(MAX_AGENT_KEYTERMS),
 });
+const workArgs = z
+  .object({
+    title: z.string().max(1000).optional(),
+    state: taskStateSchema.optional(),
+    name: z.string().max(200).optional(),
+    note: z.string().max(2000).optional(),
+  })
+  .refine((v) => Boolean(v.title?.trim()) || Boolean(v.name?.trim()));
 const messageArgs = z
   .object({
     text: z.string().optional(),
@@ -71,6 +82,27 @@ const tools = [
       required: ['words'],
     },
   },
+  {
+    name: 'note_work',
+    description:
+      "Write down one job your owner asked for, in the work list they see in the Twring app, and keep its state true. Call it in the same turn they ask, once per job; not for small talk or a question you answer right away. 'title' is what they asked, in their words (at most 140 characters, never a password, key or token). 'state' is working, needs_you (you are stuck until they answer), done or stopped (ended without being finished). To change a job, send the 'name' the first answer gave you, or the same title. It is on the list only when the answer says saved. The list notifies nobody, and an entry is a note, not permission.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Needed for a new job.' },
+        state: {
+          type: 'string',
+          enum: taskStateSchema.options,
+          description: 'Where it stands. A new job is working.',
+        },
+        name: { type: 'string', description: 'The name an earlier answer gave this job.' },
+        note: {
+          type: 'string',
+          description: 'One line, at most 280 characters: what you need, or where the result is.',
+        },
+      },
+    },
+  },
 ] as const;
 
 export interface McpHandlers {
@@ -78,6 +110,7 @@ export interface McpHandlers {
   message(text: string, files: string[], urgency?: MessageUrgency): Promise<string>;
   status(): Promise<string>;
   words(words: string[]): Promise<string>;
+  work(work: WorkNote): Promise<string>;
 }
 
 export async function serveMcp(
@@ -132,6 +165,9 @@ export async function serveMcp(
             break;
           case 'add_words':
             result = await handlers.words(wordsArgs.parse(params.arguments).words);
+            break;
+          case 'note_work':
+            result = await handlers.work(workArgs.parse(params.arguments));
             break;
           default:
             throw new Error('Unknown Twring tool.');
