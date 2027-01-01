@@ -365,6 +365,53 @@ async def test_work_that_fails_after_the_call_keeps_its_words_and_hermes_says_it
     assert not adapter._orphan_text and not adapter._unsure and not adapter._turns
 
 
+async def run_ends(hooks, event, **kwargs):
+    """Hermes's on_session_end for the run of `event`, from that run's own thread."""
+    from gateway.session_context import _SESSION_TURN_EVENT
+
+    token = _SESSION_TURN_EVENT.set(event)
+    try:
+        await call_hook(hooks, "on_session_end", platform="twring", interrupted=False, **kwargs)
+    finally:
+        _SESSION_TURN_EVENT.reset(token)
+
+
+@pytest.mark.parametrize("failed, origin", [(True, "text_turn"), (False, "call_turn"), (None, "call_turn")])
+async def test_an_error_hermes_sends_as_its_reply_never_rings(linked, hooks, call_results, failed, origin):
+    adapter, fake, events = linked
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    await call_hook(hooks, "pre_tool_call", tool_name="terminal", args={}, tool_call_id="c1")
+    await run_ends(hooks, event, completed=not failed, **({} if failed is None else {"failed": failed}))
+    await adapter.send("owner", "The model provider kept failing.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert call_results == [("The model provider kept failing.", origin, "c1")]
+    assert not adapter._failed
+
+
+async def test_a_failed_run_of_another_chat_marks_nothing(linked, hooks, call_results):
+    adapter, fake, events = linked
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    await call_hook(hooks, "pre_tool_call", tool_name="terminal", args={}, tool_call_id="c1")
+    await call_hook(hooks, "on_session_end", platform="telegram", completed=False, failed=True)
+    await adapter.send("owner", "11 GB are free.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert call_results == [("11 GB are free.", "call_turn", "c1")]
+
+
+async def test_hermes_status_notes_are_never_part_of_an_answer(linked, call_results):
+    """1 January 2027: a ring opened with "Waiting for network, can't reach api.deepseek.com:443."""
+    from gateway.run import _send_or_update_status_coro
+
+    adapter, fake, events = linked
+    event = await hang_up_before_a_word(adapter, fake, events, "c1")
+    for note in ("Waiting for network.", "Network back after 193s."):
+        result = await _send_or_update_status_coro(adapter, "owner", "s:run:1:lifecycle", note, None)
+        assert result.success
+    await adapter.send("owner", "It is 9:15.")
+    await adapter.on_processing_complete(event, ProcessingOutcome.SUCCESS)
+    assert call_results == [("It is 9:15.", "call_turn", "c1")]
+
+
 async def test_work_the_owner_stopped_says_nothing_after_the_call(linked, call_results):
     adapter, fake, events = linked
     event = await hang_up_before_a_word(adapter, fake, events, "c1")

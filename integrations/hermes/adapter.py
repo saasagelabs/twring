@@ -455,6 +455,7 @@ class TwringAdapter(BasePlatformAdapter):
         self._started: set[str] = set()  # turn keys Hermes has begun working on
         self._runs: dict[asyncio.Task, str] = {}  # Hermes's task for a turn -> the turn's key
         self._stopped: set[str] = set()  # turn keys the owner cancelled, so Hermes was stopped
+        self._failed: set[str] = set()  # turn keys whose run Hermes says failed: their text is an error, not a result
         self._own_ids: set[str] = set()  # message ids of the plugin's own `/stop` commands
         # Typed commands sent past the running turn. Never in `_turns`: nothing Hermes says for the
         # running turn may land on one, and a reply to one never lands on the running turn.
@@ -1654,7 +1655,9 @@ class TwringAdapter(BasePlatformAdapter):
             if live is not None and await self._answer_joined(live, key, turn, text, status):
                 text, answered = "", live
             if text.strip() and status == "completed":
-                posted = (await self._post_kept(key, turn, text))[0]
+                # A model that failed for good comes as an ordinary reply ("The model provider failed..."):
+                # a message, never a ring.
+                posted = (await self._post_kept(key, turn, text, may_ring=key not in self._failed))[0]
             elif text.strip() and status == "failed" and turn.surface == "call":
                 # What the work had brought before it failed. Hermes tells the owner itself that it
                 # failed, in a message of its own right after this.
@@ -1662,6 +1665,7 @@ class TwringAdapter(BasePlatformAdapter):
             self._unsure.pop(key, None)
         else:
             await self._emit(turn, turn.finish(status))
+        self._failed.discard(key)
         in_chat = posted is not None or turn.posted or (answered.surface == "text" and answered.answered)
         heard_on = answered.channel if answered.surface == "call" and answered.answered else None
         await self._close_joined(key, status, in_chat=in_chat, heard_on=heard_on)
@@ -1853,6 +1857,15 @@ class TwringAdapter(BasePlatformAdapter):
                     message_id = posted.message_id if posted is not None else None
             return SendResult(success=True, message_id=message_id)
         return await self._deliver_proactive(content, metadata)
+
+    async def send_or_update_status(
+        self, chat_id: str, status_key: str, content: str, metadata: Optional[dict] = None
+    ) -> SendResult:
+        """Hermes's notes about its own running ("Waiting for network...", "Retry recovered..."), which it
+        sends here when an adapter has this method, else as ordinary text. Never part of an answer: one
+        was the first thing a caller heard when Hermes rang back with a result."""
+        logger.info("Twring: kept Hermes's status note of %d chars off the phone", len(content or ""))
+        return SendResult(success=True)
 
     async def _deliver_proactive(self, content: str, metadata: Optional[dict] = None) -> SendResult:
         """Text with no call or chat turn waiting: post it to the Twring chat. Only a scheduled job's
@@ -2089,6 +2102,10 @@ class TwringAdapter(BasePlatformAdapter):
         self._tool_calls[tool_key] = (turn, twring_id)
         event = turn.event("tool.start", tool_call_id=twring_id, tool_name=tool_name(name), display_label="Working…")
         self._spawn(self._emit(turn, [event]))
+
+    def _run_failed(self, key: str) -> None:
+        if key in self._turns:
+            self._failed.add(key)
 
     def _tool_ended(self, call_id: str, name: str, status: Any) -> None:
         entry = self._tool_calls.pop(call_id or f"name:{name}", None)
@@ -2678,6 +2695,25 @@ def _on_post_tool_call(**kwargs: Any) -> None:
     return None
 
 
+def _on_session_end(**kwargs: Any) -> None:
+    """Hermes's on_session_end hook, at the end of every run and before its reply is sent: marks a Twring
+    turn whose run failed. An older Hermes says no `failed`; its error text then counts as an answer."""
+    try:
+        if kwargs.get("failed") is True and (key := _running_message_id()) is not None:
+            _hand_to_adapters("_run_failed", key)
+    except Exception:
+        pass
+    return None
+
+
+def _register_run_hook(ctx) -> None:
+    """Apart from the tool hooks: a Hermes without this one still reports its tools."""
+    try:
+        ctx.register_hook("on_session_end", _on_session_end)
+    except Exception:
+        logger.debug("Twring: run hook not registered", exc_info=True)
+
+
 def _register_tool_hooks(ctx) -> bool:
     """Registers the tool hooks; False (Twring is not told about tools) if this Hermes cannot."""
     register_hook = getattr(ctx, "register_hook", None)
@@ -2728,4 +2764,5 @@ def register(ctx) -> None:
     )
     global _TOOL_HOOKS
     _TOOL_HOOKS = _register_tool_hooks(ctx)
+    _register_run_hook(ctx)
     register_cli(ctx)

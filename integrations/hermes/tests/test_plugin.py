@@ -41,6 +41,7 @@ def test_manifest_declares_the_tools_and_every_hook():
         "pre_approval_request",
         "post_approval_response",
         "api_request_error",
+        "on_session_end",
     }
 
 
