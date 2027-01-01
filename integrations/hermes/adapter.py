@@ -1756,6 +1756,8 @@ class TwringAdapter(BasePlatformAdapter):
         rings = may_ring and turn.surface == "call" and not self._is_parting(turn, kept)
         origin = "call_turn" if rings else "text_turn"
         start, sent_as, origin = self._unsure.pop(key, None) or (kept, uuid.uuid4().hex, origin)
+        if not may_ring:
+            origin = "text_turn"  # also for words an earlier try, sent while the work went on, may not have brought
         posted = await self._post_result(turn, start.strip(), sent_as, origin)
         if posted is None:
             self._unsure[key] = (start, sent_as, origin)

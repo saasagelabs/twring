@@ -163,6 +163,20 @@ describe('relay client', () => {
     expect(c.supports(SEALED_WORKING_FEATURE)).toBe(false);
     expect(c.ready).toBe(false);
   });
+  it('is ready by the time it reports connected: results held for the link go out then', async () => {
+    const url = await server((ws) => {
+      ws.on('message', () => ws.send(readyFrame(['messages'])));
+    });
+    const seen: boolean[] = [];
+    const c: RelayClient = client(url, [], {
+      onStatus: (status) => {
+        if (status.kind === 'connected') seen.push(c.ready && c.supports('messages'));
+      },
+    });
+    c.start();
+    await waitFor(() => seen.length > 0);
+    expect(seen[0]).toBe(true);
+  });
   it('sends no working frame between reconnect and ready', async () => {
     let connections = 0;
     let holdReady: (() => void) | undefined;

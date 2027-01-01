@@ -385,10 +385,12 @@ export class CallRegistry {
     return applied;
   }
 
+  /** Not one that is being wound down: the caller has left, and news for them may reach them again. */
   hasLiveCallToAgent(userId: string, agentId: string): boolean {
     for (const record of this.calls.values()) {
       if (
         isLive(record.status) &&
+        record.status !== 'ending' &&
         record.agent?.userId === userId &&
         record.agent.agentId === agentId
       )
