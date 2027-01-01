@@ -163,7 +163,7 @@ export function withWorkLines<T extends LocalAgentAdapter>(
           if (wholeMessages) yield* passed(filter.flush());
           continue;
         }
-        yield* passed(ENDS_MESSAGE.has(event.type) ? filter.flush() : filter.settle());
+        if (ENDS_MESSAGE.has(event.type)) yield* passed(filter.flush());
         yield event;
       }
     } catch (error) {

@@ -75,17 +75,19 @@ describe('work lines that count', () => {
     );
   });
 
-  it('takes at most three a turn and still removes the rest', () => {
-    const lines = ['a', 'b', 'c', 'd'].map((name) => `⟪work k3x7 ${name} working: do ${name}⟫`);
+  it('takes at most five a turn and still removes the rest', () => {
+    const lines = ['a', 'b', 'c', 'd', 'e', 'f'].map(
+      (name) => `⟪work k3x7 ${name} working: do ${name}⟫`,
+    );
     const out = same(`Sure.\n${lines.join('\n')}\nDone.`);
     expect(out.text).toBe('Sure.\nDone.');
-    expect(out.marks.map((mark) => mark.name)).toEqual(['a', 'b', 'c']);
+    expect(out.marks.map((mark) => mark.name)).toEqual(['a', 'b', 'c', 'd', 'e']);
     // Also when a tool ran in between.
     const filter = new WorkLineFilter(TAG);
     const names = lines.flatMap((line) =>
       [filter.push(line), filter.flush()].flatMap((found) => found.marks.map((mark) => mark.name)),
     );
-    expect(names).toEqual(['a', 'b', 'c']);
+    expect(names).toEqual(['a', 'b', 'c', 'd', 'e']);
   });
 
   it('keeps both jobs when one line holds two and nothing else', () => {
@@ -117,11 +119,18 @@ describe('work lines that count', () => {
   });
 });
 
+describe('a job among other words', () => {
+  it.each([
+    ['Ok. ⟪work k3x7 docs working: Update the docs⟫\nBye.', 'Ok. \nBye.'],
+    ['⟪work k3x7 docs working: Update the docs⟫ I will start.', ' I will start.'],
+  ])('is saved as well: %s', (input, text) => {
+    expect(same(input)).toEqual({ text, marks: [docs] });
+  });
+});
+
 describe('work lines that are only taken out', () => {
   it.each([
     ['a wrong tag', 'Ok.\n⟪work zzzz docs working: x⟫\nBye.', 'Ok.\nBye.'],
-    ['a sentence before it', 'Ok ⟪work k3x7 docs working: x⟫\nBye.', 'Ok \nBye.'],
-    ['words after it', '⟪work k3x7 docs working: x⟫ is the line', ' is the line'],
     ['a code block', '```\n⟪work k3x7 docs working: x⟫\n```\nBye.', '```\n```\nBye.'],
     ['a code block with tildes', '~~~\n```\n⟪work k3x7 docs done: x⟫\n~~~\n', '~~~\n```\n~~~\n'],
     ['our tag, badly written', '⟪work k3x7 docs finished x⟫\nBye.', 'Bye.'],
@@ -181,8 +190,7 @@ describe('ordinary text', () => {
 
 it('a finished line need not wait for its line end', () => {
   const filter = new WorkLineFilter(TAG);
-  expect(filter.push('⟪work k3x7 docs working: Update the docs⟫').marks).toEqual([]);
-  expect(filter.settle().marks).toEqual([docs]);
+  expect(filter.push('⟪work k3x7 docs working: Update the docs⟫').marks).toEqual([docs]);
   expect(filter.push('\nOk.')).toEqual({ text: 'Ok.', marks: [] });
   expect(filter.flush()).toEqual({ text: '', marks: [] });
 });

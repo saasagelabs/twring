@@ -1,4 +1,5 @@
 import {
+  AFTER_CALL_JOBS_FEATURE,
   APPROVAL_DETAIL_FEATURE,
   base64urlEncode,
   deviceIdFor,
@@ -483,6 +484,7 @@ describe('helloFeatures', () => {
       SCOPED_SESSIONS_FEATURE,
       OFFICE_FILES_FEATURE,
       APPROVAL_DETAIL_FEATURE,
+      AFTER_CALL_JOBS_FEATURE,
     ]);
     expect(helloFeatures(ensureDeviceKey(baseConfig).config.e2e)).not.toContain(
       SEALED_CHAT_FEATURE,
@@ -509,6 +511,7 @@ describe('helloFeatures', () => {
       SCOPED_SESSIONS_FEATURE,
       OFFICE_FILES_FEATURE,
       APPROVAL_DETAIL_FEATURE,
+      AFTER_CALL_JOBS_FEATURE,
       SEALED_CHAT_FEATURE,
       SEALED_CANCEL_FEATURE,
       DEVICES_CHANGED_FEATURE,

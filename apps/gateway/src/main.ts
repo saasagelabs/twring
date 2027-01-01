@@ -647,8 +647,8 @@ const calls: LiveKitCalls | undefined =
     },
     // The jobs this call left open (ADR-084), and a ring held for after it (ADR-063).
     onCallOver: (call) => {
-      afterCallJobs?.callOver(call);
       ringService.callEnded(call.ownerId, call.agentId);
+      afterCallJobs?.callOver(call);
     },
   });
 // The owner hears when live calls near CALL_MAX_CONCURRENT: time to plan a bigger server.

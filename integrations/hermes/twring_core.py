@@ -44,6 +44,9 @@ APPROVAL_DETAIL = "approval_detail"
 OFFICE_FILES = "office_files"
 #: A question with fixed answers as a card (packages/contracts/src/choices.ts), said by all three too.
 CHOICES = "choices"
+#: This plugin says `busy` in session.ready, so Twring may give it the jobs a call left open
+#: (packages/contracts/src/tasks.ts).
+AFTER_CALL_JOBS = "after_call_jobs"
 MAX_CHOICE_QUESTION, MAX_CHOICE_LABEL, MAX_CHOICE_OPTIONS = 500, 80, 10
 CHOICE_EXPIRES_MIN_S, CHOICE_EXPIRES_MAX_S = 10, 1800
 MAX_APPROVAL_DETAIL, MAX_APPROVAL_DETAIL_BYTES = 20_000, 48_000
@@ -84,7 +87,7 @@ def connector_hello(version: str, commands: list[dict[str, str]] | None = None) 
         "agent_protocol": AGENT_PROTOCOL,
         "agents": [{"id": AGENT_ID, "label": AGENT_LABEL, "kind": AGENT_KIND}],
         "version": version,
-        "features": [APPROVAL_DETAIL, OFFICE_FILES, CHOICES],
+        "features": [APPROVAL_DETAIL, OFFICE_FILES, CHOICES, AFTER_CALL_JOBS],
         "control_commands": list(CONTROL_COMMANDS),
     }
     if commands:

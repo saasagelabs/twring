@@ -2637,6 +2637,8 @@ export class ThreadService {
     let status: UserMessageStatus = 'failed';
     let errorCode: string | undefined;
     let sent = false;
+    /** The line to the agent broke during the turn: it may well go on, and deliver its result later. */
+    let lineLost = false;
     let progressTimer: ReturnType<typeof setTimeout> | undefined;
     let lastProgress = 0;
     let progressPending = false;
@@ -2999,7 +3001,10 @@ export class ThreadService {
       ) {
         status = 'queued';
         run.requeued = true;
-      } else errorCode = isAdapterError(error) ? error.code : 'agent_failed';
+      } else {
+        errorCode = isAdapterError(error) ? error.code : 'agent_failed';
+        lineLost = sent;
+      }
     } finally {
       run.open = false;
       run.progress = undefined;
@@ -3057,7 +3062,8 @@ export class ThreadService {
         } catch {
           // Left as is; the next start() marks anything still in flight as interrupted.
         }
-        if (status === 'failed' && message.auto === 'after_call')
+        // Not when only the line broke: the person would ask again for work that still goes on.
+        if (status === 'failed' && !lineLost && message.auto === 'after_call')
           void this.noteAfterCallFailed(userId, record, message.id);
         // The command's own messages must not take the running turn's Working line and Stop away.
         if (run.control) this.resendProgress(run);

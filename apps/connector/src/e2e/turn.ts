@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
 import {
+  AFTER_CALL_JOBS_FEATURE,
   APPROVAL_DETAIL_FEATURE,
   APPROVAL_HOLD_MS,
   base64urlDecode,
@@ -136,7 +137,12 @@ export class FailureBudget {
 export const PRIVATE_OFFICE_LINE = "Word and Excel files can't be sent in a private chat yet.";
 
 /** What every connector of this version supports, private chats or not. */
-const ALWAYS = [SCOPED_SESSIONS_FEATURE, OFFICE_FILES_FEATURE, APPROVAL_DETAIL_FEATURE] as const;
+const ALWAYS = [
+  SCOPED_SESSIONS_FEATURE,
+  OFFICE_FILES_FEATURE,
+  APPROVAL_DETAIL_FEATURE,
+  AFTER_CALL_JOBS_FEATURE,
+] as const;
 
 /**
  * What this computer says it supports: `ALWAYS`, and `sealed_chat` (and `sealed_cancel`, Stop for

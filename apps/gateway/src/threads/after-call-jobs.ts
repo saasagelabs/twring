@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { TwringAgentAdapter } from '@twring/agent-adapter';
+import { AFTER_CALL_JOBS_FEATURE } from '@twring/contracts';
 
 import type { AgentFactory } from '../calls/agents';
 import type { Scheduler } from '../calls/scheduler';
@@ -32,6 +33,8 @@ export interface AfterCallJobsOptions {
   isShared?(record: AgentRecord): Promise<boolean>;
   agentFactory(userId: string, record: AgentRecord, control?: boolean): AgentFactory;
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
+  /** Whether the agent's computer, connected now, said that it has this feature. */
+  computerSupports(record: AgentRecord, feature: string): boolean;
   hasLiveCallToAgent(userId: string, agentId: string): boolean;
   scheduler: Pick<Scheduler, 'setTimeout'>;
   now?: () => Date;
@@ -48,6 +51,7 @@ type Outcome =
   | 'shared'
   | 'ai_app'
   | 'agent_gone'
+  | 'not_supported'
   | 'offline_gave_up'
   | 'busy_gave_up';
 
@@ -172,6 +176,13 @@ export class AfterCallJobs {
     if (open === 'private') return this.end(watch, 'private');
     if (open === 0) return this.end(watch, 'none');
     if (this.options.agentStatus(userId, record) !== 'online') return this.later(watch, 'offline');
+
+    // One from before this cannot say that it still works on the call, so it is left alone.
+    if (
+      record.protocol === 'cord-connector' &&
+      !this.options.computerSupports(record, AFTER_CALL_JOBS_FEATURE)
+    )
+      return this.end(watch, 'not_supported');
 
     const busy = await this.probe(watch, record);
     if (!current()) return;

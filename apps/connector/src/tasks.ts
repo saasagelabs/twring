@@ -164,7 +164,7 @@ export class WorkList {
     const names = this.unsaved.get(session);
     if (names === undefined) return undefined;
     this.unsaved.delete(session);
-    const list = names.map((name) => `"${name}"`).join(', ');
+    const list = names.map((name) => `"${name.replace(/[[\]⟪⟫"]/g, '')}"`).join(', ');
     return {
       line: `[Twring could not put ${list} on the work list. Write ${names.length === 1 ? 'it' : 'them'} in twring-requests.md instead.]`,
       putBack: () => names.forEach((name) => this.remember(session, name)),

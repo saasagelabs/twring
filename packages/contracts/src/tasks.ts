@@ -31,7 +31,11 @@ export const TASK_ALIVE_MS = 5 * 60_000;
  * `POST /v1/connectors/tasks`. Without it the connector does not tell its agents about the line.
  */
 export const WORK_LINE_FEATURE = 'work_line';
-/** The server gives an agent the jobs a call left open, once, after the call (ADR-084). */
+/**
+ * From the server: it gives an agent the jobs a call left open, once, after the call (ADR-084). From
+ * a computer: it says `busy` in `session.ready` while a turn from before still runs; only such a
+ * computer is given them.
+ */
 export const AFTER_CALL_JOBS_FEATURE = 'after_call_jobs';
 
 /** Made by the server: `tsk_` + 20 random base32 characters. */

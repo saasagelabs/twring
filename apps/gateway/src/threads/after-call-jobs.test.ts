@@ -86,6 +86,7 @@ function setup() {
     },
     isShared: () => Promise.resolve(state.shared),
     agentFactory: () => () => Promise.resolve(adapter()),
+    computerSupports: () => true,
     agentStatus: () => state.status,
     hasLiveCallToAgent: () => state.onCall,
     scheduler,

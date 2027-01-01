@@ -34,7 +34,7 @@ export function workTag(token: string): string {
 /** Text held back to see whether it is a work line; longer than this it is ordinary text. */
 export const MAX_HELD_CHARS = 480;
 /** Jobs one turn may write down. */
-export const MAX_MARKS_PER_TURN = 3;
+export const MAX_MARKS_PER_TURN = 5;
 
 const SP = '[ \\t]';
 const TAG = '[^\\s:⟪⟫[\\]]{1,32}';
@@ -84,7 +84,7 @@ function canBecome(inside: string, tag: string | undefined): boolean {
 
 /** Whether a hang-up marker starts here: it may share a job's line ("bye" and the job in one). */
 function hangup(rest: string): 'yes' | 'maybe' | 'no' {
-  const text = rest.toLowerCase();
+  const text = rest.slice(0, 16).toLowerCase();
   if (HANGUP_MARKERS.some((marker) => text.startsWith(marker))) return 'yes';
   return HANGUP_MARKERS.some((marker) => marker.startsWith(text)) ? 'maybe' : 'no';
 }
@@ -126,7 +126,8 @@ function decide(rest: string, tag: string | undefined): Decision {
 
 /**
  * Takes work lines out of one turn's text as it streams. A work line is always removed; it acts only
- * with the right tag, alone on its line, outside a code block, and at most three times a turn. Text
+ * with the right tag, outside a code block, and at most five times a turn. Other words on its line
+ * don't matter: the tag already says that it is the agent's own, and a job must not get lost. Text
  * without a `⟪` or `[` passes at once.
  */
 export class WorkLineFilter {
@@ -140,8 +141,8 @@ export class WorkLineFilter {
   private blank = true;
   /** An empty line that comes now would double the one before the removed line. */
   private skipBlank = false;
-  /** A removed line whose end has not been seen: it acts once nothing else stands on it. */
-  private ending: WorkMark[] | undefined;
+  /** A line was removed and its end has not been seen: its line break goes too if it was alone. */
+  private ending = false;
   private acted = 0;
   private marks: WorkMark[] = [];
   private out = '';
@@ -155,12 +156,6 @@ export class WorkLineFilter {
     return this.take();
   }
 
-  /** The agent is doing something else now: a complete work line need not wait for its line end. */
-  settle(): { text: string; marks: WorkMark[] } {
-    if (this.ending !== undefined && this.held.trim() === '') this.act();
-    return this.take();
-  }
-
   /** The text ends here (or a new message starts after it). */
   flush(): { text: string; marks: WorkMark[] } {
     this.run(true);
@@ -169,7 +164,7 @@ export class WorkLineFilter {
     this.fence = undefined;
     this.blank = true;
     this.skipBlank = false;
-    this.ending = undefined;
+    this.ending = false;
     return this.take();
   }
 
@@ -180,35 +175,32 @@ export class WorkLineFilter {
     return taken;
   }
 
-  private act(): void {
-    for (const mark of this.ending?.splice(0) ?? []) {
-      this.acted += 1;
-      if (this.acted <= MAX_MARKS_PER_TURN) this.marks.push(mark);
-    }
+  private act(mark: WorkMark | undefined): void {
+    if (mark === undefined || this.fence !== undefined) return;
+    this.acted += 1;
+    if (this.acted <= MAX_MARKS_PER_TURN) this.marks.push(mark);
   }
 
   private run(end: boolean): void {
     while (this.held !== '') {
-      if (this.ending !== undefined || (this.skipBlank && this.line === '')) {
+      if (this.ending || (this.skipBlank && this.line === '')) {
         const gap = /^[ \t\r]*/.exec(this.held)![0].length;
         const next = this.held[gap];
         if (next === undefined && !end) return;
         if (next === undefined || next === '\n') {
-          this.act();
-          if (this.ending !== undefined) {
-            this.ending = undefined;
+          if (this.ending) {
+            this.ending = false;
             this.skipBlank = this.blank && this.fence === undefined;
           }
           this.line = '';
           this.held = this.held.slice(gap + 1);
           continue;
         }
-        if (this.ending !== undefined && /[⟪[]/.test(next)) {
+        if (this.ending && /[⟪[]/.test(next)) {
           const ends = hangup(this.held.slice(gap));
           if (ends === 'maybe' && !end) return;
           if (ends === 'yes') {
-            this.act();
-            this.ending = undefined;
+            this.ending = false;
             continue;
           }
           // Two jobs on one line, and nothing else: both count.
@@ -216,13 +208,12 @@ export class WorkLineFilter {
           if (decision.kind === 'more' && !end) return;
           if (decision.kind === 'remove') {
             this.held = this.held.slice(gap + decision.length);
-            if (decision.mark !== undefined && this.fence === undefined)
-              this.ending.push(decision.mark);
+            this.act(decision.mark);
             continue;
           }
         }
         // Something else stands on the line, or the next line has text: nothing to remove.
-        this.ending = undefined;
+        this.ending = false;
         this.skipBlank = false;
       }
       const start = this.held.search(/[⟪[]/);
@@ -243,14 +234,12 @@ export class WorkLineFilter {
         case 'remove': {
           const alone = stripHangupMarkers(this.line) === '';
           this.held = this.held.slice(decision.length);
-          if (alone)
-            this.ending =
-              decision.mark !== undefined && this.fence === undefined ? [decision.mark] : [];
+          this.act(decision.mark);
+          this.ending = alone;
           break;
         }
       }
     }
-    if (end) this.act();
   }
 
   /** Passes on the next `length` characters, line by line. */

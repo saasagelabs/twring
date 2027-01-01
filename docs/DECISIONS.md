@@ -3638,7 +3638,8 @@ not do it after the hang-up, because nothing starts it again. Both belong in Twr
 **Decision.**
 
 - **Any agent can keep the list.** One on a computer writes a work line in its reply, which the connector takes out and
-  sends (`WORK_LINE_ENABLED`, on by default), or uses the connector's `note_work`. A connected AI app has the MCP tool
+  sends (`WORK_LINE_ENABLED`, on by default), or uses the connector's `note_work`. The line carries a tag only that agent
+  was told, so text it reads cannot make or close a job; at most five count in a turn. A connected AI app has the MCP tool
   `note_work`, with the limits and the refusals of ADR-064. Its key is made from the name or title as the Hermes plugin
   makes one.
 - **After a call Twring gives the agent what it left open, once** (`AFTER_CALL_JOBS_ENABLED`, off by default). 20 seconds
@@ -3655,6 +3656,10 @@ not do it after the hang-up, because nothing starts it again. Both belong in Twr
   makes no second one. After a restart, calls that ended in the last 30 minutes are taken up after a minute.
 - Its answer is work finished after a call, so the person's own setting, Do Not Disturb and quiet hours decide whether it
   rings. When it fails, a silent message says that the jobs stopped. When the person stops it, nothing is said.
+- Only a computer that announced `after_call_jobs` is asked. One from before cannot say `busy`, and could be told to do
+  what it is doing.
+- When only the line to the computer breaks during that turn, nothing is said: the work goes on there and its result
+  comes later. If the computer never returns, the message itself shows that it failed.
 - Not for private chats, shared computers, other people's agents or AI apps.
 - Twring never changes a task. What it says about the list is what the agent wrote there.
 
