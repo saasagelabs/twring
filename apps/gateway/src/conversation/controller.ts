@@ -85,6 +85,7 @@ import {
   ACK_LINE_AFTER_MS,
   ACK_LINE_FIRST_AFTER_MS,
   CUE_FINISH_GRACE_MS,
+  CUE_WHOLE_MAX_MS,
   GENERIC_PROGRESS_LINE_AFTER_MS,
   HEARD_GENERIC_GAPS_MS,
   HEARD_LINE_AFTER_MS,
@@ -134,6 +135,8 @@ export const AGENT_TIMEOUTS = {
 
 /** Visible reply text is sent to the phone at most this often while it streams. */
 const TEXT_UPDATE_MS = 150;
+/** A turn with a silence at least this long is logged with its length (`turn_silence`). */
+const SILENCE_LOGGED_MS = 10_000;
 /**
  * How late speech recognition may say speech began: about 750 ms is the median (ADR-015), so more.
  * The question's last sentence, how to answer, lasts longer: who hears it out never meets this.
@@ -646,6 +649,14 @@ export interface ConversationOptions {
   /** A short spoken "one moment" while the agent is still silent (ADR-032). Needs `presenceCues`. */
   acknowledge?: boolean;
   /**
+   * "One moment" comes after exactly this long, whatever earlier answers took, and a short line of
+   * Twring's that is heard already ends before the answer starts (ADR-032, 2027-01-01). Unset: the
+   * earlier rule, from the call's last answers.
+   */
+  ackAfterMs?: number;
+  /** "Still working on it." goes on, at growing gaps, for as long as a turn is silent (ADR-028). */
+  longWaitLines?: boolean;
+  /**
    * "Got it, still working on it." when the caller's words wait behind a working turn (ADR-028).
    * Needs `presenceCues`.
    */
@@ -771,10 +782,14 @@ interface Turn {
    * lines then go on though muted.
    */
   heardLineAt?: number;
-  /** "Still working on it." said since the heard-line: each waits longer than the one before. */
+  /** "Still working on it." said after another line: each waits longer than the one before. */
   heardGenerics: number;
   /** When the caller last heard this turn's speech, or a whole "one moment"; at first, its commit. */
   lastHeardAt: number;
+  /** Since when nothing at all is heard in this turn; undefined while something is. */
+  quietFrom: number | undefined;
+  /** The longest such silence so far, for the log. */
+  silenceMaxMs: number;
   /** Speech or "one moment" came after the words that wait: it began since they were queued. */
   heardSinceQueued: boolean;
   /**
@@ -2279,6 +2294,7 @@ export class ConversationController {
     const generation = this.generations.find((g) => g.id === id);
     if (generation === undefined || generation.endedAt !== undefined) return;
     generation.endedAt = this.options.scheduler.now();
+    if (generation.played && this.turn !== undefined) this.turn.quietFrom ??= generation.endedAt;
     generation.finished = finished;
     if (finished && generation.cue !== true && generation.text.trim() !== '') {
       this.lastFinished = { text: generation.text, endedAt: generation.endedAt };
@@ -2646,10 +2662,11 @@ export class ConversationController {
       return;
     }
     // After a heard-line: a line said nearly the same a moment ago, or the caller asked for quiet.
-    const sinceLine = this.options.scheduler.now() - (turn.lastLineAt ?? 0);
-    const saidEnough = lined
-      ? turn.quietAsked || sinceLine < HEARD_GENERIC_GAPS_MS[0]
-      : turn.genericProgressSaid || turn.progressLines >= MAX_PROGRESS_LINES;
+    const sinceLine = this.options.scheduler.now() - (turn.lastLineAt ?? -Infinity);
+    const saidEnough =
+      lined || this.options.longWaitLines === true
+        ? turn.quietAsked || sinceLine < HEARD_GENERIC_GAPS_MS[0]
+        : turn.genericProgressSaid || turn.progressLines >= MAX_PROGRESS_LINES;
     if (saidEnough) {
       this.playTone(turn);
       return;
@@ -2906,6 +2923,11 @@ export class ConversationController {
       genericProgressSaid: false,
       heardGenerics: 0,
       lastHeardAt: this.options.scheduler.now(),
+      // The answer before may still be playing: that is not silence.
+      quietFrom: this.generations.some((g) => g.played && g.endedAt === undefined)
+        ? undefined
+        : this.options.scheduler.now(),
+      silenceMaxMs: 0,
       heardSinceQueued: false,
       quietAsked: false,
       // One acknowledgement per request: a follow-up to a turn that was acknowledged and not yet
@@ -3024,6 +3046,7 @@ export class ConversationController {
     if (state === 'playing') {
       const generation = this.generations.find((g) => g.id === generationId);
       if (generation !== undefined) generation.played = true;
+      if (this.turn !== undefined) this.endQuiet(this.turn);
       if (this.options.holdLine === true && this.speakerHold === 'on') {
         // Ready before the first interruption: a hold has no time to make it.
         this.options.speech.prepareHoldLine?.(this.language, LINES[this.language].goAhead);
@@ -3198,7 +3221,15 @@ export class ConversationController {
     const turn = this.turn;
     if (turn?.approval !== undefined) this.resolveApproval(turn.approval.id, 'deny', 'call_end');
     this.turn = undefined;
-    if (turn !== undefined) this.stopTurn(turn, 'call_ended');
+    if (turn !== undefined) {
+      if (!turn.agentDone && turn.quietFrom !== undefined)
+        this.log('ended_while_waiting', {
+          turn_id: turn.id,
+          quiet_ms: Math.round(this.options.scheduler.now() - turn.quietFrom),
+          turn_ms: this.since(turn),
+        });
+      this.stopTurn(turn, 'call_ended');
+    }
     this.cue = undefined;
     void this.options.adapter.close().catch(() => undefined);
   }
@@ -3828,7 +3859,10 @@ export class ConversationController {
     // Nothing is working any more: a progress line about it would no longer be true. Unless the
     // answer is waiting for that line's last moment: then the line ends and the answer follows.
     // (clearTimers above dropped the wait, but the speak() calls just above armed it again.)
-    if (this.cue?.turnId === turn.id && !turn.timers.has('cue')) this.cutCue('superseded');
+    // "One moment" says nothing about the work: heard already, it ends before what comes next.
+    const endsFirst = this.cue?.kind === 'ack' && this.cueHeardWhole();
+    if (this.cue?.turnId === turn.id && !turn.timers.has('cue') && !endsFirst)
+      this.cutCue('superseded');
     // Held speech still has to be released (or superseded) before the turn is over.
     this.settleSpeech(turn);
     // Words the owner said meanwhile go now, while the answer plays (sendQueued).
@@ -3942,6 +3976,7 @@ export class ConversationController {
   private maybeComplete(turn: Turn): void {
     if (this.turn !== turn || !turn.agentDone || !(turn.speechDone || turn.muted)) return;
     this.turn = undefined;
+    this.logSilence(turn);
     this.stopCaptionTicker(turn);
     // Played out (or never spoken): the whole reply, for good, and in the transcript.
     this.sendText(turn, true);
@@ -4155,6 +4190,7 @@ export class ConversationController {
     if (reason === 'call_ended' && turn.heard) this.recordAgent(turn, true);
     this.stopCaptionTicker(turn);
     this.clearTimers(turn);
+    this.logSilence(turn);
     if (this.cue?.turnId === turn.id) this.cutCue(reason);
     this.generationEnded(turn.generationId, false);
     if (turn.generationId !== undefined) this.options.speech.cancel(reason);
@@ -4165,6 +4201,24 @@ export class ConversationController {
         adapter.cancelTurn(turn.id, reason).catch(() => undefined);
       }
     }
+  }
+
+  private endQuiet(turn: Turn): void {
+    if (turn.quietFrom === undefined) return;
+    const quietMs = this.options.scheduler.now() - turn.quietFrom;
+    turn.silenceMaxMs = Math.max(turn.silenceMaxMs, quietMs);
+    turn.quietFrom = undefined;
+  }
+
+  /** The longest time in this turn in which neither the agent nor Twring was heard, if long. */
+  private logSilence(turn: Turn): void {
+    this.endQuiet(turn);
+    if (turn.silenceMaxMs < SILENCE_LOGGED_MS) return;
+    this.log('turn_silence', {
+      turn_id: turn.id,
+      silence_max_ms: Math.round(turn.silenceMaxMs),
+      turn_ms: this.since(turn),
+    });
   }
 
   /**
@@ -4185,6 +4239,14 @@ export class ConversationController {
    * wait yet it comes later; once the agent's recent answers came quickly, not at all.
    */
   private scheduleAck(turn: Turn): void {
+    const { ackAfterMs } = this.options;
+    if (ackAfterMs !== undefined) {
+      this.presenceTimer(turn, 'ack', ackAfterMs, () => {
+        // A line about the work was said already: "one moment" after it would only be noise.
+        if (turn.lastLineAt === undefined) this.acknowledge(turn);
+      });
+      return;
+    }
     const expected = expectedWaitMs(this.firstTextLatencies);
     if (expected === undefined) {
       this.presenceTimer(turn, 'ack', ACK_LINE_FIRST_AFTER_MS, () => this.acknowledge(turn));
@@ -4230,13 +4292,13 @@ export class ConversationController {
   }
 
   /**
-   * Arms the turn's next progress line: after the silence, the repeat gap, and the cap. After a
-   * heard-line the cap ends only the lines that name an activity (progressDue).
+   * Arms the turn's next progress line: after the silence, the repeat gap, and the cap. Where the
+   * generic line goes on, the cap ends only the lines that name an activity (progressDue).
    */
   private scheduleProgress(turn: Turn): void {
     if (turn.approval !== undefined) return;
     if (this.options.presenceCues !== true || turn.agentDone) return;
-    if (turn.heardLineAt === undefined && turn.progressLines >= MAX_PROGRESS_LINES) return;
+    if (!this.linesGoOn(turn) && turn.progressLines >= MAX_PROGRESS_LINES) return;
     let due = this.silentSince(turn) + PROGRESS_LINE_AFTER_MS;
     if (turn.lastLineAt !== undefined)
       due = Math.max(due, turn.lastLineAt + PROGRESS_LINE_REPEAT_MS);
@@ -4290,6 +4352,7 @@ export class ConversationController {
       return;
     }
     turn.heardLineAt = now;
+    turn.heardGenerics = 0;
     turn.lastLineAt = now;
     this.log('heard_line', {
       turn_id: turn.id,
@@ -4329,6 +4392,11 @@ export class ConversationController {
     );
   }
 
+  /** "Still working on it." comes back at growing gaps (HEARD_GENERIC_GAPS_MS), without a cap. */
+  private linesGoOn(turn: Turn): boolean {
+    return turn.heardLineAt !== undefined || this.options.longWaitLines === true;
+  }
+
   /**
    * One short line about what the agent is really doing, in its voice (ADR-028). Waits while
    * anyone is speaking; never once the agent is done, or for a turn the owner silenced, unless
@@ -4338,12 +4406,15 @@ export class ConversationController {
     if (turn.approval !== undefined) return;
     if (this.closed || this.turn !== turn || turn.agentDone) return;
     const heardAt = turn.heardLineAt;
+    const goesOn = this.linesGoOn(turn);
     if (heardAt === undefined) {
       // Answering a "hello?" may have used the last one up after this was armed.
-      if (turn.progressLines >= MAX_PROGRESS_LINES) return;
+      if (!goesOn && turn.progressLines >= MAX_PROGRESS_LINES) return;
       if (turn.muted || turn.yielded) return;
     } else if (turn.quietAsked || (turn.muted && this.queued === undefined)) return;
-    if (this.lineMustWait(turn) || (heardAt !== undefined && this.callerBusyOrAway())) {
+    // A loud room alone does not hold back a plain wait's line: it would be all silence there.
+    const away = goesOn && this.options.callerPresent?.() === false;
+    if (this.lineMustWait(turn) || away || (heardAt !== undefined && this.callerBusyOrAway())) {
       this.presenceTimer(turn, 'progress', PROGRESS_LINE_RECHECK_MS, () => this.progressDue(turn));
       return;
     }
@@ -4355,7 +4426,7 @@ export class ConversationController {
     }
     let label = spokenActivityLabel(turn.activity);
     let genericDue = silentSince + GENERIC_PROGRESS_LINE_AFTER_MS;
-    if (heardAt !== undefined) {
+    if (goesOn) {
       // Nothing new to name (or enough was named, or a language that never names it): the wait may
       // be minutes long, so the generic line still comes, at growing gaps.
       const named =
@@ -4363,7 +4434,8 @@ export class ConversationController {
       if (named || this.language !== 'en') label = undefined;
       const last = HEARD_GENERIC_GAPS_MS.length - 1;
       const gap = HEARD_GENERIC_GAPS_MS[Math.min(turn.heardGenerics, last)] ?? 0;
-      genericDue = Math.max(genericDue, (turn.lastLineAt ?? heardAt) + gap);
+      const lineAt = turn.lastLineAt ?? heardAt;
+      if (lineAt !== undefined) genericDue = Math.max(genericDue, lineAt + gap);
     }
     if (label === undefined && now < genericDue) {
       // Nothing real to say yet: "Still working on it." only after a long silence.
@@ -4371,7 +4443,7 @@ export class ConversationController {
       return;
     }
     if (
-      heardAt === undefined &&
+      !goesOn &&
       ((label === undefined &&
         (turn.genericProgressSaid || turn.lastSpokenProgressLabel !== undefined)) ||
         (label !== undefined && label === turn.lastSpokenProgressLabel))
@@ -4388,10 +4460,11 @@ export class ConversationController {
   /** Speaks one progress line, counts it, and arms the next. */
   private sayProgress(turn: Turn, activity: string | undefined, labelKind: string): void {
     turn.progressLines += 1;
+    const first = turn.lastLineAt === undefined;
     turn.lastLineAt = this.options.scheduler.now();
     if (labelKind === 'generic') {
       turn.genericProgressSaid = true;
-      if (turn.heardLineAt !== undefined) turn.heardGenerics += 1;
+      if (!first && this.linesGoOn(turn)) turn.heardGenerics += 1;
     } else turn.activityLines += 1;
     // The heard-line, still to come, would say these words again: this line takes its place. (Its
     // timer runs only with the feature on.)
@@ -4399,6 +4472,7 @@ export class ConversationController {
     const pending = turn.timers.has('heard') && this.queued !== undefined && !turn.quietAsked;
     if (sameWords && pending) {
       turn.heardLineAt = turn.lastLineAt;
+      turn.heardGenerics = 0;
       turn.timers.get('heard')?.();
       turn.timers.delete('heard');
     }
@@ -4455,8 +4529,23 @@ export class ConversationController {
     });
   }
 
+  /**
+   * With `ackAfterMs`: a short line of a working turn is heard whole once it is heard at all, and
+   * the answer waits for it (ADR-032, 2027-01-01). One that names an activity can be long.
+   */
+  private cueHeardWhole(): boolean {
+    const { cue } = this;
+    if (cue === undefined || this.options.ackAfterMs === undefined) return false;
+    const short =
+      cue.kind === 'ack' ||
+      cue.kind === 'heard' ||
+      (cue.kind === 'progress' && cue.line() === LINES[this.language].progress);
+    return short && this.options.speech.playedMs(cue.generationId) > 0;
+  }
+
   /** Twring's line (not an approval or "Okay, stopped.") is playing and has at most a moment left. */
   private cueAlmostDone(): boolean {
+    if (this.cueHeardWhole()) return true;
     const cue = this.cue;
     if (
       cue === undefined ||
@@ -4477,7 +4566,8 @@ export class ConversationController {
   private waitForCue(turn: Turn): void {
     if (turn.timers.has('cue')) return;
     const waited = this.cue?.generationId;
-    this.presenceTimer(turn, 'cue', CUE_FINISH_GRACE_MS + 200, () => {
+    const longest = this.cueHeardWhole() ? CUE_WHOLE_MAX_MS : CUE_FINISH_GRACE_MS + 200;
+    this.presenceTimer(turn, 'cue', longest, () => {
       // Only the line it waited for: never a later one, such as an approval question.
       if (this.cue?.generationId === waited) this.cutCue('superseded');
       this.releaseHeldSpeech(turn);

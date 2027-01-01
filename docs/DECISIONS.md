@@ -804,6 +804,28 @@ owner talked over got no Twring line at all.
   `muted` and `queued_turns`.
 - `PRESENCE_HEARD` (`on` by default) turns it and the lines after it off; `PRESENCE_CUES=off` does too.
 
+### Amendment (2027-01-01, owner-approved): a long wait is never all silence
+
+In 14 days of production (513 calls) no voice was heard for over 30 s in 96 turns and for over 60 s in
+34, up to 589 s. 41 calls ended during a wait of 20 s or more, 37 of them by the person. After one
+"Still working on it." a wait in which the caller said nothing got no other line, unless the agent
+named new work.
+
+- **"Still working on it." goes on** in every silent turn, not only when words wait: after 12 s of
+  silence as before, then 45 s after the line before it, then 90 s, then every 180 s
+  (`HEARD_GENERIC_GAPS_MS`). It no longer counts towards the cap of 4, which now ends only lines that
+  name an activity. Those keep their rules. Outside English only this line is said.
+- Not while the phone is away, during an approval, after the caller talked over the turn or asked for
+  quiet, or once the agent is done. A loud room alone does not hold it back.
+- "Hello?" brings the line early, and gets only the tone within 45 s of one.
+- **Limits.** `AGENT_TURN_MAX_S` is 1800 by default (was 600): staying on the line no longer allows a
+  job less time than hanging up does (ADR-030). "About one minute left." is also said before the
+  call's or the day's limit ends a call, not only before plan minutes do (ADR-057).
+- Logged: `turn_silence` (`silence_max_ms`, turns with 10 s or more of it) and `ended_while_waiting`
+  (`quiet_ms`) when a call ends while the agent works and nothing is heard.
+- `PRESENCE_LONG_WAIT=off` says the line once, as before. `CALL_LIMIT_WARNING=off` keeps the minute
+  warning to plan minutes.
+
 ## ADR-029: Approving agent actions on a call (2026-10-06)
 
 - ACP agents can request one pending approval during a live turn; other adapters do not emit approvals in v0.01. The owner decides by a short yes/no voice response or an owner-scoped phone tap. The first decision wins.
@@ -1056,6 +1078,22 @@ unchanged" above. In production 43 such failures in 11 days were followed by sil
 `no_answer_line` carries `reason`: `timeout` or `failed`. Either line waits for a noise, or another
 Twring line, to end; the caller's next words drop it. A failure is not announced after the caller
 (or the approval timeout) refused the agent's request, or when the agent asked to hang up.
+
+### Amendment (2027-01-01, owner-approved): one fixed moment, and heard to its end
+
+The median of the last 3 waits misled the rule: one slow first answer (5.8 s) put "one moment" at 1.5 s
+in the next two turns, whose answers came at 1.7 and 2.4 s and cut it. In production 67 of 642 lines
+were cut by the answer. On the same 1,831 measured waits, always 5 s gives 782 lines instead of 1,038,
+and every wait over 6 s still gets one.
+
+- The line comes 5 s after the turn is committed (`PRESENCE_ACK_AFTER_MS`), whatever earlier answers
+  took; a wait shorter than that gets only the tone. Not after a line about the work in that turn.
+- An answer that arrives before the line is audible drops it: nothing of it is heard.
+- Once it is audible, the answer waits for its end, at most 2 s (`CUE_WHOLE_MAX_MS`). The same holds
+  for "Still working on it." and the heard-line. A line that names an activity can be long: it keeps
+  the 500 ms rule. Barge-in and "stop" cut any line at once, as before.
+- If the agent fails while it is heard, it ends and the line about the failure follows.
+- `PRESENCE_ACK_AFTER_MS=0` restores the rules above.
 
 ### Amendment (2026-12-29, owner-approved): say why the agent failed
 

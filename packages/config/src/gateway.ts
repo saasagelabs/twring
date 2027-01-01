@@ -414,7 +414,7 @@ export const gatewayEnvSchema = z
      * run, kept alive by its connector's activity) still ends here, so a hung agent cannot hold
      * the turn forever.
      */
-    AGENT_TURN_MAX_S: z.coerce.number().int().min(30).max(3600).default(600),
+    AGENT_TURN_MAX_S: z.coerce.number().int().min(30).max(3600).default(1800),
     /**
      * Kill switch for presence cues while an agent works (ADR-028): the "heard you" tone and the
      * spoken "Still working…" lines. `off` disables both.
@@ -422,9 +422,25 @@ export const gatewayEnvSchema = z
     PRESENCE_CUES: z.enum(['on', 'off']).default('on'),
     /**
      * Kill switch for the short spoken acknowledgement ("Okay, one moment.") when the agent is
-     * still silent 1.5 s after the owner's turn (ADR-032). Also off when PRESENCE_CUES is off.
+     * still silent a few seconds after the owner's turn (ADR-032). Also off when PRESENCE_CUES is off.
      */
     PRESENCE_ACK: z.enum(['on', 'off']).default('on'),
+    /**
+     * When that line comes. A short line of Twring's that is heard already then also ends before the
+     * answer starts (ADR-032, 2027-01-01). 0 is the earlier rule: 1.5 s or 2.5 s, or not at all,
+     * from the call's last answers, and the answer cuts the line.
+     */
+    PRESENCE_ACK_AFTER_MS: z.coerce.number().int().min(0).max(15_000).default(5_000),
+    /**
+     * Kill switch for "Still working on it." coming back, at growing gaps, for as long as an agent
+     * works in silence (ADR-028, 2027-01-01). `off` says it once. Also off when PRESENCE_CUES is off.
+     */
+    PRESENCE_LONG_WAIT: z.enum(['on', 'off']).default('on'),
+    /**
+     * Kill switch for "About one minute left." before the call's or the day's limit ends a call. The
+     * line before the plan's minutes end stays.
+     */
+    CALL_LIMIT_WARNING: z.enum(['on', 'off']).default('on'),
     /**
      * Kill switch for "Got it, still working on it." when the caller's words wait behind a working
      * turn (ADR-028), and the progress lines after it. Also off when PRESENCE_CUES is off.

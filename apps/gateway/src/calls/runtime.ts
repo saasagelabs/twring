@@ -209,6 +209,12 @@ export interface CallRuntimeOptions {
   presenceCues?: boolean;
   /** The short spoken acknowledgement while the agent is still silent (ADR-032). */
   acknowledge?: boolean;
+  /** When that comes, and whether a short line of Twring's is heard to its end (ADR-032). */
+  ackAfterMs?: number;
+  /** "Still working on it." goes on for as long as the agent works in silence (ADR-028). */
+  longWaitLines?: boolean;
+  /** "About one minute left." also before the call's or the day's limit, not only plan minutes. */
+  limitWarning?: boolean;
   /** The line that says words waiting behind a working turn were heard (ADR-028). */
   heardLine?: boolean;
   /** How many dB quieter the agent plays on an Android loudspeaker (ADR-015); 0 or absent is off. */
@@ -282,9 +288,9 @@ const DUCK_REPLAY_MS = 200;
 /** The short line in a loudspeaker hold is softer than the answer (about 4 dB). */
 const HOLD_LINE_GAIN = 0.65;
 
-/** "About one minute left." is due this long before the plan minutes end the call. */
+/** "About one minute left." is due this long before the plan minutes, or a limit, end the call. */
 export const MINUTE_LEFT_BEFORE_MS = 60_000;
-/** Calls that start with less than this of plan minutes get no line (the cutoff is too near). */
+/** Calls answered with less than this left get no line (the cutoff is too near). */
 export const MINUTE_LEFT_MIN_MINUTES_MS = 70_000;
 /** How often a line that met someone speaking tries again. */
 const MINUTE_LEFT_RETRY_MS = 250;
@@ -411,26 +417,25 @@ export class CallRuntime {
     const { minutes, scheduler } = this.options;
     if (minutes !== undefined) {
       this.timer('minutes', minutes.ms, () => void this.end(minutes.reason));
-      this.armMinuteLeft(minutes.ms);
     }
+    this.armMinuteLeft(minutes?.ms);
     this.options.onAgentAnswered?.(scheduler.now());
   }
 
   /**
    * "About one minute left." (owner, 2026-12-09): once, about a minute before the plan minutes end
-   * the call, only when they and not the daily or call cap are what ends it, and only when the call
-   * had more than a little over a minute. `minutes` is set only while billing is enforced.
+   * the call, and with `limitWarning` also before the daily or call cap does (2027-01-01), only when
+   * the call had more than a little over a minute. `minutes` is set only while billing is enforced.
    */
-  private armMinuteLeft(minutesMs: number): void {
-    if (minutesMs < MINUTE_LEFT_MIN_MINUTES_MS) return;
+  private armMinuteLeft(minutesMs = Infinity): void {
     const now = this.options.scheduler.now();
     // The cap timer runs from the call's start; the minutes from the answer.
     const capLeftMs = this.options.maxDurationMs - (now - this.startedAt);
-    if (minutesMs >= capLeftMs) return;
-    const cutoffAt = now + minutesMs;
-    this.timer('minute_left', minutesMs - MINUTE_LEFT_BEFORE_MS, () =>
-      this.minuteLeftDue(cutoffAt),
-    );
+    if (minutesMs >= capLeftMs && this.options.limitWarning !== true) return;
+    const leftMs = Math.min(minutesMs, capLeftMs);
+    if (leftMs < MINUTE_LEFT_MIN_MINUTES_MS) return;
+    const cutoffAt = now + leftMs;
+    this.timer('minute_left', leftMs - MINUTE_LEFT_BEFORE_MS, () => this.minuteLeftDue(cutoffAt));
   }
 
   /** Says the line in a quiet moment, retrying briefly; skipped if none comes in time. */
@@ -1018,6 +1023,8 @@ export class CallRuntime {
       ...(this.options.language !== undefined && { language: this.options.language }),
       presenceCues: this.options.presenceCues === true,
       acknowledge: this.options.acknowledge === true,
+      ...(this.options.ackAfterMs !== undefined && { ackAfterMs: this.options.ackAfterMs }),
+      longWaitLines: this.options.longWaitLines === true,
       heardLine: this.options.heardLine === true,
       sharedAgent: this.options.sharedAgent === true,
       callerPresent: () => this.callerPresent,

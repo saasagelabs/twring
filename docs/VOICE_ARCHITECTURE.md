@@ -224,13 +224,18 @@ a soft "heard you" tone after 700 ms and may speak short progress lines in the a
 activity/tool events. A stop request that cancels a working turn is answered by Twring with
 "Okay, stopped." `PRESENCE_CUES=off` disables the tone and the progress lines.
 
-Exception (ADR-032, owner-approved): when an owner turn still has no agent text after 1.5 s, Twring
-says one short acknowledgement in the agent's voice ("Okay, one moment."), once per turn, cut by the
-agent's first words. It claims nothing about the work. `PRESENCE_ACK=off` disables it.
+Exception (ADR-032, owner-approved): when an owner turn still has no agent text after 5 s, Twring
+says one short acknowledgement in the agent's voice ("Okay, one moment."), once per turn. An answer
+that comes before it is audible drops it; after that the answer waits for its end, at most 2 s. It
+claims nothing about the work. `PRESENCE_ACK=off` disables it.
+
+A long wait is never all silence (ADR-028 amendment, 2027-01-01): "Still working on it." comes after
+12 s of silence, then 45 s later, 90 s after that, and every 3 minutes. `PRESENCE_LONG_WAIT=off` says
+it once.
 
 A caller who only checks in while the agent works ("hello?", "are you there?") does not restart it
-(ADR-060). Twring answers with the line above or "Still working on it.", each at most once per turn,
-then only with the tone.
+(ADR-060). Twring answers with the line above or "Still working on it.", and only with the tone within
+45 s of a line.
 
 When the caller's words must wait behind a working turn, also one they talked over, Twring says "Got it,
 still working on it." once after 3 s of silence, then up to four lines that name what the agent does,

@@ -17,6 +17,8 @@ export const PROGRESS_LINE_AFTER_MS = 4_000;
 export const GENERIC_PROGRESS_LINE_AFTER_MS = 12_000;
 /** A Twring line this close to its end finishes before the agent's first words, instead of being cut. */
 export const CUE_FINISH_GRACE_MS = 500;
+/** A short line that is heard to its end anyway (`ackAfterMs`) holds the answer back at most this long. */
+export const CUE_WHOLE_MAX_MS = 2_000;
 /** Shortest gap between two progress lines of one turn. */
 export const PROGRESS_LINE_REPEAT_MS = 15_000;
 /** Most progress lines one turn ever gets; after a heard-line, most that name an activity. */
@@ -29,8 +31,9 @@ export const PROGRESS_LINE_RECHECK_MS = 1_000;
  */
 export const HEARD_LINE_AFTER_MS = 3_000;
 /**
- * On a turn with a heard-line, "Still working on it." comes this long after the line before it: the
- * first time, the second, and every later one. A wait of minutes is never all silence.
+ * On a turn with a heard-line, or any silent turn with `longWaitLines`, "Still working on it." comes
+ * this long after the line before it: the first time, the second, and every later one. A wait of
+ * minutes is never all silence.
  */
 export const HEARD_GENERIC_GAPS_MS = [45_000, 90_000, 180_000] as const;
 /** No progress line in an answered ring's opening turn before this (the agent speaks first). */

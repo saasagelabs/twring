@@ -310,13 +310,16 @@ describe('loadGatewayEnv', () => {
       CALL_MAX_DURATION_S: 1800,
       CALL_TOKEN_TTL_S: 600,
       CALL_CREATE_RATE_PER_MINUTE: 10,
-      AGENT_TURN_MAX_S: 600,
+      AGENT_TURN_MAX_S: 1800,
       PRESENCE_CUES: 'on',
       PRIVATE_CHATS_ENABLED: false,
       PLACES_ENABLED: false,
       SIGNUP_DAILY_LIMIT: null,
       SITE_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       PRESENCE_ACK: 'on',
+      PRESENCE_ACK_AFTER_MS: 5_000,
+      PRESENCE_LONG_WAIT: 'on',
+      CALL_LIMIT_WARNING: 'on',
       PRESENCE_HEARD: 'on',
       PRESENCE_GREETING: 'on',
       SPEAKER_QUIET_DB: 0,
@@ -615,6 +618,16 @@ describe('loadGatewayEnv', () => {
     expect(greeting('')).toBe('on');
     expect(greeting('off')).toBe('off');
     expect(() => greeting('false')).toThrow(ConfigError);
+  });
+
+  it('the waiting lines and the limit warning can be switched back', () => {
+    const load = (env: Record<string, string>) => loadGatewayEnv(gatewayEnvFixture(env));
+    expect(load({ PRESENCE_ACK_AFTER_MS: '0' }).PRESENCE_ACK_AFTER_MS).toBe(0);
+    expect(load({ PRESENCE_ACK_AFTER_MS: '4000' }).PRESENCE_ACK_AFTER_MS).toBe(4_000);
+    expect(load({ PRESENCE_LONG_WAIT: 'off' }).PRESENCE_LONG_WAIT).toBe('off');
+    expect(load({ CALL_LIMIT_WARNING: 'off' }).CALL_LIMIT_WARNING).toBe('off');
+    for (const bad of ['-1', 'soon', '60000'])
+      expect(() => load({ PRESENCE_ACK_AFTER_MS: bad })).toThrow(/PRESENCE_ACK_AFTER_MS/);
   });
 
   it('turns the heard-line on by default and off only on request (ADR-028)', () => {

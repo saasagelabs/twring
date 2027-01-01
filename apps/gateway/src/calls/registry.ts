@@ -62,6 +62,9 @@ export interface CallRegistryOptions {
         GatewayEnv,
         | 'PRESENCE_CUES'
         | 'PRESENCE_ACK'
+        | 'PRESENCE_ACK_AFTER_MS'
+        | 'PRESENCE_LONG_WAIT'
+        | 'CALL_LIMIT_WARNING'
         | 'PRESENCE_HEARD'
         | 'PRESENCE_GREETING'
         | 'SHORT_TURN_HOLD_MS'
@@ -836,6 +839,9 @@ export class CallRegistry {
       ...(speech?.language !== undefined && { language: speech.language }),
       presenceCues: env.PRESENCE_CUES !== 'off',
       acknowledge: env.PRESENCE_ACK !== 'off',
+      ...((env.PRESENCE_ACK_AFTER_MS ?? 0) > 0 && { ackAfterMs: env.PRESENCE_ACK_AFTER_MS }),
+      longWaitLines: env.PRESENCE_LONG_WAIT !== 'off',
+      limitWarning: env.CALL_LIMIT_WARNING !== 'off',
       heardLine: env.PRESENCE_HEARD !== 'off',
       speakerQuietDb: env.SPEAKER_QUIET_DB ?? 0,
       speakerHold: env.SPEAKER_HOLD ?? 'off',
