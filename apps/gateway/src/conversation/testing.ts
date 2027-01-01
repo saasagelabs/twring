@@ -5,6 +5,7 @@ import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/test
 
 import { ConversationController, type SpeechOutput } from './controller';
 import { LINES, type LineLanguage } from './lines';
+import { HANG_UP_OFFER, type WorkReach } from './presence';
 
 /** Test helpers: a conversation with a hand-fed agent on a voice that plays out by itself. */
 
@@ -13,12 +14,13 @@ const heardLines = new Set(LANGUAGES.map((l) => LINES[l].heardWorking));
 const genericLines = new Set(LANGUAGES.map((l) => LINES[l].progress));
 const ackLines = new Set(LANGUAGES.flatMap((l) => LINES[l].ack));
 
-export type LineKind = 'heard' | 'generic' | 'label' | 'ack';
+export type LineKind = 'heard' | 'generic' | 'offer' | 'label' | 'ack';
 /** Which of Twring's working lines `text` is; undefined for the agent's words and the rest. */
 export function lineKind(text: string): LineKind | undefined {
   if (heardLines.has(text)) return 'heard';
   if (genericLines.has(text)) return 'generic';
   if (ackLines.has(text)) return 'ack';
+  if (Object.values(HANG_UP_OFFER).includes(text)) return 'offer';
   return text.startsWith('Still working: ') ? 'label' : undefined;
 }
 
@@ -111,6 +113,7 @@ export interface Options {
   /** Audio length of every generation. */
   audioMs?: number;
   adapterName?: string;
+  workReach?: () => Promise<WorkReach | undefined>;
 }
 
 export const START_MS = 100;
@@ -219,6 +222,7 @@ export function setup(options: Options = {}) {
     heardLine: options.heardLine ?? true,
     ...(options.ackAfterMs !== undefined && { ackAfterMs: options.ackAfterMs }),
     longWaitLines: options.longWaitLines ?? false,
+    ...(options.workReach !== undefined && { workReach: options.workReach }),
     callerPresent: () => phone.present,
     ...(options.language !== undefined && { language: options.language }),
   });

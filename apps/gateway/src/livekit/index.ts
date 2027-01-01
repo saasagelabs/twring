@@ -37,6 +37,7 @@ export function createLiveKitCalls(
     | 'onRoomUsage'
     | 'onCallStarted'
     | 'onCallOver'
+    | 'workReach'
     | 'speechDetector'
   >,
 ): LiveKitCalls {

@@ -437,6 +437,12 @@ export const gatewayEnvSchema = z
      */
     PRESENCE_LONG_WAIT: z.enum(['on', 'off']).default('on'),
     /**
+     * The second "Still working on it." of a long wait also says that the person can hang up, and
+     * that the agent rings (or messages) them when it is done (ADR-028, 2027-01-02). Said once a call,
+     * in English, and only when that is true. Off: the plain line. Needs PRESENCE_LONG_WAIT.
+     */
+    HANG_UP_OFFER_ENABLED: envBoolean.default(false),
+    /**
      * Kill switch for "About one minute left." before the call's or the day's limit ends a call. The
      * line before the plan's minutes end stays.
      */

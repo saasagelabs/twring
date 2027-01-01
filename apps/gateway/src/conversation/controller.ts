@@ -87,6 +87,9 @@ import {
   CUE_FINISH_GRACE_MS,
   CUE_WHOLE_MAX_MS,
   GENERIC_PROGRESS_LINE_AFTER_MS,
+  HANG_UP_OFFER,
+  HANG_UP_OFFER_FRESH_MS,
+  HANG_UP_OFFER_LEAD_MS,
   HEARD_GENERIC_GAPS_MS,
   HEARD_LINE_AFTER_MS,
   MAX_PROGRESS_LINES,
@@ -99,6 +102,7 @@ import {
   expectedWaitMs,
   progressLine,
   spokenActivityLabel,
+  type WorkReach,
 } from './presence';
 import {
   CHECK_IN_WORDS,
@@ -659,6 +663,11 @@ export interface ConversationOptions {
   /** "Still working on it." goes on, at growing gaps, for as long as a turn is silent (ADR-028). */
   longWaitLines?: boolean;
   /**
+   * Whether work that goes on after a hang-up reaches the person now, and how (ADR-028). Unset: the
+   * line that says they can hang up is never said.
+   */
+  workReach?: () => Promise<WorkReach | undefined>;
+  /**
    * "Got it, still working on it." when the caller's words wait behind a working turn (ADR-028).
    * Needs `presenceCues`.
    */
@@ -777,6 +786,10 @@ interface Turn {
   lastProgressCheckAt?: number;
   lastSpokenProgressLabel?: string;
   genericProgressSaid: boolean;
+  /** How often it was said in this turn: in place of the second, the offer to hang up. */
+  genericLines: number;
+  /** What `workReach` answered last, and when. */
+  reach?: { how: WorkReach | undefined; at: number };
   /** Progress lines that named an activity: after a heard-line, only these count to the cap. */
   activityLines: number;
   /**
@@ -984,6 +997,8 @@ export class ConversationController {
   private greetingTurn: Turn | undefined;
   /** Acknowledgements spoken this call, to take turns between the lines (ADR-032). */
   private acks = 0;
+  /** The offer to hang up, once said: once a call. */
+  private hangUpOffer: { turnId: string; how: WorkReach; at: number } | undefined;
   /** When Twring's own last line ended: a notice does not follow right on it. */
   private lastCueEndedAt = -Infinity;
   private language: LineLanguage;
@@ -2930,6 +2945,7 @@ export class ConversationController {
       progressLines: 0,
       activityLines: 0,
       genericProgressSaid: false,
+      genericLines: 0,
       heardGenerics: 0,
       lastHeardAt: this.options.scheduler.now(),
       // The answer before may still be playing: that is not silence.
@@ -3219,7 +3235,8 @@ export class ConversationController {
     this.speakCue(approval.prompt, 'approval', this.turn);
   }
 
-  close(): void {
+  /** `hungUpBy`: how the caller left, when it was they who ended the call. */
+  close(hungUpBy?: 'hangup' | 'caller_left'): void {
     if (this.closed) return;
     this.endDuck('call_ended');
     this.clearVoicePause();
@@ -3230,6 +3247,15 @@ export class ConversationController {
     this.clearHangup();
     this.dropQueued('call_ended');
     const turn = this.turn;
+    const offer = this.hangUpOffer;
+    if (offer !== undefined && hungUpBy !== undefined)
+      this.log('hang_up_offer_taken', {
+        turn_id: offer.turnId,
+        offer: offer.how,
+        by: hungUpBy,
+        after_ms: Math.round(this.options.scheduler.now() - offer.at),
+        working: turn?.id === offer.turnId && !turn.agentDone,
+      });
     if (turn?.approval !== undefined) this.resolveApproval(turn.approval.id, 'deny', 'call_end');
     this.turn = undefined;
     if (turn !== undefined) {
@@ -4461,6 +4487,10 @@ export class ConversationController {
     }
     if (label === undefined && now < genericDue) {
       // Nothing real to say yet: "Still working on it." only after a long silence.
+      if (this.mayOfferHangUp(turn)) {
+        const lead = Math.max(0, genericDue - now - HANG_UP_OFFER_LEAD_MS);
+        this.presenceTimer(turn, 'reach', lead, () => this.lookUpReach(turn));
+      }
       this.presenceTimer(turn, 'progress', genericDue - now, () => this.progressDue(turn));
       return;
     }
@@ -4479,13 +4509,52 @@ export class ConversationController {
     this.sayProgress(turn, label === undefined ? undefined : turn.activity, labelKind);
   }
 
+  /**
+   * Whether this turn's next "Still working on it." may offer to hang up: the second one of the turn,
+   * once a call, in English. Only an agent that used a tool is sure to deliver what it does after the
+   * hang-up (ADR-030), and words that wait behind the turn would be lost.
+   */
+  private mayOfferHangUp(turn: Turn): boolean {
+    return (
+      this.options.workReach !== undefined &&
+      this.hangUpOffer === undefined &&
+      turn.genericLines === 1 &&
+      turn.toolStarted &&
+      !turn.agentDone &&
+      turn.approval === undefined &&
+      this.queued === undefined &&
+      this.language === 'en'
+    );
+  }
+
+  /** Asks shortly before the line is due. No answer, or a late one: the plain line is said. */
+  private lookUpReach(turn: Turn): void {
+    if (this.closed || this.turn !== turn || !this.mayOfferHangUp(turn)) return;
+    void this.options
+      .workReach?.()
+      .catch(() => undefined)
+      .then((how) => {
+        turn.reach = { how, at: this.options.scheduler.now() };
+      });
+  }
+
+  /** How the work reaches the person once they hang up, when that may be said right now. */
+  private offerNow(turn: Turn): WorkReach | undefined {
+    const { reach } = turn;
+    if (reach === undefined || !this.mayOfferHangUp(turn)) return undefined;
+    const age = this.options.scheduler.now() - reach.at;
+    return age <= HANG_UP_OFFER_FRESH_MS ? reach.how : undefined;
+  }
+
   /** Speaks one progress line, counts it, and arms the next. */
   private sayProgress(turn: Turn, activity: string | undefined, labelKind: string): void {
+    const offer = labelKind === 'generic' ? this.offerNow(turn) : undefined;
     turn.progressLines += 1;
     const first = turn.lastLineAt === undefined;
     turn.lastLineAt = this.options.scheduler.now();
     if (labelKind === 'generic') {
       turn.genericProgressSaid = true;
+      turn.genericLines += 1;
       if (!first && this.linesGoOn(turn)) turn.heardGenerics += 1;
     } else turn.activityLines += 1;
     // The heard-line, still to come, would say these words again: this line takes its place. (Its
@@ -4502,8 +4571,18 @@ export class ConversationController {
       turn_id: turn.id,
       label_kind: labelKind,
       line: turn.progressLines,
+      ...(offer !== undefined && { offer }),
     });
-    this.speakCue(() => progressLine(activity, this.language), 'progress', turn);
+    if (offer !== undefined)
+      this.hangUpOffer = { turnId: turn.id, how: offer, at: this.options.scheduler.now() };
+    this.speakCue(
+      () =>
+        offer !== undefined && this.language === 'en'
+          ? HANG_UP_OFFER[offer]
+          : progressLine(activity, this.language),
+      'progress',
+      turn,
+    );
     this.scheduleProgress(turn);
   }
 
@@ -4617,7 +4696,7 @@ export class ConversationController {
 
   private presenceTimer(
     turn: Turn,
-    name: 'tone' | 'progress' | 'ack' | 'heard' | 'cue',
+    name: 'tone' | 'progress' | 'ack' | 'heard' | 'cue' | 'reach',
     ms: number,
     callback: () => void,
   ): void {

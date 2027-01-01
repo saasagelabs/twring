@@ -826,6 +826,26 @@ named new work.
 - `PRESENCE_LONG_WAIT=off` says the line once, as before. `CALL_LIMIT_WARNING=off` keeps the minute
   warning to plan minutes.
 
+### Amendment (2027-01-02, staging first): the person may hang up, when that is true
+
+Once a call, the second "Still working on it." of a turn is "Still working on it. You can hang up, and
+I'll ring you when it's done." ("I'll message you" for someone who chose messages after calls). It is a
+promise, so the plain line is said unless all of this holds:
+
+- The person's own agent on a computer that announced `after_call_jobs`. Every connector and Hermes
+  plugin that says so also finishes and delivers a call's work after the hang-up (ADR-030, 2027-01-01).
+- This turn used a tool, no words of the caller wait behind it, no permission is open, and the call is in
+  English. The chat is not private.
+- A phone is registered. For a ring also: no Do Not Disturb, no quiet hours now or 30 minutes on, minutes
+  left, and the agent's hourly limit not reached.
+
+Whether a ring could come is looked up 3 s before the line; no answer, or one older than 10 s, means the
+plain line. The offer is cut by the answer like a line that names an activity. Logged: `offer` on
+`progress_line`, and `hang_up_offer_taken` when the caller then ends the call.
+
+Work that runs over 30 minutes or fails after the hang-up leaves a message, not a ring (ADR-030).
+`HANG_UP_OFFER_ENABLED` is off by default.
+
 ## ADR-029: Approving agent actions on a call (2026-10-06)
 
 - ACP agents can request one pending approval during a live turn; other adapters do not emit approvals in v0.01. The owner decides by a short yes/no voice response or an owner-scoped phone tap. The first decision wins.

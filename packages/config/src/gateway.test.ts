@@ -319,6 +319,7 @@ describe('loadGatewayEnv', () => {
       PRESENCE_ACK: 'on',
       PRESENCE_ACK_AFTER_MS: 5_000,
       PRESENCE_LONG_WAIT: 'on',
+      HANG_UP_OFFER_ENABLED: false,
       CALL_LIMIT_WARNING: 'on',
       PRESENCE_HEARD: 'on',
       PRESENCE_GREETING: 'on',
