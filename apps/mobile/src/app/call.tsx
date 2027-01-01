@@ -451,11 +451,18 @@ function ActiveCall({
           )}
         </View>
 
-        <View style={[styles.notices, { minHeight: 24 * fontScale + 2 * NOTICE_TOUCH }]}>
+        <View
+          style={[
+            styles.notices,
+            view.approval === undefined && styles.overWords,
+            { minHeight: 24 * fontScale + 2 * NOTICE_TOUCH },
+          ]}
+        >
           {view.notice !== undefined ? (
             <NoticeLine text={noticeText(view.notice, view.noticeReason)} tone="warning" />
           ) : (
             view.hearing !== undefined &&
+            view.approval === undefined &&
             polling &&
             status !== 'RECONNECTING' && (
               <HearingLine
@@ -471,7 +478,12 @@ function ActiveCall({
           <View
             accessibilityLiveRegion="polite"
             onLayout={(event) => setWordsRoom(event.nativeEvent.layout.height)}
-            style={[styles.words, { height: wordsHeight, minHeight: oneLine }]}
+            style={[
+              styles.words,
+              { height: wordsHeight, minHeight: oneLine },
+              // They would show through the question's card.
+              view.approval !== undefined && styles.unmeasured,
+            ]}
           >
             <Text
               // Another text size is measured anew.
@@ -1065,7 +1077,9 @@ const styles = StyleSheet.create({
   detail: { color: palette.textSecondary, textAlign: 'center' },
   waveFrame: { width: '100%', justifyContent: 'center' },
   // Taller than its line, over the space above and below it: a full touch target moves nothing.
-  notices: { justifyContent: 'center', marginVertical: -NOTICE_TOUCH, zIndex: 1 },
+  notices: { justifyContent: 'center', marginVertical: -NOTICE_TOUCH },
+  // Its touch target reaches over the words; never over a question of the agent.
+  overWords: { zIndex: 1 },
   // Gives way first where a short phone or very large text leaves too little room.
   words: { flexShrink: 1, overflow: 'hidden' },
   wholeLines: { overflow: 'hidden' },

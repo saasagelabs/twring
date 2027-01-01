@@ -7484,6 +7484,17 @@ describe('an approval when the call switches to Tamil (ADR-069)', () => {
     conversation.close();
   });
 
+  it.each(['before', 'after'] as const)(
+    'asked %s the switch, the card asks for a tap, and is sent once more at most',
+    async (when) => {
+      const { conversation, sent } = await ask(when);
+      conversation.setLanguage('ta');
+      const cards = sent.flatMap((one) => (one.type === 'approval' ? [one.tap_only] : []));
+      expect(cards).toEqual(when === 'before' ? [true] : [undefined, true]);
+      conversation.close();
+    },
+  );
+
   it('a stop still refuses it', async () => {
     const { conversation, adapter } = await ask('after');
     conversation.userTurn('stop');

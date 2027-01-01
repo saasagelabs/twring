@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { approvalCountdown, approvalPhrase } from '../call/approval';
+import { approvalCountdown, approvalHint, approvalPhrase } from '../call/approval';
 import type { CallView } from '../call/controller';
 import { playApprovalFeedback } from '../platform/haptics';
 import { callPalette as palette, radius, space, type, glow } from '../theme/tokens';
@@ -67,7 +67,7 @@ export function ApprovalCard({
   );
   const countdown = () => (
     <Text style={[type.mono, styles.footer]}>
-      {`Say yes or no, or tap · ${approvalCountdown(approval.expiresAt, now)} left`}
+      {`${approvalHint(approval)} · ${approvalCountdown(approval.expiresAt, now)} left`}
     </Text>
   );
   return (

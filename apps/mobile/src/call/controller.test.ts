@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type TwringApi } from '../api/client';
 
 import { CallApiError, type CallApi } from './api';
-import { approvalCountdown, approvalPhrase } from './approval';
+import { approvalCountdown, approvalHint, approvalPhrase } from './approval';
 import {
   CallController,
   MAX_MIC_RESTARTS,
@@ -225,6 +225,16 @@ const approvalMessage = (approvalId = 'approval_1'): StatusMessage => ({
 });
 
 describe('call approvals', () => {
+  it('sent again when only a tap counts, the card says so', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const emit = (message: StatusMessage) => ctx.transport.emit({ type: 'status', message });
+    emit(approvalMessage());
+    expect(ctx.controller.getView().approval?.tapOnly).toBeUndefined();
+    emit({ ...approvalMessage(), tap_only: true } as StatusMessage);
+    expect(ctx.controller.getView().approval).toMatchObject({ id: 'approval_1', tapOnly: true });
+  });
+
   it('sets, replaces, and clears only the matching approval; call end clears it too', async () => {
     const ctx = setup();
     await connect(ctx);
@@ -383,6 +393,8 @@ describe('approval copy', () => {
   });
 
   it('formats the remaining time in whole seconds', () => {
+    expect(approvalHint({})).toBe('Say yes or no, or tap');
+    expect(approvalHint({ tapOnly: true })).toBe('Tap Allow or Deny');
     expect(approvalCountdown(105_000, 0)).toBe('1:45');
     expect(approvalCountdown(105_000, 4_100)).toBe('1:41');
     expect(approvalCountdown(105_000, 106_000)).toBe('0:00');

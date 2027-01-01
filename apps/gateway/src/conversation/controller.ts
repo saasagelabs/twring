@@ -855,6 +855,8 @@ interface Turn {
 }
 
 /** The one approval a turn may be waiting on (ADR-029). */
+type ApprovalMessage = Extract<StatusMessage, { type: 'approval' }>;
+
 interface PendingApproval {
   id: string;
   cancelTimeout: () => void;
@@ -874,7 +876,7 @@ interface PendingApproval {
   /** The question, in the language of Twring's lines now. */
   prompt: () => string;
   /** What the phone was shown, sent again when the phone rejoins. */
-  message: StatusMessage;
+  message: ApprovalMessage;
 }
 
 /** A line Twring speaks itself in the agent's voice (ADR-028): never sent to the agent. */
@@ -2186,7 +2188,12 @@ export class ConversationController {
     // The voice of now reads it, whatever an earlier one could not.
     if (this.left === language) this.left = undefined;
     const approval = this.turn?.approval;
-    if (approval !== undefined && PHONE_ONLY_APPROVALS.has(language)) approval.language = language;
+    if (approval === undefined || !PHONE_ONLY_APPROVALS.has(language)) return;
+    approval.language = language;
+    if (approval.message.tap_only === true) return;
+    // The card on the phone must not go on asking for a spoken answer.
+    approval.message = { ...approval.message, tap_only: true };
+    this.options.send(approval.message);
   }
 
   /**
@@ -3468,7 +3475,7 @@ export class ConversationController {
     const agentName = this.options.agentName || UNKNOWN_AGENT_NAME;
     const askedAt = this.wallClock();
     const description = event.description === undefined ? '' : cleanApprovalText(event.description);
-    const message: StatusMessage = {
+    const message: ApprovalMessage = {
       v: 1,
       type: 'approval',
       call_id: this.options.callId,
@@ -3478,6 +3485,7 @@ export class ConversationController {
       title: approvalTitle(event.title, event.action),
       ...(description !== '' && { description }),
       expires_at: new Date(askedAt + APPROVAL_TIMEOUT_MS).toISOString(),
+      ...(PHONE_ONLY_APPROVALS.has(this.language) && { tap_only: true }),
     };
     const facts: ApprovalFacts =
       this.options.approvalFacts === true

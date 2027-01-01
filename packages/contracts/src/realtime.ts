@@ -171,6 +171,8 @@ export const approvalMessageSchema = z.object({
   title: approvalTitleSchema,
   description: z.string().max(200).optional(),
   expires_at: z.iso.datetime(),
+  /** No spoken answer counts in the call's language: the card asks for a tap. */
+  tap_only: z.boolean().optional(),
 });
 export const approvalResolvedMessageSchema = z.object({
   v: z.literal(1),

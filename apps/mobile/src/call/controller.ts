@@ -101,6 +101,8 @@ export interface CallView {
     title: string;
     description?: string;
     expiresAt: number;
+    /** A spoken yes or no does not count. */
+    tapOnly?: boolean;
   };
   approvalError?: boolean;
 }
@@ -1027,6 +1029,7 @@ export class CallController {
             title: message.title,
             ...(message.description !== undefined && { description: message.description }),
             expiresAt: Date.parse(message.expires_at),
+            ...(message.tap_only === true && { tapOnly: true }),
           },
           approvalError: false,
         };

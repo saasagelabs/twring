@@ -45,7 +45,7 @@ export function englishName(language: SpeakerLanguage): string {
 
 /** Said on the language screen when calls in English switch by themselves (ADR-069). */
 export function switchesNote(languages: readonly SpeakerLanguage[]): string | undefined {
-  const names = languages.map(englishName);
+  const names = languages.map(englishName).sort();
   const last = names.pop();
   if (last === undefined) return undefined;
   const listed = names.length > 0 ? `${names.join(', ')} or ${last}` : last;
@@ -61,16 +61,15 @@ export function languageAccessibilityLabel(language: SpeakerLanguage): string {
 export const ALL_LANGUAGES: readonly SpeakerLanguage[] = SPEAKER_LANGUAGES;
 
 /**
- * The languages to list: the open ones and the trial ones this server offers (ADR-059). Tamil comes
- * right after English, the others last.
+ * The languages to list: the open ones and the trial ones this server offers (ADR-059), in alphabetical
+ * order of the names shown. Names in other letters come after the Latin ones.
  */
 export function offeredLanguages(
   trialLanguages: readonly SpeakerLanguage[] = [],
 ): readonly SpeakerLanguage[] {
-  const trial = new Set(trialLanguages.filter((language) => !ALL_LANGUAGES.includes(language)));
-  const second = trial.delete('ta') ? (['ta'] as const) : [];
-  const [first, ...rest] = ALL_LANGUAGES;
-  return [first, ...second, ...rest, ...trial];
+  return [...new Set([...ALL_LANGUAGES, ...trialLanguages])].sort((a, b) =>
+    languageName(a) < languageName(b) ? -1 : 1,
+  );
 }
 
 interface LanguageVoice {

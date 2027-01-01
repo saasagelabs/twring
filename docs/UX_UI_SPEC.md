@@ -372,7 +372,10 @@ It should feel normal, not like issuing a system command.
 
 One quiet line over the words: "Hearing you in Tamil. Not right?" It stays while the call is in that language, gives
 way to a notice, and is said aloud once. A tap anywhere on it takes it away at once and the call goes on in English.
-Its place is always kept, so nothing on the screen moves.
+Its place is always kept, so nothing on the screen moves. It is not drawn while the agent asks for an OK, and in a
+language whose spoken answers do not count that card says "Tap Allow or Deny" instead of "Say yes or no, or tap".
+
+The language screen lists the languages in alphabetical order of their own names, other letters after the Latin ones.
 
 ## 15. Reconnecting
 
