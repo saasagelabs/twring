@@ -669,15 +669,19 @@ export class CallController {
     void this.transport?.send?.(info).catch(() => undefined);
   }
 
-  /** "Not right?": the language Twring says it hears is wrong. The line goes at once. */
+  /**
+   * "Not right?": the language Twring says it hears is wrong. The line goes at once, and comes back to
+   * be tapped again when it could not be sent.
+   */
   wrongLanguage(): void {
+    const { callId } = this;
     const { hearing } = this.view;
     if (hearing === undefined) return;
     this.track('wrong_language');
     this.setHearing(undefined);
-    void this.transport
-      ?.send?.({ v: 1, type: 'wrong_language', language: hearing })
-      .catch(() => undefined);
+    void this.transport?.send?.({ v: 1, type: 'wrong_language', language: hearing }).catch(() => {
+      if (callId === this.callId && isConnected(this.view.call)) this.setHearing(hearing);
+    });
   }
 
   private setHearing(language: SpeakerLanguage | undefined): void {

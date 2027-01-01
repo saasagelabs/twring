@@ -52,7 +52,7 @@ export interface CallTransport {
   restartMicrophone(): Promise<void>;
   /** Leaves the room and releases the audio session. Idempotent. */
   disconnect(): Promise<void>;
-  /** Tells the gateway something; dropped while the call is not connected. */
+  /** Tells the gateway something; rejects while the connection is away. */
   send?(message: PhoneMessage): Promise<void>;
 }
 

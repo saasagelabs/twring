@@ -285,7 +285,7 @@ export class LiveKitCallTransport implements CallTransport {
   }
 
   async send(message: PhoneMessage): Promise<void> {
-    if (this.room.state !== ConnectionState.Connected) return;
+    if (this.room.state !== ConnectionState.Connected) throw new Error('not connected');
     await this.room.localParticipant.publishData(
       new TextEncoder().encode(JSON.stringify(message)),
       {

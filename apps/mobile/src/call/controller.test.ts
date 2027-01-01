@@ -712,9 +712,11 @@ describe('CallController happy path', () => {
   it('shows the language a call switched to, and sends that it is wrong', async () => {
     const ctx = setup();
     const sent: unknown[] = [];
+    let away = false;
     ctx.transport.send = (message) => {
+      if (away) return Promise.reject(new Error('away'));
       sent.push(message);
-      return Promise.reject(new Error('gone'));
+      return Promise.resolve();
     };
     ctx.controller.wrongLanguage();
     await connect(ctx);
@@ -735,6 +737,16 @@ describe('CallController happy path', () => {
     await settle();
     expect(ctx.controller.getView().hearing).toBeUndefined();
     expect(sent).toEqual([{ v: 1, type: 'wrong_language', language: 'ta' }]);
+    // Not sent: the line is there to be tapped again, unless the call is over.
+    away = true;
+    language('ta', true);
+    ctx.controller.wrongLanguage();
+    await settle();
+    expect(ctx.controller.getView().hearing).toBe('ta');
+    ctx.controller.wrongLanguage();
+    void ctx.controller.hangUp();
+    await settle();
+    expect(ctx.controller.getView().hearing).toBeUndefined();
   });
 
   it('shows a line of Twring’s own until the agent’s next words or the caller’s', async () => {
