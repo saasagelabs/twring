@@ -34,6 +34,18 @@ describe('languageSettingsSchema', () => {
     expect(languageSettingsSchema.safeParse({}).success).toBe(false);
     expect(languageSettingsSchema.safeParse({ language: 'xx' }).success).toBe(false);
   });
+  it('says what a call switches to by itself, and reads it tolerantly', () => {
+    const settings = { language: 'en', switches_to: ['ta', 'hi'] };
+    expect(languageSettingsSchema.parse(settings)).toEqual(settings);
+    expect(languageSettingsSchema.parse({ ...settings, switches_to: ['ta', 'te'] })).toEqual({
+      language: 'en',
+      switches_to: ['ta'],
+    });
+    expect(languageSettingsSchema.parse({ language: 'en', switches_to: 1 })).toEqual({
+      language: 'en',
+    });
+  });
+
   it('reads trial_languages tolerantly: unknown or open codes dropped, junk ignored', () => {
     expect(
       languageSettingsSchema.parse({ language: 'en', trial_languages: ['id', 'te', 'hi'] }),

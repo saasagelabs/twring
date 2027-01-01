@@ -35,7 +35,8 @@ import {
   type CallAudio,
   type CallAudioErrorCode,
 } from '../livekit/call-audio';
-import type { SttProvider, TtsProvider } from '../voice/types';
+import { englishVoiceReads } from '../voice/language-decider';
+import type { SttProvider, TtsProvider, VoiceError } from '../voice/types';
 import { hasFailedOver } from '../voice/failover-tts';
 import { serverXaiListensOnDeepgram, serverXaiTtsSide } from '../voice/server-xai-voice';
 import type { ResolvedSpeech } from '../voice/speech-resolver';
@@ -728,6 +729,15 @@ export class CallRegistry {
     record.status = 'connecting';
     // The demo line and the test ring never listen for the caller's language (ADR-068).
     if (agent?.agentId === DEMO_AGENT_ID) delete speech?.detectLanguage;
+    // A backup that reads English only would read Tamil or Hindi as noise: the call goes to English
+    // itself instead (ADR-069).
+    const sides =
+      agent && speech && speechSides(agent.voiceId, speech, this.options.speaksServerXai === true);
+    const inOwnLetters =
+      speech?.language !== undefined &&
+      !englishVoiceReads(speech.language) &&
+      sides?.tts.provider === 'cartesia' &&
+      this.options.ttsForVoice !== undefined;
     const voice = this.options.voice && {
       stt:
         agent && this.options.sttForKeyterms
@@ -735,11 +745,9 @@ export class CallRegistry {
           : this.options.voice.stt,
       tts:
         agent && this.options.ttsForVoice
-          ? this.options.ttsForVoice(agent.voiceId, speech)
+          ? this.options.ttsForVoice(agent.voiceId, speech, inOwnLetters ? { noBackup: true } : {})
           : this.options.voice.tts,
     };
-    const sides =
-      agent && speech && speechSides(agent.voiceId, speech, this.options.speaksServerXai === true);
     const ownKeyProviders = sides && ownKeySides(sides);
     // Indonesian on Deepgram's side may really be heard by Cartesia first (ADR-059), a value
     // installed apps cannot read here, so history leaves the listener out.
@@ -772,6 +780,16 @@ export class CallRegistry {
       xaiVoice(agent.voiceId) === undefined
         ? (language: SpeakerLanguage) =>
             ttsForVoice(agent.voiceId, { ...speech, language }, { noBackup: true })
+        : undefined;
+    const { language: _language, ...inEnglish } = speech ?? {};
+    const englishTts =
+      inOwnLetters && agent !== undefined && ttsForVoice !== undefined
+        ? {
+            provider: ttsForVoice(agent.voiceId, inEnglish as ResolvedSpeech),
+            // A refused key of the person's own ends the call, so the phone can say so (ADR-037).
+            unless: (error: VoiceError) =>
+              sides?.tts.source === 'own' && error.code === 'auth_failed',
+          }
         : undefined;
     // The short line of a loudspeaker hold (ADR-015) in the same voice. No backup: without the voice
     // the hold just stays silent.
@@ -812,6 +830,7 @@ export class CallRegistry {
         : env.GATEWAY_AUDIO_TEST_MODE,
       ...(voice && { voice }),
       ...(ttsForLanguage && { ttsForLanguage }),
+      ...(englishTts && { englishTts }),
       ...(holdLineTts && { holdLineTts }),
       ...(env.APPROVAL_SPOKEN_FACTS === true && { approvalFacts: true }),
       ...(createAgent && { createAgent }),

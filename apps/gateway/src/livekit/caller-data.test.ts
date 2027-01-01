@@ -23,6 +23,18 @@ describe('CallerDataReader', () => {
     });
   });
 
+  it('reads that the language shown is wrong', () => {
+    const wrong = { v: 1, type: 'wrong_language', language: 'ta' };
+    const reader = new CallerDataReader();
+    expect(reader.read(bytes(wrong), PHONE_TOPIC)).toEqual({
+      kind: 'wrong_language',
+      language: 'ta',
+    });
+    expect(reader.read(bytes({ ...wrong, language: 'xx' }), PHONE_TOPIC)).toEqual({
+      kind: 'ignored',
+    });
+  });
+
   it('ignores other topics, large packets and anything malformed', () => {
     const reader = new CallerDataReader();
     const ignored = { kind: 'ignored' };

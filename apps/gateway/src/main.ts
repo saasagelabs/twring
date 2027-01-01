@@ -200,6 +200,7 @@ const languageDetect: CallSttOptions['detect'] =
   env.LANGUAGE_DETECT === 'shadow' || env.LANGUAGE_DETECT === 'live'
     ? {
         live: env.LANGUAGE_DETECT === 'live',
+        languages: env.LANGUAGE_SWITCH_TO,
         gate: new LanguageDetectGate(() => systemScheduler.now()),
         scheduler: systemScheduler,
         logger: callsLogger,
@@ -1370,7 +1371,12 @@ const app = buildApp({
       }),
     ...(emailMe && { emailLine: { ...emailMe, server: env.CORD_PUBLIC_URL } }),
   },
-  language: { store: languages, writeRatePerMinute: env.AGENT_WRITE_RATE_PER_MINUTE },
+  language: {
+    store: languages,
+    writeRatePerMinute: env.AGENT_WRITE_RATE_PER_MINUTE,
+    ...(env.LANGUAGE_DETECT === 'live' &&
+      cartesia !== undefined && { switchesTo: env.LANGUAGE_SWITCH_TO }),
+  },
   ring: {
     stores: ringStores,
     service: ringService,

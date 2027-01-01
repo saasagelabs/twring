@@ -1,9 +1,15 @@
 import type { Scheduler } from '../calls/scheduler';
 
 import { STT_SAMPLE_RATE } from './deepgram-stt';
-import { EnglishEar, HEARD, Tail, heardAsEnglish } from './english-ear';
+import { EnglishEar, Tail } from './english-ear';
 import { sttReasonCode } from './failover-stt';
-import { asksForEnglish, countWords, type EnglishWitness } from './language-decider';
+import {
+  HEARD,
+  asksForEnglish,
+  countWords,
+  heardAsEnglish,
+  type EnglishWitness,
+} from './language-decider';
 import { SttBacklog } from './stt-backlog';
 import {
   VoiceProviderError,
@@ -214,13 +220,14 @@ export class SwitchedHearing implements SttSession {
     }
   }
 
-  /** The switch was undone. */
-  goBack(): void {
+  /** The switch was undone: in the middle of an event, which goes out first, unless `atOnce`. */
+  goBack(atOnce = false): void {
     if (this.way !== 'none' || this.closed) return;
     this.way = 'going';
     this.retried = false;
     if (this.beside === undefined && !this.opening) this.openEnglish();
     this.current.updateLanguageHints?.(['en']);
+    if (atOnce) this.takeOver();
   }
 
   /** The call switched again, while English heard it: `many` hears it, and English listens beside. */

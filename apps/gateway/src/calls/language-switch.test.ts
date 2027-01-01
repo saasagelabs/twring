@@ -80,6 +80,9 @@ async function call({
   answer = 'First sentence of it. Second sentence of it.',
   steps = [] as Step[][],
   routed = false,
+  /** The call begins in Tamil, with an English voice for when that one is lost. */
+  inTamil = false,
+  refused = false,
 } = {}) {
   const transport = new FakeTransport();
   const scheduler = new ManualScheduler();
@@ -88,6 +91,7 @@ async function call({
   const listener = new FakeSttProvider('listener');
   const oldVoice = new FakeTtsProvider();
   const newVoice = new FakeTtsProvider();
+  if (refused) newVoice.failNextOpen = { code: 'auth_failed', recoverable: false };
   /** The English voice a routed Cartesia one fails over to in every other call. */
   const backup = new FakeTtsProvider();
   const router = createTtsRouter({
@@ -117,8 +121,15 @@ async function call({
         logger,
         hearingIn: () => new FakeSttProvider('tamil'),
       }),
-      tts: oldVoice,
+      tts: inTamil ? newVoice : oldVoice,
     },
+    ...(inTamil && {
+      language: 'ta' as const,
+      englishTts: {
+        provider: oldVoice,
+        unless: () => false,
+      },
+    }),
     ttsForLanguage: (language) => {
       if (voiceFails) throw new Error('no voice');
       if (routed) return router.forCall('flux-haley-en', { language }, { noBackup: true });
@@ -518,6 +529,140 @@ describe('the Tamil voice fails (ADR-069)', () => {
     await settle();
     expect(c.oldVoice.opens).toBe(3);
     expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.answerOnScreen!]);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+});
+
+/** What the phone was told about the language. */
+const shown = (c: Call) =>
+  c.transport.reliableStatuses.flatMap((status) =>
+    status.type === 'language' ? [`${status.language} ${status.switched}`] : [],
+  );
+
+describe('the phone shows the switch, and can take it back (ADR-069)', () => {
+  it('a tap: English voice, lines and hearing, and no second switch by itself', async () => {
+    const c = await call({ steps: [[{ text: 'Hi.' }], [{ text: 'Done.' }]] });
+    await c.greet();
+    expect(shown(c)).toEqual([]);
+    await tamil(c, 'listener');
+    expect(shown(c)).toEqual(['ta true']);
+    await c.finishAnswer(c.newVoice);
+    // A late tap for another language undoes nothing.
+    c.transport.emit({ type: 'wrong_language', language: 'hi' });
+    expect(shown(c)).toHaveLength(1);
+    c.transport.emit({ type: 'wrong_language', language: 'ta' });
+    await settle();
+    expect(shown(c)).toEqual(['ta true', 'en false']);
+    expect(reverted(c)[0]!.fields).toMatchObject({ reason_code: 'tapped', language: 'ta' });
+    c.transport.emit({ type: 'wrong_language', language: 'ta' });
+    expect(reverted(c)).toHaveLength(1);
+
+    // The English session hears the call, and a new listener hears Tamil beside it.
+    c.english.send({ type: 'speech_started', turnIndex: 2 });
+    c.listener.send({ type: 'speech_started', turnIndex: 0 });
+    c.scheduler.advance(1_000);
+    c.hear.listener(0, TAMIL, 'ta', 'turn_ended');
+    c.hear.english(2, NONSENSE);
+    await settle();
+    c.scheduler.advance(1_500);
+    await settle();
+    expect(shown(c)).toHaveLength(2);
+    expect(c.heard.at(-1)).toBe(NONSENSE);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('a tap over a Tamil answer stops it; asking for Tamil still works after it', async () => {
+    const c = await call({
+      steps: [[{ text: 'Hi.' }], [{ text: TAMIL_ANSWER }], [{ text: TAMIL_ANSWER }]],
+    });
+    await c.greet();
+    await tamil(c, 'listener');
+    await sound(c.newVoice);
+    c.transport.emit({ type: 'wrong_language', language: 'ta' });
+    await settle();
+    expect(c.newVoice.closed).toBe(1);
+    expect(spoken(c.oldVoice)).toEqual(['Hi.', LINES.en.replyBroken]);
+    await c.finishAnswer(c.oldVoice);
+    c.english.send({ type: 'speech_started', turnIndex: 2 });
+    c.english.send({
+      ...{ type: 'turn_ended', turnIndex: 2, text: 'Switch to Tamil.' },
+      confidence: { mean: 0.99, min: 0.9, lowWords: 0 },
+    });
+    await settle();
+    expect(shown(c)).toEqual(['ta true', 'en false', 'ta true']);
+    await c.runtime.end('hangup');
+  });
+
+  it('a tap with nothing switched, and a lost voice: the line is gone, nothing else', async () => {
+    const c = await call();
+    await c.greet();
+    c.transport.emit({ type: 'wrong_language', language: 'ta' });
+    expect(reverted(c)).toEqual([]);
+    refuse(c.newVoice);
+    await tamil(c, 'listener');
+    expect(shown(c)).toEqual(['ta true', 'en false']);
+    c.transport.emit({ type: 'wrong_language', language: 'ta' });
+    await settle();
+    expect(reverted(c)).toEqual([]);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+});
+
+describe('a call that begins in Tamil (ADR-069)', () => {
+  const hear = async (c: Call, index: number) => {
+    c.english.send({ type: 'speech_started', turnIndex: index });
+    c.english.send({ type: 'turn_ended', turnIndex: index, text: TAMIL });
+    await settle();
+    c.scheduler.advance(1_500);
+    await settle();
+  };
+
+  it('loses its voice: the English one never reads Tamil, and says what is on the screen', async () => {
+    const c = await call({ inTamil: true, answer: TAMIL_ANSWER });
+    await hear(c, 0);
+    expect(spoken(c.newVoice).join('')).toMatch(HAS_TAMIL);
+    c.newVoice.send({ type: 'error', error: { code: 'auth_failed', recoverable: false } });
+    await settle();
+    await c.finishAnswer(c.oldVoice);
+    await hear(c, 1);
+    expect(spoken(c.oldVoice)).toEqual([LINES.en.answerOnScreen!, LINES.en.answerOnScreen!]);
+    expect(await lastMinute(c, c.oldVoice)).toContain(LINES.en.minuteLeft);
+    expect(c.logger.names()).toContain('lang_voice_lost');
+    expect(shown(c)).toEqual([]);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('never gets its voice: it begins in English', async () => {
+    const c = await call({ inTamil: true, refused: true, answer: TAMIL_ANSWER });
+    await hear(c, 0);
+    expect(spoken(c.oldVoice)).toEqual([LINES.en.answerOnScreen!]);
+    expect(c.ended).toEqual([]);
+    await c.runtime.end('hangup');
+  });
+
+  it('one silent answer is no reason to leave Tamil, two are', async () => {
+    const c = await call({ inTamil: true, answer: TAMIL_ANSWER });
+    const fail = async () => {
+      for (let i = 0; i < 2; i += 1) {
+        const last = c.newVoice.calls.filter((line) => line.startsWith('speak ')).at(-1)!;
+        c.newVoice.send({
+          ...{ type: 'generation_error', generationId: last.split(' ')[1]! },
+          error: { code: 'provider_error', recoverable: true },
+        });
+        await settle();
+      }
+    };
+    await hear(c, 0);
+    await fail();
+    expect(c.oldVoice.opens).toBe(0);
+    await hear(c, 1);
+    await fail();
+    expect(c.oldVoice.opens).toBe(1);
+    expect(c.oldVoice.calls.join(' ')).not.toMatch(HAS_TAMIL);
     expect(c.ended).toEqual([]);
     await c.runtime.end('hangup');
   });

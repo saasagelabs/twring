@@ -2,6 +2,7 @@ import {
   isTwringHttpsUrl,
   SERVICE_NOTICE_MAX_TEXT,
   serviceNoticeIdSchema,
+  SWITCH_LANGUAGES,
   TRIAL_LANGUAGES,
   twringEnvironmentSchema,
   type ServiceNotice,
@@ -520,6 +521,21 @@ export const gatewayEnvSchema = z
      * clear Tamil sentence (ADR-069). Unset is off.
      */
     LANGUAGE_DETECT: z.enum(['off', 'shadow', 'live']).optional(),
+    /**
+     * What a call switches to by itself under LANGUAGE_DETECT=live (ADR-069), comma-separated, of
+     * `ta`, `hi` and `ru`.
+     */
+    LANGUAGE_SWITCH_TO: z
+      .string()
+      .default('ta')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== ''),
+      )
+      .pipe(z.array(z.enum(SWITCH_LANGUAGES)))
+      .transform((codes) => [...new Set(codes)]),
 
     /** Kill switch: false makes agent connection tests (outbound requests) answer 503. */
     AGENT_TESTS_ENABLED: envBoolean.default(true),

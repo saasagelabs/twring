@@ -122,6 +122,15 @@ export interface VoicePipelineOptions {
   callId: string;
   stt: SttProvider;
   tts: TtsProvider;
+  /**
+   * The voice for when `tts` is lost for good, one that may not read what `tts` reads (ADR-069):
+   * `onFailed` runs as after `replaceTts`. An error `unless` is true for ends the call as without it.
+   */
+  fallback?: {
+    provider: TtsProvider;
+    onFailed: () => void;
+    unless: (error: VoiceError) => boolean;
+  };
   scheduler: Scheduler;
   logger: CallLogger;
   /** STT is confident the caller started a turn. */
@@ -188,7 +197,14 @@ export class VoicePipeline {
    * The voice before the last change: the call goes back to it, once, if the new one breaks for good,
    * or, after `undoReplaceTts`, if the first one cannot open.
    */
-  private previousVoice: { provider: TtsProvider; onFailed?: () => void } | undefined;
+  private previousVoice:
+    | {
+        provider: TtsProvider;
+        onFailed?: () => void;
+        /** Set for `fallback`: the call began in the voice of now, so one silent answer is no reason. */
+        unless?: (error: VoiceError) => boolean;
+      }
+    | undefined;
   private reconnecting = { stt: false, tts: false };
   private attempts = { stt: 0, tts: 0 };
   /** Answers in a row that failed before any of their audio arrived (see SILENT_ANSWERS_FATAL). */
@@ -268,6 +284,7 @@ export class VoicePipeline {
 
   constructor(private readonly options: VoicePipelineOptions) {
     this.ttsProvider = options.tts;
+    this.previousVoice = options.fallback;
   }
 
   /** Opens both providers. Rejects with VoiceProviderError when either cannot connect. */
@@ -275,7 +292,9 @@ export class VoicePipeline {
     const seqAtStart = { ...this.sessionSeq };
     const [stt, tts] = await Promise.allSettled([
       this.openInitially('stt', () => this.openStt()),
-      this.openInitially('tts', () => this.openTts()),
+      this.openInitially('tts', () => this.openTts()).catch((error: unknown) =>
+        this.openFallback(error),
+      ),
     ]);
     if (this.closed) {
       await Promise.all([
@@ -308,6 +327,24 @@ export class VoicePipeline {
       stt.status === 'rejected' ? stt.reason : (tts as PromiseRejectedResult).reason;
     if (reason instanceof VoiceProviderError) reason.side = which;
     throw reason;
+  }
+
+  /** The first voice never opened: the call begins in the other one. */
+  private async openFallback(error: unknown): Promise<TtsSession> {
+    const { fallback } = this.options;
+    const known = error instanceof VoiceProviderError ? error.error : undefined;
+    if (
+      this.closed ||
+      fallback === undefined ||
+      this.previousVoice !== fallback ||
+      (known !== undefined && fallback.unless(known))
+    )
+      throw error;
+    this.previousVoice = undefined;
+    this.ttsProvider = fallback.provider;
+    this.log('tts_restored');
+    fallback.onFailed();
+    return this.openInitially('tts', () => this.openTts());
   }
 
   private async openInitially<T>(which: 'stt' | 'tts', open: () => Promise<T>): Promise<T> {
@@ -449,9 +486,10 @@ export class VoicePipeline {
   }
 
   /** Back to the voice before the last change, as after a drop. False when there is none. */
-  private restoreVoice(): boolean {
+  private restoreVoice(error?: VoiceError): boolean {
     const previous = this.previousVoice;
-    if (previous === undefined) return false;
+    if (previous === undefined || (error !== undefined && previous.unless?.(error) === true))
+      return false;
     this.previousVoice = undefined;
     const { active } = this;
     this.switchTts(previous.provider);
@@ -825,9 +863,10 @@ export class VoicePipeline {
           (!event.error.recoverable ||
             (active !== undefined && !active.providerDone && active.resumes >= MAX_SPEECH_RESUMES))
         ) {
-          this.warnProviderError('tts', event.error, event.generationId);
-          this.restoreVoice();
-          return;
+          if (this.restoreVoice(event.error)) {
+            this.warnProviderError('tts', event.error, event.generationId);
+            return;
+          }
         }
         // The answer still being delivered cannot finish on this session. After a drop it waits
         // for the reconnect and goes on from the sentence the caller was hearing (production
@@ -879,7 +918,8 @@ export class VoicePipeline {
     }
     // A voice the call changed to is given up at its first silent answer: the old one can say so.
     const fatal = this.silentFailures + 1 >= SILENT_ANSWERS_FATAL;
-    if ((fatal || this.previousVoice?.onFailed !== undefined) && this.restoreVoice()) return;
+    const changed = this.previousVoice?.onFailed !== undefined && !this.previousVoice.unless;
+    if ((fatal || changed) && this.restoreVoice(error)) return;
     this.failSpeech(active);
     this.silentFailures += 1;
     // Answer after answer failing without a sound (a voice the provider deleted, an account
@@ -1106,7 +1146,7 @@ export class VoicePipeline {
       this.options.onUserSpeechDiscarded();
     }
     if (!error.recoverable) {
-      if (which === 'tts' && this.restoreVoice()) return;
+      if (which === 'tts' && this.restoreVoice(error)) return;
       this.options.onFatal(error, which);
       return;
     }
@@ -1117,7 +1157,7 @@ export class VoicePipeline {
     }
     const delay = RECONNECT_DELAYS_MS[this.attempts[which]];
     if (delay === undefined) {
-      if (which === 'tts' && this.restoreVoice()) return;
+      if (which === 'tts' && this.restoreVoice(error)) return;
       this.options.onFatal({ code: error.code, recoverable: false }, which);
       return;
     }

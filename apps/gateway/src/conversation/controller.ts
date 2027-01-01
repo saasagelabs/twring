@@ -3,6 +3,7 @@ import { INTERRUPTION_KEYTERMS } from '@twring/config/gateway';
 import {
   AGENT_HANGUP_LINGER_MS,
   HANGUP_MARKERS,
+  SWITCH_LANGUAGES,
   agentFailureReason,
   type AgentEvent,
   type AgentFailureReason,
@@ -55,7 +56,7 @@ import {
   type SpeakerHold,
 } from '../voice/duck';
 import { splitWords, wordsOf } from '../voice/english-ear';
-import { asksForEnglish, asksForTamil, writtenIn } from '../voice/language-decider';
+import { asksForEnglish, asksForLanguage, writtenIn } from '../voice/language-decider';
 import type { SttEvent } from '../voice/types';
 import {
   CallerVoiceDiagnostics,
@@ -3585,7 +3586,7 @@ export class ConversationController {
     if (
       (words.length > MAX_APPROVAL_WORDS && !opensWithAnswer) ||
       (this.left !== undefined && asksForEnglish(text)) ||
-      (this.language === 'ta' && asksForTamil(text))
+      asksForLanguage(text, SWITCH_LANGUAGES) === this.language
     ) {
       this.queueTurn(turn, text, spokenFrom ?? this.wallClock());
       return;

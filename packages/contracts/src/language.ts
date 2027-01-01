@@ -23,12 +23,16 @@ export const SPEAKER_LANGUAGES = [
  * apps before the trial reject any code outside SPEAKER_LANGUAGES.
  *
  * A call can also switch to Tamil by itself (ADR-069), whether or not the server offers it here;
- * that is never stored and never sent in a response.
+ * that is never stored and never sent in a response of the API.
  */
 export const TRIAL_LANGUAGES = ['id', 'ta'] as const;
 export const speakerLanguageSchema = z.enum([...SPEAKER_LANGUAGES, ...TRIAL_LANGUAGES]);
 export type SpeakerLanguage = z.infer<typeof speakerLanguageSchema>;
 export type TrialLanguage = (typeof TRIAL_LANGUAGES)[number];
+
+/** The languages a call can switch to by itself (ADR-069): each is written in letters of its own. */
+export const SWITCH_LANGUAGES = ['ta', 'hi', 'ru'] as const satisfies readonly SpeakerLanguage[];
+export type SwitchLanguage = (typeof SWITCH_LANGUAGES)[number];
 
 /** True for a trial language (ADR-059). */
 export function isTrialLanguage(language: string): language is TrialLanguage {
@@ -54,5 +58,10 @@ export const languageSettingsSchema = z.object({
     .transform((codes) => codes.filter(isTrialLanguage))
     .optional()
     .catch(undefined),
+  /**
+   * What a call in English switches to by itself when the caller speaks it (ADR-069); absent when it
+   * switches to nothing.
+   */
+  switches_to: knownLanguagesSchema.optional().catch(undefined),
 });
 export type LanguageSettings = z.infer<typeof languageSettingsSchema>;

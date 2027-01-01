@@ -2,6 +2,7 @@ import type {
   DeviceInfoMessage,
   GatewayEndReason,
   GatewayState,
+  SpeakerLanguage,
   StatusMessage,
 } from '@twring/contracts';
 
@@ -27,6 +28,8 @@ export type TransportEvent =
   | { type: 'disconnected'; reason: string }
   /** The caller's phone reported its device and audio route (validated; newer apps only). */
   | { type: 'device_info'; info: DeviceInfoMessage }
+  /** The caller says the language the call changed to by itself is wrong (ADR-069). */
+  | { type: 'wrong_language'; language: SpeakerLanguage }
   /** The caller is sending far more data packets than the app ever does. */
   | { type: 'caller_data_flood' }
   /** Voice isolation (ADR-067) cleans the caller's audio from here on. */

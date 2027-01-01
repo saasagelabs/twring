@@ -1610,16 +1610,22 @@ describe('Tamil and English back and forth (ADR-069)', () => {
     expect(failing.named('lang_detect_off')).toMatchObject([{ reason_code: 'switch_failed' }]);
   });
 
-  it('after a return one English word in seven is too many', async () => {
+  it('after a return a sentence of both the English model heard well is not enough', async () => {
     const t = await returned();
     const mixed = { codes: ['ta'], words: 7, byCode: { ta: 6, en: 1 } };
     const text = `${TAMIL} ok`;
     t.hears.start(0);
+    t.english.send({
+      ...{ type: 'partial', turnIndex: 9, text: 'so we can do it now' },
+      wordConfidences: [1, 1, 1, 1, 1, 0.9],
+    });
     t.listener.send({
       ...{ type: 'turn_ended', turnIndex: 0, text, languages: mixed },
       confidence: { mean: 0.95, min: 0.9, lowWords: 0 },
     });
     expect(switches(t)).toBe(1);
+    t.english.send(ended(9, 'so we can do it now'));
+    t.scheduler.advance(5_000);
     t.hears.start(1);
     t.hears.end(1, TAMIL);
     expect(switches(t)).toBe(2);

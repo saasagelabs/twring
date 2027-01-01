@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
+import type { SwitchLanguage } from '@twring/contracts';
+
 import clips from '../../test/fixtures/language-clips.json';
 
 import {
   LanguageDecider,
   SwitchWatch,
   asksForEnglish,
-  asksForTamil,
+  asksForLanguage,
   countWords,
+  englishVoiceReads,
   scriptShare,
   writtenIn,
   type Judgement,
@@ -478,10 +481,13 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
     ['five Tamil words', { ta: 5 }, 'ta'],
     ['four are too few', { ta: 4 }, undefined],
     ['one English word in seven', { ta: 6, en: 1 }, 'ta'],
-    ['two English words in seven', { ta: 5, en: 2 }, undefined],
+    ['two English words in seven', { ta: 5, en: 2 }, 'ta'],
+    ['three Tamil words in seven', { ta: 3, en: 4 }, 'ta'],
+    ['two in seven', { ta: 2, en: 5 }, undefined],
+    ['three in seven, not sure enough', { ta: 3, en: 4, confidence: 0.89 }, undefined],
     ['the model not sure enough', { ta: 6, confidence: 0.89 }, undefined],
     ['just sure enough', { ta: 6, confidence: 0.9 }, 'ta'],
-    ['tagged Tamil but in Latin letters', { ta: 6, latin: 2 }, undefined],
+    ['tagged Tamil but mostly in Latin letters', { ta: 6, latin: 4 }, undefined],
     ['begun over the agent', { ta: 7, agentAudible: true }, undefined],
     ['English', { ta: 0, en: 5 }, undefined],
   ])('%s', (_name, said, language) => {
@@ -547,7 +553,8 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
       undefined,
     ],
     ['English between them', [{ ta: 3 }, { ta: 0, en: 3 }, { ta: 3 }], undefined],
-    ['an English word in one', [{ ta: 3 }, { ta: 3, en: 1 }], undefined],
+    ['an English word in one of four', [{ ta: 3 }, { ta: 3, en: 1 }], 'ta'],
+    ['an English word in one of three', [{ ta: 3 }, { ta: 2, en: 1 }], undefined],
     ['the model not sure of one', [{ ta: 3 }, { ta: 3, confidence: 0.84 }], undefined],
     ['one over the agent', [{ ta: 3, agentAudible: true }, { ta: 4 }], undefined],
     ['one in Latin letters', [{ ta: 3 }, { ta: 3, latin: 1 }], undefined],
@@ -580,7 +587,10 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
   it('asks for 90% once an English sentence was heard, by the turn after it', () => {
     const t = live();
     expect(t.end({ ta: 0, en: 5 })).toBeUndefined();
+    // The English model heard most of it, and nobody knows how well: no sentence of both languages.
+    t.decider.english({ type: 'partial', turnIndex: 1, text: LATIN.join(' ') });
     expect(t.end({ ta: 6, en: 1 })).toBeUndefined();
+    t.now.ms += 1_000;
     expect(t.end({ ta: 7 })).toBe('ta');
     const short = live();
     short.end({ ta: 0, en: 4 });
@@ -591,11 +601,12 @@ describe('one sentence is enough on a live call (ADR-069)', () => {
     expect(echo.end({ ta: 6, en: 1 })).toBe('ta');
   });
 
-  it('an unfinished turn sounds Tamil from four words, and no longer once it does not', () => {
-    expect(live().partial({ ta: 3 })).toBe(false);
-    expect(live().partial({ ta: 4 })).toBe(true);
-    expect(live().partial({ ta: 4, en: 2 })).toBe(false);
-    expect(live().partial({ ta: 5, latin: 2 })).toBe(false);
+  it('an unfinished turn sounds Tamil from two words, and no longer once it does not', () => {
+    expect(live().partial({ ta: 1 })).toBe(false);
+    expect(live().partial({ ta: 2 })).toBe(true);
+    expect(live().partial({ ta: 2, en: 4 })).toBe(true);
+    expect(live().partial({ ta: 1, en: 4 })).toBe(false);
+    expect(live().partial({ ta: 5, latin: 4 })).toBe(false);
     expect(live().partial({ ta: 5, agentAudible: true })).toBe(false);
     const t = live();
     t.partial({ ta: 5 });
@@ -700,7 +711,7 @@ describe('asking for Tamil', () => {
     'Well, actually, can you speak Tamil now? Thanks.',
     'Actually can we switch to Tamil?',
     'Speak Tamil. Speak Tamil!',
-  ])('%s', (said) => expect(asksForTamil(said)).toBe(true));
+  ])('%s', (said) => expect(asksForLanguage(said, ['ta', 'hi'])).toBe('ta'));
 
   it.each([
     '',
@@ -721,7 +732,7 @@ describe('asking for Tamil', () => {
     'speak Tamil to my mother tomorrow',
     'wrong language',
     'Speak English.',
-  ])('not: %s', (said) => expect(asksForTamil(said)).toBe(false));
+  ])('not: %s', (said) => expect(asksForLanguage(said, ['ta', 'hi'])).toBeUndefined());
 
   it('is not asking for English', () => {
     expect(asksForEnglish('Switch to Tamil.')).toBe(false);
@@ -731,7 +742,8 @@ describe('asking for Tamil', () => {
 it('knows its own letters, and no others', () => {
   expect(writtenIn('Meeting சரி', 'ta')).toBe(true);
   expect(writtenIn('Meeting ok, नमस्ते', 'ta')).toBe(false);
-  expect(writtenIn('नमस्ते', 'hi')).toBe(false); // not a language a call switches to
+  expect(writtenIn('नमस्ते', 'hi')).toBe(true);
+  expect(writtenIn('¿Qué tal?', 'es')).toBe(false);
 });
 
 describe('the turns after a switch (ADR-069)', () => {
@@ -878,5 +890,145 @@ describe('the turns after a switch (ADR-069)', () => {
       watch.turn({ type: 'turn_ended', turnIndex, text: 'Speak English.' }, () => own);
     expect(ask(1, true)).toBeUndefined();
     expect(ask(2, false)).toBe('asked');
+  });
+});
+
+/** Turns as Deepgram wrote them from synthetic voices (2027-01-02). */
+describe('English mixed into another language, and English with an accent', () => {
+  type Heard = [text: string, byCode: Record<string, number>, confidence: number];
+  function decide(
+    [text, byCode, confidence]: Heard,
+    english?: { words: number; mean: number },
+    languages: readonly SwitchLanguage[] = ['ta', 'hi', 'ru'],
+  ) {
+    const decider = new LanguageDecider(() => 0, true, languages);
+    decider.english({ type: 'speech_started', turnIndex: 0 });
+    if (english !== undefined)
+      decider.english({
+        ...{ type: 'partial', turnIndex: 0 },
+        text: Array.from({ length: english.words }, () => 'word').join(' '),
+        wordConfidences: Array.from({ length: english.words }, () => english.mean),
+      });
+    const words = Object.values(byCode).reduce((sum, count) => sum + count, 0);
+    const turn = decider.detector(
+      {
+        ...{ type: 'turn_ended', turnIndex: 0, text, confidence: summary(confidence) },
+        languages: { codes: Object.keys(byCode), words, byCode },
+      },
+      () => false,
+    )!;
+    return decider.takeoverNow(turn, text)?.language;
+  }
+  const FLIGHT_HI: Heard = [
+    'I want to book a flight, लेकिन price बहुत ज़्यादा है.',
+    { en: 6, tl: 1, hi: 4 },
+    1,
+  ];
+  const DRAFT_TA: Heard = ['எனக்கு ஒரு இமெயில் டிராஃப்ட் பண்ணு ப்ளீஸ்.', { kn: 1, ta: 5 }, 0.99];
+
+  it.each<[string, Heard, { words: number; mean: number }, string | undefined]>([
+    [
+      'Tamil after English',
+      [
+        'I want to book a flight, ஆனா price ரொம்ப அதிகமா இருக்கு.',
+        { en: 6, tl: 1, hi: 1, ta: 3 },
+        1,
+      ],
+      { words: 9, mean: 0.9 },
+      'ta',
+    ],
+    ['Tamil with English in Tamil letters', DRAFT_TA, { words: 7, mean: 0.92 }, 'ta'],
+    ['Hindi after English', FLIGHT_HI, { words: 11, mean: 0.87 }, 'hi'],
+    [
+      'Hindi tagged as Marathi',
+      ['सर्वर का स्टेटस चेक करो और रिपोर्ट भेजो.', { mr: 5, hi: 3 }, 0.99],
+      { words: 5, mean: 0.91 },
+      'hi',
+    ],
+    [
+      'Hindi whose English came in Tamil letters',
+      ['சென்ட் ரிப்போர்ட்டு மார் மேனேஜர், और फिर मुझे बता देना.', { ta: 4, hi: 5 }, 0.98],
+      { words: 12, mean: 0.88 },
+      'hi',
+    ],
+    [
+      'Russian',
+      ['Какая завтра будет погода в Москве?', { ru: 6 }, 1],
+      { words: 7, mean: 0.82 },
+      'ru',
+    ],
+    [
+      'accented English in Hindi letters',
+      ['प्लीज ओपन द फाइल अँड रीड द फर्स्ट पेज तुम्ही', { mr: 6, hi: 4 }, 0.99],
+      { words: 11, mean: 1 },
+      undefined,
+    ],
+    [
+      'accented English, half in Tamil letters',
+      ['Turn on the lights இந்த லிவிங் ரூம்.', { en: 3, ta: 4 }, 0.95],
+      { words: 8, mean: 1 },
+      undefined,
+    ],
+    [
+      'accented English, whole in Tamil letters',
+      ['ப்ளீஸ் ஓப்பன் த ஃபைல் அண்ட் ரீட் இட்', { ta: 7 }, 0.99],
+      { words: 7, mean: 0.99 },
+      undefined,
+    ],
+    [
+      'Marathi alone',
+      ['सर्वर चा स्टेटस तपासा आणि अहवाल पाठवा', { mr: 7 }, 1],
+      { words: 0, mean: 0 },
+      undefined,
+    ],
+  ])('%s', (_name, heard, english, language) => {
+    expect(decide(heard, english.words === 0 ? undefined : english)).toBe(language);
+  });
+
+  it('only into a language the server switches to', () => {
+    expect(decide(FLIGHT_HI, { words: 11, mean: 0.87 }, ['ta'])).toBeUndefined();
+    expect(decide(DRAFT_TA, { words: 7, mean: 0.92 }, [])).toBeUndefined();
+  });
+
+  it('a turn that was English starts the count of short turns again', () => {
+    const decider = new LanguageDecider(() => 0);
+    const end = (turnIndex: number, text: string, words: number) => {
+      const turn = decider.detector(
+        {
+          ...{ type: 'turn_ended', turnIndex, text, confidence: summary(0.95) },
+          languages: { codes: ['ta'], words, byCode: { ta: words } },
+        },
+        () => false,
+      )!;
+      return decider.takeoverNow(turn, text);
+    };
+    expect(end(0, 'எனக்கு நாளைக்கு மழை', 3)).toBeUndefined();
+    decider.english({
+      ...{ type: 'partial', turnIndex: 0, text: 'open the file' },
+      wordConfidences: [1, 1, 1],
+    });
+    expect(end(1, 'ஓப்பன் த ஃபைல்', 3)).toBeUndefined();
+  });
+
+  it.each([
+    'अंग्रेज़ी में बात करो',
+    'इंग्लिश में बोलिए',
+    'Говори по-английски, пожалуйста.',
+    'давай на английском',
+  ])('asks for English: %s', (said) => expect(asksForEnglish(said)).toBe(true));
+  it.each([
+    'अंग्रेज़ी में ईमेल लिखो',
+    'он говорит по-английски',
+    'переведи на английский',
+    'मुझे अंग्रेज़ी नहीं आती',
+  ])('does not: %s', (said) => expect(asksForEnglish(said)).toBe(false));
+  it('asks for Hindi or Russian', () => {
+    expect(asksForLanguage('Can we switch to Hindi?', ['ta', 'hi'])).toBe('hi');
+    expect(asksForLanguage('Speak Russian, please.', ['ta', 'hi', 'ru'])).toBe('ru');
+    expect(asksForLanguage('Speak Russian, please.', ['ta'])).toBeUndefined();
+  });
+  it('knows which languages an English voice cannot read', () => {
+    expect(['ta', 'hi', 'ru', 'ja'].filter((code) => englishVoiceReads(code as 'ta'))).toEqual([]);
+    expect(englishVoiceReads('es')).toBe(true);
   });
 });

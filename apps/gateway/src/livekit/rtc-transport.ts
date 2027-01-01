@@ -177,6 +177,8 @@ export class LiveKitRtcTransport implements MediaTransport {
         if (participant?.identity !== callerIdentity) return;
         const packet = this.callerData.read(payload, topic);
         if (packet.kind === 'device_info') emit({ type: 'device_info', info: packet.info });
+        else if (packet.kind === 'wrong_language')
+          emit({ type: 'wrong_language', language: packet.language });
         else if (packet.kind === 'flood') emit({ type: 'caller_data_flood' });
       })
       .on(RoomEvent.LocalTrackSubscribed, () => emit({ type: 'caller_listening' }))

@@ -171,12 +171,18 @@ describe('call STT language', () => {
 
   it('another language listens on flux-general-multi with that hint', () => {
     const { sttFor, made } = build();
-    sttFor([], undefined, { deepgram: { apiKey: 'own', source: 'own' }, language: 'hi' });
+    sttFor([], undefined, { deepgram: { apiKey: 'own', source: 'own' }, language: 'es' });
     expect(made[0]).toMatchObject({
       apiKey: 'own',
       model: 'flux-general-multi',
-      languageHints: ['hi'],
+      languageHints: ['es'],
     });
+  });
+
+  it('Hindi is heard with English beside it: alone, English comes out in Hindi letters', () => {
+    const { sttFor, made } = build();
+    sttFor([], undefined, { deepgram: { apiKey: 'own', source: 'own' }, language: 'hi' });
+    expect(made[0]).toMatchObject({ model: 'flux-general-multi', languageHints: ['en', 'hi'] });
   });
 
   it('xAI gets the language only when it is not English', () => {

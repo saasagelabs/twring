@@ -13,6 +13,7 @@ import { FakeTransport, ManualScheduler, recordingLogger } from './testing';
 
 const runtimeLanguages = vi.hoisted(() => [] as (string | undefined)[]);
 const ttsForLanguage = vi.hoisted(() => [] as RuntimeModule.CallRuntimeOptions['ttsForLanguage'][]);
+const englishTts = vi.hoisted(() => [] as RuntimeModule.CallRuntimeOptions['englishTts'][]);
 const holdLineTts = vi.hoisted(() => [] as RuntimeModule.CallRuntimeOptions['holdLineTts'][]);
 vi.mock('./runtime', async (importOriginal) => {
   const actual = await importOriginal<typeof RuntimeModule>();
@@ -21,6 +22,7 @@ vi.mock('./runtime', async (importOriginal) => {
       runtimeLanguages.push(options.language);
       ttsForLanguage.push(options.ttsForLanguage);
       holdLineTts.push(options.holdLineTts);
+      englishTts.push(options.englishTts);
       super(options);
     }
   }
@@ -135,6 +137,43 @@ describe('which calls may switch language by themselves (ADR-069)', () => {
     if (!may) return;
     ttsForLanguage[0]!('ta');
     expect(asked.at(-1)).toEqual([voiceId, { ...speech, language: 'ta' }, { noBackup: true }]);
+  });
+});
+
+describe('the voice of a call in letters an English voice cannot read (ADR-069)', () => {
+  const dg = { apiKey: 'dg', source: 'twring' as const };
+  const own = { apiKey: 'ct', source: 'own' as const };
+  const cartesia = { apiKey: 'ct', source: 'twring' as const };
+  async function asked(language: 'ta' | 'hi' | 'es', key: typeof own | typeof cartesia) {
+    englishTts.length = 0;
+    const voices: unknown[] = [];
+    const r = registry((_voice, speech, options) => {
+      voices.push([speech?.language, options?.noBackup === true]);
+      return new FakeTtsProvider();
+    });
+    const speech = { deepgram: dg, cartesia: key, language };
+    await r.create({ ...agentFor('asha'), voiceId: 'flux-haley-en' }, 'asha', { speech });
+    return { voices, english: englishTts[0] };
+  }
+
+  it('has no English backup of its own, and an English voice to go on in', async () => {
+    for (const language of ['ta', 'hi'] as const) {
+      const { voices, english } = await asked(language, cartesia);
+      expect(voices).toEqual([
+        [language, true],
+        [undefined, false],
+      ]);
+      expect(english!.unless({ code: 'auth_failed', recoverable: false })).toBe(false);
+    }
+  });
+
+  it('a refused key of their own still ends the call; Spanish keeps its backup', async () => {
+    const { english } = await asked('ta', own);
+    expect(english!.unless({ code: 'auth_failed', recoverable: false })).toBe(true);
+    expect(english!.unless({ code: 'connection_lost', recoverable: true })).toBe(false);
+    const spanish = await asked('es', cartesia);
+    expect(spanish.voices).toEqual([['es', false]]);
+    expect(spanish.english).toBeUndefined();
   });
 });
 

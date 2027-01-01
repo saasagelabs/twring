@@ -363,6 +363,7 @@ describe('loadGatewayEnv', () => {
       STT_FALLBACK: 'off',
       TRIAL_LANGUAGES: [],
       TRIAL_ID_STT: 'cartesia',
+      LANGUAGE_SWITCH_TO: ['ta'],
       CORD_PUBLIC_URL: 'http://localhost:8080',
       THREAD_WRITE_RATE_PER_MINUTE: 30,
       THREAD_READ_RATE_PER_MINUTE: 120,
@@ -1647,6 +1648,13 @@ describe('language detection (ADR-068)', () => {
     expect(load({ LANGUAGE_DETECT: 'shadow' }).LANGUAGE_DETECT).toBe('shadow');
     expect(load({ LANGUAGE_DETECT: 'live' }).LANGUAGE_DETECT).toBe('live');
     expect(() => load({ LANGUAGE_DETECT: 'on' })).toThrow(/LANGUAGE_DETECT/);
+    expect(load().LANGUAGE_SWITCH_TO).toEqual(['ta']);
+    expect(load({ LANGUAGE_SWITCH_TO: 'ta, hi,ru,hi' }).LANGUAGE_SWITCH_TO).toEqual([
+      'ta',
+      'hi',
+      'ru',
+    ]);
+    expect(() => load({ LANGUAGE_SWITCH_TO: 'ta,de' })).toThrow(/LANGUAGE_SWITCH_TO/);
   });
 });
 

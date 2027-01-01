@@ -4,6 +4,7 @@ import {
   updateAgentRequestSchema,
   voiceIdSchema,
   voiceListResponseSchema,
+  type SpeakerLanguage,
   type TrialLanguage,
 } from '@twring/contracts';
 import Fastify from 'fastify';
@@ -52,12 +53,13 @@ async function stored(language: string, trial: readonly TrialLanguage[] = []) {
   return new LanguageRepository(rows, trial);
 }
 
-async function app(trial: readonly TrialLanguage[]) {
+async function app(trial: readonly TrialLanguage[], switchesTo?: readonly SpeakerLanguage[]) {
   const store = new LanguageRepository(new MemoryCollection(), trial);
   const server = Fastify();
   registerLanguageRoutes(server, {
     store,
     writeRatePerMinute: 100,
+    ...(switchesTo && { switchesTo }),
     userFor: (request) => String(request.headers['x-user']),
   });
   await server.ready();
@@ -94,6 +96,14 @@ describe('Indonesian trial: language store and routes (ADR-059)', () => {
     expect(saved.statusCode).toBe(200);
     expect(saved.json()).toEqual({ language: 'id', trial_languages: ['id'] });
     expect((await get()).json()).toEqual({ language: 'id', trial_languages: ['id'] });
+  });
+
+  it('says what calls switch to by themselves, when they do (ADR-069)', async () => {
+    const { get, put } = await app([], ['ta', 'hi']);
+    const switches = { switches_to: ['ta', 'hi'] };
+    expect((await get()).json()).toEqual({ language: 'en', ...switches });
+    expect((await put({ language: 'fr' })).json()).toEqual({ language: 'fr', ...switches });
+    expect((await (await app([], [])).get()).json()).toEqual({ language: 'en' });
   });
 
   it('never stores trial_languages from a PUT body', async () => {

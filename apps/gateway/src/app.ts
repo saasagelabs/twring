@@ -11,6 +11,7 @@ import type {
   HealthLiveResponse,
   HealthReadyResponse,
   ReadinessCheckStatus,
+  SpeakerLanguage,
 } from '@twring/contracts';
 import { parseConnectorEndpoint } from '@twring/contracts';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
@@ -254,7 +255,11 @@ export interface BuildAppOptions {
     plannedLeft?: Pick<PlannedRingRepository, 'removeFor'>;
   };
   /** Mounts `GET/PUT /v1/me/language`, the language each person speaks (ADR-036). */
-  language?: { store: LanguageRepository; writeRatePerMinute: number };
+  language?: {
+    store: LanguageRepository;
+    writeRatePerMinute: number;
+    switchesTo?: readonly SpeakerLanguage[];
+  };
   /**
    * Authenticates every `/v1` route (ADR-021) and supplies the acting user. Main always passes one;
    * tests may leave it out and use `userFor` directly.
@@ -852,6 +857,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
     registerLanguageRoutes(app, {
       store: language.store,
       writeRatePerMinute: language.writeRatePerMinute,
+      ...(language.switchesTo !== undefined && { switchesTo: language.switchesTo }),
       ...(agents?.readRatePerMinute !== undefined && {
         readRatePerMinute: agents.readRatePerMinute,
       }),

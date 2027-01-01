@@ -150,13 +150,22 @@ export interface SttCall {
   besideGone?(): void;
 }
 
+export interface AttachedStt {
+  detectAudioMs(): number | undefined;
+  /**
+   * The caller says that the switch to `language` was wrong: as `SttCall.undoLanguage`, and the call
+   * never switches to it by itself again. False when it is not in that language any more.
+   */
+  takeBack?(language: SpeakerLanguage): boolean;
+}
+
 export interface SttProvider {
   readonly name: string;
   /**
    * Names the call before its first `open`. Only a provider that listens for the language has it;
    * the answer reads the audio it sent to its second listener so far, undefined when none started.
    */
-  attachCall?(call: SttCall): { detectAudioMs(): number | undefined };
+  attachCall?(call: SttCall): AttachedStt;
   open(onEvent: (event: SttEvent) => void, signal: AbortSignal): Promise<SttSession>;
 }
 

@@ -3,6 +3,7 @@ import {
   PHONE_TOPIC,
   parsePhoneMessage,
   type DeviceInfoMessage,
+  type WrongLanguageMessage,
 } from '@twring/contracts';
 
 /**
@@ -14,6 +15,8 @@ export const MAX_CALLER_PACKETS = 1000;
 
 export type CallerPacket =
   | { kind: 'device_info'; info: DeviceInfoMessage }
+  /** The caller says the language the call changed to is wrong (ADR-069). */
+  | { kind: 'wrong_language'; language: WrongLanguageMessage['language'] }
   | { kind: 'ignored' }
   /** Reported once: the caller is sending far more than the app ever does. */
   | { kind: 'flood' };
@@ -34,7 +37,14 @@ export class CallerDataReader {
     if (topic !== PHONE_TOPIC || payload.byteLength > MAX_PHONE_MESSAGE_BYTES) {
       return { kind: 'ignored' };
     }
-    const info = parsePhoneMessage(this.decoder.decode(payload));
-    return info === undefined ? { kind: 'ignored' } : { kind: 'device_info', info };
+    const message = parsePhoneMessage(this.decoder.decode(payload));
+    switch (message?.type) {
+      case undefined:
+        return { kind: 'ignored' };
+      case 'device_info':
+        return { kind: 'device_info', info: message };
+      case 'wrong_language':
+        return { kind: 'wrong_language', language: message.language };
+    }
   }
 }

@@ -6,6 +6,7 @@ import {
   approvalActionSchema,
   approvalTitleSchema,
 } from './agent';
+import { speakerLanguageSchema } from './language';
 
 /**
  * Media-plane signals between the gateway participant and the phone (ARCHITECTURE §6). They are
@@ -192,6 +193,20 @@ export const micProfileMessageSchema = z.object({
   profile: micProfileSchema,
 });
 
+/**
+ * The call changed by itself to the language it hears (ADR-069), or back. The phone shows it with a
+ * way to say that it is wrong (`wrongLanguageMessageSchema`). Older apps drop it.
+ */
+export const languageMessageSchema = z.object({
+  v: z.literal(1),
+  type: z.literal('language'),
+  call_id: z.string(),
+  language: speakerLanguageSchema,
+  /** False once the call is back in the language it began in. */
+  switched: z.boolean(),
+});
+export type LanguageMessage = z.infer<typeof languageMessageSchema>;
+
 export const statusMessageSchema = z.discriminatedUnion('type', [
   audioStatsMessageSchema,
   captionMessageSchema,
@@ -202,6 +217,7 @@ export const statusMessageSchema = z.discriminatedUnion('type', [
   approvalMessageSchema,
   approvalResolvedMessageSchema,
   micProfileMessageSchema,
+  languageMessageSchema,
 ]);
 export type StatusMessage = z.infer<typeof statusMessageSchema>;
 
@@ -222,7 +238,7 @@ export function parseStatusMessage(text: string): StatusMessage | undefined {
   return result.success ? result.data : undefined;
 }
 
-/** Data-packet topic for phone → gateway diagnostics. Older apps never send on it. */
+/** Data-packet topic for phone → gateway messages. Older apps never send on it. */
 export const PHONE_TOPIC = 'cord.phone';
 
 /** Upper bound for a phone packet; anything larger is dropped before parsing. */
@@ -264,8 +280,23 @@ export const deviceInfoMessageSchema = z.object({
 });
 export type DeviceInfoMessage = z.infer<typeof deviceInfoMessageSchema>;
 
+/** The caller says that the language the call changed to is wrong (ADR-069). Older gateways ignore it. */
+export const wrongLanguageMessageSchema = z.object({
+  v: z.literal(1),
+  type: z.literal('wrong_language'),
+  /** The one shown, so a late tap never undoes another change. */
+  language: speakerLanguageSchema,
+});
+export type WrongLanguageMessage = z.infer<typeof wrongLanguageMessageSchema>;
+
+export const phoneMessageSchema = z.discriminatedUnion('type', [
+  deviceInfoMessageSchema,
+  wrongLanguageMessageSchema,
+]);
+export type PhoneMessage = z.infer<typeof phoneMessageSchema>;
+
 /** Parses an untrusted phone packet; undefined for anything oversized or malformed. */
-export function parsePhoneMessage(text: string): DeviceInfoMessage | undefined {
+export function parsePhoneMessage(text: string): PhoneMessage | undefined {
   if (text.length > MAX_PHONE_MESSAGE_BYTES) return undefined;
   let json: unknown;
   try {
@@ -273,6 +304,6 @@ export function parsePhoneMessage(text: string): DeviceInfoMessage | undefined {
   } catch {
     return undefined;
   }
-  const result = deviceInfoMessageSchema.safeParse(json);
+  const result = phoneMessageSchema.safeParse(json);
   return result.success ? result.data : undefined;
 }

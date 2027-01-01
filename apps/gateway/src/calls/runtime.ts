@@ -36,7 +36,13 @@ import {
 import { VoiceEpisodeTracker } from '../voice/voice-episode';
 import { VoiceTrace } from '../voice/voice-trace';
 import { VoicePipeline } from '../voice/pipeline';
-import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice/types';
+import {
+  VoiceProviderError,
+  type AttachedStt,
+  type SttProvider,
+  type TtsProvider,
+  type VoiceError,
+} from '../voice/types';
 
 import { CALL_TIMEOUTS, ECHO_DELAY_MS } from './limits';
 import type { AgentFactory } from './agents';
@@ -164,6 +170,11 @@ export interface CallRuntimeOptions {
   voice?: { stt: SttProvider; tts: TtsProvider };
   /** The voice for a caller found to speak another language (ADR-069); absent: no switch. */
   ttsForLanguage?: (language: SpeakerLanguage) => TtsProvider;
+  /**
+   * The English voice for a call in a language it cannot read (ADR-069), for when `voice.tts` is lost:
+   * the call then goes on in English. `unless`: an error that ends the call instead.
+   */
+  englishTts?: { provider: TtsProvider; unless: (error: VoiceError) => boolean };
   /** Builds this call's agent; required when `audioMode` holds a conversation. */
   createAgent?: AgentFactory;
   /** Development only (config-enforced): record STT input and captions to this folder. */
@@ -349,7 +360,7 @@ export class CallRuntime {
   /** The language this call switched to by itself (ADR-069), while it is in it. */
   private switchedTo: SpeakerLanguage | undefined;
   /** The second listener's audio (language detection, ADR-068), when this call may have one. */
-  private languageDetect: { detectAudioMs(): number | undefined } | undefined;
+  private languageDetect: AttachedStt | undefined;
   private capture: SttAudioCapture | undefined;
   private readonly drainedCallbacks: (() => void)[] = [];
   private pumping = false;
@@ -842,6 +853,9 @@ export class CallRuntime {
       case 'device_info':
         this.onDeviceInfo(event.info);
         return;
+      case 'wrong_language':
+        this.languageDetect?.takeBack?.(event.language);
+        return;
       case 'caller_data_flood':
         // Not something the app does. Every call shares this process, so this one ends.
         this.options.logger.warn(
@@ -942,6 +956,16 @@ export class CallRuntime {
       ...(this.capture && { capture: this.capture }),
       stt: voice.stt,
       tts: voice.tts,
+      ...(this.options.englishTts !== undefined && {
+        fallback: {
+          ...this.options.englishTts,
+          onFailed: () => {
+            const language = this.options.language ?? 'en';
+            this.log('lang_voice_lost', { language });
+            conversation.leaveLanguage(language, 'en', 'voice_failed');
+          },
+        },
+      }),
       scheduler,
       logger,
       onUserSpeechStarted: () => {
@@ -1135,11 +1159,26 @@ export class CallRuntime {
     if (tts === undefined) throw new Error('no voice for the language');
     pipeline.replaceTts(tts, () => {
       this.switchedTo = undefined;
+      this.tellLanguage();
       this.log('lang_switch_rolled_back', { language, reason_code: 'voice' });
       conversation.leaveLanguage(language, this.options.language ?? 'en', 'voice_failed');
     });
     conversation.setLanguage(language);
     this.switchedTo = language;
+    this.tellLanguage();
+  }
+
+  /** The phone shows the language the call changed to by itself, with a way to take it back. */
+  private tellLanguage(): void {
+    const { callId, transport } = this.options;
+    const language = this.switchedTo ?? this.options.language ?? 'en';
+    const switched = this.switchedTo !== undefined;
+    transport
+      .sendStatus(
+        { v: 1, type: 'language', call_id: callId, language, switched },
+        { reliable: true },
+      )
+      .catch(() => undefined);
   }
 
   /** The switch was wrong (ADR-069): the first lines and voice again. False when neither is away. */
@@ -1147,6 +1186,7 @@ export class CallRuntime {
     const from = this.switchedTo;
     if (from === undefined || this.ending !== undefined) return false;
     this.switchedTo = undefined;
+    this.tellLanguage();
     pipeline.undoReplaceTts();
     conversation.leaveLanguage(from, this.options.language ?? 'en', 'undone');
     return true;
