@@ -430,12 +430,13 @@
   // The code and the emails open /join/#app: straight to the store button, whether or not places are
   // full and whether or not this person has joined.
   function wantsApp() { return location.hash === '#app'; }
-  window.addEventListener('hashchange', function () { if (wantsApp() && $('in').hidden) showIn('Get the app.'); });
+  function showApp() { setText('title', 'Get the app.'); showIn('Install it, then sign in.'); }
+  window.addEventListener('hashchange', function () { if (wantsApp() && $('in').hidden) showApp(); });
   $('showBoth').addEventListener('click', function () {
     $('getIos').hidden = false; $('getAndroid').hidden = false; $('moveAndroid').hidden = false; $('otherPhone').hidden = true;
   });
   if (!window.supabase || TWRING.supabaseUrl.indexOf('__') === 0) {
-    if (wantsApp()) { showIn('Get the app.'); return; }
+    if (wantsApp()) { showApp(); return; }
     if (phone() === 'android') { start(); return; }
     show('email');
     showError('Joining is not available right now. Try again later.');
@@ -479,7 +480,7 @@
   $('resend').addEventListener('click', function () { sendCode(email, 'resend', false); });
   $('retry').addEventListener('click', function () { access(); });
   $('other').addEventListener('click', function () { clearInterval(resendTimer); email = ''; dropSession(); show('email'); });
-  if (wantsApp()) showIn('Get the app.'); else status();
+  if (wantsApp()) showApp(); else status();
 })();
 </script>
 </body>
