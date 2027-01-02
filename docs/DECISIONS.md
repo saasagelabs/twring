@@ -2882,3 +2882,26 @@ its normal screen, and a second tap works.
 Set `macos-15` and Xcode 26.3 in `ios-testflight.yml` and `ios-build-check.yml`. The scene life cycle also
 works with that SDK; to take it out too, remove `expo-build-properties` and `withReactWithoutScene` from
 `app.config.ts` and `reactDelegateHandlers` from the call module's `expo-module.config.json`.
+
+## ADR-085: A voice note is heard again when the chosen language does not fit (2027-01-02)
+
+**Context.** 13% of voice notes on the live server were refused because no words were heard, and for most of those people
+none ever worked. A voice note is heard in the chosen language, English until someone chooses. On synthetic speech, Spanish,
+Portuguese, Russian, Arabic, Chinese and Tamil heard as English came back empty, and others as a few wrong words that went
+to the agent.
+
+**Decision.**
+
+- When the first hearing is empty, under 0.95 sure, or has fewer words than seconds, the same note is heard again by the
+  same provider with the same key, in `multi` and in Tamil at the same time.
+- `voice/note-hearings.ts` chooses. Two models that heard the same words are right. `multi` is believed from 0.9. The Tamil
+  model is believed from 0.75 when the first hearing was lost (under 0.9, or few words) and `multi` is not surer of another
+  language. Otherwise the first one stands, and an empty note is still refused: an agent acts on words, so a guess is
+  worse than asking again.
+- The owner's first real Tamil note (2 January) was heard as unsure English letters, and the first version of this rule,
+  which asked the Tamil model for 0.9, kept them. Hence the lower limit, and the confidence of each hearing in the log.
+- The chosen language is not changed, and a sure first hearing costs no second request.
+- The log says that a note was heard again or had no words, with lengths and language codes, never the words.
+
+**Consequences.** A note that needs it takes one more request time and is sent to Deepgram up to three times. Korean, Hindi, and
+some short sentences, are still often not heard without choosing the language. Malayalam and Telugu can come out in Tamil letters. Notes heard with a person's own xAI key are as before.

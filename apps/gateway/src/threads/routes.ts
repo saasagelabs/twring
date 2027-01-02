@@ -633,6 +633,17 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
             .code(created ? 201 : 200)
             .send({ message: threadMessageSchema.parse(result.message) });
         } catch (cause) {
+          // Why a note was refused, for the log: its size and length tell a silent recording.
+          if (cause instanceof PrerecordedTranscriptionError && cause.code === 'empty')
+            request.log.warn(
+              {
+                event: 'voice_note_empty',
+                language: language ?? 'en',
+                duration_ms: durationMs,
+                bytes: request.body.length,
+              },
+              'no words heard in a voice note',
+            );
           return sendFailure(reply, cause);
         } finally {
           if (!created) {
