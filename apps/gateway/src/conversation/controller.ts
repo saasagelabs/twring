@@ -21,6 +21,9 @@ import {
   DUCK_ANSWER_END_MS,
   DUCK_ANSWER_START_MS,
   DUCK_FALSE_BUDGET,
+  DUCK_UNHEARD_BUDGET,
+  ONSET_MS,
+  PAUSE_ANSWER_START_MS,
   DUCK_HOLD_MAX_MS,
   DUCK_RECHECK_MS,
   DUCK_RELEASE_MS,
@@ -929,6 +932,8 @@ export class ConversationController {
     | undefined;
   /** Ducks no barge-in confirmed. At DUCK_FALSE_BUDGET the call stops ducking. */
   private falseDucks = 0;
+  /** Ducks on a sure voice STT had no words for (DUCK_UNHEARD_BUDGET). */
+  private unheardDucks = 0;
   /** When a click's duck last lifted on quiet (`callerQuiet`). */
   private quickReleaseAt: number | undefined;
   /** The turn's speech paused on the caller's voice, waiting for STT or a resume. */
@@ -1129,12 +1134,12 @@ export class ConversationController {
       duck:
         this.duck !== undefined
           ? 'already_ducked'
-          : this.falseDucks >= DUCK_FALSE_BUDGET
+          : this.ducksOff()
             ? 'disabled'
             : (skip ?? 'ducked'),
       sttActive: this.pendingBargeIn !== undefined || this.userSpeaking,
     });
-    if (this.duck !== undefined || this.falseDucks >= DUCK_FALSE_BUDGET) return;
+    if (this.duck !== undefined || this.ducksOff()) return;
     if (skip !== undefined) {
       this.log('duck_skipped', {
         reason: skip,
@@ -1191,8 +1196,15 @@ export class ConversationController {
     // Never Twring's own lines, cues or approval prompts.
     if (this.cue !== undefined || this.turn?.approval !== undefined) return;
     const { scheduler, speech } = this.options;
+    // In an answer's first second only a clear voice pauses it, and never on a loudspeaker hold's
+    // route (the echo is loudest there), nor once the holds turned themselves off.
+    const early =
+      this.speakerHold === 'off' &&
+      !this.holdDisabled &&
+      (voice.speechProb ?? 0) >= HOLD_CLEAR_THRESHOLD &&
+      this.clearSpeechSince(scheduler.now() - voice.detectMs - FRAME_MS / 2);
     const skip =
-      this.duckSkipReason(true) ?? (speech.pause === undefined ? 'unsupported' : undefined);
+      this.duckSkipReason(true, early) ?? (speech.pause === undefined ? 'unsupported' : undefined);
     const generationId = this.turn?.generationId;
     if (skip !== undefined || generationId === undefined) {
       if (skip !== undefined && !shadow) {
@@ -1924,9 +1936,18 @@ export class ConversationController {
     return generation?.played === true && generation.endedAt === undefined ? id : undefined;
   }
 
+  /** Too many ducks came to nothing: no more of them in this call. */
+  private ducksOff(): boolean {
+    return (
+      this.falseDucks >= DUCK_FALSE_BUDGET ||
+      this.falseDucks + this.unheardDucks >= DUCK_UNHEARD_BUDGET
+    );
+  }
+
   /** Why an onset now must not duck, if it must not. */
   private duckSkipReason(
     voicePause = false,
+    early = false,
   ): Exclude<EpisodeDuckOutcome, 'ducked' | 'already_ducked' | 'disabled'> | undefined {
     if (this.voicePause !== undefined) return 'paused';
     // STT already heard the start of a turn: the barge-in is being judged on its words now.
@@ -1953,7 +1974,7 @@ export class ConversationController {
     }
     const { speech } = this.options;
     const played = speech.playedMs(generationId);
-    if (played < DUCK_ANSWER_START_MS) return 'answer_start';
+    if (played < (early ? PAUSE_ANSWER_START_MS : DUCK_ANSWER_START_MS)) return 'answer_start';
     const total = speech.totalAudioMs(generationId);
     if (total !== undefined && total - played < DUCK_ANSWER_END_MS) return 'answer_end';
     return undefined;
@@ -2007,16 +2028,25 @@ export class ConversationController {
     const click = voiceMs !== undefined && voiceMs < VOICE_CUT_MS;
     const unconfirmed = notTurn && !click;
     if (reason !== 'barge_in' && reason !== 'call_ended') this.options.speech.unduck?.(unconfirmed);
-    if (unconfirmed) this.falseDucks += 1;
+    // The onset came ONSET_MS into the voice. Words judged echo prove the agent's own voice.
+    const voice =
+      unconfirmed && reason !== 'echo' && this.clearSpeechSince(duck.startedAt - ONSET_MS);
+    const wereOff = this.ducksOff();
+    if (voice) this.unheardDucks += 1;
+    else if (unconfirmed) this.falseDucks += 1;
     this.log('duck_released', {
       generation_id: duck.generationId,
       reason,
       held_ms: Math.round(this.options.scheduler.now() - duck.startedAt),
       ...(duck.heldLoud === true && { held_loud: true }),
       ...(click && { click: true }),
+      ...(voice && { voice: true }),
     });
-    if (unconfirmed && this.falseDucks === DUCK_FALSE_BUDGET) {
-      this.log('duck_disabled', { false_ducks: this.falseDucks });
+    if (!wereOff && this.ducksOff()) {
+      this.log('duck_disabled', {
+        false_ducks: this.falseDucks,
+        unheard_ducks: this.unheardDucks,
+      });
     }
   }
 
@@ -2347,6 +2377,8 @@ export class ConversationController {
     ) {
       this.log('approval_reask_after_echo', { turn_id: this.turn?.id });
     }
+    // Judged echo, so never a voice STT missed (ADR-086).
+    this.endDuck('echo');
     this.userSpeechDiscarded();
     if (
       utterance?.cancelledHangup === true &&

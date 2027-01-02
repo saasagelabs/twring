@@ -30,10 +30,22 @@ export const DUCK_RECHECK_MS = 200;
  * 2026-12-05). A caller who talks this early still cuts the answer through STT.
  */
 export const DUCK_ANSWER_START_MS = 1_000;
+/**
+ * The voice pause may come in that first second when the caller clearly speaks (ADR-086), but not
+ * before this much of the answer went out: a pause plays the last 200 ms again, and until then that
+ * still holds the end of the line before it.
+ */
+export const PAUSE_ANSWER_START_MS = 200;
 /** Nor with under a second of the answer left to play: it is about to stop by itself. */
 export const DUCK_ANSWER_END_MS = 1_000;
 /** Ducks per call that STT never confirmed; past this, ducking is off for the call. */
 export const DUCK_FALSE_BUDGET = 2;
+/**
+ * A duck on what was surely a voice (HOLD_SPEECH_MS at HOLD_CLEAR_THRESHOLD) is not false when STT had
+ * no words for it, and only counts here, with the false ones: a voice that never talks to the agent
+ * (a TV) must not duck it all call long (ADR-086).
+ */
+export const DUCK_UNHEARD_BUDGET = 6;
 /**
  * Voice pause (ADR-015, 2026-12-05): the caller loud this long since an onset pauses the agent's
  * speech without waiting for STT (Flux missed half the real barge-ins on staging). Under this, a
@@ -163,6 +175,7 @@ const MIN_ONSET_DBFS = -35;
 const MARGIN_DB = 10;
 /** Consecutive loud caller frames that make an onset (60 ms). */
 const ONSET_FRAMES = 3;
+export const ONSET_MS = ONSET_FRAMES * FRAME_MS;
 /** Echo floor: the loudest caller frame among the last this many sampled frames (2 s of playout). */
 const FLOOR_FRAMES = 2_000 / FRAME_MS;
 /** A caller frame counts as echo evidence only this soon after an agent frame went out. */
