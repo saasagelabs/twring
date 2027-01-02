@@ -39,6 +39,11 @@ LangGraph saved the model's tool call. If that happens, the agent inserts
 a matching error result before the new user message. This keeps the history
 valid without running the old lookup again.
 
+If you interrupt the agent mid-sentence, you may hear words that never
+make it into the conversation history. LangGraph saves the answer when
+the model step finishes. Asking “Say that again” after an interruption
+can bring back an earlier answer instead.
+
 ## Use your own graph
 
 - Replace `TrainModel()` in `graph_for` with a chat model bound to
