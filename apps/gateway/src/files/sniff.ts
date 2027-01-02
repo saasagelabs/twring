@@ -1,7 +1,9 @@
 import type { FileMimeType } from '@twring/contracts';
 
-type Result = { mimeType: FileMimeType; width?: number; height?: number };
-const dimensions = (mimeType: FileMimeType, width?: number, height?: number): Result =>
+import { checkOffice } from './office';
+
+export type SniffedType = { mimeType: FileMimeType; width?: number; height?: number };
+const dimensions = (mimeType: FileMimeType, width?: number, height?: number): SniffedType =>
   width && height ? { mimeType, width, height } : { mimeType };
 
 function jpegSize(bytes: Buffer): [number, number] | undefined {
@@ -38,7 +40,7 @@ export function sniffFile(
   bytes: Buffer,
   declaredType: string | undefined,
   name: string,
-): Result | undefined {
+): SniffedType | undefined {
   if (!bytes.length) return;
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     const size = jpegSize(bytes);
@@ -85,4 +87,28 @@ export function sniffFile(
   if (type === 'text/markdown' || lower.endsWith('.md') || lower.endsWith('.markdown'))
     return { mimeType: 'text/markdown' };
   return { mimeType: 'text/plain' };
+}
+
+export type FileCheck =
+  | { type: SniffedType; refusal?: undefined }
+  /** Why the file is refused, in words for the person who sent it. */
+  | { type?: undefined; refusal: string };
+
+/** What the bytes are, or why Twring does not take them. `office`: Word and Excel files (ADR-072). */
+export function checkFile(
+  bytes: Buffer,
+  declaredType: string | undefined,
+  name: string,
+  office: boolean,
+): FileCheck {
+  const found = office ? checkOffice(bytes, name) : undefined;
+  if (found?.mimeType !== undefined) return { type: { mimeType: found.mimeType } };
+  if (found?.refusal !== undefined) return { refusal: found.refusal };
+  const type = sniffFile(bytes, declaredType, name);
+  if (type !== undefined) return { type };
+  return {
+    refusal: office
+      ? 'Twring can send photos, PDFs, Word, Excel and text files. This file is another type.'
+      : 'This file type is not supported.',
+  };
 }

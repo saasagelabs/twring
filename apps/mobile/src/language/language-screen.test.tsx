@@ -133,13 +133,13 @@ describe('Language screen', () => {
     await flush();
   });
 
-  it('adds a trial language the server offers, last, and saves it', async () => {
+  it('adds a trial language the server offers, in its place, and saves it', async () => {
     mocks.language = { status: 'loaded', language: 'en', trialLanguages: ['id'] };
     const rows = elements(render()).filter((element) => element.type === 'Pressable');
     expect(rows).toHaveLength(11);
-    expect(rows[10].props.accessibilityLabel).toBe('Bahasa Indonesia, Indonesian');
+    expect(rows[0].props.accessibilityLabel).toBe('Bahasa Indonesia, Indonesian');
     mocks.save.mockReturnValue(new Promise(() => undefined));
-    (rows[10].props.onPress as () => void)();
+    (rows[0].props.onPress as () => void)();
     expect(mocks.save).toHaveBeenCalledWith('id');
     await flush();
   });

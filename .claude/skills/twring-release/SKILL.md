@@ -20,6 +20,8 @@ Find scripts and files by what they contain, not by a remembered path:
 - the self-host versions file: `git grep -l '"connect": "sha256:' -- '*.json'` (the JSON file the site serves; a TypeScript copy of the same pattern is not the one to commit)
 - the Hermes plugin's release workflow: `git ls-files .github/workflows | grep -i hermes`
 
+The site deploy also publishes the self-host kit from the working tree, and `twring update` takes Caddy, LiveKit and the `twring` command from it (ADR-078). Deploy the site only from a branch that has the newest `deploy/selfhost`, and try one real `twring update` on a Linux machine with Docker before a kit with a changed one goes out.
+
 ## GitHub releases
 
 Every new version gets a GitHub release.

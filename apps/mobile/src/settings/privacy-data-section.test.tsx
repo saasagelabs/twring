@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   leaveServer: vi.fn(),
   forget: vi.fn(),
   forgetPins: vi.fn(() => Promise.resolve()),
+  forgetPick: vi.fn(() => Promise.resolve()),
   withdrawConsent: vi.fn(),
 }));
 
@@ -59,6 +60,7 @@ vi.mock('@/ring/service', () => ({
 }));
 vi.mock('@/servers/switching', () => ({ leaveServer: mocks.leaveServer }));
 vi.mock('@/agents/pins', () => ({ pinnedAgents: { forget: mocks.forgetPins } }));
+vi.mock('@/agents/connect-pick', () => ({ connectPick: { forget: mocks.forgetPick } }));
 vi.mock('@/saved/screens', () => ({ savedScreens: { forget: () => Promise.resolve() } }));
 vi.mock('@/threads/chats', () => ({ chatController: () => undefined }));
 vi.mock('@/theme/tokens', () => ({
@@ -159,6 +161,7 @@ describe('Privacy and data', () => {
     expect(mocks.deleteMyData).toHaveBeenCalledTimes(1);
     expect(mocks.forget).toHaveBeenCalledTimes(1);
     expect(mocks.forgetPins).toHaveBeenCalled();
+    expect(mocks.forgetPick).toHaveBeenCalled();
     expect(mocks.leaveServer).not.toHaveBeenCalled();
   });
 

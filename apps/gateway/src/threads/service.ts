@@ -1,13 +1,18 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
 import { isAdapterError, type TwringAgentAdapter } from '@twring/agent-adapter';
 import {
   APPROVAL_DETAIL_FEATURE,
   APPROVAL_HOLD_MS,
+  CHOICES_FEATURE,
+  STARS_FEATURE,
+  choiceTakes,
   CONNECTOR_APPROVALS_MAX_PENDING,
   DEMO_AGENT_ID,
+  isOfficeMime,
   MAX_ACTIVITY_LABEL_CHARS,
   MAX_STORED_AGENT_MESSAGE_CHARS,
+  OFFICE_FILES_FEATURE,
   parseConnectorEndpoint,
   SEALED_TURN_IDLE_MS,
   SEALED_FILES_FEATURE,
@@ -15,10 +20,15 @@ import {
   sanitizeRingText,
   stripHangupMarkers,
   truncateRingText,
+  typedChoiceAnswer,
   userRef,
+  type AgentCommand,
   type AgentEvent,
+  type ChoiceAnswer,
   type ConnectorApproval,
   type ConnectorDeliveryWhy,
+  type MessageRing,
+  type MessageUrgency,
   type SealedEnvelopeV1,
   type ThreadMessage,
   type ThreadSocketFrame,
@@ -34,13 +44,21 @@ import {
 import type { AgentFactory } from '../calls/agents';
 import { stripHangupMarkers as stripStreamedMarkers } from '../conversation/controller';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
-import { ownerUnavailable, type RingService } from '../ring/service';
+import { newInviteId, ownerUnavailable, type RingService } from '../ring/service';
+import {
+  AFTER_CALL_FAILED_TEXT,
+  AFTER_CALL_NOTE,
+  afterCallClientId,
+  afterCallText,
+  keyedUuid,
+} from './after-call-text';
 import { ApprovalDetails, detailDigest } from './approval-details';
 import { ApprovalRings, approvalLine } from './approval-rings';
+import { ChoiceCards, choiceLine, type ChoiceCard } from './choice-cards';
+import { FOLLOW_UP_RECHECK_MS, FollowUpRings, type FollowUp } from './follow-up-rings';
 import { FileStoreError, ThreadStoreError, type SqliteThreadStore } from './store';
 import type { FileService } from '../files/service';
 import { fetchAgentFile, FetchAgentFileError } from '../files/fetch-agent-file';
-import { sniffFile } from '../files/sniff';
 import { withQuote } from './quote';
 import { PRIVATE_PUSH_TEXT, PRIVATE_RING_REASON } from '../e2e/guard';
 import { PrivateIdle } from './private-idle';
@@ -53,8 +71,21 @@ export interface DeliveredResult {
   messageId: string;
   delivery: 'ring' | 'push' | 'none';
   why?: ConnectorDeliveryWhy;
+  /** Only for a message with an urgency (ADR-073). */
+  ring?: MessageRing;
   created: boolean;
 }
+
+/** What came of giving an agent the jobs its calls left open (ADR-084). Only `sent` stored a message. */
+export type AfterCallSent =
+  | { kind: 'sent'; count: number }
+  /** `none`: no job is open any more, or the agent was asked before. */
+  | { kind: 'none' | 'private' | 'on_call' | 'offline' | 'moved_on' };
+
+/** How long a `soon` message may still ring after it was sent, however long a call goes on. */
+export const SOON_RING_GIVE_UP_MS = 30 * 60_000;
+/** The least time a `soon` ring has to find its moment, for people who chose a long wait. */
+export const SOON_RING_WINDOW_MS = 10 * 60_000;
 
 export interface ThreadTurnTimeouts {
   connectMs: number;
@@ -90,6 +121,10 @@ export interface ThreadServiceOptions {
   agentStatus(userId: string, record: AgentRecord): 'online' | 'offline' | 'agent_missing';
   /** Commands the agent's computer takes while a turn runs (ADR-065); absent means none. */
   controlCommands?: (record: AgentRecord) => ReadonlySet<string>;
+  /** Commands for the chat's `/` menu (ADR-074), from the agent's connected computer. */
+  commands?: (record: AgentRecord) => readonly AgentCommand[];
+  /** Questions to tap and the `/` menu (`CHAT_CHOICES_ENABLED`); absent means on. */
+  choices?: boolean;
   /** Whether the agent's connected computer said it knows `feature`; absent means none does. */
   computerSupports?: (record: AgentRecord, feature: string) => boolean;
   hasLiveCallToAgent(userId: string, agentId: string): boolean;
@@ -99,7 +134,10 @@ export interface ThreadServiceOptions {
   isFocused?: (userId: string, agentId: string) => boolean;
   /** Checks that a focused phone still answers before a push is skipped; falls back to `isFocused`. */
   confirmFocused?: (userId: string, agentId: string) => Promise<boolean>;
-  notify(userId: string, frame: ThreadSocketFrame): void;
+  /** A chat's content is being deleted: one agent's, or all of this person's. Must not throw. */
+  chatGone?: (userId: string, agentId?: string) => void;
+  /** `feature`: only to apps that said they have it. */
+  notify(userId: string, frame: ThreadSocketFrame, feature?: string): void;
   log?: {
     info(obj: Record<string, unknown>, msg: string): void;
     warn(obj: Record<string, unknown>, msg: string): void;
@@ -140,11 +178,16 @@ export class ThreadServiceError extends Error {
       | 'bad_attachment'
       | 'approval_conflict'
       | 'approval_unread'
+      | 'choice_not_found'
+      | 'choice_invalid'
+      | 'choice_conflict'
       | 'app_update_needed'
       | 'idempotency_conflict'
       | 'approval_not_found'
       | 'reply_to_not_found'
       | 'message_in_progress'
+      | 'message_not_found'
+      | 'not_starrable'
       | 'private_chats_off'
       | 'private_unsupported'
       | 'private_thread'
@@ -183,6 +226,8 @@ interface Running {
   requeued: boolean;
   /** The agent was told that the owner's app shows the full text of a long request. */
   longApprovals: boolean;
+  /** The agent was told that the owner's app shows questions to tap (ADR-074). */
+  choices: boolean;
   approval?: {
     messageId: string;
     approvalId: string;
@@ -202,11 +247,11 @@ function connectorView(message: Extract<ThreadMessage, { kind: 'approval' }>): C
 }
 
 /** An adapter that never answers a decision must not hold the turn (or its run slot) forever. */
-async function boundedAdapterCall(call: Promise<void> | undefined): Promise<void> {
-  if (!call) return;
+async function boundedAdapterCall<T>(call: Promise<T> | undefined): Promise<T | undefined> {
+  if (!call) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
+    return await Promise.race([
       call,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('adapter_decision_timeout')), ADAPTER_CLOSE_MS);
@@ -234,6 +279,8 @@ const fileLabels: Record<string, string> = {
   'text/markdown': 'Markdown',
   'text/csv': 'CSV',
   'application/json': 'JSON',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'Word document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'Excel workbook',
 };
 const fileSize = (bytes: number) =>
   bytes < 1024
@@ -242,17 +289,27 @@ const fileSize = (bytes: number) =>
       ? `${Math.round(bytes / 1024)} KB`
       : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
+/** What a ring about a message without words says. */
+const FILES_ONLY_LINE = 'Sent you a file.';
+
+/** What a ring about a message says: its first sentence. */
+function firstSentence(text: string): string {
+  const clean = text
+    .replace(/⟪[^⟫]*⟫/gu, '')
+    .replace(/\s+/gu, ' ')
+    .replace(/\s+([.!?])/gu, '$1')
+    .trim();
+  const end = /[.!?](?= |$)/u.exec(clean);
+  return truncateRingText(sanitizeRingText(end ? clean.slice(0, end.index + 1) : clean), 140);
+}
+
 /**
  * A sealed message's `client_id` is a UUID in the wire contract, and a computer's Idempotency-Key
  * is any printable string. The same key in the same chat always maps to the same UUID, so a retry
  * stores one message, and the phone's random client ids never collide with it.
  */
 function sealedPostClientId(userId: string, agentId: string, key: string): string {
-  const hex = createHash('sha256')
-    .update(`twring-sealed-post\0${userId}\0${agentId}\0${key}`)
-    .digest('hex');
-  const variant = ((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+  return keyedUuid(`twring-sealed-post\0${userId}\0${agentId}\0${key}`);
 }
 
 export class ThreadService {
@@ -262,6 +319,10 @@ export class ThreadService {
   /** Control turns in flight (ADR-065). They never count as the chat's turn. */
   private readonly controls = new Set<Running>();
   private readonly approvalRings: ApprovalRings;
+  /** Questions with answers to tap (ADR-074). */
+  private readonly choices: ChoiceCards;
+  /** Messages marked `soon` that wait to ring (ADR-073). */
+  private readonly soonRings: FollowUpRings;
   /** Full texts of long requests, only while they wait. */
   private readonly approvalDetails = new ApprovalDetails();
   /** Connector approvals (ADR-047): expiry timers and long-poll waiters, by message id. */
@@ -288,14 +349,28 @@ export class ThreadService {
       (userId, frame) => options.notify(userId, frame),
       options.scheduler,
     );
-    this.approvalRings = new ApprovalRings({
+    const followUps = {
       ring: options.ring,
-      focused: (userId, agentId) => this.focused(userId, agentId),
-      hasLiveCallToAgent: (userId, agentId) => options.hasLiveCallToAgent(userId, agentId),
+      focused: (userId: string, agentId: string) => this.focused(userId, agentId),
+      hasLiveCallToAgent: (userId: string, agentId: string) =>
+        options.hasLiveCallToAgent(userId, agentId),
+    };
+    this.soonRings = new FollowUpRings(followUps);
+    this.approvalRings = new ApprovalRings({
+      ...followUps,
       pending: async (userId, agentId, messageId) => {
         const card = await options.store.findMessageById(userId, agentId, messageId);
         return card?.kind === 'approval' && card.status === 'pending';
       },
+    });
+    this.choices = new ChoiceCards({
+      ...followUps,
+      store: options.store,
+      upsert: (userId, message) => this.upsert(userId, message),
+      announce: (userId, agentId, agentName, card) =>
+        void this.notifyCard(userId, agentId, agentName, card.id, choiceLine(card.question)),
+      bounded: boundedAdapterCall,
+      ...(options.log && { log: options.log }),
     });
   }
 
@@ -325,6 +400,8 @@ export class ThreadService {
       sessionRef?: string;
       idempotencyKey: string;
       fileIds?: string[];
+      /** How soon the owner needs to see it (ADR-073); absent: a plain notification. */
+      urgency?: MessageUrgency;
       target: { connectorId?: string; localAgent?: string; agentName: string };
     },
   ): Promise<DeliveredResult> {
@@ -340,10 +417,24 @@ export class ThreadService {
       attachmentIds: input.fileIds,
     });
     const messageId = saved.message.id;
-    if (!saved.created) return { messageId, delivery: 'none', created: false };
+    if (!saved.created)
+      return {
+        messageId,
+        delivery: 'none',
+        ...(input.urgency !== undefined && { ring: await this.messageRing(userId, messageId) }),
+        created: false,
+      };
     this.upsert(userId, saved.message);
+    let afterCall = false;
     if (input.turnId) {
       const turn = await this.options.store.findUserMessageByTurn(userId, input.turnId);
+      // The connection or the server went away during the jobs of a call: still that call's work.
+      afterCall =
+        input.origin === 'text_turn' &&
+        turn?.kind === 'user_text' &&
+        turn.agent_id === agentId &&
+        turn.auto === 'after_call' &&
+        turn.status !== 'stopped';
       if (
         turn?.kind === 'user_text' &&
         turn.agent_id === agentId &&
@@ -355,10 +446,11 @@ export class ThreadService {
         if (answered) this.upsert(userId, answered);
       }
     }
-    const { delivery, why } = await this.announceResult(userId, agentId, {
+    const { delivery, why, ring } = await this.announceResult(userId, agentId, {
       messageId,
       text,
-      ring: input.origin === 'call_turn' && text.trim() !== '',
+      ring: (input.origin === 'call_turn' || afterCall) && text.trim() !== '',
+      ...(input.urgency !== undefined && { urgency: input.urgency }),
       sessionRef: input.sessionRef,
       target: input.target,
     });
@@ -370,11 +462,54 @@ export class ThreadService {
         origin: input.origin,
         delivery,
         ...(why !== undefined && { why }),
+        ...(input.urgency !== undefined && { urgency: input.urgency, ring }),
         length: text.length,
       },
       'result_delivered',
     );
-    return { messageId, delivery, ...(why !== undefined && { why }), created: true };
+    return {
+      messageId,
+      delivery,
+      ...(why !== undefined && { why }),
+      ...(input.urgency !== undefined && { ring: ring ?? 'no' }),
+      created: true,
+    };
+  }
+
+  private async messageRing(userId: string, messageId: string): Promise<MessageRing> {
+    if (this.soonRings.has(messageId)) return 'later';
+    return (await this.options.ring?.messageRing(userId, messageId)) ?? 'no';
+  }
+
+  /** The owner read this chat up to `seq` on one of their phones: every phone stops ringing for it. */
+  async markRead(userId: string, agentId: string, seq: number): Promise<void> {
+    await this.options.store.markRead(userId, agentId, seq);
+    await this.settleMessageRings(userId, agentId);
+  }
+
+  /** Stops the rings about this chat's messages that the owner has seen, answered or deleted. */
+  private async settleMessageRings(userId: string, agentId: string): Promise<void> {
+    try {
+      await this.soonRings.endSettled(userId, agentId);
+      await this.options.ring?.endMessageRings(userId, agentId);
+    } catch {
+      /* What waits asks again before it rings. */
+    }
+  }
+
+  /** The owner started a call with this agent: its messages need no ring any more (ADR-073). */
+  callStarted(userId: string, agentId: string): void {
+    void this.endMessageRings(userId, agentId);
+  }
+
+  /** No message of this person's rings from now on, or none of one chat's. Never throws. */
+  async endMessageRings(userId: string, agentId?: string): Promise<void> {
+    try {
+      await this.soonRings.endAll(userId, agentId);
+      await this.options.ring?.endMessageRings(userId, agentId, true);
+    } catch {
+      /* A ring ends by itself after its 30 seconds. */
+    }
   }
 
   /** True when this person's chat with the agent is private. */
@@ -394,26 +529,34 @@ export class ThreadService {
       messageId: string;
       text: string | undefined;
       ring: boolean;
+      urgency?: MessageUrgency;
       sessionRef?: string;
       target: { connectorId?: string; localAgent?: string; agentName: string };
     },
-  ): Promise<{ delivery: 'ring' | 'push' | 'none'; why?: ConnectorDeliveryWhy }> {
+  ): Promise<{
+    delivery: 'ring' | 'push' | 'none';
+    why?: ConnectorDeliveryWhy;
+    ring?: MessageRing;
+  }> {
+    let ring: MessageRing = 'no';
     let delivery: 'ring' | 'push' | 'none' = 'none';
+    let pushed = false;
     if (this.options.hasLiveCallToAgent(userId, agentId)) return { delivery, why: 'on_call' };
     if (!this.options.ring) return { delivery };
+    const sentAt = Date.now();
     const settings = await this.options.ring.settings(userId);
     const sealedChat =
       input.text === undefined || (await this.options.store.isPrivate(userId, agentId));
-    if (input.ring && (settings.after_call_result ?? 'ring') === 'ring') {
-      const clean = (input.text ?? '')
-        .replace(/⟪[^⟫]*⟫/gu, '')
-        .replace(/\s+/gu, ' ')
-        .replace(/\s+([.!?])/gu, '$1')
-        .trim();
-      const end = /[.!?](?= |$)/u.exec(clean);
+    // A private chat's message says nothing about itself, its urgency included.
+    const urgency = sealedChat ? undefined : input.urgency;
+    // For work finished after a call, what the owner chose comes before what the agent asks.
+    const mayRing = !input.ring || (settings.after_call_result ?? 'ring') === 'ring';
+    const urgent = urgency === 'urgent' && mayRing;
+    const chatOpen = urgent && (await this.focused(userId, agentId));
+    if (urgency === undefined ? input.ring && mayRing : urgent && !chatOpen) {
       const reason = sealedChat
         ? PRIVATE_RING_REASON
-        : truncateRingText(sanitizeRingText(end ? clean.slice(0, end.index + 1) : clean), 140);
+        : firstSentence(input.text ?? '') || (urgency === undefined ? '' : FILES_ONLY_LINE);
       const result = await this.options.ring.ring({
         userId,
         agentId,
@@ -423,11 +566,51 @@ export class ThreadService {
         reason,
         messageId: input.messageId,
         ...(input.sessionRef && { sessionRef: input.sessionRef }),
+        ...(urgency !== undefined && { hold: true, untilSeen: true }),
       });
-      if ('invite' in result) delivery = 'ring';
+      if ('invite' in result) {
+        delivery = 'ring';
+        ring = 'now';
+      } else if (result.held !== undefined) ring = 'later';
+      // This agent's ring is this one: an older message of its does not ring as well.
+      if (urgency !== undefined && ring !== 'no') await this.soonRings.endAll(userId, agentId);
+    }
+    let later: FollowUp | undefined;
+    // An urgent message in a chat on screen rings only if the owner leaves it unread.
+    if ((urgency === 'soon' && mayRing) || chatOpen) {
+      const delayMs = chatOpen ? FOLLOW_UP_RECHECK_MS : (settings.soon_ring_after_s ?? 120) * 1000;
+      const wait: FollowUp = {
+        id: input.messageId,
+        userId,
+        agentId,
+        agentName: input.target.agentName,
+        line: firstSentence(input.text ?? '') || FILES_ONLY_LINE,
+        delayMs,
+        deadline: sentAt + Math.max(SOON_RING_GIVE_UP_MS, delayMs + SOON_RING_WINDOW_MS),
+        pending: async () =>
+          this.options.store.awaitsOwner(userId, agentId, input.messageId) &&
+          (await this.options.agents.get(userId, agentId)) !== undefined,
+        untilSeen: true,
+        notified: () => pushed,
+      };
+      // Never promise a ring that could not come.
+      const due = new Date(Math.max(Date.now(), this.soonRings.dueAt(wait)));
+      if (await this.options.ring.couldRingAt(userId, agentId, due)) {
+        later = wait;
+        ring = 'later';
+      }
     }
     if (delivery === 'none') {
-      if (await this.focused(userId, agentId)) return { delivery, why: 'chat_open' };
+      // Read while the ring was being asked for.
+      if (
+        urgency !== undefined &&
+        !this.options.store.awaitsOwner(userId, agentId, input.messageId)
+      )
+        return { delivery, ring: 'no' };
+      if (await this.focused(userId, agentId)) {
+        if (later) this.soonRings.start(later);
+        return { delivery, why: 'chat_open', ring };
+      }
       const attempted = await this.options.ring.pushMessage(userId, {
         type: 'cord.message',
         user_ref: userRef(userId),
@@ -437,11 +620,19 @@ export class ThreadService {
         preview: sealedChat
           ? PRIVATE_PUSH_TEXT
           : truncateRingText(sanitizeRingText((input.text ?? '').split('\n')[0] ?? ''), 120),
-        silent: ownerUnavailable(settings, this.options.ring.nowDate()) ? '1' : '0',
+        silent:
+          urgency === 'normal' || ownerUnavailable(settings, this.options.ring.nowDate())
+            ? '1'
+            : '0',
       });
-      if (attempted > 0) delivery = 'push';
+      if (attempted > 0) {
+        delivery = 'push';
+        pushed = true;
+      }
     }
-    return { delivery };
+    // Only now: the ring must know whether the message was notified.
+    if (later) this.soonRings.start(later);
+    return { delivery, ring };
   }
 
   /**
@@ -460,6 +651,8 @@ export class ThreadService {
       idempotencyKey: string;
       /** A background result that rings the phone (with the private reason). */
       ring?: boolean;
+      /** Answered, never obeyed: a private chat's message is announced as any other. */
+      urgency?: MessageUrgency;
       target: { connectorId?: string; localAgent?: string; agentName: string };
     },
   ): Promise<DeliveredResult> {
@@ -470,9 +663,11 @@ export class ThreadService {
       ...(input.fileIds && { attachmentIds: input.fileIds }),
     });
     const messageId = saved.message.id;
-    if (!saved.created) return { messageId, delivery: 'none', created: false };
+    const asked = input.urgency !== undefined;
+    if (!saved.created)
+      return { messageId, delivery: 'none', ...(asked && { ring: 'no' as const }), created: false };
     this.upsert(userId, saved.message);
-    const { delivery, why } = await this.announceResult(userId, agentId, {
+    const { delivery, why, ring } = await this.announceResult(userId, agentId, {
       messageId,
       text: undefined,
       ring: input.ring === true,
@@ -492,7 +687,13 @@ export class ThreadService {
       },
       'sealed_result_delivered',
     );
-    return { messageId, delivery, ...(why !== undefined && { why }), created: true };
+    return {
+      messageId,
+      delivery,
+      ...(why !== undefined && { why }),
+      ...(asked && { ring: ring ?? 'no' }),
+      created: true,
+    };
   }
 
   async recordRing(invite: {
@@ -539,6 +740,36 @@ export class ThreadService {
       },
       'android',
     );
+  }
+
+  /**
+   * A planned ring that did not come (ADR-081): a missed-call card that says why, and its
+   * notification. `text` is Twring's own.
+   */
+  async recordUnrungCall(
+    userId: string,
+    agentId: string,
+    agentName: string,
+    text: string,
+  ): Promise<void> {
+    const messageId = await this.recordRing({
+      user_id: userId,
+      agent_id: agentId,
+      id: newInviteId(),
+      reason: text,
+      status: 'missed',
+    });
+    const ring = this.options.ring;
+    if (!ring || (await this.focused(userId, agentId))) return;
+    await ring.pushMessage(userId, {
+      type: 'cord.message',
+      user_ref: userRef(userId),
+      agent_id: agentId,
+      agent_name: agentName,
+      message_id: messageId,
+      preview: (await this.options.store.isPrivate(userId, agentId)) ? PRIVATE_PUSH_TEXT : text,
+      silent: (await ring.wantsQuiet(userId)) ? '1' : '0',
+    });
   }
 
   /**
@@ -629,8 +860,10 @@ export class ThreadService {
     agent_name: string;
     status: string;
     message_id?: string;
+    notified?: boolean;
   }): Promise<void> {
     if (
+      invite.notified === true ||
       (invite.status !== 'declined' && invite.status !== 'missed') ||
       !invite.message_id ||
       !this.options.ring ||
@@ -670,7 +903,7 @@ export class ThreadService {
       const epoch = this.epoch;
       await this.settleAppMessages();
       await this.options.store.interruptInFlight();
-      await this.options.store.expirePendingApprovals();
+      await this.options.store.expirePendingCards();
       if (epoch !== this.epoch || this.timer) return;
       this.timer = setInterval(() => void this.sweep(), this.options.sweepIntervalMs ?? 5_000);
       this.timer.unref();
@@ -692,6 +925,8 @@ export class ThreadService {
       for (const timer of this.connectorApprovalTimers.values()) clearTimeout(timer);
       this.connectorApprovalTimers.clear();
       this.approvalRings.clear();
+      this.choices.clear();
+      this.soonRings.clear();
       this.approvalDetails.clear();
       for (const wake of [...this.connectorApprovalWaiters.values()].flatMap((set) => [...set]))
         wake();
@@ -873,6 +1108,37 @@ export class ThreadService {
       pending.deciding = undefined;
       throw error;
     }
+  }
+
+  /**
+   * The owner's answer to a question (ADR-074). It goes to the agent once, for the question it was
+   * given to: any later tap, from any phone, gets `choice_conflict` with the card as it is.
+   */
+  async answerChoice(
+    userId: string,
+    agentId: string,
+    messageId: string,
+    answer: ChoiceAnswer,
+  ): Promise<ThreadMessage> {
+    const current = await this.options.store.findMessageById(userId, agentId, messageId);
+    if (current?.kind !== 'choice') throw new ThreadServiceError('choice_not_found');
+    if (current.status !== 'pending') throw new ThreadServiceError('choice_conflict', current);
+    if (!choiceTakes(current, answer)) throw new ThreadServiceError('choice_invalid');
+    const run = this.running.get(keyOf(userId, agentId));
+    const { card, reached } = await this.choices.answer(run, messageId, answer);
+    if (reached && card) return card;
+    throw new ThreadServiceError(
+      'choice_conflict',
+      card ?? (await this.options.store.findMessageById(userId, agentId, messageId)) ?? current,
+    );
+  }
+
+  /** The agent's commands for the chat's `/` menu; none in a private chat or when switched off. */
+  async commands(userId: string, agentId: string): Promise<readonly AgentCommand[]> {
+    if (this.options.choices === false) return [];
+    const record = await this.options.agents.get(userId, agentId);
+    if (!record || (await this.options.store.isPrivate(userId, agentId))) return [];
+    return this.options.commands?.(record) ?? [];
   }
 
   /** A linked computer asks its owner to allow one action outside a call (ADR-047). */
@@ -1150,6 +1416,96 @@ export class ThreadService {
     return { tasks: await this.options.store.openTasks(userId, agentId) };
   }
 
+  /** Calls that ended after `since` and left jobs the agent was not asked about (ADR-084). */
+  callsLeftOpen(
+    since: Date,
+  ): { userId: string; agentId: string; callId: string; endedAt: string }[] {
+    return this.options.store.callsLeftOpen(since);
+  }
+
+  /** How many jobs of these calls the agent still has in hand and was not asked about (ADR-084). */
+  openAfterCall(userId: string, agentId: string, callIds: readonly string[]): number | 'private' {
+    const open = this.options.store.openAfterCall(userId, agentId, callIds);
+    return open.private ? 'private' : open.titles.length;
+  }
+
+  /**
+   * Gives the agent the jobs these calls left open, as one message from Twring in the chat (ADR-084).
+   * It then runs as a typed turn. `wanted` is asked last: false when something newer took over.
+   * Everything from there to the stored message happens at once, so no call, deletion or second
+   * request can come in between.
+   */
+  async sendAfterCall(
+    userId: string,
+    agentId: string,
+    callIds: readonly string[],
+    wanted: () => boolean,
+  ): Promise<AfterCallSent> {
+    return this.inSendOrder(userId, agentId, async () => {
+      const { store } = this.options;
+      const record = await this.options.agents.get(userId, agentId);
+      if (!record || record.protocol === 'mcp-app') return { kind: 'none' };
+      const canStart = await this.canStart(userId, agentId, record);
+      if (!wanted()) return { kind: 'moved_on' };
+      if (this.options.hasLiveCallToAgent(userId, agentId)) return { kind: 'on_call' };
+      if (this.options.agentStatus(userId, record) !== 'online') return { kind: 'offline' };
+      const open = store.openAfterCall(userId, agentId, callIds);
+      if (open.private) return { kind: 'private' };
+      const count = open.titles.length;
+      if (count === 0) return { kind: 'none' };
+      const ready = canStart && !this.running.has(keyOf(userId, agentId));
+      const message = store.appendAfterCall(userId, agentId, {
+        clientId: afterCallClientId(open.callIds),
+        text: afterCallText(open.titles),
+        status: ready ? 'sent' : 'queued',
+        callIds: open.callIds,
+      });
+      if (!message) return { kind: 'none' };
+      this.upsert(userId, message);
+      if (ready) this.launch(userId, agentId, record, message);
+      return { kind: 'sent', count };
+    });
+  }
+
+  /** The jobs of a call are done: the owner hears of it as of work finished after a call. */
+  private async announceAfterCall(
+    userId: string,
+    record: AgentRecord,
+    message: ThreadMessage,
+  ): Promise<void> {
+    if (message.kind !== 'agent_text') return;
+    try {
+      const endpoint = parseConnectorEndpoint(record.endpoint_url);
+      await this.announceResult(userId, record.id, {
+        messageId: message.id,
+        text: message.text,
+        ring: message.text.trim() !== '',
+        target: { agentName: record.name, ...endpoint },
+      });
+    } catch {
+      /* The answer is in the chat. */
+    }
+  }
+
+  /** The jobs of a call failed: a quiet message, never a ring. */
+  private async noteAfterCallFailed(
+    userId: string,
+    record: AgentRecord,
+    messageId: string,
+  ): Promise<void> {
+    try {
+      await this.deliverResult(userId, record.id, {
+        text: AFTER_CALL_FAILED_TEXT,
+        origin: 'agent',
+        urgency: 'normal',
+        idempotencyKey: `after-call-failed:${messageId}`,
+        target: { agentName: record.name },
+      });
+    } catch {
+      /* The message itself shows that it failed. */
+    }
+  }
+
   /** The owner takes a task off the list. The agent is not told, and its work goes on. */
   async removeTask(userId: string, agentId: string, taskId: string): Promise<boolean> {
     if (!(await this.options.store.removeTask(userId, agentId, taskId))) return false;
@@ -1171,6 +1527,8 @@ export class ThreadService {
   private async endAllAsking(userId: string, agentId?: string): Promise<void> {
     this.approvalDetails.forgetAll(userId, agentId);
     await this.approvalRings.endAll(userId, agentId);
+    await this.choices.endRings(userId, agentId);
+    await this.endMessageRings(userId, agentId);
   }
 
   /** A new approval card, from a typed turn or a computer: a notification now, a ring later. */
@@ -1181,7 +1539,7 @@ export class ThreadService {
     message: ThreadMessage,
   ): void {
     if (message.kind !== 'approval') return;
-    void this.notifyApproval(userId, agentId, agentName, message);
+    void this.notifyCard(userId, agentId, agentName, message.id, approvalLine(message.title));
     this.approvalRings.start(userId, agentId, agentName, message);
   }
 
@@ -1271,6 +1629,20 @@ export class ThreadService {
       serverReadable?: true;
     },
   ): Promise<{ message: ThreadMessage; created: boolean }> {
+    // Written while this question waited, even if a tap ends it before the message is stored.
+    const run = this.running.get(keyOf(userId, agentId));
+    const question = this.choices.waiting(run);
+    return this.inSendOrder(userId, agentId, () =>
+      this.sendUnlocked(userId, agentId, input, run && question && { run, question }),
+    );
+  }
+
+  /** One message of a chat at a time. */
+  private async inSendOrder<T>(
+    userId: string,
+    agentId: string,
+    send: () => Promise<T>,
+  ): Promise<T> {
     const key = keyOf(userId, agentId);
     const prior = this.sendLocks.get(key);
     let release!: () => void;
@@ -1280,7 +1652,7 @@ export class ThreadService {
     this.sendLocks.set(key, current);
     await prior;
     try {
-      return await this.sendUnlocked(userId, agentId, input);
+      return await send();
     } finally {
       if (this.sendLocks.get(key) === current) this.sendLocks.delete(key);
       release();
@@ -1298,6 +1670,7 @@ export class ThreadService {
       replyTo?: string;
       serverReadable?: true;
     },
+    seen?: { run: Running; question: ChoiceCard },
   ): Promise<{ message: ThreadMessage; created: boolean }> {
     const record = await this.options.agents.get(userId, agentId);
     if (!record) throw new ThreadServiceError('agent_not_found');
@@ -1343,13 +1716,28 @@ export class ThreadService {
       input.replyTo === undefined &&
       this.controlSlot(userId, agentId) &&
       this.takesCommand(joined, agentId, record, input.text);
+    // What is written while a question waits is its answer when it can be one (ADR-074).
+    const answerTo = (asked: ChoiceCard | undefined) =>
+      asked !== undefined &&
+      input.attachmentIds === undefined &&
+      // A quoted message is about that message.
+      input.replyTo === undefined &&
+      commandOf(input.text) === undefined
+        ? typedChoiceAnswer(asked, input.text)
+        : undefined;
+    const open = control ? undefined : this.choices.waiting(joined);
+    // Words written during one question never go to a later one.
+    const waiting = seen && open?.id !== seen.question.id ? undefined : open;
+    const answerToSeen = control ? undefined : answerTo(seen?.question);
+    const answer = answerToSeen ?? answerTo(waiting);
+    const asked = answerToSeen ? seen : waiting && joined && { run: joined, question: waiting };
     let result: { message: ThreadMessage; created: boolean };
     try {
       result = await this.options.store.appendUserMessage(userId, agentId, {
         ...input,
         // An AI app reads its mailbox (check_replies) and never runs a turn here: the message is
         // delivered, shown as Sent, never as Working (finding 8).
-        status: mcpApp ? 'answered' : ready || control ? 'sent' : 'queued',
+        status: mcpApp ? 'answered' : ready || control || answer ? 'sent' : 'queued',
       });
     } catch (error) {
       if (error instanceof ThreadStoreError && error.code === 'queue_full')
@@ -1361,6 +1749,9 @@ export class ThreadService {
       throw error;
     }
     if (!result.created) return result;
+    // The owner answered in the chat (ADR-073).
+    void this.settleMessageRings(userId, agentId);
+    if (asked) return this.sendDuringQuestion(asked.run, asked.question.id, answer, result);
     if (control) {
       // Nothing may run between this check and the launch: it is a control turn or a queued
       // message, never both.
@@ -1390,6 +1781,41 @@ export class ThreadService {
     this.upsert(userId, result.message);
     if (ready) this.launch(userId, agentId, record, result.message);
     return result;
+  }
+
+  /**
+   * A message written while a question waited. An answer goes to that question; anything else means
+   * the owner moved on, so the agent stops waiting and the message follows as usual.
+   */
+  private async sendDuringQuestion(
+    joined: Running,
+    questionId: string,
+    answer: ChoiceAnswer | undefined,
+    result: { message: ThreadMessage; created: boolean },
+  ): Promise<{ message: ThreadMessage; created: boolean }> {
+    const { userId } = joined;
+    const { id } = result.message;
+    if (answer === undefined) {
+      this.upsert(userId, result.message);
+      await this.choices.withdraw(joined, questionId).catch(() => undefined);
+      return result;
+    }
+    const { reached, card } = await this.choices
+      .answer(joined, questionId, answer)
+      .catch(() => ({ reached: false, card: undefined }));
+    // Another answer was first: a number or a label meant only that question, so it goes nowhere else.
+    // Other words, or a question that ended without an answer: an ordinary message after all.
+    const done = reached || (card?.status === 'answered' && answer.option_ids.length > 0);
+    const message =
+      (await this.options.store.updateUserMessage(userId, id, {
+        status: done ? 'answered' : 'queued',
+        from: ['sent'],
+      })) ?? result.message;
+    if (done) joined.commanded = true;
+    this.upsert(userId, message);
+    if (done) this.resendProgress(joined);
+    else void this.sweep();
+    return { message, created: true };
   }
 
   /**
@@ -1476,6 +1902,7 @@ export class ThreadService {
         throw error;
       }
       if (!result.created) return result;
+      void this.settleMessageRings(userId, agentId);
       if (ready && !this.options.privateChats?.deliver(record, result.message.id, input.sealed)) {
         // The computer went away between the check and the send: it waits for the next sweep.
         const queued = await this.options.store.updateUserMessage(userId, result.message.id, {
@@ -1947,6 +2374,7 @@ export class ThreadService {
   }
 
   async deleteAgent(userId: string, agentId: string): Promise<number> {
+    this.options.chatGone?.(userId, agentId);
     // Before the chat goes: a stopped ring leaves a card in it.
     await this.endAllAsking(userId, agentId);
     this.discard(userId, agentId);
@@ -1958,6 +2386,7 @@ export class ThreadService {
   }
 
   async deleteAllForUser(userId: string): Promise<number> {
+    this.options.chatGone?.(userId);
     // Before the chat goes: a stopped ring leaves a card in it.
     await this.endAllAsking(userId);
     this.heldTranscripts.deleteFor(userId);
@@ -1974,10 +2403,13 @@ export class ThreadService {
    * Idempotent: a message that is already gone (or never was in this thread) is a success.
    */
   async deleteMessage(userId: string, agentId: string, messageId: string): Promise<void> {
+    // A question the owner removes while it waits gets no answer: the agent is told.
+    await this.choices.withdraw(this.running.get(keyOf(userId, agentId)), messageId);
     const deleted = await this.options.store.deleteMessage(userId, agentId, messageId);
     if (deleted.result === 'in_progress') throw new ThreadServiceError('message_in_progress');
     if (deleted.result === 'missing') return;
     this.endAsking(messageId);
+    void this.settleMessageRings(userId, agentId);
     await this.options.files?.deleteBlobs(deleted.fileIds);
     this.options.notify(userId, {
       type: 'message.deleted',
@@ -1995,7 +2427,27 @@ export class ThreadService {
     );
   }
 
+  /**
+   * Stars a message, or takes the star off (ADR-076). The person's other phones hear of it on the
+   * socket and nowhere else: no push, no ring, nothing unread. A repeat changes and sends nothing.
+   */
+  star(userId: string, agentId: string, messageId: string, on: boolean): ThreadMessage {
+    const saved = this.options.store.setStar(userId, agentId, messageId, on);
+    if (!('message' in saved))
+      throw new ThreadServiceError(
+        saved.result === 'missing' ? 'message_not_found' : 'not_starrable',
+      );
+    if (saved.result === 'changed')
+      this.options.notify(
+        userId,
+        { type: 'message.upserted', message: saved.message },
+        STARS_FEATURE,
+      );
+    return saved.message;
+  }
+
   async clear(userId: string, agentId: string): Promise<number> {
+    this.options.chatGone?.(userId, agentId);
     // Before the chat goes: a stopped ring leaves a card in it.
     await this.endAllAsking(userId, agentId);
     this.discard(userId, agentId);
@@ -2075,6 +2527,7 @@ export class ThreadService {
       timedOut: false,
       requeued: false,
       longApprovals: false,
+      choices: false,
     };
   }
 
@@ -2164,6 +2617,7 @@ export class ThreadService {
     // Fetches and accepted ids both count: an agent cannot make Twring fetch more than five urls.
     let fileAttempts = 0;
     let fileFailure: string | undefined;
+    let fileRefusal: string | undefined;
     let cut = false;
     // The hang-up marker is for calls; a chat never shows it and it ends nothing here.
     let markerCarry = '';
@@ -2183,6 +2637,8 @@ export class ThreadService {
     let status: UserMessageStatus = 'failed';
     let errorCode: string | undefined;
     let sent = false;
+    /** The line to the agent broke during the turn: it may well go on, and deliver its result later. */
+    let lineLost = false;
     let progressTimer: ReturnType<typeof setTimeout> | undefined;
     let lastProgress = 0;
     let progressPending = false;
@@ -2255,6 +2711,17 @@ export class ThreadService {
       if (updated && !run.discarded) this.upsert(userId, updated);
       // Deleted before its turn began: nothing is left to send.
       if (!updated || run.discarded || run.stopped) return;
+      // A computer from before Word and Excel files drops the whole turn without a word, so it is
+      // never sent there. Offline, the message waits below and is checked when the computer is back.
+      if (
+        message.attachments?.some((file) => isOfficeMime(file.mime_type)) === true &&
+        record.protocol === 'cord-connector' &&
+        this.options.agentStatus(userId, record) === 'online' &&
+        this.options.computerSupports?.(record, OFFICE_FILES_FEATURE) !== true
+      ) {
+        errorCode = 'computer_files_update';
+        return;
+      }
       const adapterPromise = this.options.agentFactory(userId, record, run.control)(message.id);
       void adapterPromise.then(
         (adapter) => {
@@ -2294,14 +2761,21 @@ export class ThreadService {
           (file) =>
             `[Attached: ${file.name} (${fileLabels[file.mime_type]}, ${fileSize(file.size_bytes)})]`,
         ),
+        message.auto === 'after_call' ? `\n${AFTER_CALL_NOTE}` : '',
       ]
         .filter(Boolean)
         .join('\n');
-      run.longApprovals =
-        !run.control &&
-        this.options.computerSupports?.(record, APPROVAL_DETAIL_FEATURE) === true &&
-        this.options.store.appHas(userId, APPROVAL_DETAIL_FEATURE) &&
-        !(await this.options.store.isPrivate(userId, agentId));
+      const shown =
+        run.control || (await this.options.store.isPrivate(userId, agentId))
+          ? []
+          : [APPROVAL_DETAIL_FEATURE, ...(this.options.choices === false ? [] : [CHOICES_FEATURE])];
+      const appFeatures = shown.filter(
+        (feature) =>
+          this.options.computerSupports?.(record, feature) === true &&
+          this.options.store.appHas(userId, feature),
+      );
+      run.longApprovals = appFeatures.includes(APPROVAL_DETAIL_FEATURE);
+      run.choices = appFeatures.includes(CHOICES_FEATURE);
       if (run.stopped || run.discarded) return;
       // From this point the adapter may have handed the turn to the agent, even if it throws.
       sent = true;
@@ -2321,25 +2795,34 @@ export class ThreadService {
           committedAt: at,
           surface: 'text',
           ...(run.control && { delivery: 'control' as const }),
-          ...(run.longApprovals && { appFeatures: [APPROVAL_DETAIL_FEATURE] }),
+          ...(appFeatures.length && { appFeatures }),
         },
         run.controller.signal,
       );
       const events = stream[Symbol.asyncIterator]();
       const deadline = started + (run.control ? this.timeouts.controlMs : this.timeouts.totalMs);
       let first = true;
+      let coming: Promise<IteratorResult<AgentEvent>> | undefined;
       while (true) {
+        const question = this.choices.waiting(run);
+        const over = this.choices.whenOver(run)?.then(() => undefined);
+        coming ??= events.next();
         const next = await timed(
-          events.next(),
+          over ? Promise.race([coming, over]) : coming,
           Math.min(
             first
               ? this.timeouts.firstEventMs
               : run.approval
                 ? this.timeouts.totalMs
-                : this.timeouts.idleMs,
+                : // While a question waits the agent says nothing; after it, the usual silence.
+                  this.timeouts.idleMs +
+                  (question ? Math.max(0, Date.parse(question.expires_at) - Date.now()) : 0),
             Math.max(0, deadline - Date.now()),
           ),
         );
+        // The question is over: the same event is waited for, with the usual silence from now.
+        if (next === undefined) continue;
+        coming = undefined;
         if (next.done) break;
         first = false;
         const event = next.value;
@@ -2353,6 +2836,7 @@ export class ThreadService {
             );
             continue;
           }
+          fileRefusal = undefined;
           try {
             if (!this.options.files) throw new FetchAgentFileError('blocked');
             if (event.file_id) {
@@ -2377,8 +2861,15 @@ export class ThreadService {
               const fetched = await fetchAgentFile(event.url, run.controller.signal, {
                 env: this.options.fileFetchEnv ?? 'production',
               });
-              const type = sniffFile(fetched.bytes, fetched.contentType, event.name);
-              if (!type) throw new FetchAgentFileError('blocked');
+              const { type, refusal } = this.options.files.check(
+                fetched.bytes,
+                fetched.contentType,
+                event.name,
+              );
+              if (refusal !== undefined) {
+                fileRefusal = refusal;
+                throw new FetchAgentFileError('blocked');
+              }
               const saved = await this.options.files.upload({
                 userId,
                 agentId,
@@ -2406,7 +2897,7 @@ export class ThreadService {
                 ? "A file couldn't be saved: storage is full."
                 : code === 'files_daily_limit'
                   ? "A file couldn't be saved: the daily file limit is reached."
-                  : "A file couldn't be saved.";
+                  : `A file couldn't be saved.${fileRefusal === undefined ? '' : ` ${fileRefusal}`}`;
           }
           continue;
         }
@@ -2484,6 +2975,10 @@ export class ThreadService {
           }
         } else if (event.type === 'approval.resolved') {
           await this.resolveApproval(run, agentId, event);
+        } else if (event.type === 'choice.required') {
+          await this.choices.ask(run, agentId, record.name, event, run.choices, deadline);
+        } else if (event.type === 'choice.resolved') {
+          await this.choices.resolved(run, agentId, event);
         } else if (event.type === 'error') {
           errorCode = event.code;
         } else if (event.type === 'done') {
@@ -2506,11 +3001,16 @@ export class ThreadService {
       ) {
         status = 'queued';
         run.requeued = true;
-      } else errorCode = isAdapterError(error) ? error.code : 'agent_failed';
+      } else {
+        errorCode = isAdapterError(error) ? error.code : 'agent_failed';
+        lineLost = sent && isAdapterError(error);
+      }
     } finally {
       run.open = false;
       run.progress = undefined;
       await this.expireApproval(run, agentId);
+      // A store that fails here leaves the card to the next start(), which expires it.
+      await this.choices.end(run).catch(() => undefined);
       clearTimeout(progressTimer);
       if (progressPending && !run.discarded && !run.stopped)
         this.options.notify(userId, progressFrame());
@@ -2541,7 +3041,10 @@ export class ThreadService {
             });
             this.upsert(userId, saved);
             // The owner may have left the chat while the agent worked: tell them, as for a result.
-            if (status === 'answered') void this.notifyReply(userId, agentId, record.name, saved);
+            if (status === 'answered' && message.auto === 'after_call')
+              void this.announceAfterCall(userId, record, saved);
+            else if (status === 'answered')
+              void this.notifyReply(userId, agentId, record.name, saved);
           } catch {
             // The reply could not be saved: say so rather than report an answer that is not there.
             if (status === 'answered') {
@@ -2559,6 +3062,9 @@ export class ThreadService {
         } catch {
           // Left as is; the next start() marks anything still in flight as interrupted.
         }
+        // Not when only the line broke: the person would ask again for work that still goes on.
+        if (status === 'failed' && !lineLost && message.auto === 'after_call')
+          void this.noteAfterCallFailed(userId, record, message.id);
         // The command's own messages must not take the running turn's Working line and Stop away.
         if (run.control) this.resendProgress(run);
       }
@@ -2585,14 +3091,16 @@ export class ThreadService {
     }
   }
 
-  private async notifyApproval(
+  /** A message notification for a card that waits for the owner, unless that chat is on screen. */
+  private async notifyCard(
     userId: string,
     agentId: string,
     agentName: string,
-    message: ThreadMessage,
+    messageId: string,
+    line: string,
   ): Promise<void> {
     const ring = this.options.ring;
-    if (!ring || message.kind !== 'approval' || (await this.focused(userId, agentId))) return;
+    if (!ring || (await this.focused(userId, agentId))) return;
     try {
       const settings = await ring.settings(userId);
       await ring.pushMessage(userId, {
@@ -2600,10 +3108,8 @@ export class ThreadService {
         user_ref: userRef(userId),
         agent_id: agentId,
         agent_name: agentName,
-        message_id: message.id,
-        preview: (await this.options.store.isPrivate(userId, agentId))
-          ? PRIVATE_PUSH_TEXT
-          : approvalLine(message.title),
+        message_id: messageId,
+        preview: (await this.options.store.isPrivate(userId, agentId)) ? PRIVATE_PUSH_TEXT : line,
         silent: ownerUnavailable(settings, ring.nowDate()) ? '1' : '0',
       });
     } catch {

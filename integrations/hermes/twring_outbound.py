@@ -151,13 +151,14 @@ def _why(error: Exception) -> str:
     return getattr(error, "code", None) or "failed"
 
 
-def send_message(text: str, file: Optional[str] = None) -> dict[str, Any]:
+def send_message(text: str, file: Optional[str] = None, urgency: Optional[str] = None) -> dict[str, Any]:
     """Posts `text`, with the file at the path `file` if given, to the owner's Hermes chat in Twring
     (a push, no ring). Never raises. A file that cannot be sent stops the message too, and `say`
     tells why in plain words: Hermes decides what to do instead. While the owner has files off the
     file is not looked at, the words go with a line saying so, and `file` is `not_sent`.
     `push` `none` with `why` `on_call` or `chat_open` means no notification was needed: the owner is
-    on a call with Hermes or reading its chat, and the message is there."""
+    on a call with Hermes or reading its chat, and the message is there. With an `urgency`, `ring`
+    says what the phone does: `now`, `later` or `no`; an older server says nothing."""
     body = str(text or "").strip()
     if not body:
         return {"delivered": "none", "why": "empty"}
@@ -170,30 +171,34 @@ def send_message(text: str, file: Optional[str] = None) -> dict[str, Any]:
         file, body, extra = None, f"{body}\n\n{FILES_OFF_LINE}", {"file": "not_sent", "file_why": "files_off"}
     try:
         if file is None:
-            delivery, why = _run(lambda http: post_message_delivery(http, server, token, body))
+            delivery, why, ring = _run(lambda http: post_message_delivery(http, server, token, body, urgency=urgency))
         else:
-            delivery, why = _send_with_file(server, token, body, file)
+            delivery, why, ring = _send_with_file(server, token, body, file, urgency)
     except FileRefused as refused:
-        return {"delivered": "none", "why": refused.code, "say": not_sent_line(file or "", refused.code)}
+        return {"delivered": "none", "why": refused.code, "say": not_sent_line(file or "", refused.code, refused.said)}
     except Exception as error:
         logger.debug("Twring: message not delivered (%s)", _why(error))
         return {"delivered": "none", "why": _why(error)}
+    if ring is not None:
+        extra["ring"] = ring
     if why is not None:
         return {"delivered": "chat", "push": delivery, "why": why, **extra}
     return {"delivered": "chat", "push": delivery, **extra}
 
 
-def _send_with_file(server: str, token: str, text: str, path: str) -> tuple[str, Optional[str]]:
+def _send_with_file(
+    server: str, token: str, text: str, path: str, urgency: Optional[str] = None
+) -> tuple[str, Optional[str], Optional[str]]:
     # Read on this thread: Hermes's path check follows the profile this thread runs for.
     name, mime_type, data = read_outbound(path)
     delivery = uuid.uuid4()
 
-    async def upload_then_post(http: httpx.AsyncClient) -> tuple[str, Optional[str]]:
+    async def upload_then_post(http: httpx.AsyncClient) -> tuple[str, Optional[str], Optional[str]]:
         file = await upload_file(
             http, server, token, name=name, mime_type=mime_type, data=data, client_id=str(delivery)
         )
-        posted, _ = await post_files(http, server, token, text, [file], delivery=delivery)
-        return posted.delivery, posted.why
+        posted, _ = await post_files(http, server, token, text, [file], delivery=delivery, urgency=urgency)
+        return posted.delivery, posted.why, posted.ring
 
     return _run(upload_then_post, wait_s=FILE_TIMEOUT_S + HTTP_TIMEOUT_S * 3)
 

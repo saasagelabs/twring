@@ -1,11 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
 import {
+  AFTER_CALL_JOBS_FEATURE,
   APPROVAL_DETAIL_FEATURE,
   APPROVAL_HOLD_MS,
   base64urlDecode,
   base64urlEncode,
   fileAad,
+  isOfficeMime,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_FILE_BYTES,
   MAX_QUOTE_CHARS,
@@ -16,6 +18,7 @@ import {
   MAX_STORED_AGENT_MESSAGE_CHARS,
   newFileKey,
   newMessageKey,
+  OFFICE_FILES_FEATURE,
   sealFile,
   SCOPED_SESSIONS_FEATURE,
   DEVICES_CHANGED_FEATURE,
@@ -90,6 +93,10 @@ const TIME_FLUSH_CHUNKS = MAX_SEALED_REPLY_CHUNKS - 8;
 export const AGENT_FAILED_TEXT = 'Something went wrong on this computer. Try again.';
 export const SIGNED_OUT_TEXT =
   'Claude Code is signed out on this computer. Sign in to Claude Code there, then send your message again.';
+export const USAGE_LIMIT_TEXT = 'Your agent has reached its usage limit. Try again later.';
+export const PROVIDER_ERROR_TEXT = "Your agent's AI service had a problem. Try again in a moment.";
+export const NOT_STARTED_TEXT =
+  "Your agent didn't start on this computer. Check it there, then send your message again.";
 export const AGENT_MISSING_TEXT = 'This agent is not on this computer any more.';
 
 /** Messages that did not open, per sender device id per minute, that may cost a write or reply. */
@@ -126,8 +133,16 @@ export class FailureBudget {
   }
 }
 
+/** The server cannot check what a sealed one holds, so a private chat takes none (ADR-072). */
+export const PRIVATE_OFFICE_LINE = "Word and Excel files can't be sent in a private chat yet.";
+
 /** What every connector of this version supports, private chats or not. */
-const ALWAYS = [SCOPED_SESSIONS_FEATURE, APPROVAL_DETAIL_FEATURE] as const;
+const ALWAYS = [
+  SCOPED_SESSIONS_FEATURE,
+  OFFICE_FILES_FEATURE,
+  APPROVAL_DETAIL_FEATURE,
+  AFTER_CALL_JOBS_FEATURE,
+] as const;
 
 /**
  * What this computer says it supports: `ALWAYS`, and `sealed_chat` (and `sealed_cancel`, Stop for
@@ -205,6 +220,22 @@ export const SEQ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const
  * open never reaches the agent; the phone gets a sealed "could not open" notice instead. Logs
  * carry ids, counts and reasons only, never text or keys.
  */
+/** What the phone reads when the agent failed: Twring's words for its code, never the agent's. */
+function failedText(error: unknown): string {
+  switch (error instanceof LocalAgentError ? error.code : 'agent_failed') {
+    case 'agent_signed_out':
+      return SIGNED_OUT_TEXT;
+    case 'agent_usage_limit':
+      return USAGE_LIMIT_TEXT;
+    case 'agent_provider_error':
+      return PROVIDER_ERROR_TEXT;
+    case 'agent_unavailable':
+      return NOT_STARTED_TEXT;
+    default:
+      return AGENT_FAILED_TEXT;
+  }
+}
+
 export class PrivateChats {
   private seen: ReplayWindow | undefined;
   private readonly failures = new FailureBudget();
@@ -414,6 +445,7 @@ export class PrivateChats {
             controller.signal,
             {
               surface: 'text',
+              sealed: true,
               ...(opened !== undefined && opened.files.length > 0 && { files: opened.files }),
             },
           )) {
@@ -427,6 +459,7 @@ export class PrivateChats {
               else overflow.push(event.name);
               continue;
             }
+            // A `task` too: what a private chat asked for is never put on the server's work list.
             if (event.type !== 'text') continue;
             const room = MAX_STORED_AGENT_MESSAGE_CHARS - total;
             let text = event.text.slice(0, Math.max(0, room));
@@ -445,10 +478,7 @@ export class PrivateChats {
           // An agent that throws on its abort signal was stopped, not broken.
           if (!stopped.aborted) {
             this.options.log?.(`private turn ${frame.message_id} failed`);
-            const failed =
-              error instanceof LocalAgentError && error.code === 'agent_signed_out'
-                ? SIGNED_OUT_TEXT
-                : AGENT_FAILED_TEXT;
+            const failed = failedText(error);
             buffered += total === 0 ? failed : `\n\n${failed}`;
           }
         } finally {
@@ -504,6 +534,10 @@ export class PrivateChats {
     const aad = fileAad({ accountId: this.options.connectorId, agentId: frame.agent });
     for (const file of files) {
       const name = cleanName(file.name);
+      if (isOfficeMime(file.mimeType)) {
+        lines.push(`Could not send ${name}: ${PRIVATE_OFFICE_LINE}`);
+        continue;
+      }
       if (file.data.byteLength === 0) {
         lines.push(`Could not send ${name}: it is empty.`);
         continue;

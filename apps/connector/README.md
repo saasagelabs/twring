@@ -83,6 +83,29 @@ input and you have not responded at the computer within about 2 minutes (`--mess
 instead). `hooks install codex --on-turn-complete` does the same after each Codex turn. `hooks
 uninstall claude|codex` removes it.
 
+## The work list
+
+Your agent's page in the app shows what you asked it to do and where each job stands. Nothing to set
+up: when your Twring server supports it, the connector tells each of your agents to write a job on a
+line of its own in its reply, takes that line out again (it is never spoken or shown) and puts the
+job on the list (ADR-084). The line counts only with a short tag this computer keeps. If a
+job could not be saved, the agent is told at the start of its next turn, so it can write it down
+itself. Agents connected with `--command` or `--openai-url` are told with
+every turn, in a note after your words (`[Note from Twring, ...]`): a script that compares its whole
+input with fixed words should read the first line only. A command that just repeats its input is told
+no more. Nothing is put on the list from a private chat or for a team
+member on a shared computer.
+
+An agent you run yourself can use the `note_work` tool of `node twring-connect.mjs mcp`, or:
+
+```sh
+node twring-connect.mjs work "Update the docs"                       # a new job
+node twring-connect.mjs work "Update the docs" --state done --note "Merged."
+```
+
+States: `working`, `needs_you`, `done`, `stopped`. `--name` changes the job with the name the first
+answer gave. It prints whether the job was saved, and if not, why (exit code 1).
+
 ## Agents and their safe defaults
 
 The connector only carries your words in and the agent's own answer and activity out. It never runs

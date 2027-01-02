@@ -24,8 +24,8 @@ export const CALL_TIMEOUTS = {
   reconnectShownAfterMs: 2_000,
   /**
    * How long a lost connection may last, counted from the drop, before the call fails. The server
-   * holds a dropped caller about 40 to 50 s (LiveKit notices in 20 to 30 s, then the gateway's 20 s
-   * rejoin grace), so giving up sooner loses calls that could still come back.
+   * waits longer than this for a dropped caller (`callerRejoinGraceMs`, 50 s after LiveKit notices), so
+   * giving up sooner loses calls that could still come back.
    */
   reconnectBudgetMs: 45_000,
   /** Best-effort server hang-up during cleanup. */

@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { RELAY_CLOSE, RELAY_REFUSAL, type SealedPayload } from '@twring/contracts';
+import {
+  RELAY_CLOSE,
+  RELAY_REFUSAL,
+  WORK_LINE_FEATURE,
+  type SealedPayload,
+} from '@twring/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 
@@ -15,6 +20,7 @@ import { pairedFixture } from './e2e/test-fixtures';
 import { deleteConfigIfOwned, loadConfig, saveConfig, type ConnectorConfig } from './config';
 import { updateE2e } from './e2e/store';
 import { readStatus } from './service';
+import { workTag } from './task-markers';
 
 /** The real `cord-connect` process against a scripted gateway. */
 
@@ -81,8 +87,9 @@ const exists = (path: string) =>
   );
 
 describe('cord-connect', () => {
-  async function messageServer() {
+  async function messageServer(answer: object = {}) {
     const bodies: unknown[] = [];
+    const urgencies: unknown[] = [];
     const server = createServer((req, res) => {
       let body = '';
       req.setEncoding('utf8');
@@ -90,15 +97,34 @@ describe('cord-connect', () => {
         body += chunk;
       });
       req.on('end', () => {
-        bodies.push(JSON.parse(body) as unknown);
+        const upload = req.url?.includes('/uploads') === true;
+        if (!upload) {
+          bodies.push(JSON.parse(body) as unknown);
+          urgencies.push(req.headers['twring-urgency']);
+        }
         res.writeHead(201, { 'content-type': 'application/json' });
-        res.end('{}');
+        res.end(JSON.stringify(answer));
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-    return { url: `http://localhost:${(server.address() as AddressInfo).port}`, bodies };
+    const url = `http://localhost:${(server.address() as AddressInfo).port}`;
+    return { url, bodies, urgencies };
   }
+
+  it('message --urgency goes out as a header and says what the phone does', async () => {
+    const dir = await tempDir();
+    const gateway = await messageServer({ ring: 'later' });
+    await saveConfig(join(dir, 'config.json'), config(gateway.url, dir));
+    const sent = await runCli(dir, ['message', 'Look soon', '--urgency', 'soon']);
+    const wrong = await runCli(dir, ['message', 'Look', '--urgency', 'now']);
+    expect(sent.code).toBe(0);
+    expect(sent.stdout).toContain('rings once later');
+    expect(wrong.code).toBe(1);
+    expect(wrong.stdout).toContain('Use --urgency normal, soon or urgent.');
+    expect(gateway.bodies).toEqual([{ local_agent: 'echo', text: 'Look soon', origin: 'agent' }]);
+    expect(gateway.urgencies).toEqual(['soon']);
+  }, 30_000);
 
   it('sends message arguments and piped stdin', async () => {
     const dir = await tempDir();
@@ -613,6 +639,115 @@ describe('cord-connect', () => {
     expect(status?.agents).toEqual(['Echo']);
     // The pid file goes with the process.
     expect(await exists(join(dir, 'cord-connect.pid'))).toBe(false);
+  }, 30_000);
+
+  it('a job in an agent’s reply goes on the work list, and the agent hears when it did not', async () => {
+    const dir = await tempDir();
+    // An agent that answers with the words it got: also the note about the list, which nobody hears.
+    const script = join(dir, 'agent.mjs');
+    await writeFile(script, 'process.stdin.pipe(process.stdout);');
+    const posted: unknown[] = [];
+    const heard: string[] = [];
+    const http = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
+      req.on('end', () => {
+        if (req.method === 'GET') return void res.writeHead(503).end();
+        posted.push({ url: req.url, body: JSON.parse(body) as unknown });
+        res.writeHead(409, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 'tasks_full', message: 'Full.' } }));
+      });
+    });
+    const wss = new WebSocketServer({ server: http });
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise((resolve) => wss.close(() => http.close(() => resolve()))));
+    const server = `http://localhost:${(http.address() as AddressInfo).port}`;
+    const base = config(server, dir);
+    // The folder the connector below runs with.
+    const line = `⟪work ${workTag(dir)} docs working: Update the docs⟫`;
+    wss.on('connection', (ws) => {
+      const message = (body: object) =>
+        ws.send(JSON.stringify({ type: 'channel.message', channel: 'ch_1', message: body }));
+      const turn = (id: string, text: string) =>
+        message({
+          type: 'user.turn',
+          session_id: 's',
+          turn_id: id,
+          text,
+          started_at: 'x',
+          committed_at: 'x',
+        });
+      ws.on('message', (data: Buffer) => {
+        const frame = JSON.parse(data.toString('utf8')) as {
+          type: string;
+          message?: { type: string; turn_id?: string; delta?: string };
+        };
+        if (frame.type === 'connector.hello') {
+          ws.send(
+            JSON.stringify({
+              type: 'connector.ready',
+              protocol: 'cord-relay/1',
+              connector_id: CONNECTOR_ID,
+              name: 'Laptop',
+              features: [WORK_LINE_FEATURE],
+            }),
+          );
+          ws.send(JSON.stringify({ type: 'channel.open', channel: 'ch_1', agent: 'echo' }));
+          message({
+            type: 'session.hello',
+            protocol: 'cord-agent/1',
+            session_id: 's',
+            call_id: 'call_1',
+            capabilities_requested: [],
+          });
+          turn('t1', `On it.\n${line}`);
+        }
+        if (frame.message?.delta !== undefined) heard.push(frame.message.delta);
+        if (frame.message?.type !== 'done') return;
+        // The refusal is on its way back to the connector: give it a moment.
+        if (frame.message.turn_id === 't1') setTimeout(() => turn('t2', 'What is next?'), 500);
+        else ws.close(RELAY_CLOSE.replaced, 'bye');
+      });
+    });
+    await saveConfig(join(dir, 'config.json'), {
+      ...base,
+      agents: [{ ...base.agents[0]!, command: process.execPath, args: [script] }],
+    });
+    const { stdout, stderr } = await runCli(dir);
+    expect(posted).toEqual([
+      {
+        url: '/v1/connectors/tasks',
+        body: {
+          local_agent: 'echo',
+          key: 'a.docs',
+          state: 'working',
+          title: 'Update the docs',
+          source: 'call_1',
+        },
+      },
+    ]);
+    expect(heard.join('')).toBe(
+      'On it.\n\n[Twring could not put "Update the docs" on the work list. Write it in twring-requests.md instead.]\nWhat is next?',
+    );
+    expect(stdout).toContain('a job was not saved (tasks_full)');
+    expect(stdout).toContain('echo repeats what it reads');
+    expect(stdout + stderr).not.toContain('Update the docs');
+  }, 30_000);
+
+  it('work writes a job down and says so, or why not', async () => {
+    const dir = await tempDir();
+    const list = await messageServer({ key: 'k', state: 'done', created: true });
+    await saveConfig(join(dir, 'config.json'), config(list.url, dir));
+    const done = await runCli(dir, ['work', 'Docs', '--state', 'done', '--note', 'Merged.']);
+    expect(done).toMatchObject({ code: 0 });
+    expect(done.stdout).toContain('Saved on the work list as t-');
+    expect(list.bodies).toEqual([
+      expect.objectContaining({ title: 'Docs', state: 'done', note: 'Merged.' }),
+    ]);
+    const wrong = await runCli(dir, ['work', 'Docs', '--state', 'finished']);
+    expect(wrong).toMatchObject({ code: 1 });
+    expect(wrong.stdout).toContain('Not saved');
+    expect(list.bodies).toHaveLength(1);
   }, 30_000);
 
   it('an old pairing being revoked never deletes a newer one', async () => {

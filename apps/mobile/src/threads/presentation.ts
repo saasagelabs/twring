@@ -1,4 +1,11 @@
-import type { Agent, ThreadMessage, ThreadSummary, UserMessageStatus } from '@twring/contracts';
+import {
+  choiceAnswerText,
+  type Agent,
+  type ThreadMessage,
+  type ThreadSummary,
+  type UserMessageStatus,
+} from '@twring/contracts';
+import { afterCallJobs, isFromTwring } from './after-call';
 import { filesPreview } from './files';
 
 export function callDuration(seconds: number): string {
@@ -48,7 +55,10 @@ export function rowLine(
   }
   return {
     text: rowSecondLine(message, opened),
-    tone: message?.kind === 'approval' && message.status === 'pending' ? 'accent' : 'normal',
+    tone:
+      (message?.kind === 'approval' || message?.kind === 'choice') && message.status === 'pending'
+        ? 'accent'
+        : 'normal',
   };
 }
 
@@ -63,6 +73,7 @@ export function rowSecondLine(message: ThreadMessage | null | undefined, opened?
   if (message.kind === 'user_text') {
     if (!message.text && message.attachments?.length) return filesPreview(message.attachments);
     if (message.status === 'sent' || message.status === 'working') return 'Working…';
+    if (isFromTwring(message)) return `Twring: start ${afterCallJobs(message.text)}`;
     return `You: ${message.text}`;
   }
   if (message.kind === 'agent_text')
@@ -74,6 +85,10 @@ export function rowSecondLine(message: ThreadMessage | null | undefined, opened?
       denied: 'Denied',
       expired: 'Expired: denied',
     }[message.status];
+  if (message.kind === 'choice')
+    return message.answer
+      ? `You: ${choiceAnswerText(message, message.answer)}`
+      : message.question.replace(/\s+/g, ' ');
   if (message.kind === 'call' || message.kind === 'ring') return rowLine(message).text;
   if (message.kind === 'notice' && message.code === 'new_session') return 'New conversation';
   return 'Say hello, or call.';
@@ -187,8 +202,15 @@ const KNOWN_ERRORS: Record<string, string> = {
   rate_limited: 'too many messages',
   agent_error: 'the agent could not reply',
   agent_failed: 'the agent could not reply',
+  // Also read by someone the agent is shared with: never "your computer".
+  agent_signed_out: "the agent isn't signed in on its computer. Sign in there, then send again.",
+  agent_unavailable: "the agent didn't start on its computer.",
+  agent_usage_limit: 'your agent has reached its usage limit. Try again later.',
+  agent_provider_error: "your agent's AI service had a problem. Try again in a moment.",
   file_missing: 'this file is no longer on your phone. Attach it again.',
   voice_missing: 'this recording is no longer on your phone. Record it again.',
+  voice_note_empty:
+    'no words were heard in this voice note. Record it again, or check Language you speak in Settings.',
   private_files: "photos and files can't be sent in a private chat yet.",
   private_thread: 'this chat is private. Record the voice note again.',
   private_unsent: 'the app closed before this was sent. Send it again.',
@@ -198,7 +220,10 @@ const KNOWN_ERRORS: Record<string, string> = {
   too_long: 'this message is too long. Shorten it and send again.',
   seal_failed: "Twring couldn't make this message private. Try again.",
   file_too_large: 'this file is over 10 MB. Send a smaller one.',
-  unsupported_file_type: 'Twring can send photos, PDFs and text files. This file is another type.',
+  private_office_file: "Word and Excel files can't be sent in a private chat yet.",
+  computer_files_update: 'update Twring on your computer to send Word and Excel files.',
+  unsupported_file_type:
+    'Twring can send photos, PDFs, Word, Excel and text files. This file is another type.',
 };
 
 export type TextSegment =
@@ -236,6 +261,39 @@ export function segmentText(input: string): TextSegment[] {
   }
   if (cursor < input.length) result.push({ kind: 'text', value: input.slice(cursor) });
   return result;
+}
+
+/** What a part shows. The line break before a closing fence is no line of the code. */
+export function shownText(part: TextSegment): string {
+  if (part.kind === 'code') return part.value.replace(/\n$/, '');
+  return part.kind === 'link' ? (part.label ?? part.value) : part.value;
+}
+
+/**
+ * A message as blocks to draw one under the other: runs of text, and code blocks alone. The line
+ * break on either side of a code block is the block's own edge, not an empty line.
+ */
+export function messageBlocks(input: string): TextSegment[][] {
+  const blocks: TextSegment[][] = [];
+  const parts = segmentText(input.replace(/\r\n/g, '\n').trimEnd());
+  parts.forEach((part, index) => {
+    if (part.kind === 'code') {
+      blocks.push([part]);
+      return;
+    }
+    let shown = part;
+    if (part.kind === 'text') {
+      let { value } = part;
+      if (parts[index - 1]?.kind === 'code') value = value.replace(/^\n/, '');
+      if (parts[index + 1]?.kind === 'code') value = value.replace(/\n$/, '');
+      if (value === '') return;
+      shown = { ...part, value };
+    }
+    const block = blocks.at(-1);
+    if (block === undefined || parts[index - 1]?.kind === 'code') blocks.push([shown]);
+    else block.push(shown);
+  });
+  return blocks;
 }
 
 const OPENERS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };

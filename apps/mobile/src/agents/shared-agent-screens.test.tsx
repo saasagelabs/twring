@@ -22,10 +22,14 @@ const mocks = vi.hoisted(() => {
     phoneOnline: true,
     exporter: {},
     chatsAvailable: true,
+    stars: false,
+    aiApp: false,
     api: undefined as Record<string, unknown> | undefined,
     forgetAgent: vi.fn(),
     forgetChat: vi.fn(),
     goBack: vi.fn(),
+    planned: null as { due_at: string } | null,
+    clearError: vi.fn(),
   };
 });
 
@@ -58,7 +62,7 @@ vi.mock('react-native', () => ({
   Linking: { openSettings: vi.fn() },
 }));
 vi.mock('expo-router', () => ({
-  router: { push: vi.fn() },
+  router: { push: vi.fn(), dismissTo: vi.fn() },
   useLocalSearchParams: () => ({ id: 'a1' }),
   useFocusEffect: () => undefined,
 }));
@@ -87,7 +91,7 @@ vi.mock('@/agents/keyterms', () => ({
 vi.mock('@/agents/ai-app', () => ({
   aiAppReachability: () => '',
   canCall: () => true,
-  isAiApp: () => false,
+  isAiApp: () => mocks.aiApp,
   removeAiAppCopy: () => '',
   showComputerCallHint: () => false,
 }));
@@ -120,6 +124,14 @@ vi.mock('@/api', () => ({
 }));
 vi.mock('@/language/language', () => import('../language/language'));
 vi.mock('@/language/store', () => ({ useSpeakerLanguage: () => 'en' }));
+vi.mock('@/call/planned-ring', () => import('../call/planned-ring'));
+vi.mock('@/call/use-planned-ring', () => ({
+  usePlannedRing: () => ({
+    state: { planned: mocks.planned },
+    model: { clearError: mocks.clearError },
+  }),
+}));
+vi.mock('@/components/call/PlannedRingSheet', () => ({ PlannedRingSheet: 'PlannedRingSheet' }));
 vi.mock('@/call/call-agent', () => ({ callAgent: vi.fn() }));
 vi.mock('@/hooks/useNow', () => ({ useNow: () => new Date(0) }));
 vi.mock('@/hooks/useLeaveGuard', () => ({
@@ -135,7 +147,12 @@ vi.mock('@/platform/voice-preview', () => ({
 }));
 vi.mock('@/threads/chats', () => ({
   chatController: () => ({ forgetAgent: mocks.forgetAgent, forgetChat: mocks.forgetChat }),
-  useChatList: () => ({ available: mocks.chatsAvailable, threads: [], refresh: () => undefined }),
+  useChatList: () => ({
+    available: mocks.chatsAvailable,
+    threads: [],
+    stars: () => mocks.stars,
+    refresh: () => undefined,
+  }),
 }));
 vi.mock('@/threads/useChatExport', () => ({
   useChatExport: () => ({ start: () => undefined, cancel: () => undefined, ...mocks.exporter }),
@@ -248,6 +265,9 @@ function groupTitles(tree: ReactElement): string[] {
 beforeEach(() => {
   mocks.exporter = {};
   mocks.chatsAvailable = true;
+  mocks.stars = false;
+  mocks.aiApp = false;
+  mocks.planned = null;
   mocks.api = undefined;
   mocks.forgetAgent.mockClear();
   mocks.forgetChat.mockClear();
@@ -276,6 +296,49 @@ describe('agent detail screen', () => {
       ]),
     );
     expect(everything((await screen('index'))())).not.toContain(SHARED_AGENT_NOTE);
+  });
+
+  it('shows Starred only where stars can be used, an AI app too', async () => {
+    detail({});
+    expect(names((await screen('index'))())).not.toContain('Starred');
+    mocks.stars = true;
+    const tree = (await screen('index'))();
+    const all = names(tree);
+    expect(all.indexOf('Starred')).toBe(all.indexOf('Photos and files') + 1);
+    elements(tree)
+      .find((e) => e.props.label === 'Starred')!
+      .props.onPress?.();
+    expect(router.push).toHaveBeenLastCalledWith({
+      pathname: '/agents/[id]/starred',
+      params: { id: 'a1', name: 'Home agent' },
+    });
+    mocks.aiApp = true;
+    const app = names((await screen('index'))());
+    expect(app).toContain('Starred');
+    expect(app).not.toContain('Photos and files');
+  });
+
+  it('shows the planned call only while there is one, and opens it to change or cancel', async () => {
+    detail({});
+    const render = await screen('index');
+    expect(names(render())).not.toContain('Planned call');
+    // The screen's clock stands at the epoch.
+    const due = new Date(0);
+    due.setDate(due.getDate() + 1);
+    due.setHours(9, 0, 0, 0);
+    mocks.planned = { due_at: due.toISOString() };
+    const row = elements(render()).find((e) => e.props.label === 'Planned call')!;
+    expect(row.props.value).toMatch(/^Tomorrow, 0?9:00/);
+    const sheet = () =>
+      elements(render()).find((e) => e.type === 'PlannedRingSheet')!.props as unknown as {
+        visible: boolean;
+        canCancel: boolean;
+      };
+    expect(sheet().visible).toBe(false);
+    row.props.onPress?.();
+    expect(sheet()).toMatchObject({ visible: true, canCancel: true });
+    mocks.planned = null;
+    expect(names(render())).not.toContain('Planned call');
   });
 
   it('opens connection details on their own page, not in place', async () => {
@@ -564,16 +627,16 @@ describe('agent detail screen', () => {
     await flush();
     expect(deleteAgent).toHaveBeenCalledWith('a1');
     expect(mocks.forgetAgent).toHaveBeenCalledWith('a1');
-    expect(mocks.goBack).toHaveBeenCalled();
+    expect(router.dismissTo).toHaveBeenCalledWith('/');
 
     mocks.state = [];
-    mocks.goBack.mockClear();
+    vi.mocked(router.dismissTo).mockClear();
     mocks.api = { deleteAgent: vi.fn().mockRejectedValue(new Error('no')) };
     find().props.onConfirm?.();
     await flush();
     mocks.cursor = 0;
     const s = elements((await screen('index'))()).find((e) => e.props.confirmLabel === 'Delete')!;
-    expect(mocks.goBack).not.toHaveBeenCalled();
+    expect(router.dismissTo).not.toHaveBeenCalled();
     expect(s.props.error).toEqual({ message: 'copy' });
     expect(s.props.busy).toBe(false);
   });

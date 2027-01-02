@@ -80,6 +80,15 @@ class TwringAudioRouteModule : Module() {
       lastToken = null
     }
 
+    /** Read by TwringMic (our @livekit/react-native patch) when the app starts. */
+    Function("setMicProfile") { profile: String? ->
+      requireNotNull(appContext.reactContext) { "React context is not available" }
+        .getSharedPreferences("twring_audio", Context.MODE_PRIVATE)
+        .edit()
+        .apply { if (profile == null) remove("mic_profile") else putString("mic_profile", profile) }
+        .apply()
+    }
+
     Function("startWatching") { main.post { start() } }
     Function("stopWatching") { main.post { stop() } }
 

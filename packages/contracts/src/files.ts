@@ -23,8 +23,29 @@ export const fileMimeTypeSchema = z.enum([
   'text/markdown',
   'text/csv',
   'application/json',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 ]);
 export type FileMimeType = z.infer<typeof fileMimeTypeSchema>;
+
+/** Word (.docx) and Excel (.xlsx) files (ADR-072). */
+export const OFFICE_MIME_TYPES = [
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+] as const satisfies readonly FileMimeType[];
+/** An app that says this (`x-twring-features`) knows the error code `voice_note_empty`. */
+export const VOICE_NOTE_EMPTY_FEATURE = 'voice_note_empty';
+/**
+ * An app (`x-twring-features`) or a computer (`connector.hello`) that says this takes Word and Excel
+ * files. One that does not never gets them: it would drop the whole page or turn.
+ */
+export const OFFICE_FILES_FEATURE = 'office_files';
+export const isOfficeMime = (mime: string): boolean =>
+  (OFFICE_MIME_TYPES as readonly string[]).includes(mime);
+
+/** The types a private chat carries: the server cannot check what a sealed Word file holds. */
+export const sealedFileMimeTypeSchema = fileMimeTypeSchema.exclude([...OFFICE_MIME_TYPES]);
+export type SealedFileMimeType = z.infer<typeof sealedFileMimeTypeSchema>;
 
 /** A file on a chat message, as the app sees it. Downloads use the app's sign-in. */
 export const attachmentSchema = z.object({

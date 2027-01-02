@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   agentStatusFor,
-  callAgentLocation,
   computerOffline,
   connectionSummary,
   agentStatusLabel,
@@ -28,21 +27,6 @@ describe('agent status labels', () => {
     expect(agentStatusLabel('ready')).toEqual({ label: 'Ready', tone: 'success' });
     expect(agentStatusLabel('failing')).toEqual({ label: 'Needs attention', tone: 'warning' });
     expect(agentStatusLabel('untested')).toEqual({ label: 'Not tested', tone: 'neutral' });
-  });
-});
-
-describe('call agent location', () => {
-  it('labels an agent on a computer', () => {
-    expect(callAgentLocation({ protocol: 'cord-connector' })).toBe('On your computer');
-  });
-
-  it('labels a web agent', () => {
-    expect(callAgentLocation({ protocol: 'cord-rest' })).toBe('Online');
-    expect(callAgentLocation({ protocol: 'cord-native' })).toBe('Online');
-  });
-
-  it('omits a location for the development test line', () => {
-    expect(callAgentLocation(undefined)).toBeUndefined();
   });
 });
 
@@ -184,6 +168,17 @@ describe('connectionSummary', () => {
         true,
       ),
     ).toBe('On your computer · Computer removed');
+  });
+
+  it("says Ready for a connected computer's agent, which nothing ever tests", () => {
+    const agent = { protocol: 'cord-connector', status: 'untested' } as const;
+    expect(connectionSummary({ ...agent, connector_online: true }, now, true)).toBe(
+      'On your computer · Ready',
+    );
+    expect(connectionSummary(agent, now, true)).toBe('On your computer · Not tested');
+    expect(connectionSummary({ ...agent, connector_online: false }, now, true)).toBe(
+      'On your computer · Computer offline',
+    );
   });
 
   it('covers offline, attention, untested and the AI app kind', () => {

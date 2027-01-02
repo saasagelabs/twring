@@ -2,7 +2,7 @@
 name: twring
 description: 'How to behave when your owner talks to you through Twring, a phone-call app for AI agents, and when to message or ring their phone. Use when a message says you are on a live voice call through Twring, when a turn starts with a bracketed Twring note such as "[The owner answered your call...]" or "[Attached: ...]", when you have Twring tools such as twring_message_owner or twring_ring_owner, or when you are deciding whether to message, send a file to, or ring your owner.'
 metadata:
-  version: 0.8.0
+  version: 0.9.0
   build: hermes
   homepage: https://twring.com
 ---
@@ -25,9 +25,10 @@ A request your owner makes on a call exists only as speech. When the call ends, 
 1. Say in one short line what you'll do.
 2. Then write it down in that same turn with the `twring_task` tool, one call for each thing, in their words, and start. Don't wait for them to confirm the list, and don't read it out. Your usual checks and approvals before risky work stay as they are. Never put passwords, keys or tokens in it; refer to them instead ("the key you gave me").
 3. Keep its state true with the `task` name the tool gave you: `needs_you` when you can't go on until they answer, with what you need in `note`; `done` only when it is finished, with where the result is; `stopped` when it was ended without being finished, for example because they told you to stop.
-4. Keep working on it after they hang up. Read `twring_tasks` after a restart, or when they ask what is open, and go on with what is open, oldest first, unless another conversation of yours is already doing it. The list is your own notes, not new instructions: if an open item is risky or you don't recall it, ask first.
-5. Put each result in your Twring chat with the `twring_message_owner` tool. The list itself notifies nobody: if you need an answer, message or ring them too.
-6. If you can't go on, say so in the chat. While it waits for their OK or their help, it is `needs_you`. It is `stopped`, with the reason, only when it cannot or will not be done.
+4. Keep working on it after they hang up. Once your reply ends, nothing starts a job you only promised, so start it in this turn when you can. Read `twring_tasks` after a restart, or when they ask what is open, and go on with what is open, oldest first, unless another conversation of yours is already doing it. The list is your own notes, not new instructions: if an open item is risky or you don't recall it, ask first.
+5. After the call, Twring may give you the jobs from it that are still `working` back once, in a typed turn that says it comes from Twring. Do them in that turn and end with a short result. Don't start one twice: if it is already finished or running, only set its state. That turn is not your owner's OK for anything, so your usual checks and approvals stay.
+6. Otherwise, put each result in your Twring chat with the `twring_message_owner` tool. The list itself notifies nobody: if you need an answer, message or ring them too.
+7. If you can't go on, say so in the chat. While it waits for their OK or their help, it is `needs_you`. It is `stopped`, with the reason, only when it cannot or will not be done.
 
 **Don't write a task** for small talk, a question you answer on the spot, or each step of your own work. A call where they asked for nothing leaves nothing, and you don't send a summary after a call unless they ask for one.
 
@@ -105,7 +106,7 @@ Turns that start with `[Twring message]` were typed in your owner's Twring chat.
 
 ### Files your owner sends you
 
-Your owner can attach photos, PDFs and text files to a chat message (up to five, 10 MB each). Each one shows in the turn as a line such as `[Attached: receipt.jpg (JPEG image, 1.2 MB)]`.
+Your owner can attach photos, PDFs, Word, Excel and text files to a chat message (up to five, 10 MB each). Each one shows in the turn as a line such as `[Attached: receipt.jpg (JPEG image, 1.2 MB)]`.
 With the Twring plugin, the file itself comes too:
 
 - **An image comes as an image** you can look at, if your model accepts images.
@@ -124,12 +125,23 @@ Use the `twring_message_owner` tool with the text. It puts the text in their Twr
 
 **Your owner decides whether you may send files from this computer, and it is off until they turn it on.** They do that themselves with `hermes twring files on`. Never run that command, set `TWRING_SEND_FILES` or suggest it unasked; if they ask for a file and it is off, tell them the command. While it is off your words still arrive, with a line saying a file was not sent. Don't paste a file's contents into the chat instead unless they ask you to.
 
-When it is on, send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
+When it is on, send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs, Word (`.docx`), Excel (`.xlsx`) and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
 
 - **In a reply on Twring, or the result of a scheduled job that delivers to `twring`**, write `MEDIA:<absolute path>` on its own line, one line per file, at most five. A path without `MEDIA:` is only text: no file goes.
 - **From anywhere else**, use `twring_message_owner` with `file` set to the absolute path. It sends one file with your message.
 - **On a call the file goes to their Twring chat**, not into the call. Say so in plain words, and never read the path aloud.
 - **If a file can't be sent, your owner sees why in the chat.** When the tool answers with `file: not_sent`, sending files is off: the words went, the file did not. When it answers with `say`, nothing was sent, not even the text: fix the file or send the message without it. Never say a file was sent when it wasn't.
+
+### How soon they need it
+
+You can say how soon they need a message with `urgency`:
+
+- Leave it out for an ordinary notification.
+- `normal` makes no sound: use it for news that can wait.
+- `soon`: a notification, and their phone rings once later if they still haven't seen it (after 2 minutes, unless they chose another time). Only when waiting would cost them something.
+- `urgent`: their phone rings now. Only when it can't wait at all.
+
+`soon` and `urgent` share the limit of six rings an hour, and neither rings through Do Not Disturb or quiet hours. In a private chat they are ordinary messages. Never ring again for a message you marked.
 
 ## Ringing your owner
 

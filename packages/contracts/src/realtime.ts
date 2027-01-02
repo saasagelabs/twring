@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
-import { MAX_ACTIVITY_LABEL_CHARS, approvalActionSchema, approvalTitleSchema } from './agent';
+import {
+  MAX_ACTIVITY_LABEL_CHARS,
+  agentFailureReasonSchema,
+  approvalActionSchema,
+  approvalTitleSchema,
+} from './agent';
+import { speakerLanguageSchema } from './language';
 
 /**
  * Media-plane signals between the gateway participant and the phone (ARCHITECTURE §6). They are
@@ -131,12 +137,27 @@ export const agentTextMessageSchema = z.object({
 });
 export type AgentTextMessage = z.infer<typeof agentTextMessageSchema>;
 
+/**
+ * A line Twring itself says in the agent's voice ("One moment."), sent as it starts to play, so what
+ * is heard is also read. Not the agent's words: of these only the greeting is in the transcript. Older apps drop it.
+ */
+export const agentLineMessageSchema = z.object({
+  v: z.literal(1),
+  type: z.literal('agent_line'),
+  call_id: z.string(),
+  line_id: z.string().max(64),
+  text: z.string().max(400),
+});
+export type AgentLineMessage = z.infer<typeof agentLineMessageSchema>;
+
 /** Something the caller should know that isn't a call failure, e.g. the agent didn't answer. */
 export const noticeMessageSchema = z.object({
   v: z.literal(1),
   type: z.literal('notice'),
   call_id: z.string(),
   code: z.enum(['agent_failed', 'agent_timeout', 'agent_not_streaming', 'agent_unreachable']),
+  /** Why, when it is known. Older apps drop it; a value this build does not know counts as absent. */
+  reason: agentFailureReasonSchema.optional().catch(undefined),
 });
 export type NoticeMessage = z.infer<typeof noticeMessageSchema>;
 
@@ -150,6 +171,8 @@ export const approvalMessageSchema = z.object({
   title: approvalTitleSchema,
   description: z.string().max(200).optional(),
   expires_at: z.iso.datetime(),
+  /** No spoken answer counts in the call's language: the card asks for a tap. */
+  tap_only: z.boolean().optional(),
 });
 export const approvalResolvedMessageSchema = z.object({
   v: z.literal(1),
@@ -160,14 +183,43 @@ export const approvalResolvedMessageSchema = z.object({
   by: z.enum(['voice', 'tap', 'timeout', 'call_end', 'stop']),
 });
 
+/** How an Android phone opens the microphone for a call (ADR-075); `default` is the app's own choice. */
+export const micProfileSchema = z.enum(['default', 'vc', 'vc_nogain', 'vr', 'mic', 'raw']);
+export type MicProfile = z.infer<typeof micProfileSchema>;
+
+/** The microphone setup for this phone's model, kept on the phone and used from its next start. */
+export const micProfileMessageSchema = z.object({
+  v: z.literal(1),
+  type: z.literal('mic_profile'),
+  call_id: z.string(),
+  profile: micProfileSchema,
+});
+
+/**
+ * The call changed by itself to the language it hears (ADR-069), or back. The phone shows it with a
+ * way to say that it is wrong (`wrongLanguageMessageSchema`). Older apps drop it.
+ */
+export const languageMessageSchema = z.object({
+  v: z.literal(1),
+  type: z.literal('language'),
+  call_id: z.string(),
+  language: speakerLanguageSchema,
+  /** False once the call is back in the language it began in. */
+  switched: z.boolean(),
+});
+export type LanguageMessage = z.infer<typeof languageMessageSchema>;
+
 export const statusMessageSchema = z.discriminatedUnion('type', [
   audioStatsMessageSchema,
   captionMessageSchema,
   floorMessageSchema,
   agentTextMessageSchema,
+  agentLineMessageSchema,
   noticeMessageSchema,
   approvalMessageSchema,
   approvalResolvedMessageSchema,
+  micProfileMessageSchema,
+  languageMessageSchema,
 ]);
 export type StatusMessage = z.infer<typeof statusMessageSchema>;
 
@@ -188,7 +240,7 @@ export function parseStatusMessage(text: string): StatusMessage | undefined {
   return result.success ? result.data : undefined;
 }
 
-/** Data-packet topic for phone → gateway diagnostics. Older apps never send on it. */
+/** Data-packet topic for phone → gateway messages. Older apps never send on it. */
 export const PHONE_TOPIC = 'cord.phone';
 
 /** Upper bound for a phone packet; anything larger is dropped before parsing. */
@@ -230,8 +282,23 @@ export const deviceInfoMessageSchema = z.object({
 });
 export type DeviceInfoMessage = z.infer<typeof deviceInfoMessageSchema>;
 
+/** The caller says that the language the call changed to is wrong (ADR-069). Older gateways ignore it. */
+export const wrongLanguageMessageSchema = z.object({
+  v: z.literal(1),
+  type: z.literal('wrong_language'),
+  /** The one shown, so a late tap never undoes another change. */
+  language: speakerLanguageSchema,
+});
+export type WrongLanguageMessage = z.infer<typeof wrongLanguageMessageSchema>;
+
+export const phoneMessageSchema = z.discriminatedUnion('type', [
+  deviceInfoMessageSchema,
+  wrongLanguageMessageSchema,
+]);
+export type PhoneMessage = z.infer<typeof phoneMessageSchema>;
+
 /** Parses an untrusted phone packet; undefined for anything oversized or malformed. */
-export function parsePhoneMessage(text: string): DeviceInfoMessage | undefined {
+export function parsePhoneMessage(text: string): PhoneMessage | undefined {
   if (text.length > MAX_PHONE_MESSAGE_BYTES) return undefined;
   let json: unknown;
   try {
@@ -239,6 +306,6 @@ export function parsePhoneMessage(text: string): DeviceInfoMessage | undefined {
   } catch {
     return undefined;
   }
-  const result = deviceInfoMessageSchema.safeParse(json);
+  const result = phoneMessageSchema.safeParse(json);
   return result.success ? result.data : undefined;
 }

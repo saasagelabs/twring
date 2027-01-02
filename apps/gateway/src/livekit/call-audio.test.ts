@@ -82,7 +82,7 @@ describe('OwnLiveKitAudio', () => {
           "lifetime": 600,
           "roomConfig": {
             "agents": [],
-            "departureTimeout": 20,
+            "departureTimeout": 80,
             "emptyTimeout": 60,
             "maxParticipants": 2,
             "maxPlayoutDelay": 0,
@@ -114,7 +114,7 @@ describe('OwnLiveKitAudio', () => {
           "name": "Twring",
           "roomConfig": {
             "agents": [],
-            "departureTimeout": 20,
+            "departureTimeout": 80,
             "emptyTimeout": 60,
             "maxParticipants": 2,
             "maxPlayoutDelay": 0,

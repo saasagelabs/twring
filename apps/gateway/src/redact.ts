@@ -67,9 +67,10 @@ export function redactSecrets(text: string): string {
 
 /**
  * A computer's link code rides in the path of the phone's link routes (ADR-025). It is a
- * short-lived secret: whoever reads it in time can approve that computer into their account.
+ * short-lived secret: whoever reads it in time can approve that computer into their account. So
+ * does the phone's own code in the page an agent is sent to (`/go/:code`, ADR-082).
  */
-const LINK_CODE_PATH = /^(\/v1\/link-requests\/)[^/]+/;
+const LINK_CODE_PATH = /^(\/v1\/link-requests\/|\/go\/)[^/]+/;
 
 /**
  * Drops the query string and fragment, which carry tokens far more often than paths do, and the

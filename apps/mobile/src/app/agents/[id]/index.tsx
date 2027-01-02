@@ -19,8 +19,11 @@ import { agentStatusFor, connectionSummary, historyRow } from '@/agents/labels';
 import { PHONE_OFFLINE_LABEL, usePhoneOnline } from '@/net/usePhoneOnline';
 import { loadNotice, useReloadWhenOnline } from '@/net/load-notices';
 import { apiErrorCopy, twringApi, type ErrorCopy } from '@/api';
+import { plannedLabel } from '@/call/planned-ring';
+import { usePlannedRing } from '@/call/use-planned-ring';
 import { callAgent } from '@/call/call-agent';
 import { Avatar } from '@/components/Avatar';
+import { PlannedRingSheet } from '@/components/call/PlannedRingSheet';
 import { CallPill } from '@/components/CallPill';
 import { ComputerCallHint } from '@/components/ComputerCallHint';
 import { ConfirmSheet } from '@/components/ConfirmSheet';
@@ -28,7 +31,7 @@ import { Icon } from '@/components/Icon';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { OfflineHelp } from '@/components/OfflineHelp';
 import { PrivateChatsRow } from '@/components/PrivateChatsRow';
-import { goBack, Screen } from '@/components/Screen';
+import { Screen } from '@/components/Screen';
 import { SettingsGroup, SettingsRow } from '@/components/SettingsGroup';
 import { StatusLabel } from '@/components/StatusLabel';
 import { useNow } from '@/hooks/useNow';
@@ -85,6 +88,9 @@ export default function AgentDetailScreen() {
   const failedLoad = loadNotice([detail], phoneOnline);
   useReloadWhenOnline(phoneOnline, [detail]);
 
+  const ring = usePlannedRing(id === '' ? undefined : id);
+  const [ringSheet, setRingSheet] = useState(false);
+
   function runDelete(agent: Agent) {
     setDeleteError(undefined);
     const api = twringApi();
@@ -99,7 +105,8 @@ export default function AgentDetailScreen() {
         () => {
           setDeleteVisible(false);
           void chatController()?.forgetAgent(agent.id);
-          goBack();
+          // Past the agent's chat, which is usually underneath and has nobody left to talk to.
+          router.dismissTo('/');
         },
         (reason: unknown) => setDeleteError(apiErrorCopy(reason)),
       )
@@ -149,6 +156,19 @@ export default function AgentDetailScreen() {
         <StatusLabel label={status.label} tone={status.tone} />
       </View>
     </>
+  );
+
+  const starredRow = chats.stars(agent.id) && (
+    <SettingsRow
+      label="Starred"
+      accessibilityHint="Shows the messages you starred in this chat"
+      onPress={() =>
+        router.push({
+          pathname: '/agents/[id]/starred',
+          params: { id: agent.id, name: agent.name },
+        })
+      }
+    />
   );
 
   return (
@@ -231,6 +251,19 @@ export default function AgentDetailScreen() {
 
       {!aiApp && (
         <SettingsGroup title="Calls">
+          {ring.state.planned !== null && (
+            <SettingsRow
+              label="Planned call"
+              value={plannedLabel(ring.state.planned, now)}
+              // Under the label: beside it, large text would cut the time.
+              layout="stacked"
+              accessibilityHint="Change the time, or cancel this call"
+              onPress={() => {
+                ring.model?.clearError();
+                setRingSheet(true);
+              }}
+            />
+          )}
           {calls.length === 0 && (
             <View accessible style={styles.history}>
               <Text style={[type.support, { color: palette.textSecondary }]}>{'No calls yet'}</Text>
@@ -274,6 +307,8 @@ export default function AgentDetailScreen() {
         </SettingsGroup>
       )}
 
+      {/* An AI app's messages can be starred too; the rest of the group is not for it. */}
+      {aiApp && starredRow && <SettingsGroup title="Chat">{starredRow}</SettingsGroup>}
       {!aiApp && (chats.available || canStartNew) && (
         <SettingsGroup title="Chat">
           {chats.available && (
@@ -288,6 +323,7 @@ export default function AgentDetailScreen() {
               }
             />
           )}
+          {starredRow}
           {chats.available &&
             (exporter.progress === undefined ? (
               <SettingsRow
@@ -386,6 +422,15 @@ export default function AgentDetailScreen() {
         )}
       </SettingsGroup>
 
+      {ring.model !== undefined && (
+        <PlannedRingSheet
+          visible={ringSheet}
+          ring={{ state: ring.state, model: ring.model }}
+          name={agent.name}
+          canCancel
+          onClose={() => setRingSheet(false)}
+        />
+      )}
       <ConfirmSheet
         visible={clearVisible}
         title={`Clear chat with ${agent.name}?`}

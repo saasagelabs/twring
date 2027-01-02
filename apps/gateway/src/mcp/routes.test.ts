@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/require-await -- Fastify inject JSON and test doubles are intentionally dynamic. */
 import Fastify from 'fastify';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadGatewayEnv } from '@twring/config/gateway';
+import { OFFICE_MIME_TYPES } from '@twring/contracts';
 import { gatewayEnvFixture } from '@twring/test-fixtures';
 import { buildApp } from '../app';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,12 +14,14 @@ import { MAX_AGENTS_PER_USER } from '../store/record-limits';
 import { newAgentId } from '../calls/ids';
 import { CollectionAgentRepository, type AgentRepository } from '../store/repositories';
 import type { RingService } from '../ring/service';
-import type { ThreadService } from '../threads/service';
+import { ThreadServiceError, type ThreadService } from '../threads/service';
 import type { SqliteThreadStore } from '../threads/store';
 import type { FileService } from '../files/service';
+import { checkFile } from '../files/sniff';
 import type { fetchAgentFile } from '../files/fetch-agent-file';
 import { displayName, mcpClientKind, McpContacts, type ConnectedAppBlock } from './contacts';
 import { mcpTools, registerConnectedAppRoutes, registerMcpRoutes } from './routes';
+import { taskKeyFor } from './task-key';
 
 const USER = '8f1c2a52-0000-4000-8000-000000000001';
 const apps: ReturnType<typeof Fastify>[] = [];
@@ -26,7 +29,7 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-function setup(options: { deleted?: readonly string[] } = {}) {
+function setup(options: { deleted?: readonly string[]; workList?: boolean } = {}) {
   const app = Fastify({ logger: false });
   apps.push(app);
   const agents: AgentRepository = new CollectionAgentRepository(new MemoryCollection());
@@ -38,6 +41,11 @@ function setup(options: { deleted?: readonly string[] } = {}) {
   };
   const delivered: Array<{ user: string; agent: string; text: string; key: string }> = [];
   const threads = {
+    saveTask: vi.fn<ThreadService['saveTask']>(async (_user, _agent, { key, state }) => ({
+      key,
+      state: state ?? 'working',
+      created: true,
+    })),
     deleteAgent: vi.fn(() => Promise.resolve(1)),
     deliverResult: vi.fn(
       async (user: string, agent: string, input: { text: string; idempotencyKey: string }) => {
@@ -55,9 +63,19 @@ function setup(options: { deleted?: readonly string[] } = {}) {
     if (url.includes('blocked')) throw new Error('blocked');
     return { bytes: Buffer.from('hello'), contentType: 'text/plain' };
   });
+  const urgencies: unknown[] = [];
+  /** What the next messages with an urgency do to the phone. */
+  const rings: ('now' | 'later' | 'no')[] = [];
   threads.deliverResult.mockImplementation(async (user, agent, input) => {
     delivered.push({ user, agent, text: input.text, key: input.idempotencyKey });
-    return { messageId: 'msg_test', delivery: 'push' as const, created: true };
+    const { urgency } = input as { urgency?: string };
+    if (urgency !== undefined) urgencies.push(urgency);
+    return {
+      messageId: 'msg_test',
+      delivery: 'push' as const,
+      created: true,
+      ...(urgency !== undefined && { ring: rings.shift() }),
+    };
   });
   registerMcpRoutes(app, {
     publicUrl: 'https://api.twring.com',
@@ -74,7 +92,12 @@ function setup(options: { deleted?: readonly string[] } = {}) {
     ring: ring as unknown as RingService,
     threads: threads as unknown as ThreadService,
     threadStore: threadStore as unknown as SqliteThreadStore,
-    files: { upload: fileUploads } as unknown as FileService,
+    workList: options.workList ?? true,
+    files: {
+      upload: fileUploads,
+      check: (bytes: Buffer, type: string | undefined, name: string) =>
+        checkFile(bytes, type, name, true),
+    } as unknown as FileService,
     fetchFile,
   });
   registerConnectedAppRoutes(app, {
@@ -97,6 +120,8 @@ function setup(options: { deleted?: readonly string[] } = {}) {
     threads,
     threadStore,
     delivered,
+    urgencies,
+    rings,
     fileUploads,
     fetchFile,
     post,
@@ -344,6 +369,98 @@ describe('MCP transport and contacts', () => {
     expect((await post('ping')).statusCode).toBe(200);
   });
 
+  it('without the work list, an app is told and offered nothing about it, and can save nothing', async () => {
+    const { post, threads } = setup({ workList: false });
+    const listed = (await post('tools/list')).json().result.tools as unknown[];
+    expect(listed).toEqual(mcpTools.filter((tool) => tool.name !== 'note_work'));
+    expect(listed).toHaveLength(mcpTools.length - 1);
+    // Word for word what apps were told before the work list.
+    expect((await post('initialize', {})).json().result.instructions).toBe(
+      'Ring the owner when attention is needed now. Message them for updates or files, then check replies later. A ring opens this chat when answered.',
+    );
+    const call = { name: 'note_work', arguments: { title: 'Send the report.' } };
+    expect((await post('tools/call', call)).json().error).toMatchObject({
+      code: -32602,
+      message: 'Unknown tool',
+    });
+    expect(threads.saveTask).not.toHaveBeenCalled();
+    expect((await setup().post('initialize', {})).json().result.instructions).toContain(
+      'note_work',
+    );
+  });
+
+  it('keeps the work list for an app, and says plainly why a job was not saved', async () => {
+    const { post, threads } = setup();
+    const note = async (args: Record<string, unknown>) =>
+      (await post('tools/call', { name: 'note_work', arguments: args })).json().result as {
+        content: { text: string }[];
+        isError?: boolean;
+      };
+    const saved = await note({ title: 'Send the report.' });
+    expect(saved.content[0]!.text).toBe('Saved. The owner sees it on the work list as working.');
+    await note({ name: '  send the REPORT', state: 'done', note: 'Sent' });
+    const [first, second] = threads.saveTask.mock.calls;
+    expect(first!.slice(0, 1).concat(first![2] as never)).toEqual([
+      USER,
+      { title: 'Send the report.', key: taskKeyFor('send the report') },
+    ]);
+    expect(second![2]).toEqual({ state: 'done', note: 'Sent', key: first![2].key });
+
+    for (const args of [
+      {},
+      { state: 'done' },
+      { title: '' },
+      { title: 'x'.repeat(141) },
+      { title: 'x', note: 'x'.repeat(281) },
+      { title: 'x', state: 'finished' },
+      { title: 'x', source: 'call_1' },
+    ]) {
+      const refused = await note(args);
+      expect([refused.isError, refused.content[0]!.text]).toEqual([
+        true,
+        expect.stringContaining('Not saved: give a title or a name'),
+      ]);
+    }
+    expect(threads.saveTask).toHaveBeenCalledTimes(2);
+
+    for (const [code, words] of [
+      ['private_thread', 'made this chat private'],
+      ['tasks_full', '20 jobs are open already'],
+      ['task_not_found', 'not on the list'],
+      ['agent_not_found', 'no longer connected'],
+    ] as const) {
+      threads.saveTask.mockRejectedValueOnce(new ThreadServiceError(code));
+      const refused = await note({ name: 'x' });
+      expect([refused.isError, refused.content[0]!.text]).toEqual([
+        true,
+        expect.stringContaining(words),
+      ]);
+    }
+    threads.saveTask.mockResolvedValueOnce({
+      key: 'k',
+      state: 'working',
+      created: false,
+      removed: true,
+    });
+    const removed = await note({ title: 'x' });
+    expect(removed.content[0]!.text).toContain('the owner took this off the list');
+  });
+
+  it('hands on how soon a message is needed and says what the phone does', async () => {
+    const { post, urgencies, rings } = setup();
+    const send = async (urgency: string) =>
+      (
+        await post('tools/call', { name: 'message_me', arguments: { text: 'Hello', urgency } })
+      ).json();
+    rings.push('no', 'later', 'now', 'no');
+    expect((await send('normal')).result.content[0].text).toBe('Sent.');
+    expect((await send('soon')).result.content[0].text).toContain('rings once later');
+    expect((await send('urgent')).result.content[0].text).toContain('Their phone is ringing.');
+    expect((await send('urgent')).result.content[0].text).toContain('did not ring');
+    expect((await send('now')).error.code).toBe(-32602);
+    expect(urgencies).toEqual(['normal', 'soon', 'urgent', 'urgent']);
+  });
+
   it('refuses a message that is only a hang-up marker', async () => {
     const { post, delivered } = setup();
     const call = { name: 'message_me', arguments: { text: ' ⟪HANGUP⟫ ' } };
@@ -386,6 +503,28 @@ describe('MCP transport and contacts', () => {
       10,
     );
     expect(insecure.json().result).toMatchObject({ isError: true });
+    expect(delivered).toHaveLength(1);
+  });
+
+  it('sends a Word file, and says why one is refused', async () => {
+    const { post, fetchFile, fileUploads, delivered } = setup();
+    const ask = async (sample: string, name: string) => {
+      const bytes = readFileSync(join(__dirname, '../files/office-samples', sample));
+      fetchFile.mockResolvedValueOnce({ bytes, contentType: 'application/octet-stream' });
+      const sent = await post(
+        'tools/call',
+        { name: 'message_me', arguments: { files: [{ url: 'https://files.example/a', name }] } },
+        11,
+      );
+      return sent.json().result.content[0].text as string;
+    };
+    expect(await ask('word.docx', 'plan.docx')).toBe('Sent.');
+    expect(fileUploads).toHaveBeenCalledWith(
+      expect.objectContaining({ mimeType: OFFICE_MIME_TYPES[0] }),
+    );
+    expect(await ask('word.docm', 'plan.docx')).toBe(
+      "Could not attach plan.docx. This Word file has macros, so it can't be sent.",
+    );
     expect(delivered).toHaveLength(1);
   });
 

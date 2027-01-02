@@ -26,7 +26,9 @@ import {
   deviceTimeZone,
   foldSaveError,
   formFromSettings,
+  minutesLabel,
   sameForm,
+  SOON_RING_MINUTES,
   persistRingSettings,
   settingsFromForm,
   withQuietTime,
@@ -133,6 +135,7 @@ export function RingSettings({
   // undoes something changed since on another phone.
   const early = useRef<{ form: RingSettingsForm; fields: Set<SaveField> } | undefined>(undefined);
   const queueRef = useRef<ReturnType<typeof createSaveQueue> | undefined>(undefined);
+  const [soonSheet, setSoonSheet] = useState(false);
   // Fetches settings; the initial state is already 'loading', so the effect sets no state itself.
   // A refetch keeps what is shown until the answer arrives, and a failed one keeps it too.
   function fetchSettings() {
@@ -282,6 +285,7 @@ export function RingSettings({
   }
 
   const resultLabel = 'When work finishes';
+  const soonLabel = 'Ring me about an unread message after';
   const notice = testRingNotice(testRing.state);
   const sendingTest = testRing.state.kind === 'sending';
 
@@ -414,6 +418,41 @@ export function RingSettings({
                   />
                   <Text style={[type.caption, { color: palette.textSecondary }]}>
                     Your agent's answer is always saved in the chat.
+                  </Text>
+                </View>
+              </Sheet>
+            </>
+          )}
+          {/* A server from before this setting does not report it: no row. */}
+          {chatsAvailable && ringPlatform.supported && form.soonRingAfterS !== undefined && (
+            <>
+              <SettingsRow
+                label={soonLabel}
+                value={minutesLabel(form.soonRingAfterS)}
+                accessibilityHint="Opens a choice of times"
+                onPress={() => {
+                  // As above: read the latest first.
+                  fetchSettings();
+                  setSoonSheet(true);
+                }}
+              />
+              <Sheet visible={soonSheet} title={soonLabel} onClose={() => setSoonSheet(false)}>
+                <View style={styles.choices}>
+                  {SOON_RING_MINUTES.map((minutes) => (
+                    <Choice
+                      key={minutes}
+                      raised
+                      label={minutesLabel(minutes * 60)}
+                      selected={form.soonRingAfterS === minutes * 60}
+                      onPress={() => {
+                        setSoonSheet(false);
+                        if (form.soonRingAfterS !== minutes * 60)
+                          save({ ...form, soonRingAfterS: minutes * 60 }, 'soonRingAfter');
+                      }}
+                    />
+                  ))}
+                  <Text style={[type.caption, { color: palette.textSecondary }]}>
+                    Only for messages your agent marks as needed soon. The phone rings once.
                   </Text>
                 </View>
               </Sheet>

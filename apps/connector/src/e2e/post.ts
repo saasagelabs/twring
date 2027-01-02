@@ -9,6 +9,7 @@ import {
   CONNECTOR_CLI_NAME,
   errorResponseSchema,
   fileAad,
+  isOfficeMime,
   MAX_FILE_BYTES,
   newFileKey,
   sealFile,
@@ -17,14 +18,16 @@ import {
 } from '@twring/contracts';
 
 import type { ConnectorConfig } from '../config';
-import { mimeForName, UploadError, uploadFile } from '../upload';
+import { isPrivateChat, mimeForName, UploadError, uploadFile } from '../upload';
 import { cleanName } from '../turn-files';
 import type { E2eConfig } from './keys';
 import { ReplayWindow, sealOutgoing, type SealContext } from './sealed';
-import { CHUNK_CHARS, splitText } from './turn';
+import { CHUNK_CHARS, PRIVATE_OFFICE_LINE, splitText } from './turn';
 
 export const UNPAIRED_LINE = 'This chat is private. Pair this computer again from your phone.';
 export const REFUSED_LINE = `This chat is private, but the server says it is not, so nothing was sent. If you added this agent again as an ordinary chat, run: node ${CONNECTOR_CLI_NAME}.mjs private reset (your phones then pair again)`;
+
+const TYPES_LINE = 'Twring can send photos, PDFs, Word, Excel and text files.';
 
 export class PrivatePostError extends Error {
   constructor(
@@ -114,21 +117,15 @@ export interface SealedPostOptions {
   sessionScope?: string | undefined;
   signal?: AbortSignal;
   fetch?: typeof fetch;
-  /**
-   * For the CLI: a file that fails to upload (other than an ordinary chat or an old gateway)
-   * throws instead of becoming a line, so nothing is posted. Replies and background results keep
-   * the line.
-   */
-  strict?: true;
 }
 
 /**
  * Seals the computer's own message for a private chat (ADR-045): one seq reserved through the
  * store lock, the text cut in chunks the way a reply is, and each file sealed with its own key and
  * uploaded as an opaque blob. A file is listed only once the gateway answered with its id; one that
- * cannot be sent becomes a plain line in the sealed text (with `strict` it throws). `private`: this
- * computer knows the chat is private, so the caller must not fall back to a plain post. Nothing here
- * logs, and neither a key nor a file name reaches an error.
+ * cannot be sent throws, so nothing is posted. `private`: this computer knows the chat is private, so
+ * the caller must not fall back to a plain post. Nothing here logs, and neither a key nor a file name
+ * reaches an error.
  */
 export async function sealedPost(
   options: SealedPostOptions,
@@ -140,72 +137,75 @@ export async function sealedPost(
     throw unpaired();
   const known = isKnownPrivate(saved, options.localAgent, options.sessionScope);
   const aad = fileAad({ accountId: options.config.connector_id, agentId: options.localAgent });
+  const to = {
+    server: options.server,
+    token: options.token,
+    localAgent: options.localAgent,
+    sessionScope: options.sessionScope,
+    ...(options.signal !== undefined && { signal: options.signal }),
+    ...(options.fetch !== undefined && { fetch: options.fetch }),
+  };
   const files: NonNullable<SealedPayload['files']> = [];
-  const lines: string[] = [];
-  for (const path of options.paths) {
+  const chosen = options.paths.map((path) => {
     const name = cleanName(basename(path));
-    const mime = mimeForName(name);
-    // With strict these fail the way a plain upload does (uploadFile), so nothing is posted.
-    if (mime === undefined) {
-      if (options.strict === true)
-        throw new UploadError(
-          'unsupported_file_type',
-          'Twring can send photos, PDFs and text files.',
-        );
-      lines.push(`Could not send ${name}: Twring can send photos, PDFs and text files.`);
-      continue;
-    }
-    try {
-      const size = (await stat(path)).size;
-      if (size === 0) {
-        if (options.strict === true) throw new UploadError('empty_file', 'The file is empty.');
-        lines.push(`Could not send ${name}: it is empty.`);
-        continue;
-      }
-      if (size > MAX_FILE_BYTES) {
-        if (options.strict === true)
-          throw new UploadError('file_too_large', 'The file is too large (maximum 10 MB).');
-        lines.push(`Could not send ${name}: it is larger than 10 MB.`);
-        continue;
-      }
+    return { path, name, mime: mimeForName(name) };
+  });
+  // Every file is checked before the first goes up, so a refused one leaves none behind. These fail
+  // the way a plain upload does (uploadFile).
+  if (chosen.some(({ mime }) => mime === undefined))
+    throw new UploadError('unsupported_file_type', TYPES_LINE);
+  for (const { path } of chosen) {
+    const size = await stat(path).then(
+      (found) => found.size,
+      () => {
+        throw new UploadError('upload_failed', 'Could not send the file.');
+      },
+    );
+    if (size === 0) throw new UploadError('empty_file', 'The file is empty.');
+    if (size > MAX_FILE_BYTES)
+      throw new UploadError('file_too_large', 'The file is too large (maximum 10 MB).');
+  }
+  try {
+    // An ordinary chat takes a Word or Excel file plain, a private one does not. The server is asked
+    // which this is, unless this computer knows.
+    if (chosen.some(({ mime }) => mime !== undefined && isOfficeMime(mime)))
+      throw known || (await isPrivateChat(to))
+        ? new UploadError('private_office_file', PRIVATE_OFFICE_LINE)
+        : new UploadError('not_private', '');
+    for (const { path, name, mime } of chosen) {
       const data = await readFile(path);
       const key = newFileKey();
       const id = await uploadFile({
-        server: options.server,
-        token: options.token,
-        localAgent: options.localAgent,
+        ...to,
         bytes: sealFile(key, data, aad),
         name,
         sealed: true,
-        sessionScope: options.sessionScope,
         clientId: randomUUID(),
-        ...(options.signal !== undefined && { signal: options.signal }),
-        ...(options.fetch !== undefined && { fetch: options.fetch }),
       });
-      files.push({ file_id: id, key: base64urlEncode(key), name, mime, size: data.byteLength });
-    } catch (error) {
-      if (options.signal?.aborted)
-        throw new PrivatePostError('cancelled', 'Message sending cancelled.');
-      // An ordinary chat or an old gateway: the caller sends the whole message plain instead.
-      if (error instanceof UploadError && isPlainFallbackCode(error.code)) {
-        if (known) throw new PrivatePostError('private_post_refused', REFUSED_LINE);
-        throw new PrivatePostError(
-          'not_private',
-          error.code === 'not_private'
-            ? 'This chat is not private.'
-            : 'The server could not take a sealed file.',
-        );
-      }
-      if (options.strict === true)
-        throw error instanceof UploadError
-          ? error
-          : new UploadError('upload_failed', 'Could not send the file.');
-      lines.push(
-        error instanceof UploadError && error.code === 'file_too_large'
-          ? `Could not send ${name}: it is larger than 10 MB.`
-          : `Could not send ${name}.`,
+      files.push({
+        file_id: id,
+        key: base64urlEncode(key),
+        name,
+        mime: mime!,
+        size: data.byteLength,
+      });
+    }
+  } catch (error) {
+    if (options.signal?.aborted)
+      throw new PrivatePostError('cancelled', 'Message sending cancelled.');
+    if (!(error instanceof UploadError))
+      throw new UploadError('upload_failed', 'Could not send the file.');
+    // An ordinary chat or an old gateway: the caller sends the whole message plain instead.
+    if (isPlainFallbackCode(error.code)) {
+      if (known) throw new PrivatePostError('private_post_refused', REFUSED_LINE);
+      throw new PrivatePostError(
+        'not_private',
+        error.code === 'not_private'
+          ? 'This chat is not private.'
+          : 'The server could not take a sealed file.',
       );
     }
+    throw error;
   }
   const ctx: SealContext = {
     accountId: options.config.connector_id,
@@ -216,8 +216,7 @@ export async function sealedPost(
     trusted: saved.devices,
     seen: new ReplayWindow({}),
   };
-  const text = [options.text, ...lines].filter((part) => part !== '').join('\n');
-  const pieces = splitText(text, CHUNK_CHARS);
+  const pieces = splitText(options.text, CHUNK_CHARS);
   const sealed = pieces.map((piece, index) => {
     const last = index === pieces.length - 1;
     const payload: SealedPayload = {

@@ -7,16 +7,20 @@ import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 
 import {
+  AFTER_CALL_JOBS_FEATURE,
   CONNECTOR_CLI_NAME,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_STORED_AGENT_MESSAGE_CHARS,
   claimResponseSchema,
   errorResponseSchema,
+  messageUrgencySchema,
   relinkResponseSchema,
+  WORK_LINE_FEATURE,
 } from '@twring/contracts';
 
 import {
   createAdapter,
+  TOLD_EACH_TURN,
   detectAgents,
   keepNewest,
   publicAgent,
@@ -65,6 +69,8 @@ import { currentLaunch, relaunchFlags } from './preamble';
 import { uploadFile, UploadError } from './upload';
 import { systemSpawn } from './process';
 import { AgentPool } from './pool';
+import { workTag } from './task-markers';
+import { WORK_EXIT, WorkList, noteWork } from './tasks';
 import { ResultOutbox } from './outbox';
 import { refusalLines } from './refusal';
 import { RelayClient } from './relay';
@@ -95,6 +101,8 @@ import {
   CONNECTOR_VERSION,
   RING_EXIT,
   sendMessage,
+  sentLine,
+  urgencyHeader,
 } from './ring';
 import { installSkill, refreshInstalledSkills, skillLines, skillTargets } from './skill-install';
 import { sweepTurnFolders } from './turn-files';
@@ -176,11 +184,16 @@ Ring your phone (the agent needs you):
 Send your phone a message (no ring):
   node ${CONNECTOR_CLI_NAME}.mjs message "The nightly backup finished." [--agent <id>]
   node ${CONNECTOR_CLI_NAME}.mjs message --file <path> [--file <path> ...] ["optional caption"]
-  Up to five photos, PDFs or text files, 10 MB each.
+  Up to five photos, PDFs, Word, Excel or text files, 10 MB each.
+  --urgency normal|soon|urgent: a silent notification, a ring later if it is not seen, or a ring now.
 
 Teach Twring words it mishears in calls and voice notes (names, people, projects, places):
   node ${CONNECTOR_CLI_NAME}.mjs words "Gowri" "Lightsail" [--agent <id>]
   Up to 40 per agent; your owner can change them on the agent's Words page in the app.
+
+Write down a job in the work list your owner sees in the app (no notification):
+  node ${CONNECTOR_CLI_NAME}.mjs work "Update the docs" [--state working|needs_you|done|stopped]
+  --name <name>: change the job with that name; --note "<text>": one line about it; --agent <id>.
 
 Let Claude Code or Codex ring you by themselves, if you have not answered within about 2 minutes:
   node ${CONNECTOR_CLI_NAME}.mjs hooks install claude       (when Claude needs permission or input)
@@ -547,13 +560,39 @@ function run(config: ConnectorConfig): Promise<number> {
   const outbox = new ResultOutbox({
     onDrop: (reason) => log(`A held result was dropped (${reason}).`),
   });
+  // Jobs agents write in their replies (ADR-084). With the link down the server is asked anyway: a
+  // turn that goes on after a call may outlive the link.
+  const tag = workTag(dir);
+  const workList = new WorkList({
+    config,
+    offered: () => !client.ready || client.supports(WORK_LINE_FEATURE),
+    named: (id) => {
+      const kind = byId.get(id)?.kind;
+      return kind !== undefined && TOLD_EACH_TURN.has(kind);
+    },
+    get signal() {
+      return client.stopSignal;
+    },
+    log,
+  });
   const pool = new AgentPool({
     dir,
     createAdapter: (id, resumeRef, scope) => {
       const agent = byId.get(id);
+      if (scope === undefined) void workList.refresh(id);
       return agent === undefined
         ? undefined
-        : createAdapter(agent, systemSpawn, resumeRef, scope, log);
+        : createAdapter(agent, systemSpawn, resumeRef, scope, log, {
+            tag,
+            offered: () =>
+              client.supports(WORK_LINE_FEATURE)
+                ? { tag, afterCall: client.supports(AFTER_CALL_JOBS_FEATURE) }
+                : undefined,
+            takeUnsaved: (ref) => workList.takeUnsaved(id, ref),
+            open: () => workList.open(id),
+            muted: () => workList.muted(id),
+            mute: () => workList.mute(id),
+          });
     },
     log,
   });
@@ -579,7 +618,7 @@ function run(config: ConnectorConfig): Promise<number> {
     outbox,
     log,
   });
-  const client = new RelayClient({
+  const client: RelayClient = new RelayClient({
     url: socketUrl(checkServerUrl(config.server)),
     features: () => helloFeatures(e2e),
     onSealedMessage: (frame) =>
@@ -594,6 +633,8 @@ function run(config: ConnectorConfig): Promise<number> {
     agents: config.agents.map(publicAgent),
     version: VERSION,
     pool,
+    onTask: (agentId, sessionRef, mark, turn) =>
+      void workList.add(agentId, sessionRef, mark, turn.source),
     onBackgroundResult: (agentId, text, sessionRef, turn) => {
       const deliver = () =>
         deliverBackgroundResult(
@@ -606,6 +647,7 @@ function run(config: ConnectorConfig): Promise<number> {
             store: persistE2e,
             hasOpenChannel: (id, scope) => client.hasOpenChannel(id, scope),
             supports: (feature) => client.supports(feature),
+            linked: () => client.ready,
             signal: client.stopSignal,
             print: log,
           },
@@ -894,6 +936,12 @@ async function messageCommand(
     output(`Not linked yet. Link this computer first: node ${CONNECTOR_CLI_NAME}.mjs`);
     return MESSAGE_EXIT.error;
   }
+  const asked = messageUrgencySchema.optional().safeParse(values.urgency);
+  if (!asked.success) {
+    output('Use --urgency normal, soon or urgent.');
+    return MESSAGE_EXIT.error;
+  }
+  const urgency = asked.data;
   const text = args.length > 0 ? args.join(' ') : await readStdin();
   const stop = new AbortController();
   process.once('SIGINT', () => stop.abort());
@@ -920,6 +968,7 @@ async function messageCommand(
       const server = checkServerUrl(config.server);
       const store = (change: (current: E2eConfig) => E2eConfig) => updateE2e(configPath(), change);
       const idempotencyKey = randomUUID();
+      let line = '';
       /**
        * Posts the message. 'seal_required': the chat is private and this body was plain.
        * 'plain': the chat is ordinary (or the gateway too old) and this body was sealed.
@@ -941,6 +990,7 @@ async function messageCommand(
                 'content-type': 'application/json',
                 'Idempotency-Key': key,
                 ...(plain && CAN_SEAL),
+                ...urgencyHeader(urgency),
               },
               body,
               redirect: 'error',
@@ -950,7 +1000,10 @@ async function messageCommand(
             if (stop.signal.aborted)
               throw new UploadError('cancelled', 'Message sending cancelled.');
           }
-          if (response?.ok) return 'sent';
+          if (response?.ok) {
+            line = await sentLine(response, urgency);
+            return 'sent';
+          }
           if (plain && (await isSealRequired(response))) return 'seal_required';
           if (!plain && (await shouldSendPlain(response))) return 'plain';
           if (response !== undefined && response.status !== 429 && response.status < 500) {
@@ -976,7 +1029,6 @@ async function messageCommand(
           token: config.token,
           sessionScope: envSessionScope(),
           signal: stop.signal,
-          strict: true,
         });
         const outcome = await post(
           JSON.stringify({
@@ -1053,7 +1105,7 @@ async function messageCommand(
           throw new UploadError('message_failed', 'Could not send the message.');
         }
       }
-      output('Sent to your Twring chat.');
+      output(line);
       return MESSAGE_EXIT.sent;
     } catch (error) {
       process.stderr.write(
@@ -1064,7 +1116,7 @@ async function messageCommand(
   }
   return sendMessage(
     config,
-    { text, ...(typeof values.agent === 'string' && { agent: values.agent }) },
+    { text, urgency, ...(typeof values.agent === 'string' && { agent: values.agent }) },
     {
       print: output,
       signal: stop.signal,
@@ -1268,7 +1320,10 @@ async function main(): Promise<void> {
       options: {
         agent: { type: 'string' },
         file: { type: 'string', multiple: true },
+        urgency: { type: 'string' },
         session: { type: 'string' },
+        state: { type: 'string' },
+        note: { type: 'string' },
         wait: { type: 'boolean' },
         cancel: { type: 'boolean' },
         message: { type: 'boolean' },
@@ -1345,11 +1400,14 @@ async function main(): Promise<void> {
       process.stdout,
       {
         ring: async (reason, wait) => ringForTool(await linked(), { reason, wait }),
-        message: async (message, files) => {
+        message: async (message, files, urgency) => {
           await linked();
-          const result = await messageCommand({}, [message], files, () => undefined);
+          let said = '';
+          const result = await messageCommand({ urgency }, [message], files, (line) => {
+            said = line;
+          });
           if (result !== 0) throw new Error('Could not send the message.');
-          return 'Sent to your Twring chat.';
+          return said;
         },
         status: async () => {
           const config = await loadConfig(configPath());
@@ -1371,6 +1429,14 @@ async function main(): Promise<void> {
             throw new Error(lines.join(' ') || 'Could not add the words.');
           return lines.join(' ');
         },
+        work: async (work) => {
+          const result = await noteWork(await linked(), {
+            ...work,
+            ...(typeof commandValues.agent === 'string' && { agent: commandValues.agent }),
+          });
+          if (!result.saved) throw new Error(result.line);
+          return result.line;
+        },
       },
       VERSION,
     );
@@ -1391,6 +1457,23 @@ async function main(): Promise<void> {
         { print },
       ),
     );
+  }
+  if (command === 'work') {
+    const config = await loadConfig(configPath());
+    if (config === undefined) {
+      print(`Not linked yet. Link this computer first: node ${CONNECTOR_CLI_NAME}.mjs`);
+      return exitWhenDrained(WORK_EXIT.error);
+    }
+    const { agent, name, state, note } = values;
+    const result = await noteWork(config, {
+      title: rest.join(' '),
+      ...(agent !== undefined && { agent }),
+      ...(name !== undefined && { name }),
+      ...(state !== undefined && { state }),
+      ...(note !== undefined && { note }),
+    });
+    print(result.line);
+    return exitWhenDrained(result.saved ? WORK_EXIT.saved : WORK_EXIT.error);
   }
   if (command === 'ring') return exitWhenDrained(await ringCommand(commandValues, rest));
   if (command === 'message')

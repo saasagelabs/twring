@@ -306,3 +306,52 @@ describe('settings from last time', () => {
     expect((mocks.state[1] as { dnd: boolean }).dnd).toBe(false);
   });
 });
+
+describe('ringing for messages nobody has seen', () => {
+  const LABEL = 'Ring me about an unread message after';
+  const chats = () => {
+    mocks.cursor = 0;
+    return elements(RingSettings({ chatsAvailable: true }));
+  };
+  const soonRow = () => chats().find((element) => element.props.label === LABEL);
+  const choices = () => {
+    const sheet = chats().find((element) => element.props.title === LABEL)!;
+    return elements(sheet).filter((element) => element.type === 'Choice');
+  };
+
+  it('has no row when the server does not know the setting', () => {
+    mocks.saved = LOADED;
+    expect(soonRow()).toBeUndefined();
+    expect(switchFor('Quiet hours')).toBeDefined();
+  });
+
+  it('offers five times and saves the one picked', async () => {
+    mocks.saved = { ...LOADED, soon_ring_after_s: 120 };
+    mocks.api.ringSettings.mockResolvedValue(mocks.saved);
+    mocks.api.updateRingSettings.mockImplementation((next: unknown) => Promise.resolve(next));
+    expect(soonRow()!.props.value).toBe('2 minutes');
+    (soonRow()!.props.onPress as () => void)();
+    await settle();
+    expect(choices().map((choice) => choice.props.label)).toEqual([
+      '1 minute',
+      '2 minutes',
+      '5 minutes',
+      '10 minutes',
+      '30 minutes',
+    ]);
+    expect(choices().map((choice) => choice.props.selected)).toEqual([
+      false,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    (choices()[3].props.onPress as () => void)();
+    await settle();
+    expect(mocks.api.updateRingSettings.mock.calls[0][0]).toMatchObject({
+      soon_ring_after_s: 600,
+      quiet_hours: { enabled: LOADED.quiet_hours.enabled, start: LOADED.quiet_hours.start },
+    });
+    expect(soonRow()!.props.value).toBe('10 minutes');
+  });
+});

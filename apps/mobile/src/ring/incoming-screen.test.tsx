@@ -13,16 +13,20 @@ import { RING_RECHECK_MS } from './invite-state';
  */
 
 type Effect = { deps?: unknown[]; cleanup?: () => void; pending?: () => unknown };
-const hooks = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  effects: [] as Effect[],
-  cursor: 0,
-  effectCursor: 0,
-  dirty: false,
-  cached: undefined as { id: string; protocol: string }[] | undefined,
-  appListeners: [] as ((next: string) => void)[],
-  api: undefined as Record<string, unknown> | undefined,
-}));
+const hooks = vi.hoisted(() => {
+  const ringParams = (): Record<string, string> => ({ inviteId: 'inv_one' });
+  return {
+    slots: [] as unknown[],
+    effects: [] as Effect[],
+    cursor: 0,
+    effectCursor: 0,
+    dirty: false,
+    cached: undefined as { id: string; protocol: string }[] | undefined,
+    appListeners: [] as ((next: string) => void)[],
+    api: undefined as Record<string, unknown> | undefined,
+    params: ringParams(),
+  };
+});
 const changed = (a: unknown[] | undefined, b: unknown[] | undefined) =>
   a === undefined ||
   b === undefined ||
@@ -110,7 +114,7 @@ vi.mock('expo-haptics', () => ({
 vi.mock('expo-router', () => ({
   router: { canGoBack: () => false, back: vi.fn(), replace: vi.fn() },
   useFocusEffect: () => undefined,
-  useLocalSearchParams: () => ({ inviteId: 'inv_one' }),
+  useLocalSearchParams: () => hooks.params,
 }));
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('@/api', () => ({ twringApi: () => hooks.api }));
@@ -127,7 +131,6 @@ vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
 vi.mock('@/components/Sheet', () => ({ Sheet: 'Sheet' }));
-vi.mock('@/components/Waveform', () => ({ Waveform: 'Waveform' }));
 vi.mock('@/platform/microphone', () => ({
   microphonePermission: {
     request: () => Promise.resolve(),
@@ -230,6 +233,7 @@ beforeEach(() => {
   hooks.cached = undefined;
   hooks.effects = [];
   hooks.appListeners = [];
+  hooks.params = { inviteId: 'inv_one' };
 });
 afterEach(() => {
   for (const e of hooks.effects) e.cleanup?.();
@@ -357,5 +361,59 @@ describe('the ring countdown starts when the phone got the ring', () => {
     expect(receivedAtFrom(undefined, 5000)).toBe(5000);
     expect(receivedAtFrom('not a time', 5000)).toBe(5000);
     expect(receivedAtFrom('9000', 5000)).toBe(5000);
+  });
+});
+
+describe('incoming ring screen stays still', () => {
+  const never = () => new Promise(() => undefined);
+  const bottom = () => {
+    const view = tree.find((e) => e.type === 'View' && e.props.onLayout !== undefined);
+    if (view === undefined) throw new Error('no button area');
+    return view;
+  };
+
+  it('says who rings and why in its first frame, before the server answers', () => {
+    const now = Date.now();
+    hooks.params = {
+      inviteId: 'inv_one',
+      agentId: 'agt_one',
+      agentName: 'Ada',
+      reason: 'Build done',
+      expiresAt: new Date(now + 45_000).toISOString(),
+      serverTime: new Date(now).toISOString(),
+      // The phone got the ring 4 s ago: a cold start used them up.
+      receivedAt: String(now - 4_000),
+    };
+    hooks.api = { getInvite: never, getAgent: never };
+    render();
+    expect(texts()).toContain('Ada');
+    expect(texts()).toContain('Build done');
+    expect(texts()).not.toContain('Your agent');
+    // Still loading: the clock's line is already there, empty.
+    expect(texts()).toContain(' ');
+  });
+
+  it('keeps the space of the buttons and the clock when another phone answers', async () => {
+    let status = 'pending';
+    hooks.api = { getInvite: () => Promise.resolve(invite(status)), getAgent: never };
+    render();
+    await flush();
+    const layout = bottom().props.onLayout as (event: unknown) => void;
+    layout({ nativeEvent: { layout: { height: 194 } } });
+    render();
+    expect(bottom().props.style).not.toContainEqual({ minHeight: 194 });
+
+    status = 'answered';
+    await vi.advanceTimersByTimeAsync(RING_RECHECK_MS);
+    await flush();
+    expect(texts()).toContain('Answered on another device');
+    expect(texts()).toContain(' ');
+    expect(bottom().props.style).toContainEqual({ minHeight: 194 });
+    // The shorter notice laying out does not become the height to keep.
+    (bottom().props.onLayout as (event: unknown) => void)({
+      nativeEvent: { layout: { height: 60 } },
+    });
+    render();
+    expect(bottom().props.style).toContainEqual({ minHeight: 194 });
   });
 });

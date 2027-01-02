@@ -4,11 +4,13 @@ import {
   APPROVAL_DETAIL_FEATURE,
   MAX_ACTIVITY_LABEL_CHARS,
   MAX_AGENT_DELTA_CHARS,
+  MAX_STORED_AGENT_MESSAGE_CHARS,
   NATIVE_PROTOCOL,
   TEXT_TURN_TAG,
   nativeClientMessageSchema,
   type AgentEvent,
   type TurnAttachment,
+  type WorkMark,
 } from '@twring/contracts';
 
 import { LocalAgentError, type LocalAgentAdapter } from './events';
@@ -27,12 +29,28 @@ export interface ChannelSessionOptions {
   uploadFile?: (
     file: Pick<UploadFileOptions, 'bytes' | 'name' | 'mimeType' | 'clientId' | 'signal'>,
   ) => Promise<string>;
+  /** The team member whose session this is, on a shared server agent; unset for the owner. */
+  scope?: string;
   send(message: Record<string, unknown>): void;
   log?(line: string): void;
   runExclusive?(fn: () => Promise<void>): Promise<void>;
+  /** `surface` is how to deliver it: `text` is saved in the chat and never rings. */
   onBackgroundResult?(text: string, turn: { turnId: string; surface: 'call' | 'text' }): void;
+  /**
+   * A job the agent wrote down in its reply (ADR-084), also while it works on after the call.
+   * `source` is the call, or the typed message, it was asked on.
+   */
+  onTask?(
+    mark: WorkMark,
+    turn: { turnId: string; surface: 'call' | 'text'; source?: string },
+  ): void;
+  /** Turns this agent has running or waiting now, this channel's own included. */
+  turnsInHand?(): number;
   backgroundTurnMaxMs?: number;
-  /** A call turn that used no tool and ends this soon after the hang-up is talk, not work. */
+  /**
+   * A call turn that used no tool and ends this soon after the hang-up is talk, not work, unless
+   * the caller had already waited this long without a word.
+   */
   backgroundTalkMs?: number;
   /** Quiet time after which a running turn sends a keep-alive `activity` (default 10 s). */
   keepAliveMs?: number;
@@ -47,9 +65,16 @@ export const ACTIVITY_INTERVAL_MS = 500;
 export const BACKGROUND_TURN_MAX_MS = 30 * 60_000;
 /**
  * A reply still being spoken at hang-up ("Okay, bye!") is not work, so it must not ring the owner
- * back. A call turn counts as work once it uses a tool or runs this long after the call ends.
+ * back. A call turn counts as work once it uses a tool or runs this long after the call ends, or
+ * when the caller had already waited this long without hearing a word of the answer.
  */
 export const BACKGROUND_TALK_MS = 15_000;
+/** What the chat says when work from a call failed after the call. Never the agent's own error. */
+export const WORK_FAILED_LINE =
+  'The work from your call stopped before it was finished. Ask me again if you still need it.';
+/** The same, when the background limit (`BACKGROUND_TURN_MAX_MS`) stopped it. */
+export const WORK_LIMIT_LINE =
+  'The work from your call was stopped after 30 minutes. Ask me again if you still need it.';
 /** What a keep-alive says when the agent has not said what it is doing. */
 const WORKING_LABEL = 'Working…';
 /** What a turn says while it waits for the agent to finish another one. */
@@ -66,6 +91,10 @@ interface ActiveTurn {
   worked?: boolean;
   /** When the call ended while this turn ran. */
   detachedAt?: number;
+  /** The caller had waited `backgroundTalkMs` or more without a word when the call ended. */
+  waitedInSilence?: boolean;
+  /** Its end after the call was dealt with: one turn never gets two messages. */
+  settled?: boolean;
   /** Every word of the answer, heard or not: sent in full when the link (not the call) dropped. */
   fullText: string;
   backgroundTimer?: ReturnType<typeof setTimeout>;
@@ -84,6 +113,10 @@ export class ChannelSession {
   private linkLost = false;
   /** A turn cancelled while it still waited for the previous one to wind down. */
   private cancelledEarly: string | null = null;
+  /** `session.hello.call_id`: the call, or the owner's message on a typed turn. */
+  private source: string | undefined;
+  /** This channel's own turns, running or waiting. */
+  private ownTurns = 0;
 
   constructor(private readonly options: ChannelSessionOptions) {
     if (options.runExclusive !== undefined) {
@@ -109,6 +142,7 @@ export class ChannelSession {
           this.options.send({ type: 'session.error', code: 'agent_error' });
           return;
         }
+        this.source = message.call_id;
         this.options.send({
           type: 'session.ready',
           protocol: NATIVE_PROTOCOL,
@@ -119,6 +153,7 @@ export class ChannelSession {
             tools: true,
             approvals: true,
           },
+          ...((this.options.turnsInHand?.() ?? 0) > this.ownTurns && { busy: true }),
         });
         return;
       case 'ping':
@@ -140,6 +175,10 @@ export class ChannelSession {
           if (this.active.pendingApproval === message.approval_id)
             this.active.pendingApproval = undefined;
         }
+        return;
+      case 'choice.answer':
+      case 'choice.cancel':
+        // These answer a question the agent asked in this turn, and this tool never asks one.
         return;
       case 'user.turn': {
         this.active?.controller.abort();
@@ -163,6 +202,7 @@ export class ChannelSession {
           }, keepAliveMs);
         };
         waitQuietly();
+        this.ownTurns += 1;
         void this.runExclusive(() => {
           clearTimeout(queued.timer);
           return this.run(
@@ -173,7 +213,7 @@ export class ChannelSession {
             message.attachments,
             message.app_features?.includes(APPROVAL_DETAIL_FEATURE) === true,
           );
-        });
+        }).finally(() => (this.ownTurns -= 1));
         return;
       }
     }
@@ -199,12 +239,53 @@ export class ChannelSession {
         turn.pendingApproval = undefined;
       }
       turn.detachedAt = Date.now();
+      turn.waitedInSilence =
+        turn.fullText.trim() === '' && turn.detachedAt - turn.started >= this.talkMs;
       turn.backgroundTimer = setTimeout(
         () => turn.controller.abort(),
         this.options.backgroundTurnMaxMs ?? BACKGROUND_TURN_MAX_MS,
       );
       turn.backgroundTimer.unref?.();
     }
+  }
+
+  private get talkMs(): number {
+    return this.options.backgroundTalkMs ?? BACKGROUND_TALK_MS;
+  }
+
+  /**
+   * A turn ended after its channel closed: its result is delivered another way, and the owner is
+   * told when work from a call failed or ran into the time limit.
+   */
+  private endInBackground(turn: ActiveTurn, failed: boolean): void {
+    if (turn.settled) return;
+    turn.settled = true;
+    const { turnId, surface } = turn;
+    const kind = surface === 'text' ? 'text ' : '';
+    const aborted = turn.controller.signal.aborted;
+    const result = (this.linkLost ? turn.fullText : turn.text).trim();
+    const work =
+      turn.worked === true ||
+      turn.waitedInSilence === true ||
+      Date.now() - (turn.detachedAt ?? 0) >= this.talkMs;
+    if (!failed && !aborted && result !== '') {
+      if (surface === 'call' && !this.linkLost && !work) {
+        this.options.log?.('background turn was only talk; not delivered');
+        return;
+      }
+      this.options.log?.(`background ${kind}turn done in ${Date.now() - turn.started} ms`);
+      this.options.onBackgroundResult?.(result, { turnId, surface });
+      return;
+    }
+    this.options.log?.(`background ${kind}turn ended without a result`);
+    // Without `detachedAt` the owner had stopped it before the call ended; after that, only the
+    // time limit aborts it.
+    if (surface !== 'call' || turn.detachedAt === undefined || !work) return;
+    if (!failed && !aborted) return;
+    const line = `\n\n${aborted ? WORK_LIMIT_LINE : WORK_FAILED_LINE}`;
+    const kept = result.slice(0, MAX_STORED_AGENT_MESSAGE_CHARS - line.length);
+    // As a typed turn's result: news that there is no result is never worth a ring.
+    this.options.onBackgroundResult?.((kept + line).trim(), { turnId, surface: 'text' });
   }
 
   private async run(
@@ -300,7 +381,12 @@ export class ChannelSession {
         emit({ type: 'activity', label: 'Opening your files…' });
       const files =
         wantsFiles && server !== undefined
-          ? await downloadTurnFiles(attachments, { server, turnId, signal: controller.signal })
+          ? await downloadTurnFiles(attachments, {
+              server,
+              turnId,
+              signal: controller.signal,
+              ...(this.options.scope !== undefined && { scope: this.options.scope }),
+            })
           : undefined;
       cleanup = files === undefined ? undefined : () => files.cleanup();
       for await (const event of adapter.sendTurn(
@@ -312,6 +398,16 @@ export class ChannelSession {
           ...(approvalDetail && surface === 'text' && { approvalDetail }),
         },
       )) {
+        // Before the abort check: a job written down stands, also when the owner talks over the rest.
+        // Nothing for the phone here, and no answer: a turn with only this said nothing.
+        if (event.type === 'task') {
+          const { name, state, text: said } = event;
+          this.options.onTask?.(
+            { name, state, text: said },
+            { turnId, surface, ...(this.source !== undefined && { source: this.source }) },
+          );
+          continue;
+        }
         if (controller.signal.aborted) break;
         // An adapter learns it had to replace the session it was asked to continue while it opens
         // the agent, i.e. by its first event. Say so once, before that event, so the chat can show
@@ -411,26 +507,8 @@ export class ChannelSession {
       await Promise.all(pendingUploads);
       closeText();
       emit({ type: 'done', status: controller.signal.aborted ? 'cancelled' : 'completed' });
-      if (this.closed) {
-        const result = (this.linkLost ? turn.fullText : turn.text).trim();
-        const talkOnly =
-          !this.linkLost &&
-          surface === 'call' &&
-          turn.worked !== true &&
-          Date.now() - (turn.detachedAt ?? 0) <
-            (this.options.backgroundTalkMs ?? BACKGROUND_TALK_MS);
-        if (!controller.signal.aborted && result !== '' && talkOnly)
-          this.options.log?.('background turn was only talk; not delivered');
-        else if (!controller.signal.aborted && result !== '') {
-          this.options.log?.(
-            `background ${surface === 'text' ? 'text ' : ''}turn done in ${Date.now() - turn.started} ms`,
-          );
-          this.options.onBackgroundResult?.(result, { turnId, surface });
-        } else
-          this.options.log?.(
-            `background ${surface === 'text' ? 'text ' : ''}turn ended without a result`,
-          );
-      } else
+      if (this.closed) this.endInBackground(turn, false);
+      else
         this.options.log?.(
           `turn ${controller.signal.aborted ? 'cancelled' : 'done'} in ${Date.now() - started} ms`,
         );
@@ -442,12 +520,9 @@ export class ChannelSession {
         const code = error instanceof LocalAgentError ? error.code : 'agent_failed';
         emit({ type: 'error', code: code.slice(0, 64), retryable: false });
         emit({ type: 'done', status: 'failed' });
-        if (!this.closed) this.options.log?.(`turn failed (${code})`);
+        this.options.log?.(`${this.closed ? 'background ' : ''}turn failed (${code})`);
       }
-      if (this.closed)
-        this.options.log?.(
-          `background ${surface === 'text' ? 'text ' : ''}turn ended without a result`,
-        );
+      if (this.closed) this.endInBackground(turn, true);
     } finally {
       await cleanup?.();
       finished = true;

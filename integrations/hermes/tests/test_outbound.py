@@ -23,7 +23,7 @@ INVITE = "inv_" + "a2" * 13
 @pytest.fixture
 def fake(monkeypatch):
     """A fake Twring server behind httpx.MockTransport; records every request in order."""
-    state = SimpleNamespace(calls=[], ring=lambda: httpx.Response(201, json={"invite_id": INVITE}),
+    state = SimpleNamespace(calls=[], urgencies=[], ring=lambda: httpx.Response(201, json={"invite_id": INVITE}),
                             stop=lambda: httpx.Response(200, json={"status": "cancelled"}),
                             message=lambda: httpx.Response(201, json={"delivery": "push"}),
                             upload=lambda: httpx.Response(201, json={"file": {"id": FILE_ID}}))
@@ -41,6 +41,8 @@ def fake(monkeypatch):
         )
         if request.url.path == UPLOAD:
             return state.upload()
+        if request.url.path == "/v1/connectors/messages":
+            state.urgencies.append(request.headers.get("twring-urgency"))
         return state.ring() if request.url.path == "/v1/connectors/ring" else state.message()
 
     monkeypatch.setattr(
@@ -102,6 +104,19 @@ def test_send_message_says_why_no_notification_was_needed(fake):
     assert send_message("Done.") == {"delivered": "chat", "push": "none"}
 
 
+def test_an_urgency_goes_in_a_header_and_the_answer_says_what_the_phone_does(fake):
+    fake.message = lambda: httpx.Response(201, json={"message_id": "m", "delivery": "push", "ring": "later"})
+    assert send_message("Look soon.", urgency="soon") == {"delivered": "chat", "push": "push", "ring": "later"}
+    assert fake.urgencies == ["soon"]
+    assert "urgency" not in fake.calls[0]["body"]
+
+
+def test_an_older_server_takes_an_urgent_message_as_a_plain_one(fake):
+    assert send_message("Look now.", urgency="urgent") == {"delivered": "chat", "push": "push"}
+    assert send_message("Hi.") == {"delivered": "chat", "push": "push"}
+    assert fake.urgencies == ["urgent", None]
+
+
 def test_send_message_without_a_link_sends_nothing(fake, monkeypatch):
     monkeypatch.delenv("TWRING_TOKEN")
     assert send_message("hi") == {"delivered": "none", "why": "not_linked"}
@@ -138,6 +153,12 @@ def test_a_message_with_a_file_uploads_then_posts_one_message(fake, report):
 
 async def test_a_file_can_be_sent_from_inside_a_running_event_loop(fake, report):
     assert send_message("The report.", report) == {"delivered": "chat", "push": "push"}
+
+
+def test_a_file_message_carries_its_urgency(fake, report):
+    fake.message = lambda: httpx.Response(201, json={"message_id": "m", "delivery": "ring", "ring": "now"})
+    assert send_message("The report.", report, "urgent") == {"delivered": "chat", "push": "ring", "ring": "now"}
+    assert fake.urgencies == ["urgent"]
 
 
 def test_a_refused_file_sends_nothing_and_says_why(fake, report):

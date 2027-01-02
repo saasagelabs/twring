@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import { replaceLatest, emptyChat, upsert } from './chat-store';
-import { DELETE_CONFIRM, deleteFailureCopy, messageActions, quoteLine } from './message-actions';
+import {
+  DELETE_CONFIRM,
+  deleteFailureCopy,
+  messageActions,
+  quoteLine,
+  starFailureCopy,
+} from './message-actions';
 import { Outbox } from './outbox';
 import { memoryStore } from './outbox-storage';
 
@@ -37,12 +43,15 @@ describe('message actions offered', () => {
     expect(messageActions({ kind: 'message', message: user('answered') })).toEqual([
       'reply',
       'copy',
+      'select',
       'share',
       'delete',
     ]);
     expect(messageActions({ kind: 'message', message: agentText })).toEqual([
       'reply',
       'copy',
+      'select',
+      'listen',
       'share',
       'delete',
       'report',
@@ -53,21 +62,54 @@ describe('message actions offered', () => {
       expect(messageActions({ kind: 'message', message: user(status) })).toEqual([
         'reply',
         'copy',
+        'select',
         'share',
       ]);
   });
-  it('offers only copy and share on a message still only on this phone', () => {
-    expect(messageActions({ kind: 'pending', text: 'hi' })).toEqual(['copy', 'share']);
+  it('offers only copy, select and share on a message still only on this phone', () => {
+    expect(messageActions({ kind: 'pending', text: 'hi' })).toEqual(['copy', 'select', 'share']);
     expect(messageActions({ kind: 'pending', text: '' })).toEqual([]);
   });
   it('offers delete on a failed message still only on this phone, voice notes too', () => {
     expect(messageActions({ kind: 'pending', text: 'hi', failed: true })).toEqual([
       'copy',
+      'select',
       'share',
       'delete',
     ]);
     expect(messageActions({ kind: 'pending', text: '', failed: true })).toEqual(['delete']);
     expect(messageActions({ kind: 'pending', text: '', failed: false })).toEqual([]);
+  });
+  it('offers Star or Unstar only where the server keeps stars', () => {
+    const starred = { ...agentText, starred: true } as ThreadMessage;
+    expect(messageActions({ kind: 'message', message: agentText, stars: true })).toEqual([
+      'reply',
+      'copy',
+      'select',
+      'listen',
+      'star',
+      'share',
+      'delete',
+      'report',
+    ]);
+    expect(messageActions({ kind: 'message', message: starred, stars: true })).toContain('unstar');
+    expect(messageActions({ kind: 'message', message: starred, stars: true })).not.toContain(
+      'star',
+    );
+    for (const stars of [undefined, false]) {
+      const offered = messageActions({ kind: 'message', message: starred, stars });
+      expect(offered).not.toContain('star');
+      expect(offered).not.toContain('unstar');
+    }
+  });
+  it('a message without words can be starred, not read out or selected', () => {
+    const photo = { ...agentText, text: '' } as ThreadMessage;
+    expect(messageActions({ kind: 'message', message: photo, stars: true })).toEqual([
+      'reply',
+      'star',
+      'delete',
+      'report',
+    ]);
   });
   it('offers nothing on calls or notices', () => {
     expect(
@@ -86,6 +128,10 @@ describe('copy', () => {
       'Your agent is still working on this message. You can delete it once it has finished.',
     );
     expect(deleteFailureCopy(new ApiError('network'))).not.toContain('working on this message');
+  });
+  it('a star on a message that is gone says so, not that the agent is', () => {
+    const error = new ApiError('http', 'not_found', undefined, undefined, 404);
+    expect(starFailureCopy(error)).toBe('This message is no longer here.');
   });
   it('has no em dash and takes the first line of a quote', () => {
     expect(DELETE_CONFIRM).not.toContain(String.fromCharCode(0x2014));

@@ -11,7 +11,7 @@ import { FakeTransport, ManualScheduler, flushMicrotasks, recordingLogger } from
 /** `onCallOver` (ADR-063): one report per call, once it no longer holds the line. */
 
 function setup(options: Partial<CallRegistryOptions> = {}, onOver?: () => void) {
-  const over: { ownerId: string; agentId?: string; live: boolean }[] = [];
+  const over: { ownerId: string; agentId?: string; callId?: string; live: boolean }[] = [];
   const logger = recordingLogger();
   const transports: FakeTransport[] = [];
   const registry: CallRegistry = new CallRegistry({
@@ -56,10 +56,12 @@ describe('onCallOver', () => {
     expect(t.over).toEqual([]);
     await t.registry.end(id);
     await t.registry.end(id);
-    expect(t.over).toEqual([{ ownerId: 'user_1', agentId: agent.agentId, live: false }]);
+    expect(t.over).toEqual([
+      { ownerId: 'user_1', agentId: agent.agentId, callId: id, live: false },
+    ]);
   });
 
-  it('leaves the agent out when nobody joined', async () => {
+  it('leaves the agent and the call out when nobody joined', async () => {
     const t = setup();
     const { call_id: id } = await t.registry.create(agent, 'user_1');
     await flushMicrotasks();

@@ -16,7 +16,7 @@ export const LANGUAGE_NAMES: Record<SpeakerLanguage, string> = {
   ta: 'தமிழ்',
 };
 
-/** English name for screen readers set to another language. */
+/** The name in the app's own sentences, and for screen readers set to another language. */
 const ENGLISH_NAMES: Record<SpeakerLanguage, string> = {
   en: 'English',
   es: 'Spanish',
@@ -39,6 +39,19 @@ export function languageName(language: SpeakerLanguage): string {
   return LANGUAGE_NAMES[language];
 }
 
+export function englishName(language: SpeakerLanguage): string {
+  return ENGLISH_NAMES[language];
+}
+
+/** Said on the language screen when calls in English switch by themselves (ADR-069). */
+export function switchesNote(languages: readonly SpeakerLanguage[]): string | undefined {
+  const names = languages.map(englishName).sort();
+  const last = names.pop();
+  if (last === undefined) return undefined;
+  const listed = names.length > 0 ? `${names.join(', ')} or ${last}` : last;
+  return `With English chosen, a call switches to ${listed} by itself when you speak it.`;
+}
+
 export function languageAccessibilityLabel(language: SpeakerLanguage): string {
   const native = LANGUAGE_NAMES[language];
   const english = ENGLISH_NAMES[language];
@@ -47,12 +60,16 @@ export function languageAccessibilityLabel(language: SpeakerLanguage): string {
 
 export const ALL_LANGUAGES: readonly SpeakerLanguage[] = SPEAKER_LANGUAGES;
 
-/** The languages to list: the open ones, then any trial languages this server offers (ADR-059). */
+/**
+ * The languages to list: the open ones and the trial ones this server offers (ADR-059), in alphabetical
+ * order of the names shown. Names in other letters come after the Latin ones.
+ */
 export function offeredLanguages(
   trialLanguages: readonly SpeakerLanguage[] = [],
 ): readonly SpeakerLanguage[] {
-  const trial = trialLanguages.filter((language) => !ALL_LANGUAGES.includes(language));
-  return trial.length > 0 ? [...ALL_LANGUAGES, ...new Set(trial)] : ALL_LANGUAGES;
+  return [...new Set([...ALL_LANGUAGES, ...trialLanguages])].sort((a, b) =>
+    languageName(a) < languageName(b) ? -1 : 1,
+  );
 }
 
 interface LanguageVoice {

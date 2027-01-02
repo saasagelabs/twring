@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { READY_CHIME, SAMPLES_PER_FRAME, renderTone } from '../audio/pcm';
 
-import { CALL_TIMEOUTS, ECHO_DELAY_MS } from './limits';
+import { CALL_TIMEOUTS, ECHO_DELAY_MS, ROOM_SETTINGS } from './limits';
 import {
   CALLER_AUDIO_STALL_MS,
   CallRuntime,
@@ -73,8 +73,18 @@ describe('CallRuntime lifecycle', () => {
     expect(ended).toEqual([{ reason: 'caller_never_joined', failed: false }]);
   });
 
+  it('waits for the caller as long as the phone tries, and the room outlives that wait', () => {
+    // `reconnectBudgetMs` in the app; LiveKit closes the room with the gateway still in it.
+    expect(CALL_TIMEOUTS.callerRejoinGraceMs).toBeGreaterThanOrEqual(45_000);
+    expect(ROOM_SETTINGS.departureTimeoutS * 1000).toBeGreaterThanOrEqual(
+      CALL_TIMEOUTS.callerRejoinGraceMs + 20_000,
+    );
+  });
+
   it('waits for a rejoin before ending when the caller leaves', async () => {
-    const { runtime, transport, scheduler, ended, logger, joinedCount } = setup();
+    const { runtime, transport, scheduler, ended, logger, joinedCount } = setup({
+      maxDurationMs: 600_000,
+    });
     await runtime.start();
     transport.emit({ type: 'caller_joined' });
     transport.emit({ type: 'caller_left' });

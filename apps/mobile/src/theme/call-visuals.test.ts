@@ -5,7 +5,6 @@ import {
   HALO_REST,
   avatarColor,
   avatarInitial,
-  connectionPill,
   coreScale,
   haloScale,
   orbColor,
@@ -59,6 +58,7 @@ const callPalette: Palette = {
   glassStrong: 'glassStrong',
   accentFade: 'accentFade',
   accentRing: 'accentRing',
+  selection: 'selection',
   warningRing: 'warningRing',
   dangerTint: 'dangerTint',
   surfaceSunken: 'surfaceSunken',
@@ -133,14 +133,5 @@ describe('avatar color', () => {
     expect(avatarInitial('  priya')).toBe('P');
     expect(avatarInitial('')).toBe('?');
     expect(avatarInitial('😀 bot')).toBe('😀');
-  });
-});
-
-describe('connection pill', () => {
-  it('says whether the line is up', () => {
-    expect(connectionPill('CONNECTING')?.label).toBe('Connecting…');
-    expect(connectionPill('AGENT_SPEAKING')?.tone).toBe('connected');
-    expect(connectionPill('RECONNECTING')?.tone).toBe('reconnecting');
-    expect(connectionPill('ENDED')).toBeUndefined();
   });
 });

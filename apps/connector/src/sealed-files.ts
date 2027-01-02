@@ -5,12 +5,12 @@ import {
   base64urlDecode,
   fileAad,
   fileIdSchema,
-  fileMimeTypeSchema,
   MAX_FILE_BYTES,
   MAX_FILE_NAME_CHARS,
   openFile,
   SEALED_FILE_OVERHEAD,
-  type FileMimeType,
+  sealedFileMimeTypeSchema,
+  type SealedFileMimeType,
   type SealedPayload,
 } from '@twring/contracts';
 
@@ -23,7 +23,7 @@ export type SealedFileRef = NonNullable<SealedPayload['files']>[number];
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 
 /** The extension a file gets on disk, from its allowed type (never from the sender's name). */
-const EXTENSIONS: Record<FileMimeType, readonly string[]> = {
+const EXTENSIONS: Record<SealedFileMimeType, readonly string[]> = {
   'image/jpeg': ['.jpg', '.jpeg'],
   'image/png': ['.png'],
   'image/webp': ['.webp'],
@@ -104,7 +104,7 @@ export interface OpenedSealedFiles {
 }
 
 /** A name that is safe on disk and in a prompt, ending in an extension its type allows. */
-function safeName(name: string, mime: FileMimeType): string {
+function safeName(name: string, mime: SealedFileMimeType): string {
   const extensions = EXTENSIONS[mime];
   const clean = cleanName(name);
   const own = extensions.find((ext) => clean.toLowerCase().endsWith(ext));
@@ -137,7 +137,7 @@ export async function openSealedFiles(
   const { directory, cleanup } = await makeTurnFolder();
   const aad = fileAad({ accountId: ctx.accountId, agentId: ctx.agentId });
   for (const ref of refs) {
-    const mime = fileMimeTypeSchema.safeParse(ref.mime);
+    const mime = sealedFileMimeTypeSchema.safeParse(ref.mime);
     const shown = cleanName(ref.name);
     const fail = (name = shown) => {
       failed.push(name);

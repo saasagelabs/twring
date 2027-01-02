@@ -24,7 +24,15 @@ export function turnFoldersRoot(): string {
 const liveFolders = new Set<string>();
 let exitHooked = false;
 
+function removeAtExit(directory: string): void {
+  liveFolders.add(directory);
+  if (exitHooked) return;
+  exitHooked = true;
+  process.once('exit', removeLiveFolders);
+}
+
 function removeLiveFolders(): void {
+  exitHooked = false;
   for (const directory of liveFolders) {
     try {
       rmSync(directory, { recursive: true, force: true });
@@ -36,32 +44,52 @@ function removeLiveFolders(): void {
 }
 
 /**
- * Makes a private folder (0700) for one turn's files under `turnFoldersRoot()`. When that root is
+ * The folder that holds the files one team member sends to a shared agent, made when missing: the
+ * agent may open this one and no one else's. Undefined when `turnFoldersRoot()` cannot be used.
+ */
+export async function memberFilesFolder(scope: string): Promise<string | undefined> {
+  const root = turnFoldersRoot();
+  // Named after this process, so a later start's sweep finds it.
+  const folder = join(root, `${process.pid}-${scope}`);
+  try {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    if (!(await ownRoot(root))) return undefined;
+    await chmod(root, 0o700);
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+  } catch {
+    return undefined;
+  }
+  removeAtExit(folder);
+  return folder;
+}
+
+/**
+ * Makes a private folder (0700) for one turn's files under `turnFoldersRoot()`, or in the team
+ * member's own folder there (`scope`). When that root is
  * not a plain folder this user owns (another user made it first on a shared temp), the folder is
  * made straight in the temp folder instead, as before. `cleanup` is safe to call twice.
  */
-export async function makeTurnFolder(): Promise<{
+export async function makeTurnFolder(scope?: string): Promise<{
   directory: string;
   cleanup: () => Promise<void>;
 }> {
   const root = turnFoldersRoot();
   let parent = tmpdir();
-  try {
-    await mkdir(root, { recursive: true, mode: 0o700 });
-    if (await ownRoot(root)) {
-      await chmod(root, 0o700);
-      parent = root;
+  const member = scope === undefined ? undefined : await memberFilesFolder(scope);
+  if (member !== undefined) parent = member;
+  else
+    try {
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      if (await ownRoot(root)) {
+        await chmod(root, 0o700);
+        parent = root;
+      }
+    } catch {
+      // The temp folder itself still works.
     }
-  } catch {
-    // The temp folder itself still works.
-  }
   const directory = await mkdtemp(join(parent, parent === root ? `${process.pid}-` : 'twring-'));
   await chmod(directory, 0o700);
-  liveFolders.add(directory);
-  if (!exitHooked) {
-    exitHooked = true;
-    process.once('exit', removeLiveFolders);
-  }
+  removeAtExit(directory);
   const cleanup = async () => {
     liveFolders.delete(directory);
     await rm(directory, { recursive: true, force: true }).catch(() => undefined);
@@ -132,11 +160,18 @@ export function uniqueName(base: string, used: ReadonlySet<string>): string {
 
 export async function downloadTurnFiles(
   attachments: readonly TurnAttachment[],
-  options: { server: string | URL; turnId: string; signal: AbortSignal; fetch?: typeof fetch },
+  options: {
+    server: string | URL;
+    turnId: string;
+    signal: AbortSignal;
+    fetch?: typeof fetch;
+    /** The team member who sent them, on a shared server agent. */
+    scope?: string;
+  },
 ): Promise<{ files: LocalFile[]; cleanup(): Promise<void> }> {
   const files: LocalFile[] = [];
   const used = new Set<string>();
-  const { directory, cleanup } = await makeTurnFolder();
+  const { directory, cleanup } = await makeTurnFolder(options.scope);
   let origin: string;
   try {
     origin = new URL(options.server).origin;
@@ -235,6 +270,8 @@ const FILE_LABELS: Record<FileMimeType, string> = {
   'text/markdown': 'Markdown',
   'text/csv': 'CSV',
   'application/json': 'JSON',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'Word document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'Excel workbook',
 };
 
 const fileSize = (bytes: number) =>

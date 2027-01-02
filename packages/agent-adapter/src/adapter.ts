@@ -1,6 +1,7 @@
 import type {
   AdapterCapabilities,
   AgentEvent,
+  ChoiceAnswer,
   TurnCancelReason,
   UserTurn,
 } from '@twring/contracts';
@@ -17,6 +18,11 @@ export interface AgentConnectionContext {
 export interface TwringAgentAdapter {
   readonly name: string;
   readonly capabilities: AdapterCapabilities;
+  /**
+   * What the agent said when this session opened: whether it still works on a turn from an earlier
+   * one (ADR-084). Undefined when it did not say, or the protocol cannot.
+   */
+  readonly busy?: boolean | undefined;
   connect(context: AgentConnectionContext, signal: AbortSignal): Promise<void>;
   /**
    * Sends one committed turn and streams the agent's events for it. Aborting `signal` stops the
@@ -26,6 +32,10 @@ export interface TwringAgentAdapter {
   /** Asks the agent to stop working on `turnId`, when it supports that. */
   cancelTurn?(turnId: string, reason: TurnCancelReason): Promise<void>;
   decideApproval?(turnId: string, approvalId: string, decision: 'approve' | 'deny'): Promise<void>;
+  /** Answers a `choice.required` of the running turn (ADR-074). False when it was not sent. */
+  answerChoice?(turnId: string, choiceId: string, answer: ChoiceAnswer): Promise<boolean>;
+  /** Tells the agent that no answer to this question is coming. */
+  cancelChoice?(turnId: string, choiceId: string): Promise<void>;
   close(): Promise<void>;
 }
 

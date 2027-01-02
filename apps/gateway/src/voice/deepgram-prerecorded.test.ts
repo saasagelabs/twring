@@ -80,7 +80,8 @@ describe('prerecorded Deepgram transcription', () => {
     await expect(
       createPrerecordedTranscriber('key', empty, 0)(audio, 'audio/mp4'),
     ).rejects.toMatchObject({ code: 'empty' });
-    expect(empty).toHaveBeenCalledTimes(1);
+    // One hearing in each language it is tried in, and no second round.
+    expect(empty).toHaveBeenCalledTimes(3);
   });
   it('times out after 30 seconds', async () => {
     vi.useFakeTimers();
@@ -98,6 +99,98 @@ describe('prerecorded Deepgram transcription', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a voice note in another language than the chosen one', () => {
+  type Heard = { transcript: string; confidence?: number; languages?: string[] } | Response;
+  const provider = (heard: Record<string, Heard>) =>
+    vi.fn<typeof fetch>().mockImplementation((url) => {
+      const language = new URL(url).searchParams.get('language')!;
+      const result = heard[language]!;
+      if (result instanceof Response) return Promise.resolve(result);
+      return Promise.resolve(
+        new Response(JSON.stringify({ results: { channels: [{ alternatives: [result] }] } })),
+      );
+    });
+  const urlOf = (url: unknown) => new URL(url as string);
+  const languages = (fetcher: ReturnType<typeof provider>) =>
+    fetcher.mock.calls.map(([url]) => urlOf(url).searchParams.get('language'));
+  const hear = (fetcher: typeof fetch, language?: 'en' | 'de' | 'ta', seen?: unknown[]) =>
+    createPrerecordedTranscriber('key', fetcher, 0, undefined, (r) => seen?.push(r))(
+      audio,
+      'audio/mp4',
+      undefined,
+      ['Gowri'],
+      undefined,
+      language,
+    );
+  const NOTHING = { transcript: '', confidence: 0 };
+
+  it('heard as nothing in English, it is heard again and sent', async () => {
+    const seen: unknown[] = [];
+    const fetcher = provider({
+      en: NOTHING,
+      multi: { transcript: 'Hola, ¿qué tal?', confidence: 0.99, languages: ['es'] },
+      ta: { transcript: 'x', confidence: 0.6 },
+    });
+    await expect(hear(fetcher, undefined, seen)).resolves.toBe('Hola, ¿qué tal?');
+    expect(languages(fetcher)).toEqual(['en', 'multi', 'ta']);
+    expect(urlOf(fetcher.mock.calls[1]![0]).search).not.toContain('keyterm');
+    expect(urlOf(fetcher.mock.calls[1]![0]).search).toContain('mip_opt_out=true');
+    expect(seen).toEqual([
+      {
+        first: 'en',
+        firstEmpty: true,
+        used: 'multi',
+        confidence: { first: 0, multi: 0.99, ta: 0.6 },
+      },
+    ]);
+  });
+
+  it('a few unsure words give way to a sure hearing, Tamil included', async () => {
+    const fetcher = provider({
+      en: { transcript: 'Now like Holly', confidence: 0.68 },
+      multi: { transcript: 'Nalai', confidence: 0.53 },
+      ta: { transcript: 'நாளை காலை', confidence: 0.98 },
+    });
+    await expect(hear(fetcher)).resolves.toBe('நாளை காலை');
+  });
+
+  it('a sure first hearing is never heard again', async () => {
+    const fetcher = provider({ en: { transcript: 'Yes.', confidence: 0.99 } });
+    await expect(hear(fetcher)).resolves.toBe('Yes.');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('unsure second hearings never replace the words, nor fill an empty note', async () => {
+    const unsure = { transcript: 'Mail iltima', confidence: 0.7 };
+    await expect(
+      hear(provider({ en: { transcript: 'Nail', confidence: 0.6 }, multi: unsure, ta: unsure })),
+    ).resolves.toBe('Nail');
+    await expect(hear(provider({ en: NOTHING, multi: unsure, ta: unsure }))).rejects.toMatchObject({
+      code: 'empty',
+    });
+  });
+
+  it('a second hearing that fails costs nothing that was heard', async () => {
+    const down = () => new Response('', { status: 503 });
+    await expect(
+      hear(provider({ en: { transcript: 'Hey', confidence: 0.7 }, multi: down(), ta: down() })),
+    ).resolves.toBe('Hey');
+    await expect(hear(provider({ en: NOTHING, multi: down(), ta: down() }))).rejects.toMatchObject({
+      code: 'empty',
+    });
+  });
+
+  it('English is heard for someone who chose German, and Tamil is not tried twice', async () => {
+    const yes = { transcript: 'Yes.', confidence: 1 };
+    await expect(hear(provider({ de: NOTHING, multi: yes, ta: NOTHING }), 'de')).resolves.toBe(
+      'Yes.',
+    );
+    const fetcher = provider({ ta: NOTHING, multi: yes });
+    await expect(hear(fetcher, 'ta')).resolves.toBe('Yes.');
+    expect(languages(fetcher)).toEqual(['ta', 'multi']);
   });
 });
 

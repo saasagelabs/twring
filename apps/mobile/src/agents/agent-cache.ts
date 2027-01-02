@@ -5,8 +5,8 @@ import type { ResourceCache } from '../hooks/useResource';
 import { currentScope } from '../threads/chats';
 import { fileStore, type JsonStore } from '../threads/outbox-storage';
 
-/** The quiet line shown instead of the error when the list on screen is the saved one. */
-export const OFFLINE_SAVED_AGENTS = 'No connection. Showing your agents from last time.';
+/** The quiet line shown instead of the error while the list on screen is from before. */
+export const OFFLINE_SAVED_AGENTS = "Can't connect. Showing saved agents.";
 
 /** A saved agent list, read the way the server's reply is; undefined when it does not parse. */
 export function parseSavedAgents(saved: unknown): Agent[] | undefined {

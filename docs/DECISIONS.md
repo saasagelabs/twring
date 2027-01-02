@@ -227,6 +227,33 @@ Decided 2026-10-07: `com.twring.app` (owner).
   - **Speech gate (Silero VAD, 2026-12-06):** on the owner's call on 2026-12-06 all 3 false voice pauses were noise (coughs, taps, bumps), not speech. A loud frame now counts toward `VOICE_CUT_MS` only when it is over the echo bar AND the Silero VAD speech probability is at or above 0.5 (`VOICE_SPEECH_THRESHOLD`). The rule and inference are copied from LiveKit agents-js `plugins/silero` (16 kHz, 512-sample windows with 64 samples of context, recurrent state carried, `activation_threshold` 0.5) and Pipecat (speech counts only when VAD confidence and volume both pass). A loud frame the VAD calls not speech is neutral: it neither counts nor ends the candidate, so the VAD's lag at a word's start does not lose the pause and a long cough never reaches 200 ms. One model is loaded at startup (`onnxruntime-node`, model in `apps/gateway/assets/silero_vad.onnx`, MIT, Silero Team); each call keeps its own state and runs one window at a time, dropping the oldest waiting windows past 4 to stay real time. Without the model or the runtime, before the first result, after an inference error, or with `VOICE_SPEECH_GATE=off`, the level-only rule applies unchanged. The click rule (a duck that lifts with under 200 ms of loud caller sound is a click: not a false duck, not learned as echo) counts every loud frame, speech or not, so a 300 ms cough or a dog bark is still a false duck, learned as echo and counted toward `DUCK_FALSE_BUDGET` as before the gate (pre-production review, 2026-12-06). Telemetry: `speech_model_loaded` (`ms`) or `speech_model_unavailable` (`reason`, and `err` when the runtime or model failed to load) at startup, `speech_detector_failed` per call, `speech_prob` on `voice_paused`, `speech_max` and `speech_ms` on `caller_voice_episode`.
   - **STT already in a turn (2026-12-23):** Cartesia sends `turn.start` about 200 ms into the caller's voice but its first word up to 1.7 s later, and a turn start used to block the voice pause, so the agent only ducked until that word (staging, first Indonesian call). A turn start with no word yet no longer blocks it; a word STT judged echo still does. A turn STT drops with no words no longer resumes a paused answer at once: it waits for the caller's voice to end, as if STT had heard nothing (`VOICE_RESUME_MS`), under the same 6 s cap.
   - **Faster resume (2026-12-06):** `VOICE_RESUME_MS` is 1 s, not LiveKit's 2 s. On the owner's staging call with the speech gate (2026-12-06) noise no longer paused the agent and speech still did, but 3 pauses came from a "hmm hmm" and coughs: Silero scored them 0.98 to 1.0 for 340 to 560 ms, and Flux never started a turn. Silero cannot tell them from words, so the fix is to make such a pause short: the agent now resumes 1 s after the sound ends (about 1.3 to 1.6 s of silence in all, was 2.1 to 2.4 s). Across 18 staging episodes STT heard, its turn start came at most 772 ms after the caller's voice ended, so a real interruption still turns into the cut before the resume. If STT starts later, the answer resumes briefly and STT's word then cuts it as a normal barge-in. The budget of 3 unconfirmed pauses is unchanged.
+  - **Quieter on an Android loudspeaker (2026-12-30, on trial):** `SPEAKER_QUIET_DB` (0 by default, which is off; 6 on staging) lowers everything the gateway plays while an Android phone reports the `speaker` route. Reason: on a moto g86 the louder the agent is at the microphone, the shorter the pieces of the caller's voice that WebRTC's echo canceller leaves. In one recording of the owner speaking over a voice at volume 3, 15 of 20 words kept 200 ms of clear speech (`VOICE_CUT_MS`); with the voice raised by calculation, 11 of 20 at +6 dB and 6 of 20 at +12 dB. One call each: at volume 7 the agent never stopped, at volume 3 it stopped in all 6 answers. It is a partial fix, undone when the user turns the volume up. Earpiece, Bluetooth, wired and iPhone calls are not changed. The level sits under the duck and pause gains and moves across one 20 ms frame. Tried and dropped the same night: pausing on 100 ms of sure speech (the owner's call was worse), and a learned echo canceller (DTLN-aec, three sizes: it needs the delay right to 20 ms and lets the agent's voice through as speech). Telemetry: `quiet_db` on `call_route`.
+  - **Loudspeaker hold (2026-12-30, on trial):** `SPEAKER_HOLD` (`off` by default, `shadow` or `on`), active only while the phone's last `device_info` says `android` and `speaker`. One short word in a normal voice silences the agent, which then listens. Reason: on a moto g86 the phone's echo canceller leaves 20 to 140 ms of each word said over the agent (Silero 0.95 to 1.0, 12 to 25 dB over the echo floor), so `VOICE_CUT_MS` (200 ms) is rarely reached and the agent only got quieter. Tried first and reverted the same night: 100 ms of sure speech with the 1 s resume, which missed most pieces and talked again before the caller's next word.
+    - **Trigger:** since an onset, 40 ms of loud frames at Silero 0.5 or more (`VOICE_SURE_MS`; gaps between the pieces do not matter), Silero at 0.7 or more (`VOICE_SURE_THRESHOLD`; 0.95 at first, but on a moto g86 at full volume the agent's own echo scored at most 0.38 past an answer's first second, and what was left of a "wait" said over it 0.84 to 0.88) on one of them or within 200 ms after the last (`VOICE_SURE_LAG_MS`, the detector runs behind the audio), and a peak at least 12 dB over the floor (`VOICE_SURE_MARGIN_DB`). The skips of the voice pause stay: the first and last second of an answer, Twring's own lines, approvals, a muted turn.
+    - **Hold:** the voice pause with longer times. The agent is silent at once, nothing is cancelled, and the phone shows `listening`. It goes on from where it stopped 3 s after the caller's last loud frame (`VOICE_HOLD_MS`), or 4.5 s after it (`VOICE_HOLD_CLEAR_MS`) when they clearly spoke: at least 100 ms of loud speech at Silero 0.9 or more since the onset that started the hold (`HOLD_SPEECH_MS`, `HOLD_CLEAR_THRESHOLD`). After 8 s at the latest (`VOICE_HOLD_MAX_MS`). Reason for 4.5 s: in the owner's call (7 holds) STT reported the word 0.37 to 2.4 s after the hold began, once 3.6 s, when the agent had already gone on for 0.5 s, and once never. On this route the 200 ms pause uses these times too, so there is one rule. A word from STT makes it the cut, "wait" only takes the floor (ADR-017), and "mm-hmm" goes on at once.
+    - **Echo level:** while the hold is on, a frame near speech (Silero 0.5 or more up to 500 ms before it or 200 ms after it) never raises the echo floor, and a false onset that scored as speech is not learned as echo (`setSpeechGuard`). Before, each word said over the agent raised the bar for the next one (-48 to -30 dBFS within 6 s), so a caller had to get louder with every try.
+    - **Echo:** 1 s into a hold (`ECHO_TAIL_MS`) nothing of the agent is left in the air. With at least 100 ms of loud speech after that (`HOLD_SPEECH_MS`; a noise is not enough), what STT heard is never dropped as echo, even in the agent's own words. A call without a speech detector cannot measure that: there, a turn STT heard start 1 s or more into the hold is never echo.
+    - **Limit:** a hold that resumes by quiet, the cap, noise or echo is a strike; a cut or a backchannel sets the count back to 0. After 3 strikes in a row (`VOICE_HOLD_STRIKES`), or 6 in the whole call (`VOICE_HOLD_STRIKES_TOTAL`, which nothing sets back), the hold is off for the rest of the call: it is back to the 200 ms and 1 s rule with its own budget (holds never use that budget), and the echo floor learns from every frame again. A hold that ends by quiet after clear speech (the same 100 ms at 0.9) counts half: STT missed the words, the hold was right. The cap always counts as one.
+    - **Still armed:** the duck detector stays armed across a pause of any length (`keepArmed`). Its 2 s of grace ran out during a 3 s hold, and it would have learned a caller who speaks as the agent goes on as echo.
+    - **Second listener (2026-12-30, on trial):** `SPEAKER_HOLD_SECOND` (`off` by default, `shadow` or `on`; needs `SPEAKER_HOLD=on` and `LANGUAGE_DETECT=live`, and opens nothing itself). In one of the owner's holds the call's own hearing gave no word in 8 s while language detection's second listener (ADR-068) heard all 10, and the agent talked on over a lost sentence. Why the own hearing is late or deaf there is unknown: both get the same audio, and nothing on our side explains it (`stt_open` on `voice_hold` now shows whether it was in a turn without words).
+      - **Two witnesses:** the second listener's finished turns become the caller's turn when the call's own hearing had no word in the hold and our speech detector heard the caller clearly (the same 100 ms at 0.9). They never do when they are the agent's own words, began more than 1 s before the onset (`SECOND_BEFORE_ONSET_MS`) or have letters that are not Latin (the many-language model writes accented English in Tamil letters). From there every rule of a normal turn applies: "wait" only takes the floor, one or two words wait 1.5 s, "mm-hmm" goes on, a working agent is waited for.
+      - **When:** 1.5 s after its last turn ended (`SECOND_SETTLE_MS`), if it is in no new one and the caller has not clearly spoken since; else when the hold would have ended. Real words from it make the quiet wait 4.5 s, and a sentence it is still in keeps the hold on, checked every 300 ms (`SECOND_RECHECK_MS`), never past the 8 s cap. A hold that then ends by quiet counts half when those words were in Latin letters (garbled echo can come out in others).
+      - **Never sent twice:** the own hearing may still report the same words. A turn of its that starts within 6 s (`SECOND_LATE_MS`), or was open at the time, is dropped when it says nothing new, or when our detector heard no voice at all since; else only its new words go on. Until then it does not cut the new answer. A yes or no heard with another small word ("Sure", "Yeah, sure") says nothing new. "No voice" is under 40 ms at 0.7, close to the bar a hold starts on (`VOICE_SURE_MS`, `VOICE_SURE_THRESHOLD`), because the phone cuts what is said over the new answer short as well; without a speech detector every such turn counts as spoken. New words that only stop the agent ("stop", "wait", "one second") and a "no" are never dropped for lack of a voice, and said again with a voice they stop it again. A turn that was open at the time has no start to be judged by, so its new words are checked for the agent's echo here.
+      - **Approvals:** while one is waiting, such a turn answers nothing when it was open at the time, repeats a sent word, or our detector heard no voice since the question. The question is then asked again, once. Any other turn answers as always, also within the 6 s.
+      - **Limits:** the four times are first guesses, to be set from the shadow logs. A copy that starts later than 6 s, with no turn open before, is a new turn. For those 6 s a new request our detector heard nothing of is dropped, and so is one that only repeats sent words, such as a second "no". The phone shows no caption for such a turn; the transcript has it.
+    - **Loud scraps (2026-12-30, on trial):** `SPEAKER_HOLD_LOUD` (`off` by default, `shadow` or `on`; needs `SPEAKER_HOLD=on`). On the same moto g86 what is left of a voice over the agent is often loud (-10 to -23 dBFS) but scores only 0.3 to 0.6, so nothing held the agent and neither listener understood it. Once the agent is silent the phone stops cutting and the rest of the sentence arrives clean, so the first scraps are worth a short silence.
+      - **Trigger:** 100 ms of frames within 300 ms (`VOICE_LOUD_MS`, `VOICE_LOUD_WINDOW_MS`), each at -28 dBFS or more (`VOICE_LOUD_DBFS`) and at least 15 dB over the echo floor at the onset (`VOICE_LOUD_MARGIN_DB`), one of them scored 0.3 or more (`VOICE_LOUD_THRESHOLD`). Loud frames just before an onset count (all of the last 300 ms), an onset is still needed, and it reports once an onset. All skips of the hold stay.
+      - **Short:** while nothing in the hold was speech, it ends 1.5 s after the last loud frame (`VOICE_HOLD_LOUD_MS`), also when STT is in a turn without words. Speech is 40 ms at 0.7 since the onset (the bar an ordinary hold starts on), a sure piece or 200 ms of voice reported in it, or real words of the second listener: from then on it has the ordinary times and waits for STT as always. A sound that never goes quiet and is not speech ends it after 3 s (`VOICE_HOLD_LOUD_MAX_MS`), not at the 8 s cap.
+      - **Own limit:** a hold it began in which nothing was speech never counts as a strike of the ordinary hold. It counts in a row of its own: 3 in a row or 6 in the call (`VOICE_LOUD_STRIKES`, `VOICE_LOUD_STRIKES_TOTAL`) turn only this trigger off. With speech in it, it is an ordinary hold and counts as one, so a TV cannot use up both limits. A cut or a backchannel out of a hold it began starts both rows again.
+      - **What is known:** the numbers come from one phone and 14 recorded calls. Replayed through the real detector it caught two attempts over the agent that got no hold before, began ten other holds 20 to 560 ms earlier, and never fired in about 150 s of agent speech with nobody talking, where the most sound that loud was 40 ms in 300 ms. It misses a voice when earlier scraps that did not score as speech have raised the echo floor (two of the recorded attempts, floor -31.5 and -26 dBFS).
+    - **"Yes?" (2026-12-31, on trial):** `SPEAKER_HOLD_LINE` (`false` by default; needs `SPEAKER_HOLD=on`). In two of the owner's calls every talk-over silenced the agent at once, but 7 of 10 were understood only 2 s or later: the phone let through a scrap of the first word, and the caller waited in silence and then said it again. A short soft "Yes?" in the agent's voice tells them it is their turn.
+      - **When:** once a hold, 0.8 s after the caller's last loud frame (`HOLD_LINE_AFTER_MS`), if neither listener has a word, no approval is waiting, and our detector scored at least 40 ms of the hold at 0.9. It never plays over the caller: a loud frame starts the wait again. After 2 in a row that got no answer (`HOLD_LINE_UNANSWERED`) the call has no more.
+      - **Then:** the quiet wait of the hold starts again from the end of the line, within the same 8 s cap, and the answer goes on where it stopped.
+      - **How:** the line is made once per call and language on a voice connection of its own when the agent first plays, and kept as sound. The pipeline speaks one thing at a time, and in a hold that is the paused answer. If it is not ready in time the hold stays silent. It is not in the captions or the transcript.
+      - **Echo:** the agent is silent, so the phone may pick the line up. In a turn of either listener that began until 1 s after its end (`ECHO_TAIL_MS`), its words are taken off the front; nothing left means nothing was said. A lone "yes" is the caller's when our detector heard 100 ms of clear speech from 0.5 s after its end (`HOLD_LINE_LATE_MS`), and a "yes, ..." when the turn began after that. A word or two that began with the line and had no voice after it is the line misheard, unless it stops the agent ("wait") or is a "no".
+      - **Cost:** a cough that scores as clear speech gets a "Yes?". It does not bring back the word the phone cut.
+    - **`shadow`** logs each hold that would have started and changes no audio. Earpiece, Bluetooth, wired and iPhone calls are never held.
+    - **Cost:** a cough or another talker near the phone costs about 3 s of silence, 4.5 s when it is clear speech and 8 s at the most, 3 times in a row or 6 times a call (twice that for clear speech, which counts half).
   - **Clicks (2026-12-05):** a false duck whose caller voice was loud for under 200 ms since its onset is a click: it is released as before but does not count toward `DUCK_FALSE_BUDGET` and its level is not learned as echo. On the same call two clicks (40 and 160 ms) used up the budget and turned ducking off.
   - **Quick release of clicks (2026-12-26):** a tap or a breath kept the agent 24 dB down for the whole 1.2 s. In 14 days of production (592 calls, 464 ducks) 284 ducks lifted by `timeout` and 232 of those were clicks; 119 of the 479 calls with agent audio had at least one. A duck now lifts as soon as the detector re-arms (300 ms of quiet since the onset, `QUIET_RESET_FRAMES`), if the sound was a click (under `VOICE_CUT_MS`) and STT has not heard a turn start.
     - **Why 300 ms:** it is exactly when the detector can fire again, so a caller who goes on talking ducks the agent again within 60 ms.
@@ -747,6 +774,78 @@ All of this is gateway-side (`conversation/presence.ts`, `ConversationController
 - A bare "wait" with nothing running no longer reaches the agent.
 - TTS characters for the lines count in voice usage (they are real synthesis), not in agent turns.
 
+### Amendment (2026-12-29, owner-approved): words that wait are answered
+
+In 14 days of production, 6 of 17 waits after a barge-in whose words were queued behind a working
+turn (ADR-026) lasted 10 s or longer, up to 310 s, in full silence, and callers hung up. A turn the
+owner talked over got no Twring line at all.
+
+- **The heard-line.** When the owner's words are queued behind a working turn and nothing is heard
+  for 3 s (`HEARD_LINE_AFTER_MS`, from their last words), Twring says "Got it, still working on it."
+  in the call's language, once per turn, also on a turn they talked over. While anyone speaks, or
+  the phone is away, it waits and plays when that is over. During an approval there is none; once
+  the approval settles, words still queued get it 3 s later.
+- **Something heard first.** If the agent speaks, or another Twring line plays, after those words,
+  the heard-line comes only after 45 s of silence since. Text that only the screen shows (a code
+  block, a muted answer) is not something heard. If that other line is "Still working on it.", it
+  takes the heard-line's place, and the gaps below count from it.
+- **Quiet.** Floor-control words ("one second" over the agent, "sorry") stop it. A request queued
+  after them is waited for like any other, so it lifts the quiet. A stop request ends the turn.
+- **After it, progress lines go on**, though the turn is muted, while the owner's words still wait:
+  up to 4 lines that name a new activity, with the gap above, and otherwise "Still working on it."
+  45 s after the line before it, then 90 s, then every 180 s (`HEARD_GENERIC_GAPS_MS`). Outside
+  English, where activities are not named, only that line. It does not count towards the cap of 4,
+  so many quick tools never end in minutes of silence. "Hello?" within 45 s of a line gets the
+  tone, not "One moment.".
+- Unchanged: the muted answer itself is never spoken, a turn with no heard-line keeps the rules
+  above, and a barge-in that was only noise stays silent.
+- It is a Twring line like the others: echo-matched, cut by the owner or the agent's first words,
+  never sent to the agent, not in captions or the transcript. Logged `heard_line` with `turn_id`,
+  `muted` and `queued_turns`.
+- `PRESENCE_HEARD` (`on` by default) turns it and the lines after it off; `PRESENCE_CUES=off` does too.
+
+### Amendment (2027-01-01, owner-approved): a long wait is never all silence
+
+In 14 days of production (513 calls) no voice was heard for over 30 s in 96 turns and for over 60 s in
+34, up to 589 s. 41 calls ended during a wait of 20 s or more, 37 of them by the person. After one
+"Still working on it." a wait in which the caller said nothing got no other line, unless the agent
+named new work.
+
+- **"Still working on it." goes on** in every silent turn, not only when words wait: after 12 s of
+  silence as before, then 45 s after the line before it, then 90 s, then every 180 s
+  (`HEARD_GENERIC_GAPS_MS`). It no longer counts towards the cap of 4, which now ends only lines that
+  name an activity. Those keep their rules. Outside English only this line is said.
+- Not while the phone is away, during an approval, after the caller talked over the turn or asked for
+  quiet, or once the agent is done. A loud room alone does not hold it back.
+- "Hello?" brings the line early, and gets only the tone within 45 s of one.
+- **Limits.** `AGENT_TURN_MAX_S` is 1800 by default (was 600): staying on the line no longer allows a
+  job less time than hanging up does (ADR-030). "About one minute left." is also said before the
+  call's or the day's limit ends a call, not only before plan minutes do (ADR-057).
+- Logged: `turn_silence` (`silence_max_ms`, turns with 10 s or more of it) and `ended_while_waiting`
+  (`quiet_ms`) when a call ends while the agent works and nothing is heard.
+- `PRESENCE_LONG_WAIT=off` says the line once, as before. `CALL_LIMIT_WARNING=off` keeps the minute
+  warning to plan minutes.
+
+### Amendment (2027-01-02, staging first): the person may hang up, when that is true
+
+Once a call, the second "Still working on it." of a turn is "Still working on it. You can hang up, and
+I'll ring you when it's done." ("I'll message you" for someone who chose messages after calls). It is a
+promise, so the plain line is said unless all of this holds:
+
+- The person's own agent on a computer that announced `after_call_jobs`. Every connector and Hermes
+  plugin that says so also finishes and delivers a call's work after the hang-up (ADR-030, 2027-01-01).
+- This turn used a tool, no words of the caller wait behind it, no permission is open, and the call is in
+  English. The chat is not private.
+- A phone is registered. For a ring also: no Do Not Disturb, no quiet hours now or 30 minutes on, minutes
+  left, and the agent's hourly limit not reached.
+
+Whether a ring could come is looked up 3 s before the line; no answer, or one older than 10 s, means the
+plain line. The offer is cut by the answer like a line that names an activity. Logged: `offer` on
+`progress_line`, and `hang_up_offer_taken` when the caller then ends the call.
+
+Work that runs over 30 minutes or fails after the hang-up leaves a message, not a ring (ADR-030).
+`HANG_UP_OFFER_ENABLED` is off by default.
+
 ## ADR-029: Approving agent actions on a call (2026-10-06)
 
 - ACP agents can request one pending approval during a live turn; other adapters do not emit approvals in v0.01. The owner decides by a short yes/no voice response or an owner-scoped phone tap. The first decision wins.
@@ -766,6 +865,20 @@ All of this is gateway-side (`conversation/presence.ts`, `ConversationController
 - A yes that does not count is asked again, at most three times. Unclear words are asked again once, as
   before. Asking again now says the whole question, so what is allowed is always named.
 - A no, a stop, the timeout and a tap work as before.
+- **2026-12-31:** a caller who was away and came back hears the question again before a yes counts: it may
+  have been asked to an empty room. It is said once their phone plays our audio, or after 2 s.
+
+**Amendment (2026-12-31, on trial): the question says what a command can do.** `APPROVAL_SPOKEN_FACTS`
+(`false` by default).
+
+- "Hermes wants to run a command" did not say which one. For `run_command` the question now adds
+  fixed sentences before its last one: it runs as administrator, downloads something and runs it, can delete files, is
+  more than one command, or is partly missing on the phone (Hermes cuts long titles). When none of the last four
+  applies and the command is plain words only (no option, quote or sign, which could run something else), a known program
+  is named with its first word from our own list ("It starts with git push.").
+- The agent's text is still never spoken: it only picks sentences. What is not recognised adds nothing, so a
+  disguised command gets the plain question, never a calmer one. A harmless command may get a warning too much.
+- Overwriting a file (`>`) is not named. The log has the names of the sentences, never the command.
 
 ## ADR-030: A call continues the agent's conversation; work outlives the call (2026-10-08)
 
@@ -834,6 +947,21 @@ so it continues from there without repeating it.
   delivered only if it used a tool or ran 15 s or more after the call ended. A goodbye ("Okay,
   bye! ⟪hangup⟫") is talk; it is dropped, so it can't start a loop of ring-backs. Hang-up markers
   are removed before a result is saved as a chat message.
+- Amended 2027-01-01 (nothing gets lost after hang-up). This replaces "no ring ... for a turn that
+  failed" and "no ring while a call to that agent is open" above with a quiet chat message:
+  - Work from a call that fails after the call, or that the 30 minute limit stops, leaves one chat
+    message (origin `text_turn`, so never a ring): what it had said since the hang-up, then a fixed
+    line. The agent's own error is never in it. A turn the owner stopped, talk, and typed turns leave
+    none.
+  - A turn is also work when the caller had waited 15 s or more without a word of answer at the
+    hang-up. Once the answer had begun, its tail still does not ring.
+  - If the owner has called back, the result is saved in the chat as `text_turn` instead of dropped.
+    A server without messages still drops it: there is no ring over a call.
+  - While the link is down a result waits in the connector's outbox until the next `connector.ready`.
+  - In the Hermes plugin, Hermes itself tells the owner when a run fails, so the plugin adds no line:
+    it only saves the words a failed run had brought. A failure that Hermes words as its answer is
+    told apart by its `on_session_end` hook (`failed`) and is a message too. Hermes's status notes
+    ("Waiting for network") are never part of an answer.
 
 ---
 
@@ -986,6 +1114,51 @@ unchanged" above. In production 43 such failures in 11 days were followed by sil
 Twring line, to end; the caller's next words drop it. A failure is not announced after the caller
 (or the approval timeout) refused the agent's request, or when the agent asked to hang up.
 
+### Amendment (2027-01-01, owner-approved): one fixed moment, and heard to its end
+
+The median of the last 3 waits misled the rule: one slow first answer (5.8 s) put "one moment" at 1.5 s
+in the next two turns, whose answers came at 1.7 and 2.4 s and cut it. In production 67 of 642 lines
+were cut by the answer. On the same 1,831 measured waits, always 5 s gives 782 lines instead of 1,038,
+and every wait over 6 s still gets one.
+
+- The line comes 5 s after the turn is committed (`PRESENCE_ACK_AFTER_MS`), whatever earlier answers
+  took; a wait shorter than that gets only the tone. Not after a line about the work in that turn.
+- An answer that arrives before the line is audible drops it: nothing of it is heard.
+- Once it is audible, the answer waits for its end, at most 2 s (`CUE_WHOLE_MAX_MS`). The same holds
+  for "Still working on it." and the heard-line. A line that names an activity can be long: it keeps
+  the 500 ms rule. Barge-in and "stop" cut any line at once, as before.
+- If the agent fails while it is heard, it ends and the line about the failure follows.
+- `PRESENCE_ACK_AFTER_MS=0` restores the rules above.
+
+### Amendment (2026-12-29, owner-approved): say why the agent failed
+
+"Something went wrong" left callers asking again and again for something only they could fix.
+
+- **A closed list.** `agentFailureReason` (`packages/contracts/src/agent.ts`) turns a stable code into
+  one of five reasons: `sign_in_expired`, `usage_limit`, `agent_not_running`, `computer_offline`,
+  `provider_error`. Only these reach the voice, the phone and the new log field. An agent's own text
+  is never spoken or shown. An unknown code, or one that could mean two things, keeps the general line.
+- **Reasons that speak of "your computer"** are used only for an agent that runs there
+  (`cord-connector`), and never to someone it is shared with: they hear the general line. `usage_limit` and `provider_error` hold for any agent that sends
+  `agent_usage_limit` or `agent_provider_error`.
+- **One line per failed turn**, in the call's language, in place of the general line, and also in
+  place of "I lost the rest of that answer." when part of it was heard. A timeout keeps its own line.
+  When the line is said is as above. New: a failure after part of an answer now also waits out a
+  noise instead of staying silent. Words queued behind the failed turn are sent, with no line between.
+- **The notice** to the phone keeps its four codes and gains an optional `reason`. Apps built before
+  it drop the field; a value an app does not know counts as absent.
+- **What each agent can report.** Claude Code: sign-in, usage limit, AI service problem (from the
+  `error` and `api_error_status` fields of its own error lines, captured from 2.1.332), not started.
+  An OpenAI-compatible agent on the computer: HTTP 429 (usage limit) and 5xx (AI service problem). Codex: only
+  "not found" (`codex exec --json` defines no codes for the rest). ACP: not started. Hermes and other
+  agents: nothing yet. Any agent on a computer: the computer went away.
+- Left general on purpose: Claude Code's `server_error` without a status (the computer may have no
+  internet), `model_not_found` (a setting) and `invalid_request`; being out of credit (`billing_error`,
+  "requires usage credits", HTTP 402, a 429 with `insufficient_quota`), because waiting does not help;
+  a missing or refused API key and any 401 or 403 that is not Claude Code's own sign-in, because
+  signing in does not help; an agent its computer no longer offers (`agent_not_on_computer`).
+- Logged: `why` on `no_answer_line`; `reply_broken_line` when the line follows part of an answer.
+
 ## ADR-033: Open source for adoption, subscriptions for revenue (2026-10-27)
 
 **Status:** Accepted (owner-approved: "yes add it to the ADR")
@@ -1106,6 +1279,11 @@ only Twring's app keys can do.
   `paid_until`. Without it (or without a confirmed email after 7 days) rings pause, and so do calls
   through Twring's audio service; chats and calls on a server's own audio keep working while the
   app is open.
+- **Call audio is the server's own.** Amended 2026-12-31 (owner): Twring's audio service is not open,
+  so the installer never chooses it. With 7881 and 7882 closed it still sets up the server's own
+  audio and says calls start once they are open. `twring audio own` moves a server that was set up
+  for Twring's audio, keeping its data. Behind `TWRING_PUBLIC_URL` (a sandbox, or another web server)
+  rings and chats work and calls do not. Revisit with the plan for a machine per user.
 - **Ring relay.** Rings and notifications for every self-hosted server go through a relay Twring
   runs (`relay.twring.com`). Each install registers with a server key, gets a relay key (stored
   hashed) and must verify an email; a 7-day grace covers the unverified start. Calls to the relay
@@ -1140,8 +1318,9 @@ only Twring's app keys can do.
 - `/v1/server` `ring_service` gains state `unregistered` (no `paid_until`) when the relay answers
   401: the registration was deleted (often `twring uninstall` on a machine the server moved from).
   The gateway logs a warning at most hourly; `twring register` registers the same server key again.
-  The relay keeps only a SHA-256 of each address in `email_sends` (pruned after a day, and with the
-  install on deletion).
+  The relay keeps only a SHA-256 of each address in `email_sends`, pruned after a day.
+  Amended 2026-12-31: these stay when a server deletes itself (before, they went with it), so that
+  registering again does not reset the email limits. A privacy request to Twring drops them at once.
 - Twring operates the relay and its LiveKit webhooks; a missing webhook logs
   `audio_webhooks_missing`.
 - The app side (pairing, "Use my own server", the yearly charge) is Plan B, coming with the app
@@ -1646,6 +1825,8 @@ sees. `safetyCode` itself is left unchanged.
 
 ## ADR-047: Approvals outside a call (2026-11-28)
 
+**Amended by ADR-073 (2026-12-29):** messages marked `soon` use the same ring after a wait.
+
 **Status:** Accepted (owner: "go with step 1 and 2", 2026-11-28)
 **Amends:** ADR-029
 
@@ -1767,6 +1948,8 @@ test. Plan: `private/docs/superpowers/plans/2026-11-28-android-single-audio-rout
 
 ## ADR-050: Call transcripts in chat, and captions in step with speech (2026-11-28)
 
+**Amended by ADR-077 (2026-12-30):** the greeting a call opens with is in the transcript.
+
 ### Context
 
 Owner request, 2026-11-28. Long answers on the call screen could not be read: the agent writes much
@@ -1798,6 +1981,13 @@ left only a card (length, outcome) in the chat.
   it, and the send route answers 409.
 - **Never to the agent.** A call card is not a turn: the transcript is not sent to the agent or
   its computer.
+
+**Amendment, 2026-12-30 (owner: "few things not stream").** Twring's own lines ("One moment.",
+"Okay, stopped.") were heard but never shown. Each is now sent as `agent_line` when it starts to play
+and stays on the call screen until the agent's next words or the caller's. Approval questions,
+failures, "About one minute left." and "It's on your screen." are left out: what they are about is on
+the screen already, and the lines still never reach the transcript or the agent. Older
+apps drop the message. The caller's words flow in on the screen letter by letter, as the agent's do.
 
 ### Consequences
 
@@ -2047,6 +2237,10 @@ RevenueCat. Today the only limits are the daily ones (calling seconds and calls 
 - Plan state is set only from RevenueCat's REST answer, read with a server-only secret, never from
   the app or the webhook body. The one exception is support: the operator's `billing:grant`
   command on the server can grant a plan for some days, top-up minutes or set usage by hand.
+- Amended 2026-12-31 (owner): Listen on Twring's key also has a daily limit per person,
+  `LISTEN_DAILY_CHARS_PER_USER` (30,000 characters, about 33 minutes of speech; 0 = none), whatever
+  `BILLING_MODE` says. It does not apply where the plan's minutes already count the Listen, on a
+  person's own key, or on a self-hosted server. Past it Listen answers `daily_limit_reached`.
 - Everything sits behind `BILLING_MODE` (`off` by default, `shadow`, `on`) and `BILLING_START_AT`.
   `off` keeps today's behaviour exactly. `shadow` meters and reports but never refuses. `on`
   enforces from `BILLING_START_AT` and behaves like `shadow` before it. `shadow` and `on` need
@@ -2339,7 +2533,15 @@ lost call was made while offline.
 - The 8 s limit also applies to the first connection of a call.
 - No gateway or contract change. The remembered calls are lost if the app is killed.
 
+**Amended 2026-12-31.** The server now waits 50 s after LiveKit reports the caller gone (was 20 s), and the room
+stays open for 80 s (was 20 s, so it closed first). LiveKit can report a drop at once, and then the server gave up 25 s
+before the phone did. In 14 days of production 4 of 531 calls came back 3 to 18 s after the report, and 6 ended because
+nobody came back in 20 s. A caller who does not come back is not charged for the wait: minutes and the daily allowance stop
+when they left. Until then the call holds its place in `CALL_MAX_CONCURRENT`; calling again still replaces it.
+
 ## ADR-063: A ring during another call waits and rings once after it (2026-12-26)
+
+**Amended by ADR-073 (2026-12-29):** a held ring about a message ends quietly once the owner has seen it.
 
 ### Context
 
@@ -2419,6 +2621,7 @@ ring for every step.
   `updated_at` moves when it is 5 minutes old or more. So "no update since" on the phone means the
   agent said nothing, to within 5 minutes.
 - Tasks make no message, notification or ring.
+- A work line in an agent's reply (ADR-084) is the agent declaring a task: the connector only carries it.
 - The Hermes plugin (0.4.0) has two tools for it, `twring_task` and `twring_tasks`. Hermes writes a
   request down in the turn it is made and starts without a confirm; its own file is only for when
   Twring did not save. Without a key from Hermes the plugin makes one from a hash of the title, so
@@ -2656,7 +2859,8 @@ itself, we need to know how many people this happens to and whether it can be to
 - `LANGUAGE_DETECT` is `off` (unset) or `shadow`. `shadow` is refused in production, and both `shadow` and
   `live` (ADR-069) on self-hosted servers.
 - In shadow, a second Deepgram session (`flux-general-multi-v1.5`, no language hint) hears the same
-  audio beside the call's normal hearing. The call only ever gets the normal hearing's events. Nothing
+  audio beside the call's normal hearing. The call only ever gets the normal hearing's events (in
+  live mode there is one exception, the loudspeaker hold of ADR-015 with `SPEAKER_HOLD_SECOND`). Nothing
   is switched, saved or shown: what a live switch would have done is one log line.
 - **Who:** a person with no saved language, or with English saved (since 2026-12-28, ADR-069; before, that
   counted as choosing), heard on Twring's main Deepgram key by the English model, on a call to a saved agent. Never on an own key, xAI, the demo line
@@ -2691,7 +2895,8 @@ itself, we need to know how many people this happens to and whether it can be to
 ### Open before production
 
 - A second listener hears the same sound at Deepgram, which already handles it (training opted out, as
-  for all calls). Whether the privacy page must say so is not decided.
+  for all calls). Whether the privacy page must say so is not decided. With `SPEAKER_HOLD_SECOND=on` its
+  words can also reach the agent (ADR-015), which the same decision has to cover.
 - Deepgram's limit on sessions at once: the second session takes from the same one as real calls.
 - Real voices, and how well the two models' turns line up in time on real calls.
 
@@ -2699,8 +2904,8 @@ itself, we need to know how many people this happens to and whether it can be to
 
 Unset `LANGUAGE_DETECT` and restart with no live calls. Nothing is stored for it.
 
-*2026-12-28: `LANGUAGE_DETECT=live` switches a call to Tamil by itself (ADR-069). `off` and `shadow` are
-as described here.*
+_2026-12-28: `LANGUAGE_DETECT=live` switches a call to Tamil by itself (ADR-069). `off` and `shadow` are
+as described here._
 
 ## ADR-069: One clear Tamil sentence switches the call (2026-12-28)
 
@@ -2727,6 +2932,8 @@ Waiting for a second sentence would mean a first answer to nonsense.
   one the English model never heard goes to the agent with the last, unless the agent was already asked
   with English words for a later one. The two-witness rule of
   ADR-068 stays for the log only.
+- **Not in a loudspeaker hold** (ADR-015): the held answer counts as audible, so nothing said in a hold
+  switches the call, and what the hold took from the second listener is not sent again at a later switch.
 - **Hearing:** the second listener's open session becomes the call's, told to expect `en` and `ta`. The
   English session stays open beside it, to the end of the call or until it takes the hearing back. The
   many-language session's end-of-turn confidence is 0.7 in live mode, before and after the switch.
@@ -2831,6 +3038,44 @@ Waiting for a second sentence would mean a first answer to nonsense.
 
 Unset `LANGUAGE_DETECT` (or, on staging, set `shadow`) and restart with no live calls. Nothing is stored.
 
+### More languages, mixed speech, and a way to say it was wrong (2027-01-02)
+
+- **`LANGUAGE_SWITCH_TO`** lists what a live call switches to by itself: `ta` (the default), `hi`, `ru`. All
+  three have letters of their own, which the rules above count; Japanese has too, but no spaces between
+  words, and the others share the letters of English, so none of those is possible this way. With more
+  than one on, the language with the most words in the turn is judged. Some Hindi comes tagged `mr` or
+  `ne`, which counts as Hindi when a word of the turn is tagged `hi`. Measured on computer voices only:
+  Hindi and Russian need a real speaker's call before they are turned on in production.
+- **Mixed speech:** a turn of 5 words or more with 3 sure words in the language's own letters and tags
+  (confidence 0.90) switches too, though the rest is English, unless the English model heard half of it or
+  more (its last words may still be on their way) at a mean of 0.93 or more, or did not say how sure it
+  was. Only its words over this turn count: a long English sentence before them in the same turn of that
+  model does not make them sure. In two short turns in a row, one word of four may be English. Of 37 turns
+  half in English, by computer voices, 24 switched. An end of an English turn that sure never waits for a
+  few words in other letters, so ordinary English is answered as fast as before.
+- **Four words** of the language, all in its own letters and sure (0.95), switch too when the English model
+  heard something and was unsure of it, or heard less than half. The owner's first Tamil sentence had
+  four words and reached the agent as English nonsense. Computer voices: 19 of 20 such sentences switch,
+  none of 60 accented English ones of 3 or 4 words.
+- **Accented English never switches:** the many-language model wrote 17 of 60 English sentences in Tamil,
+  Hindi or Russian letters, and the English model was at least 0.99 sure of each. So a turn that one
+  heard as English, by the rule above, never switches, and starts the count of short turns again.
+  None of the 58 that ran did.
+- **Hearing:** Hindi calls expect `en` and `hi`, as Tamil ones do, also when the person chose Hindi. With `hi`
+  alone "check the server" came out as "check डी सर्वर"; with both, all pure, mixed and English test
+  sentences were right.
+- **On the phone:** each change sends a `language` status (the language, and whether the call `switched` to it),
+  sent again when a phone that was away is back. The call screen then says "Hearing you in Tamil. Not
+  right?" until the call is in English again. A tap sends `wrong_language`: voice, lines and hearing go back
+  at once, and the call does not switch to that language by itself again, only when asked. This holds too
+  when the hearing is reconnecting at that moment, a line of Twring's own that the tap cut is said again in
+  English, and a tap that could not be sent brings the line back.
+- **A call that begins in Tamil, Hindi, Russian or Japanese** has no English voice behind its own one any more: it would read
+  those letters. When its voice cannot open or is gone for good, the call goes on in English, voice and
+  lines (after two tries, as the phone waits 20 s), as after a switch that failed, and an answer it cannot read is said to be on the screen. One
+  silent answer does not do that, two in a row do. A refused key of the person's own still ends the call.
+- The language setting says what calls switch to (`switches_to`), for the line on the language screen.
+
 ## ADR-070: iPhone builds on the iOS 27 SDK, with a React start that needs no scene (2026-12-28)
 
 **Status:** Accepted for a staging build. Not proven until a real iPhone passes the tests below.
@@ -2878,3 +3123,681 @@ its normal screen, and a second tap works.
 Set `macos-15` and Xcode 26.3 in `ios-testflight.yml` and `ios-build-check.yml`. The scene life cycle also
 works with that SDK; to take it out too, remove `expo-build-properties` and `withReactWithoutScene` from
 `app.config.ts` and `reactDelegateHandlers` from the call module's `expo-module.config.json`.
+
+## ADR-071: Self-hosted servers tell their admins when a newer Twring is out (2026-12-29)
+
+**Status:** Accepted for 1.2.0.
+
+### Context
+
+People who run their own server had no way to learn about a new version, fixes for security included,
+unless they looked at the site. `versions.json` is already public, and the app already shows one line on
+the Agents screen from `GET /v1/me/notice`.
+
+### Decision
+
+- A self-hosted server reads `https://twring.com/selfhost/versions.json` 1 to 10 minutes after it starts
+  and then about once a day. Hosted Twring never does, nor does a build that is not an `x.y.z` release.
+- When a higher `x.y.z` is listed, the server's admins get a line in the app that says to run
+  `twring update`. Members never see it. Dismissing it lasts until the next release.
+- `twring status` prints an "Update ready" line when `twring update` would install a newer version.
+- It never updates anything. `TWRING_UPDATE_CHECK=off` in `twring.env` stops both.
+- The request says only that it comes from a Twring server (its IP address shows, as in any web request): two fixed headers, no version, id, cookie or query, and no
+  redirects. We could count servers with it, and chose not to.
+- Only numbers are taken from the file, compared as numbers. A failed check says nothing and keeps the
+  last answer.
+
+### Known limits
+
+- The app's line does not know the version a server is held to. One held to an exact version, or to an
+  older major, still hears of a newer release, and `twring update` stays on what was chosen.
+- A server whose `twring` command is older than ADR-078 gets the app's line after its next update, but
+  the line in `twring status` only once its command was renewed.
+
+### Rollback
+
+Set `TWRING_UPDATE_CHECK=off`, or publish an image without the check.
+
+## ADR-072: Word and Excel files in chats (2026-12-29)
+
+**Status:** Accepted for 1.2.0 (owner, 2026-12-29)
+**Amends:** ADR-045 (what a chat's files may be); private chats are unchanged
+
+### Context
+
+People ask their agents for documents and spreadsheets, and send them their own. Chats carried photos,
+PDFs and text files only. A .docx or .xlsx is a zip file: it can hold programs, other files, or a small
+file that opens into a huge one. Older apps read a message page with a closed list of file types, so one
+new type in it would make the whole chat fail to load, and an older computer drops the whole turn.
+
+### Decision
+
+- `.docx` and `.xlsx` are taken from the phone, from a computer, from Hermes and from AI apps, at most
+  10 MB, as before. The type comes from the content, never from the name or the sender's word.
+- **Refused, each with one plain sentence:** macros, ActiveX controls, files put inside (OLE objects,
+  other documents), a password, templates, the old `.doc` and `.xls`, `.xlsb`, a damaged file, a name that
+  says the other program, and a file over 150 MB or 2,000 parts once opened. The sentence travels in the
+  `message` of `unsupported_file_type` (415), and the app, the connector and the Hermes plugin show it.
+- **The check** (`apps/gateway/src/files/office.ts`) reads the zip's directory from memory, writes nothing
+  to disk, and opens only what decides, each with its own cap and one for the whole file: the list of
+  content types (512 KB), every list of relationships, links to other workbooks, and the workbooks Word
+  keeps for its charts, which must pass the same check as a sent workbook (one level only). Every entry's
+  own header must agree with the directory, entries may not overlap, and nothing may sit before, between
+  or after them.
+- **What a file brings in from outside** is refused: a template on the web or a server, objects, frames,
+  sub-documents, and an Excel link to a program (`ddeLink`, `oleLink`, looked for in the whole part).
+  Allowed, because ordinary files have them: web links, pictures on the web or the person's own disk,
+  links to other workbooks (only from Excel's own link parts), the workbook a Word chart was linked to (on
+  the web or their own disk), and on their own disk a template, mail-merge data and a pasted link.
+- **The settings part is held to more:** Word takes its template from there without looking at the kind of
+  link, so every outside link in it must be on the person's own disk.
+- **Also refused:** rich text, web pages and other documents Word would read into this one (`altChunk`), and
+  parts named like a program (`.exe`, `.js` and so on).
+- **Looser than first planned, because ordinary programs need it:** sizes after the data (streamed zips),
+  extra fields, a zip64 field in an entry's own header, folders written with a backslash (older .NET),
+  a main part under another name (Word on the web), a type listed but not used (SheetJS), printer
+  settings, and in Word one workbook per chart, where Word keeps the chart's numbers.
+- **`office_files`** is the feature an app says in `x-twring-features` and a computer in
+  `connector.hello`; the server says it in `connector.ready`. Without it:
+  - an app gets the message without the file and with the line "[File: name. Update Twring to open it.]",
+    the media page leaves the file out, and its own upload of one is refused;
+  - a computer is never sent the turn: the message fails with `computer_files_update`.
+- What an older app gets is a list with one entry per feature (`DOWNGRADES` in
+  `threads/approval-details.ts`). A later kind of message adds its entry there.
+- **Private chats take neither type.** The server cannot check a sealed file, and an older phone of the
+  same person could not show it.
+
+### Known limits
+
+- Connections, web add-ins and `DDEAUTO` fields stay allowed: Office asks before running them.
+- A picture on the web is fetched when the document is opened, which tells its server so.
+- A path on the person's own disk may be a network drive with a letter; the check cannot tell.
+- A document with more than 200 charts that keep their numbers is refused as too large.
+- A workbook whose saved copy of other workbooks opens to more than 16 MB is refused as too large.
+- Documents that a program made with `altChunk` are refused until Word has opened and saved them.
+- The check does not read every part's content. Twring never opens a file itself: the person's own Word or
+  Excel does, with its own protections.
+
+### Rollback
+
+`OFFICE_FILES_ENABLED=false` refuses new ones. Those already in chats stay, and still open.
+
+An older server build works too. The type of such a file is in a column of its own (`files.newer_type`), and
+the older columns say sealed, opaque bytes, which every server leaves out of its lists. The message's own
+columns hold what an older app gets (the line of text), and the message itself is beside it in `meta.newer`,
+which an older server ignores and keeps. On that build the file shows as that line, and is not in the media
+list. It is not deleted, and is whole again on the newer build. A message still waiting to be sent goes to
+the agent with the line instead of the file, and a file uploaded but not yet sent is refused.
+
+## ADR-073: An agent says how soon a message is needed (2026-12-29)
+
+**Status:** Accepted for 1.2.0 (owner, 2026-12-29)
+**Amends:** ADR-047 (the ring after a wait is now shared: `FollowUpRings`), ADR-063 (what ends a held ring)
+
+### Context
+
+An agent could message its owner (a notification) or ring them (a call). Nothing sat between: news that
+matters soon was either missed among notifications or rang at once.
+
+### Decision
+
+- A message can be `normal`, `soon` or `urgent`. A message with no word is announced exactly as before.
+  - `normal`: a notification without a sound.
+  - `soon`: a notification, and one ring later if the message is still unread. The owner sets the wait
+    (`soon_ring_after_s`: 1, 2, 5, 10 or 30 minutes, 2 by default). The ring opens the chat.
+  - `urgent`: a ring now, with the message's first sentence. Answering calls the agent. Where a ring is
+    refused, the message is notified instead.
+- **`urgent` overrides nothing.** Do Not Disturb, quiet hours, voice minutes, one ring at a time and six
+  rings an hour per agent hold for both, and `soon` shares that same limit. A message's ring counts every
+  ring of its agent, so messages never take an agent past six; an approval's ring does not count the rings about
+  messages, so an agent that writes a lot cannot silence its own approvals. With its chat on screen an
+  `urgent` message does not ring; if the chat is left with it unread, it rings once (looked at every 15
+  seconds, for 30 minutes), and that ring opens the chat. During a call with another agent an `urgent` ring is held (ADR-063); its message is
+  notified at once, so the ring sends no second notification.
+- **The owner's setting comes first.** Someone who chose "Send a message" for finished work gets no ring
+  for a call's result, whatever word the agent gives it.
+- **No promise that cannot be kept.** Before a message waits, the server looks at the time its ring would go
+  out: in Do Not Disturb, in quiet hours at that time, with no phone to ring, no voice minutes or no ring
+  left in the hour, nothing waits and the answer is `no`. Quiet hours that end before then do not matter.
+- **The ring is about the message, so it ends with it:** read on any phone, a message sent in that chat, a
+  call started with that agent, the message, chat, agent or account deleted, or the last phone signed out
+  or its notifications switched off. A wait ends, a held ring is dropped without a missed call, and a ring
+  in progress stops on every phone. The ring service asks the store again while it saves the invite and once
+  more before any push, so a message read in that same instant does not go on ringing.
+- **One wait per agent.** A newer `soon` message takes the older one's place and the time it was first to ring, so an agent that
+  writes every minute neither rings for each nor puts the ring off for ever. An `urgent` ring ends that wait.
+- A call or the chat on screen puts a `soon` ring off (looked at again every 15 seconds), as does another
+  agent's ring; the later ring of a permission request or a question waits for another agent's ring in the same way, but never
+  rings straight after a ring of its own agent. It is given up 30 minutes after the message, or 10 minutes after its time when the
+  owner chose 30 minutes. Any other refusal ends it.
+- The urgency travels in the `twring-urgency` header, because older servers refuse an unknown body field:
+  they ignore the header and the message is a plain one. The answer's `ring` (`now`, `later`, `no`) comes only
+  to a client that sent the header, because older computers read the answer strictly. A word the server
+  does not know counts as none.
+- A request repeated with its `Idempotency-Key` never rings again; its `ring` says what the first one's ring
+  is doing.
+- **A private chat ignores the urgency:** it would tell the server something about a sealed message.
+- `soon` waits are kept in memory only, like approval rings. A restart drops them; the notification was sent.
+  Urgent and held rings are stored rings and survive it.
+
+### Known limits
+
+- "Read" is the chat's read marker, which the app moves when the message was on screen. A notification seen
+  but not opened is not read, so `soon` still rings.
+- What can change while a message waits (quiet hours switched on, the last phone signed out) still ends the
+  wait after the agent was told `later`.
+
+### Rollback
+
+Deploy the older server: it ignores the header. The owner's wait is in its own file
+(`ring-soon-wait.json`), because an older server sets aside a `ring-settings.json` row with a field it does
+not know, and Do Not Disturb and quiet hours with it. That file never changes shape. The older server does
+not read the wait, and Delete my data on it leaves that row (an account id and a number of seconds).
+
+## ADR-074: Questions answered with a tap, and an agent's commands after "/" (2026-12-29)
+
+**Status:** Accepted for 1.2.0 (owner, 2026-12-29)
+**Amends:** ADR-065 (`app_features` also says `choices`), ADR-073 (`FollowUpRings` also rings for a question)
+
+### Context
+
+An agent that needed one of a few answers wrote a numbered list, and the owner typed a number. In the
+meantime the turn said nothing, so Twring ended it after 2 minutes of silence while the agent still waited.
+And nobody knew which commands an agent has.
+
+### Decision
+
+- **A question is an event of its turn:** `choice.required`, with 2 to 10 answers. It is a card in the chat
+  (message kind `choice`), modelled on the typed-turn approval. It gives no permission: an approval stays an
+  approval.
+- **An answer reaches the agent at most once, for the question it was given to, from whoever is first.**
+  Everything that can end a question (a tap, typed words, its time, a new question, the owner moving on, the
+  agent, the turn's end) goes through one claim taken before anything is awaited. A later tap gets 409
+  `choice_settled` with the card as it is. An answer that may not have reached the agent is not sent again:
+  the card says the question ended. The app keeps no answer for later.
+- One tap sends a single choice. With `multiple`, Send does. "Something else" is a field in the card, so
+  the words can never be taken for a new message.
+- **Words typed in the message box while a question waits** are its answer when they are a label, a number, or
+  anything where the agent takes own words, as long as any message may be. The server decides, so every app version behaves the same. What
+  cannot be an answer (a file, a quoted reply, a slash command) ends the question and follows as a message.
+  A number or a label that comes just after another answer was given goes nowhere: it meant only that question.
+  Before this, such a message waited behind a turn that only its own timeout ended.
+- **The agent is always told.** `choice.cancel` says that no answer will come, so an agent that would wait an
+  hour goes on. A question ends at the latest 1 minute before the turn's 30 minutes, which leaves the agent
+  time to finish. The usual 2 minutes of silence start only when the question is over.
+- It notifies like a message, with the first line of the question, and rings once with the approval's rules.
+- **Used only when server, computer and app all say `choices`.** Otherwise the agent asks in text. An older
+  app beside a newer one reads the card as text with the numbered answers. Calls and private chats never get
+  one: the agent asks in words there.
+- **Hermes:** the plugin shows only `send_clarify` this way, and falls back to Hermes's own numbered text for
+  whatever does not fit. The model and session pickers stay text for now.
+- **Commands:** a computer lists them in `connector.hello` (`commands`), for display only. A bad list counts as
+  none. The app offers them after "/", and a tap fills the message box and never sends. They are held in memory
+  while the computer is connected. Hermes offers a fixed list of 13 everyday ones, so that nothing which
+  restarts it, changes its approvals or spends money is one tap away. Any other works when typed.
+- `CHAT_CHOICES_ENABLED` (on by default) switches both off.
+
+### Known limits
+
+- A settled question does not take back a notification already on a phone, as for approvals. Its ring stops.
+- Waits are in memory. A restart ends the turn, and its question shows as ended.
+- A Hermes that waits less than 10 seconds, or a label over 80 characters, means a question in text.
+
+### Rollback
+
+Set `CHAT_CHOICES_ENABLED=false`: computers go back to asking in text, and old cards stay readable.
+
+An older server build works too. A question is stored as the text an older app gets, an ordinary `agent_text`,
+with the card beside it in `meta.newer` (its words sealed), which an older server ignores and keeps. Whatever
+settles a card writes both. On that build an old question is text, and one that still waited can no longer be
+answered. The newer build shows the cards again, and closes any that still waited. A later kind of message
+gets the same from its entry in `DOWNGRADES`; one that needs its own column or table must do as much.
+
+## ADR-075: The call microphone on Android: no automatic gain, and a setup per phone (2026-12-29)
+
+**Status:** Accepted for staging. The default is confirmed or changed after the device bench.
+
+### Context
+
+ADR-048 (November) switched off the phone's echo canceller and noise suppressor. On 29 December, on a moto g86 on
+loudspeaker, a caller's "wait, wait, wait" over the agent still arrived as pieces of 40 to 180 ms, and the last one
+was read as "Great". The same voice at the same distance and volume was heard in full while the agent was silent.
+Four measured tries: the agent stopped after 1.0, 2.9 and 3.0 s, and once not at all.
+
+Android's effect list puts three effects on every VOICE_COMMUNICATION recording: echo canceller, noise suppressor
+and automatic gain. `dumpsys media.audio_flinger` during a call showed the first two off and the gain on. WebRTC
+manages only the first two. A gain that moves ahead of WebRTC's echo canceller changes the echo it has learned, which
+makes it cut harder. The phone's sound driver also takes its own call path for that source. That either of them is
+what cuts the voice is not proven yet: the bench decides.
+
+### Decision
+
+- The `@livekit/react-native` patch adds `TwringMic`: named setups `vc` (as before: the default), `vc_nogain` (as before,
+  automatic gain off; it was the default for one day and made no difference on the moto g86, 30 December), `vr` (VOICE_RECOGNITION), `mic` and `raw` (UNPROCESSED). WebRTC's echo canceller runs in all.
+- The gain is held off on our own recording session for as long as it runs. With another app recording the same way at
+  that moment nothing is touched, and the log says so. Android lists recordings without names, so ours must be the
+  only one with our source twice in a row.
+- `MIC_PROFILES` on the gateway (`model=setup;*=setup`) picks a setup per phone model. The gateway sends it in a
+  `mic_profile` message on every Android call, `default` when its list has none for that model. A server with no list
+  sends nothing. The phone keeps one value for all its servers, the last one it was sent, and uses it from its next
+  start. This is the way back without a new app: one call, then a restart of the app. To clear every phone, set
+  `*=default` before the list is removed. Older apps ignore the message.
+- Model names are written as in the `call_route` log. A name with more than four spaces, or with characters outside
+  letters, digits and `._,()+-`, is not reported by the phone message and only `*` reaches it.
+- The staging app also reads `debug.twring.mic`, `debug.twring.trials` (WebRTC field trials) and
+  `debug.twring.miclog=1` (microphone level before echo cancelling, levels only), set over adb. Production never reads
+  them.
+- A change to this patch, the capture defaults, the duck rules or voice isolation goes out only after the listening
+  bench: a fixed voice talks over the agent, and the server log gives the time to stop, the words that arrived, and
+  turns while nobody spoke.
+
+### Consequences
+
+One phone proves nothing for other makers: watch `call_route` with the barge-in numbers per model. The other sources
+follow Android's recording route, so Bluetooth must be checked before one of them becomes a default. They also lose
+the priority Android gives a call's recording: another app in front that records could silence ours. Without the
+automatic gain callers may arrive quieter, so compare the `audio_stats` level too. iPhone is unchanged.
+
+## ADR-076: Stars on messages, and what the message menu holds (2026-12-30)
+
+**Status:** Accepted for staging.
+
+### Context
+
+People want to come back to a message that matters, to copy a part of a long reply, and to see less under every
+message: "Listen" stood under each agent reply. All three belong in the menu a long press opens.
+
+### Decision
+
+- A star is one row in its own table, `message_stars`, in `threads.db`. Its key is the message and it is deleted with
+  the message, so clearing a chat, deleting an agent and Delete my data take stars along. The 2,000 message limit passes
+  over the 500 newest starred messages of a chat.
+  Older gateway code never reads the table, so going back needs no step.
+- Only typed or written messages (`user_text`, `agent_text`) can be starred, and none in a private chat. Making a chat
+  private deletes its stars: a list on the server of what matters in it would say more than a private chat should.
+- Only a real change gives the message a new `rev`, so the person's other phones learn it from the socket or from
+  catch-up. The socket frame goes only to apps that send the `stars` feature: an older one would put an old message
+  on top of what it has loaded, and learns the star from catch-up. It never moves the chat up the list, marks it unread, sends a push or rings. The agent is not told.
+- `starred: true` on a message and `stars: true` on the thread list are optional fields. An app shows Star and the
+  Starred page only with the second; an older app ignores both.
+- A phone that gets a change to a message older than what it has loaded only notes the `rev`. Added alone it would
+  stand above a gap that loading older messages then skips.
+- The menu is: Reply, Copy, Select text, Listen, Star or Unstar, Share, Delete, Report, each only where it applies.
+  The player shows under a message only after Listen is chosen, or while a reply is read out by itself. Sealed
+  messages get Select text once opened, on the phone alone, and still no Listen and no star.
+
+### Consequences
+
+Only the 500 newest starred messages of a chat are safe from the 2,000 message limit. Stars are not encrypted: the server knows
+which message was starred and when, never more than it knows of the message itself.
+
+## ADR-077: A call opens with a greeting in the agent's voice (2026-12-30)
+
+**Status:** Accepted for staging.
+
+**Amends:** ADR-050 (the greeting is the one line of Twring's that goes in the call transcript)
+
+### Context
+
+Owner: "when user calls the agent, the agent must speak out first". A call was silent until the person
+said something, so nobody could tell whether it worked.
+
+### Decision
+
+- Twring says one short line itself, in the agent's voice: "Hey Gowri, it's Hermes. What's up?". It is a
+  fixed line per language, not a request to the agent, so it is instant and costs no agent turn.
+- The name is the first word of the caller's own profile name; on a shared agent the caller's, never the
+  owner's. A name that is missing, an email, has digits or odd characters, is one initial or is very long
+  is left out. The agent's saved name is cleaned of controls, markup and symbols, and bounded.
+- It waits like an answered ring's opening: gateway ready, phone in the call, its audio flowing for 1 s,
+  or 1.5 s without any. A phone that drops before the line starts that wait again when it is back.
+- Said once per call, never once the caller's words were sent. While a voice (or a noise like one) is
+  heard it waits, looked at every 500 ms for about 6 s, then given up. Never with an opening turn
+  (answered ring, demo line, test ring) or on a line without a saved agent.
+- It can be talked over like Twring's other lines. Its echo counts for 500 ms after it ends, as an
+  answer's does, not the 1 s of the other lines: no work is open behind it, and "hey, what's up" said
+  back is the caller's.
+- The agent's first turn starts with a fixed note that it greeted the caller, only when they heard some
+  of the line. The note has no name: on a shared agent it would go to the owner's computer. It is not in captions, the transcript or later turns. A turn that follows one with no answer
+  heard or finished (merged, superseded, failed) carries it again.
+- It starts no voice minutes, is no agent turn, and is not in the agent's latency.
+- In the call transcript it is the agent's first line, once the caller has said something: without it
+  their first words answer nothing. A call with only the greeting still has no transcript.
+
+### Consequences
+
+The caller's first name is sent to the voice provider (Deepgram, Cartesia or xAI) as part of the line.
+Neither name is logged, and the agent is not given the caller's. The line's characters count in voice usage, also on
+calls the agent never answers, which use none of the plan's minutes. An agent that titles its session by
+the first message shows the note there.
+
+### Migration / rollback
+
+Set `PRESENCE_GREETING=off` in `gateway.env` and restart the gateway; `PRESENCE_CUES=off` turns it off too.
+
+## ADR-078: `twring update` renews everything Twring installed (2026-12-30)
+
+**Status:** Accepted for 1.2.0.
+
+### Context
+
+On a self-hosted server `twring update` replaced the Twring image only. Caddy, LiveKit and the `twring`
+command itself stayed as they were on the day of the install.
+
+### Decision
+
+- `twring update` downloads the installer kit and checks it against its digest in `versions.json`, as the
+  installer does. If the kit's `twring` command is another one, it takes its place and does the update.
+  Any later change to an install can so be a step in that command.
+- Caddy and LiveKit move to the versions and digests in the kit's `compose.own.yml`. Only a line as the
+  installer wrote it changes, and never to an older version: an image the owner chose stays.
+- They are part of the same roll back. When Caddy changes, it must also take connections for the update to
+  count as good. The renewed command stays after a roll back.
+- On a machine that has Twring already, the installer renews the `twring` command and nothing else. That is
+  the one step for servers installed before this.
+- The command carries a number (`COMMAND`). One with a lower number, or none, never takes its place, so a
+  site published from an older branch cannot undo this.
+- A new Caddy or LiveKit version goes out with the site deploy that publishes its kit. Publish a new Twring
+  image version with it: the notice of ADR-071 looks at image versions only. CI checks that the pinned Caddy accepts our Caddyfile.
+
+### Known limits
+
+- `compose.yml` and the `Caddyfile` are not rewritten from the templates: owners may have changed them.
+- LiveKit has no check of its own after its image changes: test a call before a kit with a new one goes out.
+- Whoever controls twring.com can change what `twring update` runs as root, as with the installer. The
+  update stays something the owner starts.
+
+### Rollback
+
+Publish a kit whose `twring` command has a higher number and no longer does these steps. Servers that updated
+keep the newer Caddy and LiveKit.
+
+---
+
+## ADR-079: Which files Claude Code may open in a Twring session (2026-12-31)
+
+**Status:** Accepted. Self-hosted servers and hosted Twring, connector only.
+
+**Context.** Claude Code reads files without asking in Twring sessions. For shared agents the self-hosting guide
+asked for a separate login; Twring set no limit of its own.
+
+**Decision.** The connector passes Claude Code permission rules with every session (`--settings`):
+
+- **Every session, the owner's too:** the connector's own folder is closed.
+- **A team member's session:** only the agent's folder can be opened, plus a folder with the files that person
+  sends. Hidden files in the home folder, and the app data of macOS and Windows, stay closed even when the agent
+  runs in the home folder. When the owner allowed edits, a member's edits stay in the agent's folder too, outside
+  `.claude`, `.git`, `CLAUDE.md` and `.mcp.json`.
+
+Deny rules win over allow rules in the owner's Claude Code settings.
+
+**Alternatives.**
+
+- Only telling owners to use a separate login: still the advice, but it left the default open.
+- A separate empty folder for members: safest, but a shared agent could no longer answer about its project.
+- `--restricted`: also drops WebFetch and the owner's own settings, which can hold their sign-in.
+
+**Consequences.**
+
+- A member can still read everything else in the agent's folder, `.env` files in a project included.
+- Claude Code's own memory for the folder is still loaded for everyone; the guide says it is shared.
+- An allow rule in the owner's own Claude Code settings can widen a member's edits outside the agent's folder
+  (not into the closed folders). So can extra folders the owner added in those settings, for reads too (not
+  tested).
+- The limit to the agent's folder is a Claude Code setting since 2.1.257. Older versions still refuse other
+  folders, unless the owner's own settings allow them.
+- Claude Code calls its `Read` rules best effort for Grep, Glob and files named with `@`.
+- Windows, a shared agent that runs in the home folder: text and Office files a member sends cannot be opened
+  (pictures and PDFs can). Run it in a project folder instead.
+- **Only Claude Code.** Codex, Gemini CLI, Hermes and custom commands choose what they read themselves, so the
+  guide's advice of a separate login stays.
+- Tested with the real Claude Code 2.1.332 on Windows, with made-up files. The rules are the same on Linux and
+  macOS, but were not run there.
+
+**Rollback.** Publish the previous connector; no saved data changes.
+
+## ADR-080: Measuring the early end of a turn (2026-12-31)
+
+**Status:** Accepted for staging, measurement only.
+
+**Context.** The caller waits about 0.5 s for the confirmed end of their turn. Flux can also send an early "probably
+done" (`EagerEndOfTurn`) and take it back (`TurnResumed`). Starting the agent on it could save part of that wait, but
+agents here do real things: a request started on half a sentence is worse than a short wait (rule 4).
+
+**Decision.**
+
+- `DEEPGRAM_STT_EAGER_EOT_THRESHOLD` (0.3 to 0.9, not above the real threshold; unset by default) turns the signal on for
+  the English model. Flux sends none without it.
+- Calls do not act on it. `turn_committed` carries `early_sent`, `early_taken_back`, `early_lead_ms` (the last one before
+  the real end) and `early_same`.
+- The time saved is `early_lead_ms`; the price is the share of turns with `early_taken_back` above 0.
+
+**Consequences.** Deepgram does not say whether the setting moves the real end of a turn, so compare `quiet_ms` and
+`speech_ms` before and after. Acting on the signal needs its own decision.
+
+**Rollback.** Unset it and restart.
+
+## ADR-081: "Ring me tomorrow", one ring at a time the person picks (2027-01-01)
+
+**Status:** Accepted for staging.
+
+**Context.** People whose agent rings them keep using Twring; most agents never do. After a good call the person can
+now ask for one ring at a time they pick. Twring must not become a scheduler or a workflow builder for it.
+
+**Decision.**
+
+- The person picks the time, 5 minutes to 48 hours ahead, once, for one of their own agents on a computer. One planned
+  ring per agent, five per person. No repeat, no topics, no conditions, no steps after it.
+- About three minutes before, Twring sends the agent one fixed question in its usual session. Its last message,
+  or the whole sentences of it that fit in 140 characters, is the ring's reason and its opening line. Twring never puts its own words there: no answer, no ring.
+- That turn is not in the chat. Twring calls no tool (rule 2) and denies every approval the agent asks for in it.
+- The ring is an ordinary one (ADR-024, ADR-063) with every rule: Do Not Disturb, quiet hours, minutes, six an hour.
+  When it could not come, the agent is not asked. It may come up to 15 minutes late.
+- It rings at most once. The row in `planned-rings.json` is claimed before the agent is asked, a claimed row never
+  starts again after a restart, and only whoever removes the row may ring, leave a card or cancel.
+- When it does not ring, a missed-call card says why. A call with that agent, a private chat or a removed computer ends
+  it without one.
+- The part of a longer reply that nobody heard goes to the chat, once, when the ring is missed or declined.
+
+**Alternatives.**
+
+- Sending the question as a chat message from the person: it shows words they did not write.
+- Asking the agent to ring by itself at that time: most agents have no clock, and nobody would know that it failed.
+- Ringing with a fixed line from Twring: it would speak for the agent.
+
+**Consequences.**
+
+- The computer must be on and linked at that time.
+- The question is visible in the agent's own session on the computer.
+- After a restart in the last three minutes the agent may already have been asked, so it does not ring; a card says so.
+- Agents shared by a server's owner are left out for now, and so are agents behind an address and AI apps.
+
+**Rollback.** Unset `PLANNED_RINGS_ENABLED` and restart. The routes answer 404 and the app hides the offer. What was
+planned stays in its file, does not ring, and is still deleted with the agent or the person's data.
+
+## ADR-082: One short line sends an agent to a page that sets it up (2027-01-01)
+
+**Status:** Accepted for staging.
+
+**Context.** The message a person gives their agent (ADR-027) is long, so it has to travel from the phone to the
+computer. Many people stop there. A line short enough to type needs no copying.
+
+**Decision.**
+
+- The line is `Set up Twring: read twring.com/go/XXXX-XXXX`. `GET /go/:code` answers in plain text what Twring is, the
+  one command that links this computer, and what that command does.
+- The wording was tested on real agents. "Connect me to Twring: <address>" was refused by Claude Code in 1 of 5 runs.
+  "Set up Twring: read <address>" was followed in 4 of 4. Hermes read the page and ran the setup. Codex is untested.
+  A new wording needs a new test.
+- The server decides who gets it. The pairing answer carries `go_url` and `go_agents`, from `GO_LINK_BASE` and
+  `GO_LINK_AGENTS` (`claude-code,hermes` by default). Every other agent gets the long message, so an agent that starts
+  refusing the line is taken off without an app build.
+- The page never looks the code up, so it says nothing about which codes exist. Codes, their life and the claim are
+  unchanged (ADR-023, ADR-027).
+- Hosted Twring only.
+
+**Alternatives.**
+
+- Only shortening the message: any command is too long to type.
+- A command to type in a terminal: many people with an agent have never opened one.
+
+**Consequences.** The web server of `GO_LINK_BASE` must pass `/go/` to the gateway before the setting is turned on. An
+agent without web access cannot use the line; "It's not working" leads to the long message.
+
+**Rollback.** Unset `GO_LINK_BASE` and restart. The app shows the long message again; the page can stay.
+
+## ADR-083: The app's link by email, and emails people ask for (2027-01-01)
+
+**Status:** Accepted for staging.
+
+**Context.** People who join on a computer often never install the app, and then got a reminder a day later that told
+them to open it. People setting up an agent have the line on the phone and need it on the computer.
+
+**Decision.**
+
+- **One automatic email** an hour after someone joins on the website, if they have not signed in in the app, have no
+  phone registered for rings, no agent and no call. It is sent once for an account and not later than a day after
+  joining. Only people who get a new place on the website while `GET_APP_EMAIL_ENABLED` is on can be due it: turning it
+  on mails nobody who joined before.
+- `GET /v1/me/access` from anything but the website counts as having the app, so a doubt never mails.
+- For the same people the 24 hours before the reminder to connect an agent now start when they first open the app.
+  Everyone else's reminder is unchanged.
+- **Two emails on request** (`EMAIL_ME_ENABLED`): the app's link from the join page, and the line or long message from
+  the app. They go only to the address of the signed-in account, with words the server writes, within small limits.
+  Someone who asked for the link does not get the automatic one too.
+- They look like the other Twring emails: black, with Twring's mark on the blue card. That mark is one file, the same for
+  everyone. No tracking (switched off for each email at ZeptoMail).
+- A lost answer from the provider counts as sent (ADR-053), so it is not sent again. The one way to a second copy is the
+  server stopping between the send and the note that it was sent. A person who asked is told that it could not be sent,
+  since nobody knows.
+- `email-stops.json`, a list of account ids kept by the owner, stops both automatic emails. When it cannot be read,
+  none is sent.
+
+**Alternatives.**
+
+- An unsubscribe link: each automatic email comes at most once, so there would be nothing left to stop. A reply is
+  read by a person, who adds the account to the list.
+- A one-time ticket for the join page instead of keeping its sign-in in memory for 10 minutes: more state for the same
+  promise.
+
+**Consequences.** Bounces that arrive later are not seen. The limits are kept in memory, so a restart starts them
+again.
+
+**Rollback.** Unset both settings and restart. Rows already due are not mailed and lose their address after a day.
+
+## ADR-084: One rule for the work list, and the jobs a call left open (2027-01-01)
+
+**Status:** Accepted for staging.
+**Amends:** ADR-064 (who can declare a task, and what follows from one)
+
+**Context.** Only the Hermes plugin could keep the work list. And an agent that promised something on a call often did
+not do it after the hang-up, because nothing starts it again. Both belong in Twring, the same for any agent.
+
+**Decision.**
+
+- **Any agent can keep the list.** One on a computer writes a work line in its reply, which the connector takes out and
+  sends (`WORK_LINE_ENABLED`, on by default), or uses the connector's `note_work`. The line carries a tag only the
+  agents on that computer are told, so text they read cannot make or close a job; at most five count in a turn. The tag
+  stays the same after a new link: an agent copies it from earlier in its conversation, which goes on. A connected AI app has the MCP tool
+  `note_work`, with the limits and the refusals of ADR-064. Its key is made from the name or title as the Hermes plugin
+  makes one. With `WORK_LINE_ENABLED=false` it is not offered either (2027-01-02), so one setting covers every agent.
+- **Also an agent Twring cannot give lasting instructions** (amended 2027-01-02): a custom command or an OpenAI address on
+  a computer, and an agent behind a web address (`openai-chat`, `cord-rest`, `cord-native`), where the gateway does what
+  the connector does. It may keep no conversation, so a note comes with every turn: how to write a job down and which
+  ones are open. `openai-chat` gets it in the system message, every other one after the person's words. Its jobs are
+  kept by the agent's own names, one list whatever the conversation. One that repeats its input word for word is never
+  heard saying the note and is told no more until the process restarts.
+- **A conversation from before is told.** Agents keep the instructions a conversation began with (Claude Code ignores new
+  ones when it continues a session, Hermes stores them), so the first turn after such a start carries them, for new
+  requests only.
+- **After a call Twring gives the agent what it left open, once** (`AFTER_CALL_JOBS_ENABLED`, off by default). 20 seconds
+  after a call the person was on, the tasks noted on it that are still `working` go to the agent as one message in the
+  chat. It starts with "From Twring, after your call", names at most 10 and says how many more there are. `needs_you`
+  waits for the person and is left alone.
+- It is an ordinary typed turn: Stop, approvals, the queue and files are as they are. A note only the agent reads says
+  that the message is not from the owner and is no approval, and that work already finished or running must not be
+  started again.
+- **Never on top of other work.** With another call to that agent, it waits for the end of that one and takes both
+  together. A computer that is off is looked for every minute for 30 minutes. An agent that says `busy` in
+  `session.ready`, because the call's own work still runs (ADR-030), is asked again every 30 seconds for 31 minutes.
+- **Once per call** is a row written together with the message, so a restart, a second hang-up event or a deleted message
+  makes no second one. After a restart, calls that ended in the last 30 minutes are taken up after a minute.
+- Its answer is work finished after a call, so the person's own setting, Do Not Disturb and quiet hours decide whether it
+  rings. When it fails, a silent message says that the jobs stopped. When the person stops it, nothing is said.
+- Only a computer that announced `after_call_jobs` is asked. One from before cannot say `busy`, and could be told to do
+  what it is doing.
+- When only the line to the computer breaks during that turn, nothing is said: the work goes on there and its result
+  comes later. If the computer never returns, the message itself shows that it failed.
+- Not for private chats, shared computers, other people's agents or AI apps.
+- Twring never changes a task. What it says about the list is what the agent wrote there.
+
+**Alternatives.**
+
+- Waiting inside the call until the work is done: it holds the line and costs minutes.
+- Asking the model at the hang-up what it still has to do: one more turn for every call, mostly for nothing.
+- Starting the jobs again when they fail: an action could happen twice.
+
+**Consequences.**
+
+- A script behind a custom command, or a REST or native agent, now reads a note after the words. One that compares
+  the whole input with fixed words has to look at the first line.
+- A web address has no work after the hang-up of its own: an answer still streaming then is cut off, and only a job whose
+  line had arrived is given to the agent after the call.
+- An agent that does the work but does not update its list is asked about it once. The note tells it not to repeat it.
+- A job noted more than 20 seconds after the hang-up, by work that still runs, is seen only if another open job of that
+  call kept Twring waiting.
+- If the server stops during such a turn, the message shows as interrupted and nothing else is said, unless the computer
+  delivers the result later.
+- App versions that do not know `auto` show the message as the person's own. Its first words say who wrote it.
+
+**Rollback.** Set `AFTER_CALL_JOBS_ENABLED=false` or `WORK_LINE_ENABLED=false` and restart. The `after_call_asks` table is
+new, so an older gateway works with the file, and shows the messages as ordinary ones.
+
+## ADR-085: A voice note is heard again when the chosen language does not fit (2027-01-02)
+
+**Context.** 13% of voice notes on the live server were refused because no words were heard, and for most of those people
+none ever worked. A voice note is heard in the chosen language, English until someone chooses. On synthetic speech, Spanish,
+Portuguese, Russian, Arabic, Chinese and Tamil heard as English came back empty, and others as a few wrong words that went
+to the agent.
+
+**Decision.**
+
+- When the first hearing is empty, under 0.95 sure, or has fewer words than seconds, the same note is heard again by the
+  same provider with the same key, in `multi` and in Tamil at the same time.
+- `voice/note-hearings.ts` chooses. Two models that heard the same words are right. `multi` is believed from 0.9. The Tamil
+  model is believed from 0.75 when the first hearing was lost (under 0.9, or few words) and `multi` is not surer of another
+  language. Otherwise the first one stands, and an empty note is still refused: an agent acts on words, so a guess is
+  worse than asking again.
+- The owner's first real Tamil note (2 January) was heard as unsure English letters, and the first version of this rule,
+  which asked the Tamil model for 0.9, kept them. Hence the lower limit, and the confidence of each hearing in the log.
+- The chosen language is not changed, and a sure first hearing costs no second request.
+- The log says that a note was heard again or had no words, with lengths and language codes, never the words.
+- An app that announces `voice_note_empty` gets that error code, says what to do, and offers Delete instead of Retry.
+
+**Consequences.** A note that needs it takes one more request time and is sent to Deepgram up to three times. Korean, Hindi, and
+some short sentences, are still often not heard without choosing the language. Malayalam and Telugu can come out in Tamil letters. Notes heard with a person's own xAI key are as before.
+
+## ADR-086: A voice the speech-to-text missed is not a false alarm (2027-01-02)
+
+**Context.** 30 days of live calls, counts only: a caller clearly spoke over the agent 590 times. 92 of those came after
+ducking had switched itself off for the call (ADR-015, two ducks without words), and 25 of the 92 neither paused nor cut the
+agent. In 26 of 65 such ducks the speech detector was sure of a voice. 26 more came in the first second of an answer, where
+both the duck and the voice pause are blocked: the agent stayed loud for 0.5 s (middle) to 1.6 s (slowest tenth). That block
+is older than the speech detector.
+
+**Decision.**
+
+- A duck that ends with no words, or with a turn speech-to-text discarded, is not a false duck when at least 100 ms of it
+  scored 0.9 or more as speech. It counts only toward `DUCK_UNHEARD_BUDGET`: six ducks that came to nothing, of either
+  kind, still turn ducking off, so a TV cannot duck the agent all call long. Words judged echo always count as false. The
+  volume comes back, and the onset is learned as echo, exactly as before.
+- In an answer's first second the voice pause is allowed after 200 ms of speech with the same 100 ms at 0.9 and the frame that completes it at 0.9 too, from 200 ms
+  into the answer (`PAUSE_ANSWER_START_MS`). The duck stays blocked there. Without a speech detector, and on an Android
+  loudspeaker with `SPEAKER_HOLD` in `shadow` or `on`, or once its holds turned themselves off, nothing changes.
+- The last second stays as it is: 38 of 46 answers there ended by themselves.
+- Checked with recorded voices through the real call code and detector: in the first second 48 of 48 voices paused the answer, and
+  0 of 72 noises and knocks (4 of 72 before the last frame had to be sure as well).
+
+**Consequences.** Replayed on the same logs (an estimate), clear voices left without a duck fall from 76 to about 31, for
+about 20 more short dips in 617 calls. A false pause at an answer's start costs about a second of silence; three in a call turn
+the pause off, as before. An answer after a long silence is not helped: the detector needs a second of the agent's voice first.

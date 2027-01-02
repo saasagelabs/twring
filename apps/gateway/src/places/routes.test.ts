@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { AuthError, createRequestAuth, type ProfileResolver, type UserResolver } from '../auth';
 import { FixedWindowLimiter } from '../rate-limit';
+import { getAppEmail } from '../email/first-hour-emails';
+import type { OutgoingEmail, SendResult } from '../email/sender';
 import { MemoryCollection } from '../store/collection';
 import { createPlaceService, type PlaceRecord } from './places';
 import { placeCors, placesGate, registerPlaceRoutes } from './routes';
@@ -18,6 +20,8 @@ function build(options: {
   statusLimiter?: FixedWindowLimiter;
   deleted?: readonly string[];
   seen?: string[];
+  from?: { via: string; joined: boolean }[];
+  mail?: { sent: OutgoingEmail[]; result: () => Promise<SendResult>; asked: string[] };
 }) {
   const places = new MemoryCollection<PlaceRecord>();
   const service = createPlaceService({
@@ -36,9 +40,23 @@ function build(options: {
     userLimiter: new FixedWindowLimiter(30, 60 * 60_000),
     ...(options.deleted && { recentlyDeleted: (id: string) => options.deleted!.includes(id) }),
     ...(options.seen && {
-      onMemberSeen: (id: string) => {
+      onMemberSeen: (id: string, _email, from) => {
         options.seen!.push(id);
+        options.from?.push(from);
         return Promise.resolve();
+      },
+    }),
+    ...(options.mail && {
+      appLinkEmail: {
+        send: (email: OutgoingEmail) => {
+          options.mail!.sent.push(email);
+          return options.mail!.result();
+        },
+        replyTo: 'support@example.com',
+        onSent: (id: string) => {
+          options.mail!.asked.push(id);
+          return Promise.resolve();
+        },
       },
     }),
   });
@@ -278,5 +296,124 @@ describe('place routes', () => {
       const res = await app.inject({ method: 'GET', url: '/v1/me/access' });
       expect(res.headers.vary).toBe('Accept-Encoding, Origin');
     });
+  });
+});
+
+describe('"Email me the link" on the join page', () => {
+  const mailer = (result: () => Promise<SendResult> = () => Promise.resolve('sent')) => ({
+    sent: [] as OutgoingEmail[],
+    asked: [] as string[],
+    result,
+  });
+  const post = (app: ReturnType<typeof build>['app'], user = 'u1', body?: object) =>
+    app.inject({
+      method: 'POST',
+      url: '/v1/me/app-link-email',
+      headers: { ...as(user), origin: 'https://twring.com' },
+      ...(body && { payload: body }),
+    });
+  const join = (app: ReturnType<typeof build>['app'], query = '?via=site', user = 'u1') =>
+    app.inject({ method: 'GET', url: `/v1/me/access${query}`, headers: as(user) });
+
+  it('is offered to the website only, and says who has just joined', async () => {
+    const from: { via: string; joined: boolean }[] = [];
+    const { app } = build({ limit: 200, mail: mailer(), seen: [], from });
+    expect((await join(app)).json()).toMatchObject({ can_email_app_link: true });
+    expect((await join(app)).json()).toMatchObject({ can_email_app_link: true });
+    expect((await join(app, '')).json()).toEqual({ member: true, email: 'u1@x.co' });
+    expect(from).toEqual([
+      { via: 'site', joined: true },
+      { via: 'site', joined: false },
+      { via: 'app', joined: false },
+    ]);
+  });
+
+  it('off: not offered, and there is no such route', async () => {
+    const { app } = build({ limit: 200 });
+    expect((await join(app)).json()).toEqual({ member: true, email: 'u1@x.co' });
+    expect((await post(app)).statusCode).toBe(404);
+  });
+
+  it('mails only the address of the sign-in, whatever the body says', async () => {
+    const mail = mailer();
+    const { app } = build({ limit: 200, mail });
+    await join(app);
+    const res = await post(app, 'u1', { email: 'victim@example.com', to: 'victim@example.com' });
+    expect(res.statusCode).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe('https://twring.com');
+    expect(mail.sent).toEqual([
+      { to: 'u1@x.co', replyTo: 'support@example.com', ...getAppEmail() },
+    ]);
+    expect(mail.asked).toEqual(['u1']);
+  });
+
+  it('answers the browser preflight for POST', async () => {
+    const { app } = build({ limit: 200, mail: mailer() });
+    const res = await app.inject({
+      method: 'OPTIONS',
+      url: '/v1/me/app-link-email',
+      headers: { origin: 'https://twring.com' },
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.headers['access-control-allow-methods']).toBe('POST');
+    expect(res.headers['access-control-allow-origin']).toBe('https://twring.com');
+  });
+
+  it('needs a place, and refuses a deleted account', async () => {
+    const mail = mailer();
+    const none = build({ limit: 200, mail });
+    expect((await post(none.app)).statusCode).toBe(403);
+    const deleted = build({ limit: 200, mail, deleted: ['u1'] });
+    await deleted.places.update(() => ({
+      items: [{ user_id: 'u1', joined_at: '2026-11-29T10:00:00.000Z', via: 'site' }],
+      result: undefined,
+    }));
+    expect((await post(deleted.app)).statusCode).toBe(404);
+    expect(mail.sent).toEqual([]);
+  });
+
+  it('two a day for a person, even when tapped twice at once', async () => {
+    const mail = mailer();
+    const { app } = build({ limit: 200, mail });
+    await join(app);
+    const codes = (await Promise.all([post(app), post(app), post(app)])).map((r) => r.statusCode);
+    expect(codes.sort()).toEqual([204, 204, 429]);
+    expect(mail.sent).toHaveLength(2);
+  });
+
+  it('a send that failed does not use up the day, but tries end after six in an hour', async () => {
+    let result: SendResult = 'retry';
+    const mail = mailer(() => Promise.resolve(result));
+    const { app } = build({ limit: 200, mail });
+    await join(app);
+    for (let i = 0; i < 4; i += 1) expect((await post(app)).statusCode).toBe(503);
+    expect(mail.asked).toEqual([]);
+    result = 'sent';
+    expect((await post(app)).statusCode).toBe(204);
+    result = 'rejected';
+    expect((await post(app)).statusCode).toBe(503);
+    expect((await post(app)).statusCode).toBe(429);
+    expect(mail.sent).toHaveLength(6);
+  });
+
+  it('a lost answer is not called sent, but counts as one', async () => {
+    const mail = mailer(() => Promise.resolve('unknown'));
+    const { app } = build({ limit: 200, mail });
+    await join(app);
+    expect((await post(app)).statusCode).toBe(503);
+    expect(mail.asked).toEqual(['u1']);
+    expect((await post(app)).statusCode).toBe(503);
+    expect((await post(app)).statusCode).toBe(429);
+  });
+
+  it('ten an hour from one address, across accounts', async () => {
+    const mail = mailer();
+    const { app } = build({ limit: 200, mail });
+    const codes: number[] = [];
+    for (let i = 0; i < 11; i += 1) {
+      await join(app, '?via=site', `p${i}`);
+      codes.push((await post(app, `p${i}`)).statusCode);
+    }
+    expect(codes).toEqual([...Array<number>(10).fill(204), 429]);
   });
 });

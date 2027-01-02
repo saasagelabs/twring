@@ -299,6 +299,7 @@ describe('loadGatewayEnv', () => {
       TWRING_MODE: 'hosted',
       TWRING_RELAY_URL: 'https://relay.twring.com',
       TWRING_SPACE_ID: 'default',
+      TWRING_UPDATE_CHECK: 'on',
       WAITLIST_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       AUTH_MODE: 'dev',
       CALLS_ENABLED: true,
@@ -309,13 +310,27 @@ describe('loadGatewayEnv', () => {
       CALL_MAX_DURATION_S: 1800,
       CALL_TOKEN_TTL_S: 600,
       CALL_CREATE_RATE_PER_MINUTE: 10,
-      AGENT_TURN_MAX_S: 600,
+      AGENT_TURN_MAX_S: 1800,
       PRESENCE_CUES: 'on',
       PRIVATE_CHATS_ENABLED: false,
       PLACES_ENABLED: false,
       SIGNUP_DAILY_LIMIT: null,
       SITE_ALLOWED_ORIGINS: ['https://twring.com', 'https://www.twring.com'],
       PRESENCE_ACK: 'on',
+      PRESENCE_ACK_AFTER_MS: 5_000,
+      PRESENCE_LONG_WAIT: 'on',
+      HANG_UP_OFFER_ENABLED: false,
+      CALL_LIMIT_WARNING: 'on',
+      PRESENCE_HEARD: 'on',
+      PRESENCE_GREETING: 'on',
+      SPEAKER_QUIET_DB: 0,
+      SPEAKER_HOLD: 'off',
+      SPEAKER_HOLD_SECOND: 'off',
+      SPEAKER_HOLD_LOUD: 'off',
+      SPEAKER_HOLD_LINE: false,
+      APPROVAL_SPOKEN_FACTS: false,
+      VOICE_TRACE: false,
+      MIC_PROFILES: new Map(),
       SHORT_TURN_HOLD_MS: 800,
       AGENT_TESTS_ENABLED: true,
       VOICE_SAMPLES_ENABLED: true,
@@ -326,6 +341,7 @@ describe('loadGatewayEnv', () => {
       DATA_DELETE_RATE_PER_MINUTE: 3,
       DAILY_CALL_SECONDS_PER_USER: 3600,
       DAILY_CALLS_PER_USER: 50,
+      LISTEN_DAILY_CHARS_PER_USER: 30_000,
       CORD_OPERATOR_NAME: '[OPERATOR NAME]',
       CORD_SUPPORT_EMAIL: 'support@twring.com',
       CONNECTOR_CLAIM_RATE_PER_MINUTE: 10,
@@ -334,12 +350,21 @@ describe('loadGatewayEnv', () => {
       PHONE_SOCKET_RATE_PER_MINUTE: 20,
       THREADS_ENABLED: false,
       FILES_ENABLED: false,
+      OFFICE_FILES_ENABLED: true,
+      WORK_LINE_ENABLED: true,
+      AFTER_CALL_JOBS_ENABLED: false,
+      CHAT_CHOICES_ENABLED: true,
+      PLANNED_RINGS_ENABLED: false,
+      GO_LINK_AGENTS: ['claude-code', 'hermes'],
+      GET_APP_EMAIL_ENABLED: false,
+      EMAIL_ME_ENABLED: false,
       SPEECH_KEYS_ENABLED: false,
       SPEECH_KEYS_IGNORED: false,
       SPEECH_KEY_WRITE_RATE_PER_MINUTE: 5,
       STT_FALLBACK: 'off',
       TRIAL_LANGUAGES: [],
       TRIAL_ID_STT: 'cartesia',
+      LANGUAGE_SWITCH_TO: ['ta'],
       CORD_PUBLIC_URL: 'http://localhost:8080',
       THREAD_WRITE_RATE_PER_MINUTE: 30,
       THREAD_READ_RATE_PER_MINUTE: 120,
@@ -365,6 +390,24 @@ describe('loadGatewayEnv', () => {
       CORD_DATA_DIR: './data',
       CORD_CREDENTIALS_KEY_VERSION: 1,
     });
+  });
+
+  it('takes only an https origin and known agents for the short line', () => {
+    const on = loadGatewayEnv({
+      GO_LINK_BASE: 'https://twring.com/',
+      GO_LINK_AGENTS: 'codex, codex',
+    });
+    expect(on.GO_LINK_BASE).toBe('https://twring.com');
+    expect(on.GO_LINK_AGENTS).toEqual(['codex']);
+    expect(loadGatewayEnv({}).GO_LINK_BASE).toBeUndefined();
+    for (const base of [
+      'http://twring.com',
+      'https://twring.com/x',
+      'https://a@b.com',
+      'https://a b',
+    ])
+      expect(() => loadGatewayEnv({ GO_LINK_BASE: base })).toThrow();
+    expect(() => loadGatewayEnv({ GO_LINK_AGENTS: 'claude-code,gemini' })).toThrow();
   });
 
   it('defaults xAI listening settings and bounds them', () => {
@@ -569,6 +612,82 @@ describe('loadGatewayEnv', () => {
     expect(() => loadGatewayEnv(gatewayEnvFixture({ PRESENCE_CUES: 'false' }))).toThrow(
       ConfigError,
     );
+  });
+
+  it('turns the greeting on by default and off only on request (ADR-077)', () => {
+    const greeting = (value?: string) =>
+      loadGatewayEnv(gatewayEnvFixture(value === undefined ? {} : { PRESENCE_GREETING: value }))
+        .PRESENCE_GREETING;
+    expect(greeting()).toBe('on');
+    expect(greeting('')).toBe('on');
+    expect(greeting('off')).toBe('off');
+    expect(() => greeting('false')).toThrow(ConfigError);
+  });
+
+  it('the waiting lines and the limit warning can be switched back', () => {
+    const load = (env: Record<string, string>) => loadGatewayEnv(gatewayEnvFixture(env));
+    expect(load({ PRESENCE_ACK_AFTER_MS: '0' }).PRESENCE_ACK_AFTER_MS).toBe(0);
+    expect(load({ PRESENCE_ACK_AFTER_MS: '4000' }).PRESENCE_ACK_AFTER_MS).toBe(4_000);
+    expect(load({ PRESENCE_LONG_WAIT: 'off' }).PRESENCE_LONG_WAIT).toBe('off');
+    expect(load({ CALL_LIMIT_WARNING: 'off' }).CALL_LIMIT_WARNING).toBe('off');
+    for (const bad of ['-1', 'soon', '60000'])
+      expect(() => load({ PRESENCE_ACK_AFTER_MS: bad })).toThrow(/PRESENCE_ACK_AFTER_MS/);
+  });
+
+  it('turns the heard-line on by default and off only on request (ADR-028)', () => {
+    expect(loadGatewayEnv(gatewayEnvFixture({})).PRESENCE_HEARD).toBe('on');
+    expect(loadGatewayEnv(gatewayEnvFixture({ PRESENCE_HEARD: 'off' })).PRESENCE_HEARD).toBe('off');
+    expect(loadGatewayEnv(gatewayEnvFixture({ PRESENCE_HEARD: '' })).PRESENCE_HEARD).toBe('on');
+    expect(() => loadGatewayEnv(gatewayEnvFixture({ PRESENCE_HEARD: 'false' }))).toThrow(
+      ConfigError,
+    );
+  });
+
+  it('leaves the loudspeaker level alone by default and takes 0 to 18 dB (ADR-015)', () => {
+    const read = (text: string) =>
+      loadGatewayEnv(gatewayEnvFixture({ SPEAKER_QUIET_DB: text })).SPEAKER_QUIET_DB;
+    expect(read('')).toBe(0);
+    expect(read('6')).toBe(6);
+    for (const bad of ['-1', '19', 'loud']) expect(() => read(bad)).toThrow(ConfigError);
+  });
+
+  it.each(['SPEAKER_HOLD', 'SPEAKER_HOLD_SECOND', 'SPEAKER_HOLD_LOUD'] as const)(
+    'leaves %s off by default and takes only off, shadow and on (ADR-015)',
+    (name) => {
+      const read = (text: string) => loadGatewayEnv(gatewayEnvFixture({ [name]: text }))[name];
+      expect(read('')).toBe('off');
+      for (const mode of ['off', 'shadow', 'on']) expect(read(mode)).toBe(mode);
+      expect(() => read('true')).toThrow(ConfigError);
+    },
+  );
+
+  it('takes an early end of turn that Flux accepts, never above the real one (ADR-080)', () => {
+    const read = (extra: Record<string, string>) =>
+      deepgramConfig(loadGatewayEnv(gatewayEnvFixture({ DEEPGRAM_API_KEY: 'k', ...extra })));
+    const eager = (value: string) => ({ DEEPGRAM_STT_EAGER_EOT_THRESHOLD: value });
+    expect(read({})).not.toHaveProperty('sttEagerEotThreshold');
+    expect(read(eager('0.6'))).toMatchObject({ sttEagerEotThreshold: 0.6 });
+    expect(() => read(eager('0.8'))).toThrow(ConfigError);
+    expect(read({ ...eager('0.8'), DEEPGRAM_STT_EOT_THRESHOLD: '0.85' })).toBeDefined();
+    expect(() => read(eager('0.2'))).toThrow(ConfigError);
+  });
+
+  it('says no "Yes?" in a hold unless asked (ADR-015)', () => {
+    const read = (text: string) =>
+      loadGatewayEnv(gatewayEnvFixture({ SPEAKER_HOLD_LINE: text })).SPEAKER_HOLD_LINE;
+    expect(read('')).toBe(false);
+    expect(read('true')).toBe(true);
+    expect(() => read('loud')).toThrow(ConfigError);
+  });
+
+  it('reads the microphone setup per phone model and refuses an unknown one', () => {
+    const read = (text: string) =>
+      loadGatewayEnv(gatewayEnvFixture({ MIC_PROFILES: text })).MIC_PROFILES;
+    expect([...read('moto g86 power 5G=vr; *=vc_nogain;')]).toEqual([
+      ['moto g86 power 5G', 'vr'],
+      ['*', 'vc_nogain'],
+    ]);
+    for (const bad of ['vr', '=vr', 'Pixel 7=loud']) expect(() => read(bad)).toThrow();
   });
 
   it('holds short normal turns for 800 ms by default, allows 0, and rejects over 3000 ms', () => {
@@ -1163,6 +1282,13 @@ describe('loadGatewayEnv self-hosted mode', () => {
   ])('requires %s', (key) => {
     expect(() => selfhost({ [key]: undefined })).toThrow(new RegExp(key));
   });
+  it('checks for updates unless turned off, and an odd value never stops the server', () => {
+    expect(selfhost().TWRING_UPDATE_CHECK).toBe('on');
+    for (const off of ['off', ' OFF ', 'false', 'no', '0'])
+      expect(selfhost({ TWRING_UPDATE_CHECK: off }).TWRING_UPDATE_CHECK, off).toBe('off');
+    for (const on of ['on', '', 'maybe'])
+      expect(selfhost({ TWRING_UPDATE_CHECK: on }).TWRING_UPDATE_CHECK, on).toBe('on');
+  });
   it('requires AUTH_MODE=pairing', () => {
     expect(() => selfhost({ AUTH_MODE: 'dev' })).toThrow(/AUTH_MODE/);
   });
@@ -1523,6 +1649,13 @@ describe('language detection (ADR-068)', () => {
     expect(load({ LANGUAGE_DETECT: 'shadow' }).LANGUAGE_DETECT).toBe('shadow');
     expect(load({ LANGUAGE_DETECT: 'live' }).LANGUAGE_DETECT).toBe('live');
     expect(() => load({ LANGUAGE_DETECT: 'on' })).toThrow(/LANGUAGE_DETECT/);
+    expect(load().LANGUAGE_SWITCH_TO).toEqual(['ta']);
+    expect(load({ LANGUAGE_SWITCH_TO: 'ta, hi,ru,hi' }).LANGUAGE_SWITCH_TO).toEqual([
+      'ta',
+      'hi',
+      'ru',
+    ]);
+    expect(() => load({ LANGUAGE_SWITCH_TO: 'ta,de' })).toThrow(/LANGUAGE_SWITCH_TO/);
   });
 });
 

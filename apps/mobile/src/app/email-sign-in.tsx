@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { authController } from '@/auth';
 import { cleanCode, createEmailCodeFlow, emailCodeActions } from '@/auth/email-code-flow';
@@ -52,14 +52,6 @@ export default function EmailSignInScreen() {
     flow.changeEmail();
   }
   const onCode = state.step === 'code';
-  useEffect(() => {
-    if (!onCode) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      backToEmail();
-      return true;
-    });
-    return () => subscription.remove();
-  });
 
   return (
     <Screen

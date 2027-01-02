@@ -26,6 +26,18 @@ export const TASK_TTL_MS = 30 * 24 * 60 * 60_000;
 /** An update that changes nothing moves an open task's `updated_at` at most this often. */
 export const TASK_ALIVE_MS = 5 * 60_000;
 
+/**
+ * The server takes tasks an agent writes in its reply (ADR-084), sent on by the connector with
+ * `POST /v1/connectors/tasks`. Without it the connector does not tell its agents about the line.
+ */
+export const WORK_LINE_FEATURE = 'work_line';
+/**
+ * From the server: it gives an agent the jobs a call left open, once, after the call (ADR-084). From
+ * a computer: it says `busy` in `session.ready` while a turn from before still runs; only such a
+ * computer is given them.
+ */
+export const AFTER_CALL_JOBS_FEATURE = 'after_call_jobs';
+
 /** Made by the server: `tsk_` + 20 random base32 characters. */
 export const taskIdSchema = z.string().regex(/^tsk_[a-z2-7]{20}$/);
 /** The agent's own name for a task, one per agent. The phone never sees it. */

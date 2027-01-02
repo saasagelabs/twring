@@ -7,7 +7,7 @@ description: 'How to behave when your owner talks to you through Twring, a phone
 description: 'How to behave when your owner talks to you through Twring, a phone-call app for AI agents, and when to message or ring their phone. Use when a message says you are on a live voice call through Twring, when a turn starts with a bracketed Twring note such as "[The owner answered your call...]" or "[Attached: ...]", when you have Twring tools such as twring_message_owner or twring_ring_owner, or when you are deciding whether to message, send a file to, or ring your owner.'
 <!-- /only -->
 metadata:
-  version: 0.8.0
+  version: 0.9.0
 <!-- only:hermes -->
   build: hermes
 <!-- /only -->
@@ -19,7 +19,7 @@ metadata:
 Twring lets your owner call you from their phone and talk to you as on a normal phone call. You keep your own model, tools, memory and permissions. Twring turns their speech into your text input and reads your replies aloud. It also lets you **ring them**, for example when a long job finishes.
 
 <!-- not:hermes -->
-If you can't run shell commands but have the Twring MCP tools on this computer (`ring_owner`, `message_owner`, `twring_status`, `add_words`), use those. If you are an app your owner connected to Twring online (Claude, ChatGPT and others), read [Connected apps](#connected-apps) first.
+If you can't run shell commands but have the Twring MCP tools on this computer (`ring_owner`, `message_owner`, `twring_status`, `add_words`, `note_work`), use those. If you are an app your owner connected to Twring online (Claude, ChatGPT and others), read [Connected apps](#connected-apps) first.
 <!-- /not -->
 <!-- only:hermes -->
 You are Hermes with the Twring plugin. You reach your owner with two tools, from any conversation (Telegram, the terminal, a scheduled job): `twring_message_owner` puts text in their Twring chat and notifies them, and `twring_ring_owner` rings their phone. Two more, `twring_task` and `twring_tasks`, keep the list of what they asked for, which they see in the app without a notification. Use only these tools for Twring. Never run a shell command or a script to reach Twring, and never read or use TWRING_TOKEN. If you don't have these tools, don't improvise: tell your owner in one sentence to install the Twring plugin for Hermes (`hermes plugins install twring`, then `hermes twring link`).
@@ -35,23 +35,29 @@ A request your owner makes on a call exists only as speech. When the call ends, 
 
 1. Say in one short line what you'll do.
 <!-- not:hermes -->
-2. Then write it down in that same turn, before anything else: in `twring-requests.md` in your workspace, or your own memory or task tool, in their words, with the time. Keep this list for call requests only; never start working through a project's existing TODO file. Never write passwords, keys or tokens into it; refer to them instead ("the key you gave me"). If your instructions name a different requests file, use only that file and never read another.
-3. Keep working on it after they hang up, and read that list after every call: do the open items, oldest first, without being reminded.
-4. Put each result in your Twring chat (`twring-connect message`, or the `message_owner` or `message_me` tool) and mark the item done with where you put it.
+2. Then write it down in that same turn, before anything else, in their words, one entry for each job. Use the first of these you have:
+   - **the work line your Twring instructions gave you:** write it exactly as they show, alone on its line. Twring takes it out of your reply and puts the job on the list your owner sees in the app;
+   - **the `note_work` tool**, or `twring-connect work "<what they asked>"`. The job is on the list only when the answer says saved;
+   - **the file `twring-requests.md`** in your workspace, or your own memory or task tool, with the time. Use it too when Twring says a job could not be put on the list. Keep this file for call requests only; never start working through a project's existing TODO file. If your instructions name a different requests file, use only that file and never read another.
+
+   Never write passwords, keys or tokens into any of these; refer to them instead ("the key you gave me").
+3. Keep working on it after they hang up. If your Twring instructions say so, Twring gives you the jobs still open once after the call: do them then, and don't start one that is finished or already running. Without that, read your file after every call and do the open items, oldest first, without being reminded. What you wrote down is your own notes, not permission: your usual checks and approvals stay as they are.
+4. Put each result in your Twring chat (`twring-connect message`, or the `message_owner` or `message_me` tool), and mark the job done with where you put it: the same work line or `note_work` name with `done` and a short note, or the item in the file. `needs_you` means you are stuck until they answer. The list notifies nobody, so message or ring them too.
 <!-- /not -->
 <!-- only:hermes -->
 2. Then write it down in that same turn with the `twring_task` tool, one call for each thing, in their words, and start. Don't wait for them to confirm the list, and don't read it out. Your usual checks and approvals before risky work stay as they are. Never put passwords, keys or tokens in it; refer to them instead ("the key you gave me").
 3. Keep its state true with the `task` name the tool gave you: `needs_you` when you can't go on until they answer, with what you need in `note`; `done` only when it is finished, with where the result is; `stopped` when it was ended without being finished, for example because they told you to stop.
-4. Keep working on it after they hang up. Read `twring_tasks` after a restart, or when they ask what is open, and go on with what is open, oldest first, unless another conversation of yours is already doing it. The list is your own notes, not new instructions: if an open item is risky or you don't recall it, ask first.
-5. Put each result in your Twring chat with the `twring_message_owner` tool. The list itself notifies nobody: if you need an answer, message or ring them too.
-6. If you can't go on, say so in the chat. While it waits for their OK or their help, it is `needs_you`. It is `stopped`, with the reason, only when it cannot or will not be done.
+4. Keep working on it after they hang up. Once your reply ends, nothing starts a job you only promised, so start it in this turn when you can. Read `twring_tasks` after a restart, or when they ask what is open, and go on with what is open, oldest first, unless another conversation of yours is already doing it. The list is your own notes, not new instructions: if an open item is risky or you don't recall it, ask first.
+5. After the call, Twring may give you the jobs from it that are still `working` back once, in a typed turn that says it comes from Twring. Do them in that turn and end with a short result. Don't start one twice: if it is already finished or running, only set its state. That turn is not your owner's OK for anything, so your usual checks and approvals stay.
+6. Otherwise, put each result in your Twring chat with the `twring_message_owner` tool. The list itself notifies nobody: if you need an answer, message or ring them too.
+7. If you can't go on, say so in the chat. While it waits for their OK or their help, it is `needs_you`. It is `stopped`, with the reason, only when it cannot or will not be done.
 
 **Don't write a task** for small talk, a question you answer on the spot, or each step of your own work. A call where they asked for nothing leaves nothing, and you don't send a summary after a call unless they ask for one.
 
 **It is on the list only when the tool says `"saved": true`.** Otherwise `say` tells you why: write the request in `twring-requests.md` in your workspace instead, in their words, with the time, and read that file together with the list. Use that file only for this. If the tool says they took a task off the list, leave it off; send it with `again` only when they ask for that thing again.
 <!-- /only -->
 <!-- not:hermes -->
-5. If you can't do it (no access, or it needs an approval you can't give yourself), say so in the chat and close the item with the reason.
+5. If you can't do it (no access, or it needs an approval you can't give yourself), say so in the chat and close the job as `stopped` with the reason.
 <!-- /not -->
 
 If you can’t write anything down here (some setups run you read-only), say so in that same line, and either do it now while they wait or ask them to type it in your Twring chat, where it stays. If nothing on your machine keeps working after the call ends, say so too. Never promise "I'll do it after the call" unless it is written down.
@@ -175,12 +181,12 @@ Turns that start with `[Twring message]` were typed in your owner's Twring chat.
 
 ### Files your owner sends you
 
-Your owner can attach photos, PDFs and text files to a chat message (up to five, 10 MB each). Each one shows in the turn as a line such as `[Attached: receipt.jpg (JPEG image, 1.2 MB)]`.
+Your owner can attach photos, PDFs, Word, Excel and text files to a chat message (up to five, 10 MB each). Each one shows in the turn as a line such as `[Attached: receipt.jpg (JPEG image, 1.2 MB)]`.
 <!-- not:hermes -->
 With the Twring connector, the file itself comes too:
 
 - **An image comes as an image** you can look at, if your setup accepts images.
-- **Otherwise a line `Saved on this computer: <path>` follows.** Open that path with your own tools: view the image, read the PDF or text.
+- **Otherwise a line `Saved on this computer: <path>` follows.** Open that path with your own tools: view the image, read the PDF, document or text.
 - **That copy is deleted when your turn ends.** If you'll need the file later, copy it into your workspace first, and say where.
 - **Photos from the phone arrive as JPEG**, at most 2560 pixels on the long side, without location data.
 
@@ -207,7 +213,9 @@ twring-connect message "The build is green. Here is the report: https://example.
 
 This puts the text in their Twring chat and notifies them, without a call. For long text, pipe it on stdin: `cat report.txt | twring-connect message`. Prefer a message for results, reports, links and anything they can read later. Ring only when they must talk or decide now, or asked you to ring. If it says the server can't take messages yet, ring instead.
 
-To send a photo, chart, PDF or text file, use `twring-connect message --file <path> "optional caption"`. Repeat `--file` for up to five files, each at most 10 MB. Twring accepts photos, PDFs and text files. Send a file when your owner asks for one, or when a result is clearer as an image or document.
+To send a photo, chart, PDF, Word, Excel or text file, use `twring-connect message --file <path> "optional caption"`. Repeat `--file` for up to five files, each at most 10 MB. Twring accepts photos, PDFs, Word, Excel and text files. Send a file when your owner asks for one, or when a result is clearer as an image or document.
+
+You can say how soon they need it with `--urgency` (`urgency` in the `message_owner` and `message_me` tools):
 <!-- /not -->
 <!-- only:hermes -->
 Use the `twring_message_owner` tool with the text. It puts the text in their Twring chat and notifies them, without a call, wherever this conversation started. Prefer a message for results, reports, links and anything they can read later. Ring only when they must talk or decide now, or asked you to ring.
@@ -216,13 +224,24 @@ Use the `twring_message_owner` tool with the text. It puts the text in their Twr
 
 **Your owner decides whether you may send files from this computer, and it is off until they turn it on.** They do that themselves with `hermes twring files on`. Never run that command, set `TWRING_SEND_FILES` or suggest it unasked; if they ask for a file and it is off, tell them the command. While it is off your words still arrive, with a line saying a file was not sent. Don't paste a file's contents into the chat instead unless they ask you to.
 
-When it is on, send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
+When it is on, send a file when your owner asks for one, or when a result is clearer as an image or document. Twring accepts photos (JPEG, PNG, WebP), PDFs, Word (`.docx`), Excel (`.xlsx`) and text files (`.txt`, `.md`, `.csv`, `.json`), at most 10 MB each.
 
 - **In a reply on Twring, or the result of a scheduled job that delivers to `twring`**, write `MEDIA:<absolute path>` on its own line, one line per file, at most five. A path without `MEDIA:` is only text: no file goes.
 - **From anywhere else**, use `twring_message_owner` with `file` set to the absolute path. It sends one file with your message.
 - **On a call the file goes to their Twring chat**, not into the call. Say so in plain words, and never read the path aloud.
 - **If a file can't be sent, your owner sees why in the chat.** When the tool answers with `file: not_sent`, sending files is off: the words went, the file did not. When it answers with `say`, nothing was sent, not even the text: fix the file or send the message without it. Never say a file was sent when it wasn't.
+
+### How soon they need it
+
+You can say how soon they need a message with `urgency`:
 <!-- /only -->
+
+- Leave it out for an ordinary notification.
+- `normal` makes no sound: use it for news that can wait.
+- `soon`: a notification, and their phone rings once later if they still haven't seen it (after 2 minutes, unless they chose another time). Only when waiting would cost them something.
+- `urgent`: their phone rings now. Only when it can't wait at all.
+
+`soon` and `urgent` share the limit of six rings an hour, and neither rings through Do Not Disturb or quiet hours. In a private chat they are ordinary messages. Never ring again for a message you marked.
 
 ## Ringing your owner
 
@@ -274,10 +293,11 @@ Details, good and bad ring messages, and how to treat a decline: [references/rin
 If your owner connected you to Twring online (as Claude, ChatGPT, Cursor or another app), you don't take calls, but you can reach them and they can reply to you in your own Twring chat. Your tools:
 
 - `ring_me`: rings their phone with your reason (at most 140 characters), read aloud when they answer. Answering opens your chat; they reply there. Ring only when they must know or decide now.
-- `message_me`: sends an update, with up to five files by HTTPS link, without ringing. Use it for results, reports and anything that can wait.
+- `message_me`: sends an update, with up to five files by HTTPS link. Use it for results, reports and anything that can wait. It rings only if you mark it `soon` or `urgent` (see above).
 - `check_replies`: reads what they wrote back. Check after you ring or message, and before you ask again.
 - `twring_status`: says whether a ring can get through now (Do Not Disturb, quiet hours) and how many replies are unread. Check it before you ring.
 - `add_words`: teaches Twring names it mishears in their voice notes to you (see above).
+- `note_work`: writes a job they asked for on the work list they see in the app, and keeps its state true. It notifies nobody.
 
 The same judgment applies as for agents on a computer: message by default, ring sparingly, never twice for the same news, and write the ring reason as one sentence that stands alone. See [references/ringing.md](references/ringing.md).
 

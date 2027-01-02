@@ -15,14 +15,24 @@ export type LanguageState =
   | { status: 'unknown' }
   | { status: 'unavailable' }
   | { status: 'failed' }
-  | { status: 'loaded'; language: SpeakerLanguage; trialLanguages?: readonly SpeakerLanguage[] };
+  | {
+      status: 'loaded';
+      language: SpeakerLanguage;
+      trialLanguages?: readonly SpeakerLanguage[];
+      /** What calls in English switch to by themselves. */
+      switchesTo?: readonly SpeakerLanguage[];
+    };
 
-/** The loaded state for a server answer; trial languages are kept only when it offers some. */
+/** The loaded state for a server answer; the lists are kept only when there is something in them. */
 function loaded(settings: LanguageSettings): LanguageState {
   const trial = settings.trial_languages ?? [];
-  return trial.length > 0
-    ? { status: 'loaded', language: settings.language, trialLanguages: trial }
-    : { status: 'loaded', language: settings.language };
+  const switchesTo = settings.switches_to ?? [];
+  return {
+    status: 'loaded',
+    language: settings.language,
+    ...(trial.length > 0 && { trialLanguages: trial }),
+    ...(switchesTo.length > 0 && { switchesTo }),
+  };
 }
 
 let state: LanguageState = { status: 'unknown' };

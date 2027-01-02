@@ -829,14 +829,37 @@ describe('fix round 2: no email address kept after deletion', () => {
     expect(sends(ctx)).toHaveLength(0);
   });
 
-  it('deleting an install deletes its address send records', async () => {
-    const ctx = await setup();
-    const body = relayInstallResponseSchema.parse((await register(ctx, newServer())).json());
-    expect(sends(ctx)).toHaveLength(1);
-    const res = await ctx.app.inject({
+  const remove = (ctx: Ctx, key: string) =>
+    ctx.app.inject({
       method: 'DELETE',
       url: '/v1/installs/self',
-      headers: { authorization: `Bearer ${body.relay_key}` },
+      headers: { authorization: `Bearer ${key}` },
+    });
+
+  it('deleting a server and registering again does not start the email limit from zero', async () => {
+    const ctx = await setup();
+    for (let i = 0; i < 5; i += 1) {
+      const res = await register(ctx, newServer());
+      const { relay_key } = relayInstallResponseSchema.parse(res.json());
+      expect((await remove(ctx, relay_key)).statusCode).toBe(204);
+    }
+    expect(ctx.email.sent).toHaveLength(3);
+    // Only hashes are left, and those for a day.
+    expect(ctx.db.sqlite.prepare('SELECT * FROM installs').all()).toHaveLength(0);
+    expect(JSON.stringify(sends(ctx))).not.toContain('@');
+    ctx.clock.now += DAY + 1;
+    await register(ctx, newServer());
+    expect(ctx.email.sent).toHaveLength(4);
+  });
+
+  it('a privacy request to the operator drops the send records at once', async () => {
+    const ctx = await setup();
+    await register(ctx, newServer());
+    const { id } = ctx.db.sqlite.prepare('SELECT id FROM installs').get() as { id: string };
+    const res = await ctx.app.inject({
+      method: 'DELETE',
+      url: `/v1/admin/installs/${id}`,
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
     });
     expect(res.statusCode).toBe(204);
     expect(sends(ctx)).toHaveLength(0);

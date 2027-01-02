@@ -90,6 +90,42 @@ describe('page queries on phones', () => {
 });
 
 describe('cord api client', () => {
+  it('stars and unstars a message, lists the starred ones, and says when the server can', async () => {
+    const message = {
+      id: 'msg_abcdefghij2345672345',
+      agent_id: 'agt_abcdefghij0123456789',
+      seq: 4,
+      rev: 9,
+      kind: 'agent_text',
+      text: 'Sure',
+      cut: false,
+      partial: false,
+      starred: true,
+      created_at: '2026-12-30T10:00:00.000Z',
+      updated_at: '2026-12-30T10:00:00.000Z',
+    };
+    const { api, calls } = client((url) =>
+      Promise.resolve(
+        json(
+          200,
+          url.endsWith('/v1/threads')
+            ? { threads: [], stars: true }
+            : url.includes('/starred')
+              ? { items: [{ message, starred_at: message.created_at }], next_cursor: null }
+              : { message },
+        ),
+      ),
+    );
+    await expect(api.starMessage?.(AGENT.id, message.id)).resolves.toEqual(message);
+    await api.unstarMessage?.(AGENT.id, message.id);
+    const page = await api.listStarred?.(AGENT.id, { cursor: 'c1', limit: 30 });
+    expect(page?.items[0]?.message).toEqual(message);
+    await expect(api.listThreads()).resolves.toMatchObject({ stars: true });
+    expect(calls.map((call) => call.init.method)).toEqual(['PUT', 'DELETE', 'GET', 'GET']);
+    expect(calls[0]?.url).toMatch(/\/messages\/msg_abcdefghij2345672345\/star$/);
+    expect(calls[2]?.url).toMatch(/\/starred\?cursor=c1&limit=30$/);
+  });
+
   it('reads the server and people, makes a teammate code and removes a person', async () => {
     const at = '2026-10-31T10:00:00.000Z';
     const { api, calls } = client((url, init) => {
@@ -406,6 +442,32 @@ describe('cord api client', () => {
       Promise.resolve(json(500, { error: { code: 'internal', message: 'x' } })),
     );
     await expect(failing.api.getLanguage!()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('reads, moves and cancels a planned ring, and treats a 404 as a server without them', async () => {
+    const planned = {
+      id: `plr_${'a'.repeat(20)}`,
+      agent_id: `agt_${'a'.repeat(20)}`,
+      due_at: '2027-01-02T03:30:00.000Z',
+      created_at: '2027-01-01T13:00:00.000Z',
+    };
+    const read = client(() => Promise.resolve(json(200, { planned, can_plan: true })));
+    expect(await read.api.plannedRing!('a/1')).toEqual({ planned, can_plan: true });
+    expect(read.calls[0]?.url).toBe('https://api.cord.invalid/v1/agents/a%2F1/planned-ring');
+    const put = client(() => Promise.resolve(json(200, { planned })));
+    expect(await put.api.planRing!('a1', new Date(planned.due_at))).toEqual(planned);
+    expect(put.calls[0]?.init.method).toBe('PUT');
+    expect(put.calls[0]?.init.body).toBe(JSON.stringify({ due_at: planned.due_at }));
+    const gone = client(() => Promise.resolve(new Response(null, { status: 204 })));
+    await gone.api.cancelPlannedRing!('a1');
+    expect(gone.calls[0]?.init.method).toBe('DELETE');
+    const old = client(() =>
+      Promise.resolve(json(404, { error: { code: 'not_found', message: 'missing' } })),
+    );
+    expect(await old.api.plannedRing!('a1')).toBeUndefined();
+    await expect(old.api.planRing!('a1', new Date())).rejects.toBeInstanceOf(ApiError);
+    const bad = client(() => Promise.resolve(json(200, { planned: 'soon', can_plan: true })));
+    await expect(bad.api.plannedRing!('a1')).rejects.toMatchObject({ kind: 'invalid_response' });
   });
 
   it('maps opens_at to opensAt when places are full', async () => {
@@ -857,12 +919,12 @@ describe('api error copy', () => {
     expect(copy.retryable).toBe(true);
   });
 
-  it('a Twring audio outage says to try again in a minute', () => {
+  it('a server without its own call audio says how to set calls up', () => {
     const copy = apiErrorCopy(new ApiError('http', 'audio_unavailable'));
     expect(copy.message).toBe(
-      "Twring's audio service can't be reached right now. Try again in a minute.",
+      "Calls aren't set up on this server yet. Whoever runs it can run twring audio own on the server, or read Twring's server guide.",
     );
-    expect(copy.retryable).toBe(true);
+    expect(copy.retryable).toBe(false);
   });
 
   it('tells an account that has not joined how to join', () => {

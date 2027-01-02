@@ -262,16 +262,13 @@ export class InstallStore {
 
   /**
    * Deletes an install and everything the relay keeps for it: phones, daily usage and call audio
-   * records, and its address's send records (the server's own `DELETE /v1/installs/self`, run by `twring uninstall`).
+   * records. Its address's hashed send records stay until they are a day old, so that deleting and
+   * registering again does not start the email limits from zero (`forgetEmailSends` drops them).
    */
   delete(id: string): void {
     const db = this.db.sqlite;
-    const email = this.findById(id)?.email;
     db.exec('BEGIN');
     try {
-      if (email !== undefined) {
-        db.prepare('DELETE FROM email_sends WHERE address = ?').run(emailSendKey(email));
-      }
       for (const table of ['devices', 'usage_daily', 'audio_sessions']) {
         db.prepare(`DELETE FROM ${table} WHERE install_id = ?`).run(id);
       }

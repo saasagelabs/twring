@@ -307,10 +307,12 @@ The rules are validated by `@twring/config`:
 
 GitHub Actions runs everything. Public repositories get the Linux and macOS runners free, private ones do not. App builds never run on pull requests: collect the day's app changes and build each platform at most once a day.
 
+Every action in a workflow is pinned to a full commit with its version beside it, because a tag can be moved to other code; `pnpm lint` fails on one that is not. To update one, take the commit of the new release tag.
+
 | Workflow | Runs on | What it does | Output |
 | --- | --- | --- | --- |
 | `verify.yml` | every pull request to `main` | frozen install, audit, format, lint, typecheck, unit and integration tests, gateway build plus HTTP smoke test, expo-doctor | None |
-| `android.yml` | by hand, with a `version_code` | Twring Staging for the staging server, as testers install it | `twring-staging-apk` artifact |
+| `android.yml` | by hand, with a `version_code` | Twring Staging for the staging server, as testers install it. With `app` set to `production`: the Twring release as a bundle and an APK, without the upload key, which is put on afterwards on the owner's computer | `twring-staging-apk` artifact, or `twring-production-aab` and `twring-production-apk` |
 | `ios-build-check.yml` | by hand, for a risky native change | iOS prebuild with pods, then an unsigned simulator `xcodebuild` | None |
 | `ios-testflight.yml` | by hand from `main` only (the `testflight` environment admits `main` only; no approval step); `from` picks the branch to build: `main`, or a release branch named in the workflow (the owner's account only) | signed App Store build uploaded to App Store Connect (TestFlight); `app: staging` builds Twring Staging for the staging server (its own App Store Connect app, profiles and testflight variables); `upload: false` signs and exports only | logs and dSYMs (never the IPA) |
 

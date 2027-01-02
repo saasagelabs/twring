@@ -100,7 +100,7 @@ it('a stopped private message clears the line, and queued is not working', () =>
   expect(latestOwn([sealedMine('queued')])).toMatchObject({ working: false });
 });
 
-it('a plain message works as before', () => {
+it('a sent plain message is working before its agent shows any sign of it', () => {
   const plain = {
     id: 'msg_p',
     kind: 'user_text',
@@ -110,9 +110,11 @@ it('a plain message works as before', () => {
   expect(latestOwn([plain])).toEqual({
     id: 'msg_p',
     status: 'sent',
-    working: false,
+    working: true,
     awaitingReply: true,
   });
+  for (const status of ['queued', 'answered', 'stopped', 'interrupted', 'failed'] as const)
+    expect(latestOwn([{ ...plain, status } as ThreadMessage])).toMatchObject({ working: false });
 });
 
 it('a failure code with its own copy wins over the server text', () => {

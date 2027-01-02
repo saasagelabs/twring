@@ -44,12 +44,6 @@ export function agentStatusFor(
   return agentStatusLabel(agent.status);
 }
 
-/** Stable location copy for an active call; the development test line has no saved agent. */
-export function callAgentLocation(agent: Pick<Agent, 'protocol'> | undefined): string | undefined {
-  if (agent === undefined) return undefined;
-  return agent.protocol === 'cord-connector' ? 'On your computer' : 'Online';
-}
-
 /** True when calling would fail at once: the agent's computer is not connected (ADR-023). */
 export function computerOffline(agent: Pick<Agent, 'connector_online'>): boolean {
   return agent.connector_online === false;
@@ -205,7 +199,8 @@ export function connectionState(agent: ConnectionFacts, phoneOnline: boolean): C
   if (agent.connector_removed === true) return 'removed';
   if (agent.connector_online === false) return 'offline';
   if (agent.status === 'failing') return 'failing';
-  if (agent.status === 'untested') return 'untested';
+  // Nothing ever tests a computer's agent: being connected is the proof (as in agentStatusFor).
+  if (agent.status === 'untested' && agent.connector_online !== true) return 'untested';
   return 'ready';
 }
 

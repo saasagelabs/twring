@@ -40,19 +40,32 @@ export function taskGroups(tasks: readonly Task[]): TaskGroup[] {
 }
 
 export interface WorkBarPart {
-  key: TaskGroupKey;
+  key: TaskGroupKey | 'silent';
   text: string;
 }
 
-/** What the bar says: "1 needs you", "2 working", "3 done", without the zeros. */
-export function workBarParts(tasks: readonly Task[]): WorkBarPart[] {
-  return taskGroups(tasks).map(({ key, tasks: { length } }) => ({
-    key,
-    text:
-      key === 'needs_you'
-        ? `${length} ${length === 1 ? 'needs' : 'need'} you`
-        : `${length} ${key === 'working' ? 'working' : 'done'}`,
-  }));
+const BAR_WORDS: Record<Exclude<WorkBarPart['key'], 'needs_you'>, string> = {
+  working: 'working',
+  silent: 'no update',
+  done: 'done',
+};
+
+/**
+ * What the bar says: "1 needs you", "2 working", "1 no update", "3 done", without the zeros. Work
+ * the agent has said nothing about for a while is not called working: it may have been forgotten.
+ */
+export function workBarParts(tasks: readonly Task[], now: number): WorkBarPart[] {
+  return taskGroups(tasks).flatMap(({ key, tasks: found }): WorkBarPart[] => {
+    if (key === 'needs_you')
+      return [{ key, text: `${found.length} ${found.length === 1 ? 'needs' : 'need'} you` }];
+    const silent = key === 'working' ? found.filter((task) => isStale(task, now)).length : 0;
+    return [
+      { key, count: found.length - silent },
+      { key: 'silent' as const, count: silent },
+    ].flatMap((part) =>
+      part.count === 0 ? [] : [{ key: part.key, text: `${part.count} ${BAR_WORDS[part.key]}` }],
+    );
+  });
 }
 
 export function isStale(task: Pick<Task, 'state' | 'updated_at'>, now: number): boolean {

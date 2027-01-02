@@ -1,4 +1,9 @@
-import type { CallErrorCode, CallState, NoticeMessage } from '@twring/contracts';
+import type {
+  AgentFailureReason,
+  CallErrorCode,
+  CallState,
+  NoticeMessage,
+} from '@twring/contracts';
 
 /** Failures that mean the call never got going, whenever they are reported. */
 const NEVER_CONNECTED: ReadonlySet<CallErrorCode> = new Set<CallErrorCode>([
@@ -21,6 +26,17 @@ const NEVER_CONNECTED: ReadonlySet<CallErrorCode> = new Set<CallErrorCode>([
   'AUDIO_EXPIRED',
   'AUDIO_LIMIT_REACHED',
 ]);
+
+/** Calling time that ran out: the call ended as it should, so it is not shown as a fault. */
+const TIME_USED_UP: ReadonlySet<CallErrorCode> = new Set<CallErrorCode>([
+  'DAILY_LIMIT_REACHED',
+  'MINUTES_USED_UP',
+]);
+
+/** Whether the call stopped, or was refused, because the calling time is used up. */
+export function endedByLimit(state: CallState): boolean {
+  return state.status === 'FAILED' && TIME_USED_UP.has(state.error.code);
+}
 
 /**
  * User-facing status text (CALL_STATE_MACHINE §14). No protocol jargon. `connectedAt` is when the
@@ -48,6 +64,8 @@ export function statusLabel(state: CallState, connectedAt?: number): string {
     case 'ENDED':
       return 'Call ended';
     case 'FAILED':
+      if (endedByLimit(state))
+        return connectedAt === undefined ? 'No calling time left' : 'Call ended';
       return connectedAt === undefined || NEVER_CONNECTED.has(state.error.code)
         ? "Call didn't connect"
         : 'Call interrupted';
@@ -95,7 +113,21 @@ function looksLikeIdentifier(text: string): boolean {
  * What to tell the caller about their agent (UX_UI_SPEC §19): the last turn got no answer, or
  * (shown alongside the reply, once per call) the agent doesn't stream (ADAPTERS §12).
  */
-export function noticeText(code: NoticeMessage['code']): string {
+export function noticeText(code: NoticeMessage['code'], reason?: AgentFailureReason): string {
+  switch (reason) {
+    case 'sign_in_expired':
+      return "Your agent isn't signed in on your computer. Sign in there, then ask again.";
+    case 'usage_limit':
+      return 'Your agent has reached its usage limit. Try again later.';
+    case 'agent_not_running':
+      return "Your agent didn't start on your computer. Check it there, then ask again.";
+    case 'computer_offline':
+      return "Lost the connection to your computer. Check that it's on and online.";
+    case 'provider_error':
+      return "Your agent's AI service had a problem. Ask again in a moment.";
+    case undefined:
+      break;
+  }
   switch (code) {
     case 'agent_not_streaming':
       return "This agent doesn't stream, so replies may take longer.";
@@ -119,8 +151,6 @@ export function formatDuration(ms: number): string {
     : `${minutes}:${seconds}`;
 }
 
-/** Below this peak level the gateway is effectively hearing silence. */
-export const SPEECH_FLOOR_DBFS = -50;
 /** Level stats older than this are stale (the gateway sends one per second). */
 export const INBOUND_STALE_MS = 2500;
 

@@ -12,10 +12,14 @@ import {
 import {
   DEMO_CALLS_PER_DAY,
   TEST_RINGS_PER_DAY,
+  AFTER_CALL_JOBS_FEATURE,
   APPROVAL_DETAIL_FEATURE,
+  CHOICES_FEATURE,
+  OFFICE_FILES_FEATURE,
   SEALED_CHAT_FEATURE,
   SEALED_FILES_FEATURE,
   SEALED_WORKING_FEATURE,
+  WORK_LINE_FEATURE,
   type CallTranscript,
 } from '@twring/contracts';
 
@@ -25,6 +29,7 @@ import { basename, join } from 'node:path';
 
 import { pino } from 'pino';
 
+import { AddressWorkLists } from './agents/work-lines';
 import { savedAgentResolver } from './agents/routes';
 import { peopleSpace, sessionScopeKey, SharedAgents, threadAgentAccess } from './agents/shared';
 import { VoiceSampleCache, createOwnKeySample, sampleSynthesizer } from './agents/voice-samples';
@@ -40,6 +45,7 @@ import {
   type AccountAdminDeps,
 } from './me/account-admin';
 import { openIdentityStore } from './me/identity-store';
+import { startUpdateCheck } from './selfhost/update-check';
 import { buildSelfhost, ringPushWiring } from './selfhost/wiring';
 import { ConnectorHub } from './connectors/hub';
 import { E2eDeviceStore } from './e2e/devices-store';
@@ -50,6 +56,7 @@ import { agentFactoryFor } from './calls/agents';
 import { DailyLimits, dailyUsageRowSchema, utcDay } from './calls/daily-limits';
 import { LivekitMonth, livekitMonthRowSchema } from './calls/livekit-month';
 import { systemScheduler } from './calls/scheduler';
+import { createWorkReach } from './calls/work-reach';
 import {
   createLiveKitCalls,
   disposeLiveKit,
@@ -101,6 +108,8 @@ import {
   RoutedPushSender,
   type PushSender,
 } from '@twring/push';
+import { PlannedRings } from './ring/planned';
+import { PlannedRingRepository, plannedRingRecordSchema } from './ring/planned-store';
 import { RingService } from './ring/service';
 import {
   DeviceRepository,
@@ -110,6 +119,7 @@ import {
   neverRang,
   RingSettingsRepository,
   ringSettingsRecordSchema,
+  soonWaitRecordSchema,
   type RingStores,
 } from './ring/store';
 import { flushSentry, initSentry } from './sentry';
@@ -128,6 +138,7 @@ import {
   type RevenueCatWebhookOptions,
 } from './billing/revenuecat-webhook';
 import { BillingService } from './billing/service';
+import { readEmailStops } from './email/email-stops';
 import { createEmailSender } from './email/sender';
 import { NoAgentReminder, noAgentReminderRecordSchema } from './email/no-agent-reminder';
 import { bootstrapPlaces } from './places/legacy-import';
@@ -137,6 +148,7 @@ import { EncryptedSpeechKeyVault } from './store/speech-keys';
 import { CredentialCipher, messageKeys } from './store/cipher';
 import { ThreadService } from './threads/service';
 import { PhoneSocketHub } from './threads/socket';
+import { AfterCallJobs } from './threads/after-call-jobs';
 import { SqliteThreadStore } from './threads/store';
 import { AvatarStore } from './agents/avatars';
 import { FileBlobStore } from './files/blobs';
@@ -189,6 +201,7 @@ const languageDetect: CallSttOptions['detect'] =
   env.LANGUAGE_DETECT === 'shadow' || env.LANGUAGE_DETECT === 'live'
     ? {
         live: env.LANGUAGE_DETECT === 'live',
+        languages: env.LANGUAGE_SWITCH_TO,
         gate: new LanguageDetectGate(() => systemScheduler.now()),
         scheduler: systemScheduler,
         logger: callsLogger,
@@ -261,6 +274,8 @@ const stores = keys && createFileStores(env.CORD_DATA_DIR, keys);
 // Created below the call registry so the history hook can refer to the finished service.
 // eslint-disable-next-line prefer-const
 let threadService: ThreadService | undefined;
+let plannedRings: PlannedRings | undefined;
+let afterCallJobs: AfterCallJobs | undefined;
 // Every email goes through one sender for the configured provider (EMAIL_PROVIDER, ADR-053).
 const emailLog = pino(createLoggerOptions(env)).child({ component: 'email' });
 const sendEmail =
@@ -457,6 +472,10 @@ const connectorHub = new ConnectorHub({
       features: [
         'messages',
         APPROVAL_DETAIL_FEATURE,
+        ...(env.FILES_ENABLED && env.OFFICE_FILES_ENABLED ? [OFFICE_FILES_FEATURE] : []),
+        ...(env.CHAT_CHOICES_ENABLED ? [CHOICES_FEATURE] : []),
+        ...(env.WORK_LINE_ENABLED ? [WORK_LINE_FEATURE] : []),
+        ...(env.AFTER_CALL_JOBS_ENABLED ? [AFTER_CALL_JOBS_FEATURE] : []),
         ...(env.PRIVATE_CHATS_ENABLED
           ? [SEALED_CHAT_FEATURE, SEALED_WORKING_FEATURE, SEALED_FILES_FEATURE]
           : []),
@@ -488,7 +507,23 @@ async function loadSelfhostOrExit() {
   }
 }
 const selfhost = await loadSelfhostOrExit();
-const endpointPolicy = { env: env.CORD_ENV, connectors: connectorHub };
+// Tells a self-hosted server's admins when a newer Twring is out; it never updates anything.
+const updateCheck = selfhost && startUpdateCheck(env);
+// Agents behind a web address keep the same work list as those on a computer (ADR-084).
+const workLists =
+  env.WORK_LINE_ENABLED && env.THREADS_ENABLED && keys
+    ? new AddressWorkLists({
+        keys,
+        afterCall: env.AFTER_CALL_JOBS_ENABLED,
+        threads: () => threadService,
+        log: pino(createLoggerOptions(env)).child({ component: 'work_list' }),
+      })
+    : undefined;
+const endpointPolicy = {
+  env: env.CORD_ENV,
+  connectors: connectorHub,
+  ...(workLists && { workLists }),
+};
 // Self-hosted only: server agents shared with the space, each person in their own session.
 const sharedAgents =
   selfhost && stores && keys
@@ -621,8 +656,27 @@ const calls: LiveKitCalls | undefined =
     onCallFinished: ({ ownerId, startedAt, durationS }) =>
       dailyLimits.addCallSeconds(ownerId, utcDay(startedAt), durationS),
     onRoomUsage: (gatewayConnectedS) => livekitMonth.addCall(gatewayConnectedS),
-    // A ring held for after this call (ADR-063).
-    onCallOver: ({ ownerId, agentId }) => ringService.callEnded(ownerId, agentId),
+    // Whoever calls an agent needs no ring about its messages (ADR-073), nor the one they planned
+    // with it for right now (ADR-081).
+    onCallStarted: ({ ownerId, agentId }) => {
+      threadService?.callStarted(ownerId, agentId);
+      plannedRings?.callStarted(ownerId, agentId);
+    },
+    // The jobs this call left open (ADR-084), and a ring held for after it (ADR-063).
+    onCallOver: (call) => {
+      ringService.callEnded(call.ownerId, call.agentId);
+      afterCallJobs?.callOver(call);
+    },
+    ...(stores && {
+      workReach: createWorkReach({
+        ...threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents),
+        // Not the ones a server's owner shares: only a person's own agents.
+        agents: stores.agents,
+        // Both are created below.
+        threads: () => threadService,
+        ring: () => ringService,
+      }),
+    }),
   });
 // The owner hears when live calls near CALL_MAX_CONCURRENT: time to plan a bigger server.
 if (calls !== undefined && ownerAlert !== undefined) {
@@ -669,6 +723,7 @@ const ringStores: RingStores = {
   ),
   settings: new RingSettingsRepository(
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-settings.json'), ringSettingsRecordSchema),
+    new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-soon-wait.json'), soonWaitRecordSchema),
   ),
   invites: new InviteRepository(
     new JsonFileCollection(join(env.CORD_DATA_DIR, 'ring-invites.json'), inviteRecordSchema),
@@ -750,12 +805,19 @@ const ringService = new RingService({
   // Private chats (ADR-044): rings carry fixed words. The store is created below.
   privateChat: (userId, agentId) =>
     threadStore ? threadStore.isPrivate(userId, agentId) : Promise.resolve(false),
+  // A message's ring is over once it is seen (ADR-073). The store is created below.
+  messageWaits: (userId, agentId, messageId) =>
+    threadStore?.awaitsOwner(userId, agentId, messageId) ?? true,
   onSettled: async (invite) => {
-    if (threadService && invite.status !== 'pending') {
-      const cardId = await threadService.recordRing({ ...invite, status: invite.status });
-      if (invite.status === 'missed' && neverRang(invite))
-        await threadService.pushMissedRing(invite, cardId);
-      await threadService.pushSettledResult(invite);
+    try {
+      if (threadService && invite.status !== 'pending') {
+        const cardId = await threadService.recordRing({ ...invite, status: invite.status });
+        if (invite.status === 'missed' && neverRang(invite))
+          await threadService.pushMissedRing(invite, cardId);
+        await threadService.pushSettledResult(invite);
+      }
+    } finally {
+      await plannedRings?.ringSettled(invite);
     }
   },
 });
@@ -808,10 +870,13 @@ const fileService =
         keys,
         env.CORD_PUBLIC_URL,
         pino(createLoggerOptions(env)).child({ component: 'files' }),
-        // A plan's storage applies only while it is enforced; otherwise today's quota (ADR-057).
-        billing === undefined
-          ? {}
-          : { quotaBytesFor: (userId: string) => billing.storageBytes(userId) },
+        {
+          officeFiles: env.OFFICE_FILES_ENABLED,
+          // A plan's storage applies only while it is enforced; otherwise today's quota (ADR-057).
+          ...(billing !== undefined && {
+            quotaBytesFor: (userId: string) => billing.storageBytes(userId),
+          }),
+        },
       )
     : undefined;
 const phoneSocketHub = threadStore
@@ -830,6 +895,7 @@ threadService =
         ...(fileService && { files: fileService }),
         fileFetchEnv: env.CORD_ENV,
         ...threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents),
+        choices: env.CHAT_CHOICES_ENABLED,
         hasLiveCallToAgent: (userId, agentId) =>
           calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
         callAgent: (userId, callId) => calls?.registry.callAgent(userId, callId),
@@ -837,7 +903,8 @@ threadService =
         isFocused: (userId, agentId) => phoneSocketHub?.isFocused(userId, agentId) ?? false,
         confirmFocused: (userId, agentId) =>
           phoneSocketHub?.confirmFocused(userId, agentId) ?? Promise.resolve(false),
-        notify: (userId, frame) => phoneSocketHub?.publish(userId, frame),
+        chatGone: (userId, agentId) => afterCallJobs?.forget(userId, agentId),
+        notify: (userId, frame, feature) => phoneSocketHub?.publish(userId, frame, feature),
         ...(env.PRIVATE_CHATS_ENABLED && {
           privateChats: privateChatAccess(env, connectorHub),
         }),
@@ -893,6 +960,56 @@ if (billing !== undefined && env.REVENUECAT_SECRET_KEY !== undefined) {
   ).unref();
 }
 await ringService.recover();
+// "Ring me tomorrow" (ADR-081): what was planned before a restart is taken up here.
+const plannedRingStore = new PlannedRingRepository(
+  new JsonFileCollection(join(env.CORD_DATA_DIR, 'planned-rings.json'), plannedRingRecordSchema),
+);
+if (env.PLANNED_RINGS_ENABLED && threadService && stores) {
+  const threads = threadService;
+  const access = threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents);
+  plannedRings = new PlannedRings({
+    ...access,
+    store: plannedRingStore,
+    ring: ringService,
+    invites: ringStores.invites,
+    // Not the ones a server's owner shares: only a person's own agents.
+    agents: stores.agents,
+    computerLinked: async (userId, connectorId) =>
+      (await stores.connectors.get(userId, connectorId)) !== undefined,
+    hasLiveCallToAgent: (userId, agentId) =>
+      calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
+    isPrivate: (userId, agentId) => threads.isPrivate(userId, agentId),
+    recordUnrung: (userId, agentId, agentName, text) =>
+      threads.recordUnrungCall(userId, agentId, agentName, text),
+    deliverRest: async (userId, agentId, agentName, text, idempotencyKey) => {
+      await threads.deliverResult(userId, agentId, {
+        text,
+        origin: 'agent',
+        urgency: 'normal',
+        idempotencyKey,
+        target: { agentName },
+      });
+    },
+    scheduler: systemScheduler,
+    logger: ringLogger,
+  });
+  await plannedRings.recover();
+}
+// The jobs a call left open (ADR-084): calls that ended shortly before a restart are taken up here.
+if (env.AFTER_CALL_JOBS_ENABLED && threadService && stores) {
+  afterCallJobs = new AfterCallJobs({
+    ...threadAgentAccess(stores, endpointPolicy, connectorHub, sharedAgents),
+    threads: threadService,
+    // Not the ones a server's owner shares: only a person's own agents.
+    agents: stores.agents,
+    ...(sharedAgents && { isShared: (record) => sharedAgents.isShared(record) }),
+    hasLiveCallToAgent: (userId, agentId) =>
+      calls?.registry.hasLiveCallToAgent(userId, agentId) ?? false,
+    scheduler: systemScheduler,
+    logger: pino(createLoggerOptions(env)).child({ component: 'threads' }),
+  });
+  afterCallJobs.recover();
+}
 
 const readinessChecks: ReadinessCheck[] = [];
 const ownRooms = calls?.rooms;
@@ -924,8 +1041,9 @@ const placesCollection = new JsonFileCollection(
   join(env.CORD_DATA_DIR, 'places.json'),
   placeRecordSchema,
 );
-// One reminder to connect an agent, 24 h after a member first opens the app with none
-// (owner decision 2026-11-18). Hosted Twring only: it needs places and saved agents.
+// One email an hour after joining on the website without the app (ADR-083), and one reminder to
+// connect an agent, 24 h after a member first opens the app with none (owner decision 2026-11-18).
+// Hosted Twring only: they need places and saved agents.
 const AGENT_REMINDER_EVERY_MS = 10 * 60_000;
 const agentReminder =
   sendEmail && env.WAITLIST_NOTIFY_TO && placesEnabled && stores
@@ -936,9 +1054,27 @@ const agentReminder =
         ),
         hasAgent: async (userId) => (await stores.agents.list(userId)).length > 0,
         hasCalled: async (userId) => (await stores.history.list(userId, 1)).length > 0,
+        hasPhone: async (userId) => (await ringStores.devices.list(userId)).length > 0,
+        getApp: env.GET_APP_EMAIL_ENABLED,
+        stops: () =>
+          readEmailStops(join(env.CORD_DATA_DIR, 'email-stops.json'), () =>
+            notifyLog.error(
+              { event: 'email_stops_invalid' },
+              'email-stops.json is not a list of account ids: no automatic email is sent',
+            ),
+          ),
+        onGetApp: (outcome) => notifyLog.info({ event: 'get_app_email', outcome }, 'get_app_email'),
         send: sendEmail,
         replyTo: env.WAITLIST_NOTIFY_TO,
       })
+    : undefined;
+// What people can have mailed to themselves (ADR-083); hosted Twring only.
+const emailMe =
+  env.EMAIL_ME_ENABLED && sendEmail && selfhost === undefined
+    ? {
+        send: sendEmail,
+        ...(env.WAITLIST_NOTIFY_TO !== undefined && { replyTo: env.WAITLIST_NOTIFY_TO }),
+      }
     : undefined;
 if (agentReminder !== undefined) {
   let busy = false;
@@ -995,11 +1131,26 @@ if (sendEmail && env.WAITLIST_NOTIFY_TO) {
 // person's own Deepgram key.
 const deepgramNotes =
   deepgram || xaiKey !== undefined
-    ? createPrerecordedTranscriber(deepgram?.apiKey ?? '', fetch, undefined, (status) =>
-        notifyLog.warn(
-          { event: 'voice_note_keyterms_refused', status },
-          'voice note words refused by the provider; transcribed without them',
-        ),
+    ? createPrerecordedTranscriber(
+        deepgram?.apiKey ?? '',
+        fetch,
+        undefined,
+        (status) =>
+          notifyLog.warn(
+            { event: 'voice_note_keyterms_refused', status },
+            'voice note words refused by the provider; transcribed without them',
+          ),
+        (heard) =>
+          notifyLog.info(
+            {
+              event: 'voice_note_heard_again',
+              language: heard.first,
+              first_empty: heard.firstEmpty,
+              used: heard.used,
+              confidence: heard.confidence,
+            },
+            'voice note heard again in other languages',
+          ),
       )
     : undefined;
 // Voice notes on Twring's key fall back like calls (ADR-056): backup key, then Cartesia batch.
@@ -1056,6 +1207,7 @@ const app = buildApp({
   env,
   places: { places: placesCollection },
   ...(agentReminder && { agentReminder }),
+  ...(emailMe && { appLinkEmail: emailMe }),
   logger: createLoggerOptions(env),
   readinessChecks,
   auth,
@@ -1216,8 +1368,17 @@ const app = buildApp({
   },
   notice: {
     ...(serviceNotice !== undefined && { notice: serviceNotice }),
+    ...(selfhost !== undefined &&
+      updateCheck !== undefined && {
+        update: {
+          notice: () => updateCheck.notice(),
+          isAdmin: (userId: string) => selfhost.stores.people.isAdmin(userId),
+        },
+      }),
     readRatePerMinute: env.API_READ_RATE_PER_MINUTE,
   },
+  ...(selfhost === undefined &&
+    env.CORD_PUBLIC_URL !== undefined && { goPage: { server: env.CORD_PUBLIC_URL } }),
   publicPages: {
     operatorName: env.CORD_OPERATOR_NAME,
     ...(env.CORD_OPERATOR_URL !== undefined && { operatorUrl: env.CORD_OPERATOR_URL }),
@@ -1232,8 +1393,19 @@ const app = buildApp({
     writeRatePerMinute: env.AGENT_WRITE_RATE_PER_MINUTE,
     claimRatePerMinute: env.CONNECTOR_CLAIM_RATE_PER_MINUTE,
     socketRatePerMinute: env.CONNECTOR_SOCKET_RATE_PER_MINUTE,
+    // The page the line names is the one mounted above.
+    ...(selfhost === undefined &&
+      env.GO_LINK_BASE !== undefined && {
+        goLink: { base: env.GO_LINK_BASE, agents: env.GO_LINK_AGENTS },
+      }),
+    ...(emailMe && { emailLine: { ...emailMe, server: env.CORD_PUBLIC_URL } }),
   },
-  language: { store: languages, writeRatePerMinute: env.AGENT_WRITE_RATE_PER_MINUTE },
+  language: {
+    store: languages,
+    writeRatePerMinute: env.AGENT_WRITE_RATE_PER_MINUTE,
+    ...(env.LANGUAGE_DETECT === 'live' &&
+      cartesia !== undefined && { switchesTo: env.LANGUAGE_SWITCH_TO }),
+  },
   ring: {
     stores: ringStores,
     service: ringService,
@@ -1243,6 +1415,8 @@ const app = buildApp({
       new JsonFileCollection(join(env.CORD_DATA_DIR, 'test-rings.json'), dailyUsageRowSchema),
       { callSeconds: 0, calls: TEST_RINGS_PER_DAY },
     ),
+    ...(plannedRings !== undefined && { planned: plannedRings }),
+    plannedLeft: plannedRingStore,
   },
   ...((tts ?? xaiSamples) && {
     voiceSamples: {
@@ -1297,9 +1471,12 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
         // Our own shutdown disconnects every computer: not something to alert about.
         eventAlerts?.stop();
         dropWatch?.stop();
+        updateCheck?.stop();
         stopLoopLag();
         calls?.registry.drain();
         ringService.drain();
+        plannedRings?.close();
+        afterCallJobs?.close();
       },
       liveCalls: () => calls?.registry.activeCount ?? 0,
       endCalls: async () => {
@@ -1309,6 +1486,9 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       },
       closeServer: () => app.close(),
       closeRest: async () => {
+        // Its last writes need the chats and the rings.
+        await plannedRings?.idle();
+        await afterCallJobs?.idle();
         threadService?.stop();
         if (fileSweepTimer) clearInterval(fileSweepTimer);
         await threadStore?.close();

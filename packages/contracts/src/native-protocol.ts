@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { turnAttachmentsSchema } from './files';
 
 import { agentEventSchema } from './agent';
+import { choiceAnswerSchema } from './choices';
 
 /**
  * `cord-agent/1`: the Twring Native WebSocket wire protocol (ADAPTERS §3, AGENT_ADAPTER_SPEC §20).
@@ -52,8 +53,8 @@ export const nativeUserTurnSchema = z.object({
    */
   delivery: z.literal('control').optional(),
   /**
-   * What the owner's app can show in this turn, e.g. `approval_detail` (ADR-065). Only to an agent
-   * whose computer said it knows the same feature. Absent means none.
+   * What the owner's app can show in this turn, e.g. `approval_detail` (ADR-065) or `choices`
+   * (ADR-074). Only to an agent whose computer said it knows the same feature. Absent means none.
    */
   app_features: z.array(z.string().max(32)).max(16).optional(),
   /** Files the owner attached, as signed links; agents that predate it ignore it (AGENT_ADAPTER_SPEC §20–22). */
@@ -73,6 +74,19 @@ export const nativeApprovalDecisionSchema = z.object({
   approval_id: id,
   decision: z.enum(['approve', 'deny']),
 });
+/** The person's answer to `choice.required` (ADR-074), sent at most once per question. */
+export const nativeChoiceAnswerSchema = z.object({
+  type: z.literal('choice.answer'),
+  turn_id: id,
+  choice_id: id,
+  ...choiceAnswerSchema.shape,
+});
+/** No answer to this question is coming any more: the agent goes on without one. */
+export const nativeChoiceCancelSchema = z.object({
+  type: z.literal('choice.cancel'),
+  turn_id: id,
+  choice_id: id,
+});
 
 export const nativeClientMessageSchema = z.discriminatedUnion('type', [
   nativeSessionHelloSchema,
@@ -80,6 +94,8 @@ export const nativeClientMessageSchema = z.discriminatedUnion('type', [
   nativeTurnCancelSchema,
   nativePingSchema,
   nativeApprovalDecisionSchema,
+  nativeChoiceAnswerSchema,
+  nativeChoiceCancelSchema,
 ]);
 export type NativeClientMessage = z.infer<typeof nativeClientMessageSchema>;
 
@@ -96,6 +112,11 @@ export const nativeSessionReadySchema = z.object({
     approvals: z.boolean().optional(),
     resume: z.boolean().optional(),
   }),
+  /**
+   * The agent is still working on a turn from an earlier channel, such as a call that ended. Twring
+   * then waits before it asks for the jobs left open by that call (ADR-084). Absent: not known.
+   */
+  busy: z.boolean().optional(),
 });
 export const nativeSessionErrorSchema = z.object({
   type: z.literal('session.error'),

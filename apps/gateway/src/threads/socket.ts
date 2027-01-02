@@ -214,10 +214,12 @@ export class PhoneSocketHub {
     }
   }
 
-  publish(userId: string, frame: ThreadSocketFrame): void {
+  /** `feature`: only for apps that said they have it; the others catch up over REST. */
+  publish(userId: string, frame: ThreadSocketFrame, feature?: string): void {
     try {
       const payload = JSON.stringify(frame);
       for (const connection of this.users.get(userId) ?? []) {
+        if (feature !== undefined && !connection.features.has(feature)) continue;
         const own = frameForApp(frame, connection.features);
         this.sendTo(connection, own === frame ? payload : JSON.stringify(own));
       }

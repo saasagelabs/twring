@@ -12,6 +12,7 @@ import {
   type CallError,
   type CallErrorCode,
   type CallEvent,
+  type AgentFailureReason,
   type CallState,
   type CreateCallRequest,
   type CreateCallResponse,
@@ -19,6 +20,8 @@ import {
   type GatewayEndReason,
   type FloorMessage,
   type NoticeMessage,
+  type MicProfile,
+  type SpeakerLanguage,
   type StatusMessage,
   type ApprovalAction,
   type DeviceInfoMessage,
@@ -31,6 +34,8 @@ import {
   dailyLimitMessage,
   DEMO_UNAVAILABLE_MESSAGE,
   demoLimitMessage,
+  demoMonthLimitMessage,
+  isDemoMonthLimit,
   serviceBusyMessage,
 } from '../usage/copy';
 
@@ -60,11 +65,29 @@ export interface CallView {
   /** Latest proof that the gateway hears the phone's microphone. */
   inbound?: { peakDbfs: number; framesReceived: number; at: number };
   /** Latest caption of what the caller said; `final` once the turn is committed. */
-  caption?: { turnIndex: number; text: string; final: boolean };
+  caption?: {
+    turnIndex: number;
+    text: string;
+    final: boolean;
+    /** As `already` of `reply`. */
+    already?: string;
+  };
   /** What the agent is saying in reply, as it streams; `final` once the agent finished. */
-  reply?: { turnId: string; text: string; final: boolean };
+  reply?: {
+    turnId: string;
+    text: string;
+    final: boolean;
+    /** Its words that were shown before a line of Twring's own took their place. */
+    already?: string;
+  };
+  /** A line of Twring's own being said ("One moment."), until the agent's next words. */
+  line?: { id: string; text: string };
   /** The last turn didn't get an answer; cleared when the caller speaks again. */
   notice?: NoticeMessage['code'];
+  /** Why, when the server knows. */
+  noticeReason?: AgentFailureReason;
+  /** The language the call switched to by itself, until it goes back (ADR-069). */
+  hearing?: SpeakerLanguage;
   /** When the call first reached LISTENING (for the duration clock). */
   connectedAt?: number;
   /** When the call ended or failed. */
@@ -78,6 +101,8 @@ export interface CallView {
     title: string;
     description?: string;
     expiresAt: number;
+    /** A spoken yes or no does not count. */
+    tapOnly?: boolean;
   };
   approvalError?: boolean;
 }
@@ -115,6 +140,8 @@ export interface CallControllerDeps {
   timeouts?: Partial<typeof CALL_TIMEOUTS>;
   /** Told the media URL of each created (or answered) call, so the next press-in can warm it. */
   rememberMedia?: (url: string) => void;
+  /** Keeps the server's microphone setup for this phone, used from the app's next start (ADR-075). */
+  rememberMicProfile?: (profile: MicProfile) => void;
 }
 
 /**
@@ -127,8 +154,9 @@ export const MAX_MIC_RESTARTS = 3;
 
 const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
   CALL_AUTH_FAILED: { message: 'Sign in again to place calls.', retryable: false },
+  // Replaced where the server never answered (`NO_ANSWER_MESSAGE`).
   CALL_SESSION_CREATE_FAILED: {
-    message: "We couldn't start the call. Check your connection and try again.",
+    message: "We couldn't start the call. Try again.",
     retryable: true,
   },
   CALL_CAPACITY_EXCEEDED: {
@@ -215,7 +243,7 @@ const COPY: Record<CallErrorCode, { message: string; retryable: boolean }> = {
       'Your voice service key was refused, so the call ended. Update it in Settings, under Advanced.',
     retryable: false,
   },
-  AUDIO_UNAVAILABLE: { message: AUDIO_UNAVAILABLE_MESSAGE, retryable: true },
+  AUDIO_UNAVAILABLE: { message: AUDIO_UNAVAILABLE_MESSAGE, retryable: false },
   AUDIO_UNREACHABLE: { message: AUDIO_UNREACHABLE_MESSAGE, retryable: false },
   AUDIO_PAUSED: { message: AUDIO_PAUSED_MESSAGE, retryable: false },
   AUDIO_EXPIRED: { message: AUDIO_EXPIRED_MESSAGE, retryable: false },
@@ -273,7 +301,9 @@ function sameFloor(state: CallState, floor: Floor): boolean {
 function withoutReply(view: CallView): CallView {
   const next = { ...view };
   delete next.reply;
+  delete next.line;
   delete next.notice;
+  delete next.noticeReason;
   return next;
 }
 
@@ -331,6 +361,15 @@ function sessionErrorCode(error: unknown): CallErrorCode {
     if (error.code === 'audio_limit_reached') return 'AUDIO_LIMIT_REACHED';
   }
   return 'CALL_SESSION_CREATE_FAILED';
+}
+
+const NO_ANSWER_MESSAGE = 'Check your internet and try again.';
+
+/** The server never answered the request: the phone's internet is the likely reason. */
+function neverAnswered(error: unknown, signal: AbortSignal): boolean {
+  return error instanceof CallApiError
+    ? error.kind === 'network' || error.kind === 'timeout'
+    : signal.aborted;
 }
 
 const LOST_EVENT = {
@@ -479,27 +518,40 @@ export class CallController {
     } catch (error) {
       if (this.current(attempt)) {
         const code = sessionErrorCode(error);
+        const monthUsedUp = error instanceof CallApiError && isDemoMonthLimit(error.serverMessage);
         // The Agents row must be right on return: the demo line is used up, or switched off.
         if (code === 'DEMO_UNAVAILABLE') demoLine.markUnavailable();
         if (code === 'DEMO_LIMIT_REACHED')
-          demoLine.markExhausted(error instanceof CallApiError ? error.resetsAt : undefined);
+          demoLine.markExhausted(
+            error instanceof CallApiError ? error.resetsAt : undefined,
+            monthUsedUp,
+          );
         this.fail(
           code,
           error instanceof CallApiError ? error.requestId : undefined,
-          !(error instanceof CallApiError)
-            ? undefined
-            : code === 'DAILY_LIMIT_REACHED'
-              ? dailyLimitMessage(error.resetsAt)
-              : code === 'SERVICE_BUSY'
-                ? serviceBusyMessage(error.resetsAt)
-                : code === 'DEMO_LIMIT_REACHED'
-                  ? demoLimitMessage(error.resetsAt, new Date(), undefined, demoLine.callsAllowed)
-                  : code === 'SPEECH_KEY_REFUSED'
-                    ? (error.serverMessage ??
-                      "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.")
-                    : code === 'MINUTES_USED_UP'
-                      ? error.serverMessage
-                      : undefined,
+          code === 'CALL_SESSION_CREATE_FAILED' && neverAnswered(error, prepare.signal)
+            ? NO_ANSWER_MESSAGE
+            : !(error instanceof CallApiError)
+              ? undefined
+              : code === 'DAILY_LIMIT_REACHED'
+                ? dailyLimitMessage(error.resetsAt)
+                : code === 'SERVICE_BUSY'
+                  ? serviceBusyMessage(error.resetsAt)
+                  : code === 'DEMO_LIMIT_REACHED'
+                    ? monthUsedUp
+                      ? demoMonthLimitMessage(error.resetsAt)
+                      : demoLimitMessage(
+                          error.resetsAt,
+                          new Date(),
+                          undefined,
+                          demoLine.callsAllowed,
+                        )
+                    : code === 'SPEECH_KEY_REFUSED'
+                      ? (error.serverMessage ??
+                        "Couldn't read your saved voice service key. Add it again in Settings, under Advanced.")
+                      : code === 'MINUTES_USED_UP'
+                        ? error.serverMessage
+                        : undefined,
         );
       }
       return;
@@ -616,7 +668,30 @@ export class CallController {
 
   /** Sends the phone's device and audio route to the gateway (diagnostics); dropped on failure. */
   reportDevice(info: DeviceInfoMessage): void {
-    void this.transport?.sendDeviceInfo?.(info).catch(() => undefined);
+    void this.transport?.send?.(info).catch(() => undefined);
+  }
+
+  /**
+   * "Not right?": the language Twring says it hears is wrong. The line goes at once, and comes back to
+   * be tapped again when it could not be sent.
+   */
+  wrongLanguage(): void {
+    const { callId } = this;
+    const { hearing } = this.view;
+    if (hearing === undefined) return;
+    this.track('wrong_language');
+    this.setHearing(undefined);
+    void this.transport?.send?.({ v: 1, type: 'wrong_language', language: hearing }).catch(() => {
+      if (callId === this.callId && isConnected(this.view.call)) this.setHearing(hearing);
+    });
+  }
+
+  private setHearing(language: SpeakerLanguage | undefined): void {
+    const view = { ...this.view };
+    if (language === undefined) delete view.hearing;
+    else view.hearing = language;
+    this.view = view;
+    this.emit();
   }
 
   /**
@@ -880,8 +955,16 @@ export class CallController {
         if (current !== undefined && message.turn_index < current.turnIndex) return;
         this.view = {
           ...this.view,
-          caption: { turnIndex: message.turn_index, text: message.text, final: message.final },
+          caption: {
+            turnIndex: message.turn_index,
+            text: message.text,
+            final: message.final,
+            ...(current?.turnIndex === message.turn_index &&
+              current.already !== undefined && { already: current.already }),
+          },
         };
+        // The caller is speaking: their words are the last thing said.
+        if (message.text.trim() !== '') delete this.view.line;
         break;
       }
       case 'floor': {
@@ -891,6 +974,10 @@ export class CallController {
         if (message.floor === 'user_speaking') {
           // The caller has the floor again: the previous answer and any notice are done with.
           this.view = withoutReply(this.view);
+          // So is their last question: it must not come back while they start the next one. Its turn
+          // number stays, against late packets.
+          if (this.view.caption?.final)
+            this.view = { ...this.view, caption: { ...this.view.caption, text: '' } };
         } else if (
           message.turn_id !== undefined &&
           reply !== undefined &&
@@ -901,15 +988,35 @@ export class CallController {
         this.applyFloor();
         break;
       }
-      case 'agent_text':
+      case 'agent_text': {
+        const before = this.view.reply?.turnId === message.turn_id ? this.view.reply : undefined;
         this.view = {
           ...this.view,
-          reply: { turnId: message.turn_id, text: message.text, final: message.final },
+          reply: {
+            turnId: message.turn_id,
+            text: message.text,
+            final: message.final,
+            ...(before?.already !== undefined && { already: before.already }),
+          },
+        };
+        delete this.view.line;
+        break;
+      }
+      case 'agent_line': {
+        const { reply, caption } = this.view;
+        this.view = {
+          ...this.view,
+          line: { id: message.line_id, text: message.text },
+          ...(reply !== undefined && { reply: { ...reply, already: reply.text } }),
+          ...(caption !== undefined && { caption: { ...caption, already: caption.text } }),
         };
         break;
+      }
       case 'notice':
         this.track(`notice_${message.code}`);
         this.view = { ...this.view, notice: message.code };
+        if (message.reason === undefined) delete this.view.noticeReason;
+        else this.view.noticeReason = message.reason;
         break;
       case 'approval':
         if (this.view.call.status === 'ENDING' || isTerminal(this.view.call)) return;
@@ -922,6 +1029,7 @@ export class CallController {
             title: message.title,
             ...(message.description !== undefined && { description: message.description }),
             expiresAt: Date.parse(message.expires_at),
+            ...(message.tap_only === true && { tapOnly: true }),
           },
           approvalError: false,
         };
@@ -929,6 +1037,12 @@ export class CallController {
       case 'approval_resolved':
         if (this.view.approval?.id !== message.approval_id) return;
         this.clearApproval();
+        return;
+      case 'language':
+        this.setHearing(message.switched ? message.language : undefined);
+        return;
+      case 'mic_profile':
+        this.deps.rememberMicProfile?.(message.profile);
         return;
     }
     this.emit();

@@ -17,6 +17,7 @@ import { isCallLive } from '@/call/call-live';
 import { ApiError } from '../../api/client';
 import { apiErrorCopy } from '../../api/errors';
 import { probeSpeech, probeSpeechKeyError } from '../../api/speech-key-probe';
+import { NoBackSwipe } from '@/components/BackSwipe';
 import { Icon } from '@/components/Icon';
 import { font } from '@/theme/fonts';
 import { secureStore } from '@/platform/secure-store';
@@ -58,9 +59,11 @@ export function listenReducer(_state: ListenState, action: ListenAction): Listen
 }
 
 const LISTEN_FAILED = "Couldn't play this. Try again.";
+const LISTEN_LIMIT = "You've reached today's Listen limit. Try again tomorrow.";
 
-/** A refused or unreadable own voice key names its fix; anything else stays generic. */
+/** A refused own voice key names its fix, the daily limit says so; anything else stays generic. */
 export function listenFailureMessage(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'daily_limit_reached') return LISTEN_LIMIT;
   return isSpeechKeyError(error) ? apiErrorCopy(error).message : LISTEN_FAILED;
 }
 
@@ -117,15 +120,23 @@ interface Props {
   messageId: string;
   name: string;
   autoPlay?: boolean;
+  /** Changes each time Listen is chosen in the message's menu. */
+  playRequest?: number;
 }
 
-export function ListenButton({ agentId, messageId, name, autoPlay = false }: Props) {
+/**
+ * The small player under a message: nothing until Listen is chosen in the message's menu (or the
+ * reply is read out by itself), then its progress, and why it could not play.
+ */
+export function ListenButton({ agentId, messageId, name, autoPlay = false, playRequest }: Props) {
   const palette = usePalette();
   const [state, dispatch] = useReducer(listenReducer, 'idle');
   const owned = useRef<AudioPlayer | undefined>(undefined);
   const generation = useRef(0);
   const owner = useRef(Symbol('listen'));
   const playedAutomatically = useRef(false);
+  /** The last choice acted on; one from before this row was drawn is old. */
+  const requested = useRef(playRequest);
   const preflight = useRef<AbortController | undefined>(undefined);
   const [failure, setFailure] = useState(LISTEN_FAILED);
   const [progress, setProgress] = useState<ListenProgress | undefined>(undefined);
@@ -290,62 +301,77 @@ export function ListenButton({ agentId, messageId, name, autoPlay = false }: Pro
       void press();
     }
   }, [autoPlay, press]);
+  // Chosen again while it plays: it plays on, with Stop beside it.
+  const busy = state === 'loading' || state === 'playing';
+  useEffect(() => {
+    if (playRequest !== undefined && requested.current !== playRequest) {
+      requested.current = playRequest;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the choice starts the player
+      if (!busy) void press();
+    }
+  }, [busy, playRequest, press]);
 
+  if (state === 'idle') return null;
   return (
     <View style={styles.wrap}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={state === 'playing' ? 'Stop' : `Listen to ${name}'s reply`}
-        onPress={() => void press()}
-        style={styles.button}
-      >
-        {state === 'loading' ? (
-          <ActivityIndicator size="small" color={palette.accent} />
-        ) : (
-          <Icon name="volume" size={16} color={palette.accent} />
-        )}
-        <Text style={[styles.label, { color: palette.accent }]}>
-          {state === 'loading' ? 'Loading…' : state === 'playing' ? 'Stop' : 'Listen'}
-        </Text>
-      </Pressable>
+      {state !== 'error' && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Stop reading ${name}'s reply`}
+          accessibilityState={{ busy: state === 'loading' }}
+          onPress={() => void press()}
+          style={styles.button}
+        >
+          {state === 'loading' ? (
+            <ActivityIndicator size="small" color={palette.accent} />
+          ) : (
+            <Icon name="volume" size={16} color={palette.accent} />
+          )}
+          <Text style={[styles.label, { color: palette.accent }]}>
+            {state === 'loading' ? 'Loading…' : 'Stop'}
+          </Text>
+        </Pressable>
+      )}
       {state === 'playing' &&
         progress &&
         (() => {
           const shown = drag === undefined ? progress : { ...progress, position: drag };
           return (
             <View style={styles.progressRow}>
-              <View
-                accessible
-                accessibilityRole="adjustable"
-                accessibilityLabel="Position"
-                accessibilityValue={{ text: progressText(shown) }}
-                accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-                onAccessibilityAction={onAccessibilityAction}
-                onLayout={(event: LayoutChangeEvent) =>
-                  setTrackWidth(event.nativeEvent.layout.width)
-                }
-                onStartShouldSetResponder={() => true}
-                onMoveShouldSetResponder={() => true}
-                onResponderGrant={dragTo}
-                onResponderMove={dragTo}
-                onResponderRelease={release}
-                onResponderTerminate={() => setDrag(undefined)}
-                style={styles.track}
-              >
-                <View style={[styles.rail, { backgroundColor: palette.inactive }]}>
-                  {progressFraction(shown) !== undefined && (
-                    <View
-                      style={[
-                        styles.fill,
-                        {
-                          backgroundColor: palette.accent,
-                          width: `${(progressFraction(progress) ?? 0) * 100}%`,
-                        },
-                      ]}
-                    />
-                  )}
+              <NoBackSwipe>
+                <View
+                  accessible
+                  accessibilityRole="adjustable"
+                  accessibilityLabel="Position"
+                  accessibilityValue={{ text: progressText(shown) }}
+                  accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                  onAccessibilityAction={onAccessibilityAction}
+                  onLayout={(event: LayoutChangeEvent) =>
+                    setTrackWidth(event.nativeEvent.layout.width)
+                  }
+                  onStartShouldSetResponder={() => true}
+                  onMoveShouldSetResponder={() => true}
+                  onResponderGrant={dragTo}
+                  onResponderMove={dragTo}
+                  onResponderRelease={release}
+                  onResponderTerminate={() => setDrag(undefined)}
+                  style={styles.track}
+                >
+                  <View style={[styles.rail, { backgroundColor: palette.inactive }]}>
+                    {progressFraction(shown) !== undefined && (
+                      <View
+                        style={[
+                          styles.fill,
+                          {
+                            backgroundColor: palette.accent,
+                            width: `${(progressFraction(progress) ?? 0) * 100}%`,
+                          },
+                        ]}
+                      />
+                    )}
+                  </View>
                 </View>
-              </View>
+              </NoBackSwipe>
               <Text style={[styles.time, { color: palette.textSecondary }]}>
                 {formatClock(shown.position)} /{' '}
                 {knownDuration(progress.duration) === undefined
@@ -367,6 +393,16 @@ export function ListenButton({ agentId, messageId, name, autoPlay = false }: Pro
         <Text accessibilityLiveRegion="polite" style={[styles.error, { color: palette.danger }]}>
           {failure}
         </Text>
+      )}
+      {state === 'error' && (
+        <View style={styles.choices}>
+          <Pressable accessibilityRole="button" onPress={() => void press()} style={styles.button}>
+            <Text style={[styles.label, { color: palette.accent }]}>Try again</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={stop} style={styles.button}>
+            <Text style={[styles.label, { color: palette.textSecondary }]}>Close</Text>
+          </Pressable>
+        </View>
       )}
     </View>
   );
@@ -400,5 +436,11 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   speed: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
-  error: { fontFamily: font.caption, fontSize: type.caption.fontSize, paddingBottom: 8 },
+  error: {
+    fontFamily: font.caption,
+    fontSize: type.caption.fontSize,
+    paddingTop: 8,
+    paddingHorizontal: 8,
+  },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

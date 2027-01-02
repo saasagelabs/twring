@@ -1,9 +1,14 @@
-import { STAY_ON_CALL_RULE, TEXT_TURN_TAG } from '@twring/contracts';
+import { STAY_ON_CALL_RULE, TEXT_TURN_TAG, type WorkLine } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { AcpAdapter } from './adapters/acp';
-import { buildClaudeArgs, READ_ONLY_TOOLS, TWRING_SYSTEM_PROMPT } from './adapters/claude-code';
-import { scopedSpawn } from './agents';
+import {
+  buildClaudeArgs,
+  READ_ONLY_TOOLS,
+  TWRING_SYSTEM_PROMPT,
+  twringSystemPrompt,
+} from './adapters/claude-code';
+import { createAdapter, scopedSpawn, type AgentWork, type LocalAgentConfig } from './agents';
 import type { SpawnFn, SpawnRequest } from './process';
 import { CodexAdapter } from './adapters/codex';
 import type { LocalAgentEvent } from './events';
@@ -105,6 +110,68 @@ describe('call preamble', () => {
     expect(TWRING_SYSTEM_PROMPT).toContain(`run: ${ringCommand()} "<short reason>"`);
     expect(TWRING_SYSTEM_PROMPT).toContain(STAY_ON_CALL_RULE);
     expect(TWRING_SYSTEM_PROMPT).not.toMatch(/call is (clearly )?over/);
+  });
+});
+
+describe('the work line in the instructions', () => {
+  const work = { tag: 'k3x7', afterCall: false };
+
+  it('shows the line with this computer’s tag, and the offer only when the server makes it', () => {
+    const told = callPreamble('ring', undefined, work);
+    expect(told.startsWith(callPreamble('ring').slice(0, -1))).toBe(true);
+    expect(told).toContain(
+      '⟪work k3x7 short-name working: what they asked, in their words⟫ (one line per job, never two jobs in one)',
+    );
+    expect(told).toContain('Copy k3x7 exactly.');
+    expect(told).not.toContain('once the call ends');
+    expect(callPreamble('ring', undefined, { ...work, afterCall: true })).toContain(
+      'once the call ends Twring sends you a message to start it.',
+    );
+    expect(twringSystemPrompt(undefined, work)).toContain('⟪work k3x7 short-name working:');
+  });
+
+  it('is never given to a team member', () => {
+    const scope = '0123456789abcdef'.repeat(2);
+    expect(callPreamble('ring', scope, work)).toBe(callPreamble('ring', scope));
+    expect(twringSystemPrompt(scope, work)).toBe(twringSystemPrompt(scope));
+  });
+
+  const base = { label: 'A', command: 'a', args: [], cwd: '/w' };
+  const agentWork = (offered: () => WorkLine | undefined): AgentWork => ({
+    tag: 'k3x7',
+    offered,
+    takeUnsaved: () => undefined,
+  });
+  /** What the agent was told when it started for a turn. */
+  async function toldTo(
+    kind: 'codex' | 'claude-code',
+    offered: () => WorkLine | undefined,
+    sealed = false,
+    scope?: string,
+  ): Promise<string> {
+    const { spawn, spawned } = fakeSpawner();
+    const config: LocalAgentConfig = { ...base, id: kind, kind };
+    const adapter = createAdapter(config, spawn, undefined, scope, undefined, agentWork(offered));
+    const turn = adapter.sendTurn('hi', new AbortController().signal, { sealed });
+    collect(turn).catch(() => undefined);
+    const child = await spawned[0]!;
+    if (kind === 'codex') await new Promise((resolve) => child.stdin.once('end', resolve));
+    const told = kind === 'codex' ? child.stdinText : child.request.args.at(-1)!;
+    adapter.close();
+    return told;
+  }
+
+  it.each(['codex', 'claude-code'] as const)(
+    '%s is told when the server takes the line, asked when it starts',
+    async (kind) => {
+      expect(await toldTo(kind, () => work)).toContain('⟪work k3x7');
+      expect(await toldTo(kind, () => undefined)).not.toContain('⟪work');
+      expect(await toldTo(kind, () => work, true)).not.toContain('⟪work');
+    },
+  );
+
+  it('createAdapter leaves it out for a team member', async () => {
+    expect(await toldTo('codex', () => work, false, 'ab'.repeat(16))).not.toContain('⟪work');
   });
 });
 

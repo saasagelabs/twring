@@ -140,7 +140,7 @@ function ApprovalCard({
     <>
       <View style={styles.heading}>
         <View style={[styles.dot, { backgroundColor: palette.accent }]} />
-        <Text style={[styles.micro, { color: palette.accent }]}>NEEDS YOUR OK</Text>
+        <Text style={[styles.lead, { color: palette.accent }]}>Needs your OK</Text>
       </View>
       <Text style={[styles.title, { color: palette.textPrimary }]}>{title}</Text>
       {!!description && (
@@ -212,7 +212,7 @@ const styles = StyleSheet.create({
   words: { gap: 12 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  micro: { fontFamily: font.microLabel, fontSize: type.microLabel.fontSize, letterSpacing: 1.4 },
+  lead: type.sectionLabel,
   title: { fontFamily: font.headline, fontSize: type.headline.fontSize },
   description: { fontFamily: font.body, fontSize: type.body.fontSize, lineHeight: 22 },
   actions: { flexDirection: 'row', gap: 12 },

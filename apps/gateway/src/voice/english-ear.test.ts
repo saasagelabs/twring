@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { EnglishEar, heardAsEnglish, wordsOf, type EnglishHeard } from './english-ear';
+import { EnglishEar, wordsOf, type EnglishHeard } from './english-ear';
+import { heardAsEnglish } from './language-decider';
 import type { SttEvent } from './types';
 
 function setup() {

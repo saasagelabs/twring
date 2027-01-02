@@ -77,6 +77,19 @@ beforeEach(() => {
 });
 
 describe('feedback results', () => {
+  it('an unsent note is there again after leaving the screen, and gone once it was sent', async () => {
+    const note = () =>
+      elements(render()).find((element) => element.type === 'Field')!.props.value as string;
+    mocks.sendAppFeedback.mockRejectedValueOnce(new Error('offline'));
+    await sendNote();
+    mocks.state = [];
+    expect(note()).toBe('The ring was quiet.');
+    mocks.sendAppFeedback.mockResolvedValueOnce(undefined);
+    await sendNote();
+    mocks.state = [];
+    expect(note()).toBe('');
+  });
+
   it('a rate limit is a quiet notice: no alert, no red, no error buzz', async () => {
     mocks.sendAppFeedback.mockRejectedValue(new ApiError('http', 'rate_limited'));
     await sendNote();

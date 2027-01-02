@@ -4,6 +4,7 @@ import { FILE_LINK_TTL_MS, MAX_FILE_NAME_CHARS, type Attachment } from '@twring/
 import type { CredentialKeys } from '@twring/config/gateway';
 
 import type { FileBlobStore } from './blobs';
+import { checkFile, type FileCheck } from './sniff';
 import { fileAad, fileKeys, fileLinkKey, openBlob, sealBlob } from './cipher';
 import type { FileRow, SqliteThreadStore } from '../threads/store';
 import { toSafeError } from '../redact';
@@ -19,6 +20,8 @@ const extension: Record<Attachment['mime_type'], string> = {
   'text/markdown': '.md',
   'text/csv': '.csv',
   'application/json': '.json',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
 };
 
 export function cleanFileName(raw: string, type: Attachment['mime_type']): string {
@@ -60,10 +63,17 @@ export class FileService {
        * quota. Absent while BILLING_MODE is off. Over quota only blocks new uploads.
        */
       quotaBytesFor?: (userId: string) => Promise<number | undefined>;
+      /** Word and Excel files (ADR-072, `OFFICE_FILES_ENABLED`); false refuses new ones. */
+      officeFiles?: boolean;
     } = {},
   ) {
     this.keys = fileKeys(keys);
     this.linkKey = fileLinkKey(keys);
+  }
+
+  /** What a new file's bytes are, or why it is refused: every way in asks here. */
+  check(bytes: Buffer, declaredType: string | undefined, name: string): FileCheck {
+    return checkFile(bytes, declaredType, name, this.limits.officeFiles !== false);
   }
 
   /** The plan's allowance, or undefined for the store's quota (also when the lookup fails). */

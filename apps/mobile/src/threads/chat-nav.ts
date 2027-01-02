@@ -13,13 +13,6 @@ export function leaveChat(): void {
   else router.replace('/');
 }
 
-/** Android hardware Back: true when handled here (nothing to go back to), false to let it pop. */
-export function hardwareBack(): boolean {
-  if (router.canGoBack()) return false;
-  router.replace('/');
-  return true;
-}
-
 /** The same offline test the Agents list uses (home-rows). */
 export function agentOffline(agent: Pick<Agent, 'connector_online' | 'connector_removed'>) {
   return agent.connector_online === false || agent.connector_removed === true;

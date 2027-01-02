@@ -231,3 +231,46 @@ describe('which steps need a link code', () => {
     }
   });
 });
+
+describe('adding the picked agent by itself', () => {
+  const auto = (localAgent: string, alreadyAdded: string[] = [], linked = LINKED) =>
+    run(
+      createLinkWizard(),
+      { type: 'APPROVED', linked, alreadyAdded },
+      { type: 'AUTO_ADD', localAgent },
+    );
+
+  it('saves just that one when the computer has it, then is done', () => {
+    const state = auto('claude-code');
+    expect(state).toMatchObject({ step: 'pick', busy: true, auto: true });
+    expect(pendingAgentRequests(state).map((p) => p.localAgent)).toEqual(['claude-code']);
+    const done = run(
+      state,
+      { type: 'AGENT_SAVED', localAgent: 'claude-code', agent: { id: 'a1', name: 'Claude Code' } },
+      { type: 'ALL_SAVED' },
+    );
+    expect(done).toMatchObject({ step: 'done', auto: false, saved: ['claude-code'] });
+  });
+
+  it('is the usual picker for no match, two matches, or one already on the phone', () => {
+    const twice = { ...LINKED, agents: [AGENTS[0], AGENTS[0]] };
+    for (const state of [
+      auto('hermes'),
+      auto('claude-code', [], twice),
+      auto('claude-code', ['claude-code']),
+    ]) {
+      expect(state.busy).toBe(false);
+      expect(state.auto).toBeUndefined();
+      expect(state.selected).toEqual(state.linked?.agents.map((a) => a.local_agent));
+    }
+  });
+
+  it('a failed save opens the picker with the error, ready to try again', () => {
+    const copy = { message: 'No.', retryable: true };
+    const state = run(auto('claude-code'), { type: 'FAILED', copy });
+    expect(state).toMatchObject({ step: 'pick', busy: false, auto: false, error: copy });
+    const again = run(state, { type: 'SAVE_STARTED' });
+    expect(again).toMatchObject({ busy: true, auto: false });
+    expect(pendingAgentRequests(again)).toHaveLength(1);
+  });
+});

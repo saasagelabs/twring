@@ -30,7 +30,7 @@ vi.mock('@/theme/tokens', () => ({
 
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 vi.mock('./Icon', () => ({ Icon: 'Icon' }));
-vi.mock('./MiniWave', () => ({ MiniWave: 'MiniWave' }));
+vi.mock('./WorkingOrb', () => ({ WorkingOrb: 'WorkingOrb' }));
 
 import { ListRow } from './ListRow';
 
@@ -140,13 +140,14 @@ it('draws a divider on a plain row, and none on the card or a Recents row', () =
   expect(all(ListRow({ ...base, look: 'compact' })).some(isDivider)).toBe(false);
 });
 
-it('shows the wave on the card only while the line says the agent is working', () => {
+it('shows the orb, on the card and on a plain row, only while the agent is working', () => {
   const base = { avatar: null, title: 'Ant', accessibilityLabel: 'Ant', line: 'Working' };
-  const wave = (props: Parameters<typeof ListRow>[0]) =>
-    all(ListRow(props)).some((el) => el.type === 'MiniWave');
-  expect(wave({ ...base, look: 'hero', lineTone: 'working' })).toBe(true);
-  expect(wave({ ...base, look: 'hero', lineTone: 'secondary' })).toBe(false);
-  expect(wave({ ...base, lineTone: 'working' })).toBe(false);
+  const orb = (props: Parameters<typeof ListRow>[0]) =>
+    all(ListRow(props)).some((el) => el.type === 'WorkingOrb');
+  expect(orb({ ...base, look: 'hero', lineTone: 'working' })).toBe(true);
+  expect(orb({ ...base, look: 'hero', lineTone: 'secondary' })).toBe(false);
+  expect(orb({ ...base, lineTone: 'working' })).toBe(true);
+  expect(orb(base)).toBe(false);
 });
 
 it('keeps the same label and taps on the card', () => {

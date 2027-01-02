@@ -87,6 +87,12 @@ describe('renderChatMarkdown', () => {
     expect(escapeInline('a\nb_[c]')).toBe('a b\\_\\[c\\]');
   });
 
+  it('marks a starred message with the word Starred', () => {
+    const md = renderChatMarkdown([agent(1, 'keep this', { starred: true }), agent(2, 'hm')], opts);
+    expect(md).toContain('**Hermes** (10:01, Starred):');
+    expect(md).toContain('**Hermes** (10:02):');
+  });
+
   it('says so when the chat is empty', () => {
     expect(renderChatMarkdown([], opts)).toContain('No messages yet.');
   });

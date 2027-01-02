@@ -129,6 +129,12 @@ export function createZeptoMailSender(options: EmailSenderOptions & { url?: stri
           to: [{ email_address: parseMailbox(email.to) }],
           subject: email.subject,
           textbody: email.text,
+          // The account's own tracking default would rewrite the button's link and add a pixel.
+          ...(email.html !== undefined && {
+            htmlbody: email.html,
+            track_clicks: false,
+            track_opens: false,
+          }),
           ...(email.replyTo !== undefined && { reply_to: [parseMailbox(email.replyTo)] }),
         }),
         signal,

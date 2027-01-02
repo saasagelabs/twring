@@ -52,6 +52,8 @@ describe('savedAgentResolver account words (ADR-042)', () => {
     expect(call).toBeDefined();
     expect(call?.account).toBeUndefined();
     expect(call?.agentOwnerId).toBe('owner');
+    // Greeted by their own name, never the owner's (ADR-077).
+    expect(call?.callerName).toBe('Bob');
   });
 
   it('keeps the call when profileFor throws, just without a name', async () => {
@@ -60,6 +62,7 @@ describe('savedAgentResolver account words (ADR-042)', () => {
     });
     const call = await resolve(req('owner'), 'a1');
     expect(call?.account).toEqual({ words: ['SaaSage', 'Rishflips'] });
+    expect(call).not.toHaveProperty('callerName');
   });
 });
 

@@ -16,6 +16,8 @@ import {
   MAX_AGENT_KEYTERMS,
   CAN_SEAL_HEADER,
   DELIVERY_WHY_HEADER,
+  messageUrgencySchema,
+  URGENCY_HEADER,
   fileIdSchema,
   MAX_FILE_BYTES,
   MAX_OPEN_TASKS_PER_AGENT,
@@ -34,7 +36,6 @@ import {
   threadMessageIdSchema,
   type ConnectorApproval,
   type CreateCallResponse,
-  type ConnectorDeliveryWhy,
   type ConnectorMessageResponse,
   type ConnectorTaskList,
   type ConnectorTaskSaved,
@@ -62,9 +63,8 @@ import {
   sealedUploadBody,
   sendSealedBytes,
 } from '../files/sealed';
-import { sniffFile } from '../files/sniff';
 import type { FileService } from '../files/service';
-import { FileStoreError } from '../threads/store';
+import { FileStoreError, newId } from '../threads/store';
 import type { E2eDeviceStore } from '../e2e/devices-store';
 import type { Stores } from '../store/repositories';
 import { addAgentWords } from '../agents/words';
@@ -72,8 +72,9 @@ import type { SharedAgents } from '../agents/shared';
 
 import { supportsPlanErrors } from '../billing/client-version';
 import type { RingRefusal, RingService } from './service';
+import { isQuietTurn } from './quiet-turn';
 import { isHeld, type InviteRecord, type RingStores } from './store';
-import type { ThreadService } from '../threads/service';
+import type { DeliveredResult, ThreadService } from '../threads/service';
 import { ThreadServiceError } from '../threads/service';
 
 export interface RingRoutesOptions {
@@ -117,15 +118,16 @@ export interface RingRoutesOptions {
  * One sealed post is one message: its envelopes share a sender and a seq, a single one carries no
  * chunk or chunk 0 as final, and several are chunks 0..n-1 with only the last final.
  */
-/** The answer to a computer's message; `delivery_why` only for a computer that sends `DELIVERY_WHY_HEADER`. */
-function messageResponse(
-  result: { messageId: string; delivery: 'ring' | 'push' | 'none'; why?: ConnectorDeliveryWhy },
-  wantsWhy: boolean,
-): ConnectorMessageResponse {
+/**
+ * The answer to a computer's message; `delivery_why` only for a computer that sends
+ * `DELIVERY_WHY_HEADER`, `ring` only for one that sent an urgency.
+ */
+function messageResponse(result: DeliveredResult, wantsWhy: boolean): ConnectorMessageResponse {
   return {
     message_id: result.messageId,
     delivery: result.delivery,
     ...(wantsWhy && result.why !== undefined && { delivery_why: result.why }),
+    ...(result.ring !== undefined && { ring: result.ring }),
   };
 }
 
@@ -304,7 +306,12 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
         if (!deviceIdSchema.safeParse(request.params.deviceId).success) {
           return sendError(reply, 404, 'not_found', 'No such device.');
         }
-        const deleted = await ringStores.devices.delete(userFor(request), request.params.deviceId);
+        const userId = userFor(request);
+        const mine = await ringStores.devices.list(userId);
+        // Signed out of their last phone, or notifications are off: no message rings any more.
+        if (mine.length === 1 && mine[0]!.device_id === request.params.deviceId)
+          await options.threads?.endMessageRings(userId);
+        const deleted = await ringStores.devices.delete(userId, request.params.deviceId);
         return deleted
           ? reply.code(204).send()
           : sendError(reply, 404, 'not_found', 'No such device.');
@@ -436,16 +443,12 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
             return sendError(reply, 400, 'bad_request', 'File is empty.');
           if (!query.sealed && request.body.length > MAX_FILE_BYTES)
             return sendError(reply, 413, 'file_too_large', 'The file is too large.');
-          const type = query.sealed
+          const checked = query.sealed
             ? undefined
-            : sniffFile(request.body, request.headers['content-type'], query.name);
-          if (!query.sealed && !type)
-            return sendError(
-              reply,
-              415,
-              'unsupported_file_type',
-              'This file type is not supported.',
-            );
+            : options.files!.check(request.body, request.headers['content-type'], query.name);
+          if (checked?.refusal !== undefined)
+            return sendError(reply, 415, 'unsupported_file_type', checked.refusal);
+          const type = checked?.type;
           try {
             const result = await options.files!.upload({
               userId: recipient,
@@ -541,11 +544,21 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
         otherMemberSession(connector, parsed.data.session_scope, parsed.data.session_ref)
       )
         return sendError(reply, 400, 'bad_request', SCOPE_REFUSED);
+      // Accepted, so the computer does not send it again, and kept nowhere.
+      if (isQuietTurn(parsed.data.turn_id)) {
+        request.log.info({ event: 'quiet_result_dropped', connector_id: connector.id });
+        return messageResponse(
+          { messageId: newId('msg'), delivery: 'none', created: false },
+          false,
+        );
+      }
       const target = {
         connectorId: connector.id,
         localAgent: parsed.data.local_agent,
         agentName: agent.name,
       };
+      // A word this server does not know is no urgency at all: the message is a plain one.
+      const urgency = messageUrgencySchema.safeParse(request.headers[URGENCY_HEADER]).data;
       if (parsed.data.file_ids && !options.files)
         return sendError(reply, 400, 'bad_request', 'Files are unavailable.');
       // A private chat's message from a computer that can seal must arrive sealed (ADR-045). The
@@ -577,6 +590,7 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
             ...(parsed.data.session_ref !== undefined && { sessionRef: parsed.data.session_ref }),
             idempotencyKey: key,
             ring: parsed.data.origin === 'call_turn',
+            ...(urgency !== undefined && { urgency }),
             target,
           });
         } catch (cause) {
@@ -600,6 +614,7 @@ export function registerRingRoutes(app: FastifyInstance, options: RingRoutesOpti
           ...(parsed.data.turn_id !== undefined && { turnId: parsed.data.turn_id }),
           ...(parsed.data.session_ref !== undefined && { sessionRef: parsed.data.session_ref }),
           idempotencyKey: key,
+          ...(urgency !== undefined && { urgency }),
           target,
         });
       } catch (cause) {

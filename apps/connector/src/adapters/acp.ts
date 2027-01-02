@@ -26,7 +26,7 @@ import {
   type ChildLike,
   type SpawnFn,
 } from '../process';
-import { withPreamble } from '../preamble';
+import { preambleFor, withPreamble, type Preamble } from '../preamble';
 import { withFilePaths, type LocalFile } from '../turn-files';
 
 /**
@@ -57,7 +57,7 @@ export interface AcpOptions {
    */
   resume?: string;
   /** Put in front of the first user turn of each session (the call preamble). */
-  preamble?: string;
+  preamble?: Preamble;
 }
 
 interface Pending {
@@ -208,7 +208,7 @@ export class AcpAdapter implements LocalAgentAdapter {
     let prompt = text;
     if (preamble !== undefined && this.preambleSession !== sessionId) {
       this.preambleSession = sessionId;
-      prompt = withPreamble(preamble, text);
+      prompt = withPreamble(preambleFor(preamble, options?.sealed), text);
     }
     const blocks: Record<string, unknown>[] = [];
     const paths: LocalFile[] = [];

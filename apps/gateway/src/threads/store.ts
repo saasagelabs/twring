@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/require-await -- Keep the repository API async for a future database implementation. */
 import { randomBytes } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import {
   MAX_MESSAGES_PER_THREAD,
   FILE_QUOTA_BYTES,
   FILES_PER_DAY,
+  isOfficeMime,
   type Attachment,
   MAX_QUEUED_PER_THREAD,
   MAX_SEALED_REPLY_CHUNKS,
@@ -13,6 +14,7 @@ import {
   MAX_STORED_AGENT_MESSAGE_CHARS,
   QUEUED_MESSAGE_TTL_MS,
   threadMessageSchema,
+  type ChoiceAnswer,
   type ThreadMessage,
   type SealedEnvelopeV1,
   type ThreadSummary,
@@ -24,6 +26,7 @@ import {
 
 import { messageAad, sealedSecretSchema, type CredentialCipher } from '../store/cipher';
 import { fileAad } from '../files/cipher';
+import { messageForOlderServer } from './approval-details';
 import { quoteOf, type Quote } from './quote';
 import { TaskTable, type TaskInput, type TaskSaved } from './tasks';
 
@@ -35,6 +38,32 @@ function envelopeList(text: string): unknown[] {
   const parsed = JSON.parse(text) as unknown;
   return Array.isArray(parsed) ? parsed : [parsed];
 }
+
+/**
+ * What a row holds beside its columns when a server from before some feature could not read the
+ * message: the columns then hold a form it can (ADR-072, ADR-074), and this holds the message. That
+ * server ignores the field and keeps it. The status is the same in both, in its column.
+ */
+interface NewerForm {
+  /** Only when the columns say another kind; `meta` is then all of the message's own. */
+  kind?: ThreadMessage['kind'];
+  /** Sealed like the body it stands in for. */
+  body: unknown;
+  /** Over the row's own meta when the kind is the same: an error code may have come since. */
+  meta: Record<string, unknown>;
+}
+/** The message of a row in full, as if every server could read it. */
+function wholeRow(row: Row): Row {
+  const { newer, ...meta } = JSON.parse(row.meta) as { newer?: NewerForm };
+  if (newer === undefined) return row;
+  return {
+    ...row,
+    kind: newer.kind ?? row.kind,
+    body: newer.body === null ? null : JSON.stringify(newer.body),
+    meta: JSON.stringify(newer.kind === undefined ? { ...meta, ...newer.meta } : newer.meta),
+  };
+}
+const IS_CHOICE = "json_extract(meta,'$.newer.kind')='choice'";
 
 const quoteAad = (userId: string, threadId: string, messageId: string) =>
   `${messageAad(userId, threadId, messageId)}:quote`;
@@ -65,7 +94,10 @@ type StoredFile = {
   direction: 'owner' | 'agent';
   client_id: string | null;
   mime_type: FileRow['mime_type'];
+  /** 1 for a sealed file, and for one with a `newer_type`: an older server then lists neither. */
   sealed: number;
+  /** A type that older servers cannot read (ADR-072); `mime_type` is then only opaque bytes. */
+  newer_type: Attachment['mime_type'] | null;
   size_bytes: number;
   width: number | null;
   height: number | null;
@@ -140,6 +172,10 @@ type AppendInput =
        */
       detail?: { chars: number; digest: string };
     })
+  | Pick<
+      Extract<ThreadMessage, { kind: 'choice' }>,
+      'kind' | 'choice_id' | 'question' | 'options' | 'multiple' | 'other' | 'status' | 'expires_at'
+    >
   | Pick<Extract<ThreadMessage, { kind: 'notice' }>, 'kind' | 'code'>;
 
 export class ThreadStoreError extends Error {
@@ -152,7 +188,7 @@ export class ThreadStoreError extends Error {
 }
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
-function newId(prefix: 'thr' | 'msg' | 'tsk'): string {
+export function newId(prefix: 'thr' | 'msg' | 'tsk'): string {
   return `${prefix}_${[...randomBytes(20)].map((byte) => ALPHABET[byte & 31]).join('')}`;
 }
 
@@ -164,9 +200,16 @@ function cutText(text: string): { text: string; cut: boolean } {
   return { text: text.slice(0, end), cut: true };
 }
 
+/** Starred messages kept past the per-thread message cap. */
+const KEPT_STARS = 500;
+/** How long a call is known as dealt with; only a restart within half an hour asks (ADR-084). */
+const AFTER_CALL_ASKS_KEPT_MS = 24 * 60 * 60_000;
+
 export class SqliteThreadStore {
   private readonly db: DatabaseSync;
   private readonly tasks: TaskTable;
+  /** Prepared once: it runs for every message of a page. */
+  private readonly starOf: StatementSync;
 
   constructor(
     path: string,
@@ -210,6 +253,8 @@ export class SqliteThreadStore {
     const fileColumns = this.db.prepare('PRAGMA table_info(files)').all() as { name: string }[];
     if (!fileColumns.some((column) => column.name === 'sealed'))
       this.db.exec('ALTER TABLE files ADD COLUMN sealed INTEGER NOT NULL DEFAULT 0');
+    if (!fileColumns.some((column) => column.name === 'newer_type'))
+      this.db.exec('ALTER TABLE files ADD COLUMN newer_type TEXT');
     // Re-wrapped message keys for a phone approved later (C3 #11 Task 28). They go with their
     // message (and so with the thread and with delete my data) through the foreign key.
     this.db.exec(`
@@ -219,6 +264,20 @@ export class SqliteThreadStore {
       CREATE INDEX IF NOT EXISTS e2e_rewraps_for ON e2e_sealed_rewraps(user_id, agent_id, for_device);
       CREATE INDEX IF NOT EXISTS e2e_rewraps_by ON e2e_sealed_rewraps(user_id, by_device);
     `);
+    // Stars (ADR-076). They go with their message through the foreign key, also when an older
+    // server, which does not know the table, deletes it.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS message_stars(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL, thread_id TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS message_stars_list ON message_stars(thread_id, created_at, message_id);
+    `);
+    // Calls whose open jobs the agent was asked to do (ADR-084): each at most once, also when the
+    // message itself is deleted. Rows go with their thread, also when an older server deletes it.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS after_call_asks(thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        call_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(thread_id, call_id));
+    `);
+    this.starOf = this.db.prepare('SELECT 1 FROM message_stars WHERE message_id=?');
     this.tasks = new TaskTable(this.db, cipher, now, () => newId('tsk'));
   }
 
@@ -321,7 +380,13 @@ export class SqliteThreadStore {
     return this.thread(userId, agentId)!;
   }
 
-  private decode(row: Row, agentId?: string): ThreadMessage {
+  private decode(stored: Row, agentId?: string): ThreadMessage {
+    let row: Row;
+    try {
+      row = wholeRow(stored);
+    } catch {
+      throw new ThreadStoreError('message_unreadable');
+    }
     let text: string | undefined;
     if (row.body !== null) {
       try {
@@ -344,7 +409,10 @@ export class SqliteThreadStore {
     try {
       // Ring text (reason, decline note) is sealed as JSON in the body, never left in meta.
       const sealedFields =
-        (row.kind === 'ring' || row.kind === 'approval' || row.kind === 'call') &&
+        (row.kind === 'ring' ||
+          row.kind === 'approval' ||
+          row.kind === 'choice' ||
+          row.kind === 'call') &&
         text !== undefined
           ? (JSON.parse(text) as Record<string, unknown>)
           : row.kind === 'sealed' && text !== undefined
@@ -386,6 +454,7 @@ export class SqliteThreadStore {
         ...(text === undefined ||
         row.kind === 'ring' ||
         row.kind === 'approval' ||
+        row.kind === 'choice' ||
         row.kind === 'call' ||
         row.kind === 'sealed'
           ? {}
@@ -395,6 +464,8 @@ export class SqliteThreadStore {
         ...(row.turn_id === null ? {} : { turn_id: row.turn_id }),
         ...meta,
         ...(attachments.length && { attachments }),
+        ...((row.kind === 'user_text' || row.kind === 'agent_text') &&
+          this.starOf.get(row.id) !== undefined && { starred: true }),
         ...(quote !== undefined && { quote }),
         ...sealedFields,
       });
@@ -411,8 +482,8 @@ export class SqliteThreadStore {
       messageId: row.message_id,
       direction: row.direction,
       clientId: row.client_id,
-      mime_type: row.mime_type,
-      sealed: row.sealed === 1,
+      mime_type: row.newer_type ?? row.mime_type,
+      sealed: row.sealed === 1 && row.newer_type === null,
       size_bytes: row.size_bytes,
       ...(row.width && { width: row.width }),
       ...(row.height && { height: row.height }),
@@ -473,10 +544,11 @@ export class SqliteThreadStore {
         throw new FileStoreError('files_daily_limit');
       const at = this.now().toISOString();
       const name = JSON.stringify(this.cipher.seal(input.name, fileAad(input.userId, input.id)));
+      const newer = isOfficeMime(input.mime_type);
       this.db
         .prepare(
-          `INSERT INTO files(id,user_id,agent_id,message_id,direction,client_id,mime_type,size_bytes,width,height,name,sha256,created_at,sealed)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO files(id,user_id,agent_id,message_id,direction,client_id,mime_type,size_bytes,width,height,name,sha256,created_at,sealed,newer_type)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           input.id,
@@ -485,14 +557,15 @@ export class SqliteThreadStore {
           null,
           input.direction,
           input.clientId,
-          input.mime_type,
+          newer ? 'application/octet-stream' : input.mime_type,
           input.size_bytes,
           input.width ?? null,
           input.height ?? null,
           name,
           input.sha256,
           at,
-          input.sealed ? 1 : 0,
+          input.sealed || newer ? 1 : 0,
+          newer ? input.mime_type : null,
         );
       this.db
         .prepare(
@@ -539,7 +612,7 @@ export class SqliteThreadStore {
     for (const id of fileIds) {
       const file = this.db
         .prepare(
-          'SELECT direction,message_id,sealed FROM files WHERE id=? AND user_id=? AND agent_id=?',
+          'SELECT direction,message_id,(sealed=1 AND newer_type IS NULL) AS sealed FROM files WHERE id=? AND user_id=? AND agent_id=?',
         )
         .get(id, userId, agentId) as
         { direction: string; message_id: string | null; sealed: number } | undefined;
@@ -570,7 +643,7 @@ export class SqliteThreadStore {
       .prepare(
         `SELECT f.* FROM files f JOIN messages m ON m.id=f.message_id AND m.user_id=f.user_id
           JOIN threads t ON t.id=m.thread_id AND t.user_id=f.user_id AND t.agent_id=f.agent_id
-          WHERE f.id=? AND f.user_id=? AND f.agent_id=? AND f.sealed=1 AND m.kind='sealed' AND t.private=1${direction ? ' AND f.direction=?' : ''}`,
+          WHERE f.id=? AND f.user_id=? AND f.agent_id=? AND f.sealed=1 AND f.newer_type IS NULL AND m.kind='sealed' AND t.private=1${direction ? ' AND f.direction=?' : ''}`,
       )
       .get(fileId, userId, agentId, ...(direction ? [direction] : [])) as StoredFile | undefined;
     return row && this.file(row);
@@ -608,6 +681,38 @@ export class SqliteThreadStore {
       if (error instanceof ThreadStoreError) return null;
       throw error;
     }
+  }
+
+  /**
+   * Keeps in the row's columns what an older server can read of this message, and the message itself
+   * beside it. Leaves a row alone that every server can read. Call it after any change to a row that
+   * may hold both; the caller has a transaction.
+   */
+  private keepReadable(id: string): void {
+    const row = wholeRow(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id) as Row);
+    const message = this.decode(row);
+    const older = messageForOlderServer(message);
+    if (older === message || (older.kind !== 'user_text' && older.kind !== 'agent_text')) return;
+    const own = JSON.parse(row.meta) as Record<string, unknown>;
+    const same = older.kind === message.kind;
+    const newer: NewerForm = {
+      ...(!same && { kind: message.kind }),
+      body: row.body === null ? null : (JSON.parse(row.body) as unknown),
+      meta: same ? { attachment_ids: own.attachment_ids } : own,
+    };
+    const meta = same
+      ? { ...own, attachment_ids: older.attachments?.map((file) => file.id) }
+      : { cut: false, partial: false };
+    this.db
+      .prepare('UPDATE messages SET kind=?,body=?,meta=? WHERE id=?')
+      .run(
+        older.kind,
+        JSON.stringify(
+          this.cipher.seal(older.text, messageAad(row.user_id, row.thread_id, row.id)),
+        ),
+        JSON.stringify({ ...meta, newer }),
+        id,
+      );
   }
 
   private insert(
@@ -665,11 +770,15 @@ export class SqliteThreadStore {
       .run(at, thread.id, userId);
     if (data.attachmentIds?.length)
       this.attachFiles(userId, thread.agent_id, id, data.attachmentIds, data.attachmentDirection);
+    if (kind === 'choice' || data.attachmentIds?.length) this.keepReadable(id);
+    // Starred messages outlive the cap: the newest KEPT_STARS of them, so a thread stays bounded.
     this.db
       .prepare(
-        `DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=? AND (status IS NULL OR status!='queued') ORDER BY seq DESC LIMIT -1 OFFSET ?)`,
+        `DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE thread_id=? AND user_id=? AND (status IS NULL OR status!='queued')
+          AND id NOT IN (SELECT message_id FROM message_stars WHERE thread_id=? ORDER BY created_at DESC LIMIT ?)
+          ORDER BY seq DESC LIMIT -1 OFFSET ?)`,
       )
-      .run(thread.id, userId, MAX_MESSAGES_PER_THREAD);
+      .run(thread.id, userId, thread.id, KEPT_STARS, MAX_MESSAGES_PER_THREAD);
     const row = this.db
       .prepare('SELECT * FROM messages WHERE id=? AND user_id=?')
       .get(id, userId) as Row;
@@ -695,14 +804,8 @@ export class SqliteThreadStore {
         .prepare('SELECT * FROM messages WHERE thread_id=? AND user_id=? AND client_id=?')
         .get(thread.id, userId, input.clientId) as Row | undefined;
       if (existing) return { message: this.decode(existing, agentId), created: false };
-      if (input.status === 'queued') {
-        const count = this.db
-          .prepare(
-            "SELECT count(*) AS n FROM messages WHERE thread_id=? AND user_id=? AND status='queued'",
-          )
-          .get(thread.id, userId) as { n: number };
-        if (count.n >= MAX_QUEUED_PER_THREAD) throw new ThreadStoreError('queue_full');
-      }
+      if (input.status === 'queued' && this.queueFull(thread.id, userId))
+        throw new ThreadStoreError('queue_full');
       let quote: Quote | undefined;
       if (input.replyTo !== undefined) {
         // Only this person's thread with this agent: another thread's text never leaks.
@@ -731,6 +834,89 @@ export class SqliteThreadStore {
     });
   }
 
+  /**
+   * The jobs still in hand from `callIds`, leaving out calls the agent was already asked about
+   * (ADR-084). Synchronous, so a caller can look and store with nothing in between.
+   */
+  openAfterCall(
+    userId: string,
+    agentId: string,
+    callIds: readonly string[],
+  ): { private: true } | { private: false; callIds: string[]; titles: string[] } {
+    const thread = this.thread(userId, agentId);
+    if (thread?.private === 1) return { private: true };
+    if (!thread) return { private: false, callIds: [], titles: [] };
+    const asked = this.db.prepare('SELECT 1 FROM after_call_asks WHERE thread_id=? AND call_id=?');
+    const open = callIds.filter((callId) => asked.get(thread.id, callId) === undefined);
+    const titles = this.tasks.workingFrom(userId, thread.id, open);
+    return { private: false, callIds: open, titles };
+  }
+
+  /**
+   * Twring's own message after a call (ADR-084), and the note that these calls are dealt with, in
+   * one write. Undefined when it is there already or the chat is gone. Synchronous, as above.
+   */
+  appendAfterCall(
+    userId: string,
+    agentId: string,
+    input: { clientId: string; text: string; status: 'sent' | 'queued'; callIds: string[] },
+  ): ThreadMessage | undefined {
+    return this.transaction(() => {
+      const thread = this.thread(userId, agentId);
+      if (!thread || thread.private === 1) return undefined;
+      const existing = this.db
+        .prepare('SELECT 1 FROM messages WHERE thread_id=? AND client_id=?')
+        .get(thread.id, input.clientId);
+      if (existing !== undefined) return undefined;
+      if (input.status === 'queued' && this.queueFull(thread.id, userId))
+        throw new ThreadStoreError('queue_full');
+      const now = this.now();
+      this.db
+        .prepare('DELETE FROM after_call_asks WHERE created_at<?')
+        .run(new Date(now.getTime() - AFTER_CALL_ASKS_KEPT_MS).toISOString());
+      const claim = this.db.prepare(
+        'INSERT INTO after_call_asks(thread_id,call_id,created_at) VALUES(?,?,?)',
+      );
+      for (const callId of input.callIds) claim.run(thread.id, callId, now.toISOString());
+      return this.insert(userId, thread, 'user_text', {
+        text: input.text,
+        status: input.status,
+        clientId: input.clientId,
+        meta: { auto: 'after_call' },
+      });
+    });
+  }
+
+  /** Calls that ended after `since` with jobs in hand the agent was not asked about (ADR-084). */
+  callsLeftOpen(
+    since: Date,
+  ): { userId: string; agentId: string; callId: string; endedAt: string }[] {
+    return this.db
+      .prepare(
+        `SELECT t.user_id AS userId, t.agent_id AS agentId, k.source AS callId, max(c.created_at) AS endedAt
+          FROM messages c JOIN threads t ON t.id=c.thread_id
+          JOIN tasks k ON k.thread_id=t.id AND k.source=json_extract(c.meta,'$.call_id')
+          WHERE c.kind='call' AND c.created_at>? AND t.private=0 AND k.state='working' AND k.body IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM after_call_asks a WHERE a.thread_id=t.id AND a.call_id=k.source)
+          GROUP BY t.id, k.source`,
+      )
+      .all(since.toISOString()) as {
+      userId: string;
+      agentId: string;
+      callId: string;
+      endedAt: string;
+    }[];
+  }
+
+  private queueFull(threadId: string, userId: string): boolean {
+    const { n } = this.db
+      .prepare(
+        "SELECT count(*) AS n FROM messages WHERE thread_id=? AND user_id=? AND status='queued'",
+      )
+      .get(threadId, userId) as { n: number };
+    return n >= MAX_QUEUED_PER_THREAD;
+  }
+
   /** Whether this person's chat with the agent is private (ADR-044). */
   async isPrivate(userId: string, agentId: string): Promise<boolean> {
     return this.thread(userId, agentId)?.private === 1;
@@ -738,7 +924,7 @@ export class SqliteThreadStore {
 
   /**
    * Makes the chat private. One way: nothing turns a private chat back. Its work list goes, as the
-   * server can read it (ADR-064).
+   * server can read it (ADR-064). Its earlier messages stay, without their stars (ADR-076).
    */
   async setPrivate(userId: string, agentId: string): Promise<{ tasksGone: boolean }> {
     return this.transaction(() => {
@@ -746,6 +932,7 @@ export class SqliteThreadStore {
       this.db
         .prepare('UPDATE threads SET private=1 WHERE id=? AND user_id=?')
         .run(thread.id, userId);
+      this.db.prepare('DELETE FROM message_stars WHERE thread_id=?').run(thread.id);
       return { tasksGone: this.tasks.clear(thread.id) };
     });
   }
@@ -926,7 +1113,9 @@ export class SqliteThreadStore {
   hasSealedFiles(userId: string, messageId: string): boolean {
     return (
       this.db
-        .prepare('SELECT 1 AS yes FROM files WHERE message_id=? AND user_id=? AND sealed=1 LIMIT 1')
+        .prepare(
+          'SELECT 1 AS yes FROM files WHERE message_id=? AND user_id=? AND sealed=1 AND newer_type IS NULL LIMIT 1',
+        )
         .get(messageId, userId) !== undefined
     );
   }
@@ -1044,6 +1233,15 @@ export class SqliteThreadStore {
           meta: { ...meta, ...(detail && { detail_chars: detail.chars }), ...origin },
         });
         return clientId === undefined ? message : { message, created: true };
+      }
+      if (input.kind === 'choice') {
+        // The question and its answers are words of the chat: sealed in the body, never in meta.
+        const { kind, question, options, status, ...meta } = input;
+        return this.insert(userId, thread, kind, {
+          text: JSON.stringify({ question, options }),
+          status,
+          meta,
+        });
       }
       if (input.kind === 'call') {
         // A call's transcript (ADR-050) is sealed in the body, like ring text; never in meta.
@@ -1258,6 +1456,67 @@ export class SqliteThreadStore {
     });
   }
 
+  /**
+   * Ends a question (ADR-074), only while its stored status is `from`. The answer is sealed with the
+   * question; one that turned out to be too late is dropped.
+   */
+  async settleChoice(
+    userId: string,
+    agentId: string,
+    messageId: string,
+    from: 'pending' | 'answered',
+    outcome: { status: 'answered' | 'expired' | 'cancelled'; answer?: ChoiceAnswer },
+  ): Promise<Extract<ThreadMessage, { kind: 'choice' }> | undefined> {
+    return this.transaction(() => {
+      const thread = this.thread(userId, agentId);
+      if (!thread) return undefined;
+      const stored = this.db
+        .prepare(
+          `SELECT * FROM messages WHERE id=? AND thread_id=? AND user_id=? AND status=? AND ${IS_CHOICE}`,
+        )
+        .get(messageId, thread.id, userId, from) as Row | undefined;
+      if (!stored) return undefined;
+      const row = wholeRow(stored);
+      const aad = messageAad(userId, thread.id, row.id);
+      const { question, options } = JSON.parse(
+        this.cipher.open(sealedSecretSchema.parse(JSON.parse(row.body!)), aad),
+      ) as Record<string, unknown>;
+      const body = this.cipher.seal(
+        JSON.stringify({
+          question,
+          options,
+          ...(outcome.answer !== undefined && { answer: outcome.answer }),
+        }),
+        aad,
+      );
+      this.db
+        .prepare(
+          'UPDATE messages SET kind=?,status=?,body=?,meta=?,rev=?,updated_at=? WHERE id=? AND user_id=?',
+        )
+        .run(
+          row.kind,
+          outcome.status,
+          JSON.stringify(body),
+          row.meta,
+          thread.next_rev,
+          this.now().toISOString(),
+          messageId,
+          userId,
+        );
+      this.db
+        .prepare('UPDATE threads SET next_rev=next_rev+1 WHERE id=? AND user_id=?')
+        .run(thread.id, userId);
+      this.keepReadable(messageId);
+      const settled = this.decode(
+        this.db
+          .prepare('SELECT * FROM messages WHERE id=? AND user_id=?')
+          .get(messageId, userId) as Row,
+        agentId,
+      );
+      return settled.kind === 'choice' ? settled : undefined;
+    });
+  }
+
   /** A connector's approval card (ADR-047) of this person's, with where it came from. */
   async findConnectorApproval(
     userId: string,
@@ -1338,8 +1597,13 @@ export class SqliteThreadStore {
     });
   }
 
-  async expirePendingApprovals(): Promise<number> {
-    return this.changeStatuses("m.kind='approval' AND m.status='pending'", [], 'expired').count;
+  /** Approvals and questions whose turn did not survive a restart. */
+  async expirePendingCards(): Promise<number> {
+    return this.changeStatuses(
+      `m.status='pending' AND (m.kind='approval' OR ${IS_CHOICE})`,
+      [],
+      'expired',
+    ).count;
   }
 
   async listThreads(userId: string): Promise<ThreadSummary[]> {
@@ -1534,20 +1798,27 @@ export class SqliteThreadStore {
   async listMedia(
     userId: string,
     agentId: string,
-    options: { before?: { createdAt: string; id: string }; limit: number },
+    options: {
+      before?: { createdAt: string; id: string };
+      limit: number;
+      /** Types the app asking does not know: left out, so its pages stay full. */
+      withoutTypes?: readonly string[];
+    },
   ): Promise<{ items: MediaRow[]; hasMore: boolean }> {
     const before = options.before;
+    const without = options.withoutTypes ?? [];
     const rows = this.db
       .prepare(
         `SELECT f.* FROM files f JOIN messages m ON m.id=f.message_id AND m.user_id=f.user_id
           JOIN threads t ON t.id=m.thread_id AND t.user_id=f.user_id AND t.agent_id=f.agent_id
-          WHERE f.user_id=? AND f.agent_id=? AND f.sealed=0${before ? ' AND (f.created_at<? OR (f.created_at=? AND f.id<?))' : ''}
+          WHERE f.user_id=? AND f.agent_id=? AND (f.sealed=0 OR f.newer_type IS NOT NULL)${before ? ' AND (f.created_at<? OR (f.created_at=? AND f.id<?))' : ''}${without.length ? ` AND COALESCE(f.newer_type,f.mime_type) NOT IN (${without.map(() => '?').join(',')})` : ''}
           ORDER BY f.created_at DESC, f.id DESC LIMIT ?`,
       )
       .all(
         userId,
         agentId,
         ...(before ? [before.createdAt, before.createdAt, before.id] : []),
+        ...without,
         options.limit + 1,
       ) as StoredFile[];
     return {
@@ -1562,6 +1833,107 @@ export class SqliteThreadStore {
       }),
       hasMore: rows.length > options.limit,
     };
+  }
+
+  /**
+   * Puts a star on a message or takes it off (ADR-076). Only a real change is written, and it gives
+   * the message a new rev so the person's other phones catch up. Nothing else moves: not when the
+   * message was updated, not the chat's place in the list, not what is read.
+   */
+  setStar(
+    userId: string,
+    agentId: string,
+    messageId: string,
+    on: boolean,
+  ):
+    | { result: 'missing' | 'not_starrable' }
+    | { result: 'changed' | 'same'; message: ThreadMessage } {
+    return this.transaction(() => {
+      const thread = this.thread(userId, agentId);
+      const find = () =>
+        this.db
+          .prepare('SELECT * FROM messages WHERE id=? AND thread_id=? AND user_id=?')
+          .get(messageId, thread!.id, userId) as Row | undefined;
+      const row = thread && find();
+      if (!row) return { result: 'missing' as const };
+      const kind = wholeRow(row).kind;
+      if (thread.private === 1 || (kind !== 'user_text' && kind !== 'agent_text'))
+        return { result: 'not_starrable' as const };
+      const { changes } = on
+        ? this.db
+            .prepare(
+              'INSERT INTO message_stars(message_id,user_id,thread_id,created_at) VALUES(?,?,?,?) ON CONFLICT(message_id) DO NOTHING',
+            )
+            .run(messageId, userId, thread.id, this.now().toISOString())
+        : this.db.prepare('DELETE FROM message_stars WHERE message_id=?').run(messageId);
+      if (Number(changes) === 0)
+        return { result: 'same' as const, message: this.decode(row, agentId) };
+      this.db
+        .prepare('UPDATE messages SET rev=? WHERE id=? AND user_id=?')
+        .run(thread.next_rev, messageId, userId);
+      this.db
+        .prepare('UPDATE threads SET next_rev=next_rev+1 WHERE id=? AND user_id=?')
+        .run(thread.id, userId);
+      return { result: 'changed' as const, message: this.decode(find()!, agentId) };
+    });
+  }
+
+  /** Starred messages with this agent, the newest star first, after `before` (exclusive). */
+  async listStarred(
+    userId: string,
+    agentId: string,
+    options: { before?: { createdAt: string; id: string }; limit: number },
+  ): Promise<{
+    items: { message: ThreadMessage; starredAt: string }[];
+    /** Where the next page starts; absent at the end. */
+    next?: { createdAt: string; id: string };
+  }> {
+    const thread = this.thread(userId, agentId);
+    if (!thread || thread.private === 1) return { items: [] };
+    const before = options.before;
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, s.created_at AS starred_at FROM message_stars s JOIN messages m ON m.id=s.message_id
+          WHERE s.thread_id=? AND m.user_id=?${before ? ' AND (s.created_at<? OR (s.created_at=? AND s.message_id<?))' : ''}
+          ORDER BY s.created_at DESC, s.message_id DESC LIMIT ?`,
+      )
+      .all(
+        thread.id,
+        userId,
+        ...(before ? [before.createdAt, before.createdAt, before.id] : []),
+        options.limit + 1,
+      ) as (Row & { starred_at: string })[];
+    const page = rows.slice(0, options.limit);
+    const last = page.at(-1);
+    return {
+      // One that can no longer be read is left out; it never hides the others.
+      items: page.flatMap((row) => {
+        const message = this.tryDecode(row, agentId);
+        return message ? [{ message, starredAt: row.starred_at }] : [];
+      }),
+      ...(rows.length > options.limit &&
+        last && { next: { createdAt: last.starred_at, id: last.id } }),
+    };
+  }
+
+  /**
+   * Whether a message still waits for the owner (ADR-073): it is there, unread, and they have not
+   * written in that chat or called the agent since. Synchronous, for a check at the very moment a
+   * ring would start.
+   */
+  awaitsOwner(userId: string, agentId: string, messageId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM messages m JOIN threads t ON t.id=m.thread_id
+           WHERE m.id=? AND m.user_id=? AND t.user_id=? AND t.agent_id=? AND m.seq>t.read_seq
+             AND NOT EXISTS (SELECT 1 FROM messages later WHERE later.thread_id=t.id AND later.seq>m.seq
+               AND (later.kind='call'
+                 OR (later.kind='user_text' AND json_extract(later.meta,'$.auto') IS NULL)
+                 OR (later.kind='sealed' AND json_extract(later.meta,'$.author')='user')))`,
+        )
+        .get(messageId, userId, userId, agentId) !== undefined
+    );
   }
 
   async markRead(userId: string, agentId: string, seq: number): Promise<void> {
@@ -1724,6 +2096,8 @@ export class SqliteThreadStore {
         this.db
           .prepare('UPDATE threads SET next_rev=next_rev+1 WHERE id=? AND user_id=?')
           .run(thread.id, row.user_id);
+        // What an older server reads of a question says whether it still waits.
+        if (row.kind === 'agent_text') this.keepReadable(row.id);
       }
       const messages: ThreadMessage[] = [];
       for (const row of rows) {

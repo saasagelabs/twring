@@ -1,5 +1,7 @@
 import type { CallState } from '@twring/contracts';
 
+import { endedByLimit } from './labels';
+
 /** Only the development test line (no agent) has this title. */
 export const DEV_LINE_TITLE = 'Twring test line';
 
@@ -16,7 +18,7 @@ export function callTitle(input: {
   return name || 'Your agent';
 }
 
-/** A call that was connected and then failed: "Call lost" with Call again. */
+/** A call that was connected and then failed: "Call lost" with Call again. Used-up time is no loss. */
 export function lostCall(state: CallState, connectedAt: number | undefined): boolean {
-  return state.status === 'FAILED' && connectedAt !== undefined;
+  return state.status === 'FAILED' && connectedAt !== undefined && !endedByLimit(state);
 }

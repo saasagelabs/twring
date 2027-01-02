@@ -36,15 +36,24 @@ export const iconNames = [
   'search',
   'trash',
   'warning',
+  'offline',
   'refresh',
   'more',
   'bell',
   'battery',
   'lock',
   'moon',
+  'words',
+  'wordsOff',
+  'reply',
+  'star',
+  'starFilled',
+  'selectText',
 ] as const;
 
 export type IconName = (typeof iconNames)[number];
+
+const STAR = 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9L7.5 14 3 9.6l6.2-.9L12 3Z';
 
 interface Props {
   name: IconName;
@@ -71,6 +80,10 @@ export function Icon({
       strokeLinejoin="round"
       accessible={false}
     >
+      {(name === 'words' || name === 'wordsOff') && (
+        <Path d="M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3ZM7 11h4m3 0h3M7 15h7m3 0h0" />
+      )}
+      {name === 'wordsOff' && <Path d="M3 3l18 18" />}
       {name === 'back' && <Path d="M19 12H5m7 7-7-7 7-7" />}
       {name === 'chev' && <Path d="m9 18 6-6-6-6" />}
       {name === 'chevDown' && <Path d="m6 9 6 6 6-6" />}
@@ -196,6 +209,14 @@ export function Icon({
           <Path d="M12 9v4M12 17h.01" />
         </>
       )}
+      {name === 'offline' && (
+        <>
+          <Path d="M5 12.6a10 10 0 0 1 4.2-2.4M14.6 10.1A10 10 0 0 1 19 12.6" />
+          <Path d="M2 8.8a15 15 0 0 1 4.6-2.9M11 4.8a15 15 0 0 1 11 4" />
+          <Path d="M8.5 16.1a5 5 0 0 1 7 0M12 20h.01" />
+          <Path d="M3.5 3.5l17 17" />
+        </>
+      )}
       {name === 'refresh' && (
         <>
           <Path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" />
@@ -227,6 +248,12 @@ export function Icon({
           <Rect x="4" y="11" width="16" height="10" rx="2" />
           <Path d="M8 11V7a4 4 0 0 1 8 0v4" />
         </>
+      )}
+      {name === 'reply' && <Path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6v1" />}
+      {name === 'star' && <Path d={STAR} />}
+      {name === 'starFilled' && <Path d={STAR} fill={color} />}
+      {name === 'selectText' && (
+        <Path d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2m-8 0H6a2 2 0 0 1-2-2v-2M8.5 9h7M12 9v7" />
       )}
       {name === 'moon' && <Path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />}
     </Svg>

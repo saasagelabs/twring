@@ -2,22 +2,6 @@ import { wordConfidence } from './deepgram-stt';
 import { DECIDER, countWords } from './language-decider';
 import type { SttEvent } from './types';
 
-/**
- * When the English model's words show that a turn was English (ADR-069), whatever the many-language
- * model wrote: it puts accented English in Tamil letters, tagged `ta` at up to 0.97. Measured on real
- * calls at that model's end of turn, the English model's words over the same turn: English at a mean
- * of 0.95 to 1.00, about as many words; Tamil at 0.30 to 0.84, or one word at most. A sentence of
- * both languages came closest: 0.96, with 7 words against 9.
- */
-export const HEARD = {
-  minWords: 3,
-  mean: 0.95,
-  minRatio: 0.8,
-  maxRatio: 1.35,
-  /** Enough to believe that English was asked for. */
-  askedMean: 0.8,
-} as const;
-
 /** What the English model heard over one turn of the many-language model. */
 export interface EnglishHeard {
   text: string;
@@ -27,16 +11,6 @@ export interface EnglishHeard {
   min: number;
   /** Words under 0.5. */
   lowWords: number;
-}
-
-export function heardAsEnglish(manyWords: number, english: EnglishHeard): boolean {
-  const ratio = english.words / manyWords;
-  return (
-    english.words >= HEARD.minWords &&
-    english.mean >= HEARD.mean &&
-    ratio >= HEARD.minRatio &&
-    ratio <= HEARD.maxRatio
-  );
 }
 
 export function splitWords(text: string): string[] {

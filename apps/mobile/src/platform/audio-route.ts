@@ -1,3 +1,4 @@
+import type { MicProfile } from '@twring/contracts';
 import { AudioSession } from '@livekit/react-native';
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
@@ -36,6 +37,8 @@ interface TwringAudioRouteModule {
   clearCommunicationDevice?(token?: number): void;
   /** iOS only: reactivates the audio session after an interruption that never ended. */
   reactivateSession?(): Promise<string>;
+  /** Android only: keeps the microphone setup for the next app start; null for the app's own. */
+  setMicProfile?(profile: string | null): void;
   startWatching(): void;
   stopWatching(): void;
   addListener(event: 'onRoutesChanged', listener: () => void): { remove(): void };
@@ -46,6 +49,15 @@ interface TwringAudioRouteModule {
 }
 
 const native = requireOptionalNativeModule<TwringAudioRouteModule>('TwringAudioRoute');
+
+/** The server's microphone setup for this phone (ADR-075). An app without the function ignores it. */
+export function rememberMicProfile(profile: MicProfile): void {
+  try {
+    native?.setMicProfile?.(profile === 'default' ? null : profile);
+  } catch {
+    // Not kept: the phone goes on with the setup it has, and the next call sends it again.
+  }
+}
 
 /** Watchers share one native registration; it stops with the last one. */
 let watchers = 0;

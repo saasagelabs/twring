@@ -39,6 +39,7 @@ vi.mock('react-native', () => ({
   View: 'View',
 }));
 vi.mock('@/api', () => ({ twringApi: () => undefined }));
+vi.mock('@/auth', () => ({ useAuth: () => ({ status: 'signed_in', userId: 'user_1' }) }));
 vi.mock('@/billing/buy-flow', () => ({ buyFlow: mocks.buyFlow, restoreFlow: vi.fn() }));
 // The real modules: the `@/` path only resolves inside the app bundle, so vitest maps it by this id.
 vi.mock('@/billing/paywall-model', async () => import('./paywall-model'));
@@ -46,6 +47,7 @@ vi.mock('@/billing/plan-copy', async () => import('./plan-copy'));
 vi.mock('@/billing/use-plan', () => ({
   usePlan: () => ({ plan: mocks.plan, loading: false, reload: vi.fn() }),
 }));
+vi.mock('@/billing/use-store', async () => import('./use-store'));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/Icon', () => ({ Icon: 'Icon' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));

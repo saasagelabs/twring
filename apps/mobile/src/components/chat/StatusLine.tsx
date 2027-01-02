@@ -1,27 +1,9 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
+import { WorkingOrb } from '@/components/WorkingOrb';
 import { font } from '@/theme/fonts';
 import { radius, usePalette, type } from '@/theme/tokens';
 import type { StatusLineContent } from './status-line';
-
-function Dot({ delay, color, still }: { delay: number; color: string; still: boolean }) {
-  const opacity = useSharedValue(still ? 1 : 0.3);
-  useEffect(() => {
-    if (!still)
-      opacity.value = withDelay(delay, withRepeat(withTiming(1, { duration: 450 }), -1, true));
-  }, [delay, opacity, still]);
-  const motion = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  return <Animated.View style={[styles.dot, { backgroundColor: color }, motion]} />;
-}
 
 /** The room the newest message keeps free for the status line: a full touch target, so Stop never
  * lies over a message. */
@@ -45,7 +27,6 @@ export function StatusLine({
   onDelete: (clientId: string) => void;
 }) {
   const palette = usePalette();
-  const reduced = useReducedMotion();
   return (
     <View
       accessibilityLiveRegion="polite"
@@ -66,14 +47,11 @@ export function StatusLine({
       />
       {content.kind === 'working' && (
         <>
+          {/* Still agent: `spoken` is set only while it waits for the person. */}
+          {content.spoken === undefined && <WorkingOrb size={30} color={palette.accent} />}
           <Text numberOfLines={1} style={[styles.working, { color: palette.accent }]}>
             {content.text}
           </Text>
-          <View style={styles.dots}>
-            <Dot delay={0} color={palette.accent} still={reduced} />
-            <Dot delay={150} color={palette.accent} still={reduced} />
-            <Dot delay={300} color={palette.accent} still={reduced} />
-          </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Stop"
@@ -147,8 +125,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
   },
   working: { flexShrink: 1, fontSize: type.body.fontSize, fontStyle: 'italic' },
-  dots: { flexDirection: 'row', gap: 3 },
-  dot: { width: 5, height: 5, borderRadius: 3 },
   // Beside the words it belongs to, on the agent's side: at the right it met the person's own bubble.
   stop: { minHeight: STATUS_LINE_ROOM, justifyContent: 'center', paddingHorizontal: 6 },
   stopPill: {

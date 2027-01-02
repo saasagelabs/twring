@@ -3,6 +3,7 @@ import {
   LocalAgentError,
   type LocalAgentAdapter,
   type LocalAgentEvent,
+  type LocalTurnOptions,
 } from '../events';
 import {
   isRecord,
@@ -12,8 +13,8 @@ import {
   type ChildLike,
   type SpawnFn,
 } from '../process';
-import { withPreamble } from '../preamble';
-import { withFilePaths, type LocalFile } from '../turn-files';
+import { preambleFor, withPreamble, type Preamble } from '../preamble';
+import { withFilePaths } from '../turn-files';
 
 /**
  * OpenAI Codex CLI through its documented non-interactive mode, `codex exec --json`
@@ -34,7 +35,7 @@ export interface CodexOptions {
   /** A thread to continue (`codex exec resume`, an answered ring). */
   resume?: string;
   /** Put in front of the call's first user turn (the call preamble). */
-  preamble?: string;
+  preamble?: Preamble;
 }
 
 export function buildCodexArgs(
@@ -102,18 +103,19 @@ export class CodexAdapter implements LocalAgentAdapter {
   async *sendTurn(
     text: string,
     signal: AbortSignal,
-    options?: { files?: LocalFile[] },
+    options?: LocalTurnOptions,
   ): AsyncIterable<LocalAgentEvent> {
     // A failed turn is never run again: Codex may have taken the prompt before it failed, and a
     // second run could repeat its work.
-    yield* this.runTurn(text, signal, options?.files);
+    yield* this.runTurn(text, signal, options);
   }
 
   private async *runTurn(
     turnText: string,
     signal: AbortSignal,
-    files: readonly LocalFile[] = [],
+    options: LocalTurnOptions = {},
   ): AsyncIterable<LocalAgentEvent> {
+    const files = options.files ?? [];
     if (this.child !== null) throw new Error('a turn is already running');
     if (signal.aborted) return;
     // A new thread has never seen the preamble; a resumed ring thread gets it again, once per call.
@@ -125,7 +127,9 @@ export class CodexAdapter implements LocalAgentAdapter {
       turnText,
       files.filter((file) => !file.mimeType.startsWith('image/')),
     );
-    const text = carriesPreamble ? withPreamble(preamble, prompt) : prompt;
+    const text = carriesPreamble
+      ? withPreamble(preambleFor(preamble, options.sealed), prompt)
+      : prompt;
     const queue = new EventQueue<LocalAgentEvent>();
     const openTools = new Set<string>();
     const child = this.options.spawn({
@@ -220,7 +224,11 @@ export class CodexAdapter implements LocalAgentAdapter {
       if (printed) this.resuming = false;
     };
     child.once('exit', onExit);
-    child.once('error', () => onExit(null));
+    child.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT')
+        failure ??= new LocalAgentError('agent_unavailable', 'Codex was not found');
+      onExit(null);
+    });
     const onAbort = () => {
       // `codex exec` has no documented interrupt: stopping the process is the cancel.
       child.killTree();

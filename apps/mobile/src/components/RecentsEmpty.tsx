@@ -14,17 +14,25 @@ interface Props {
   /** Agents that can be called now, at most `QUICK_CALLS`; empty while they are not known. */
   agents: readonly Pick<Agent, 'id' | 'name' | 'avatar_version'>[];
   onCall: (agent: { id: string; name: string }) => void;
+  /** Shown when no agent can be called now: a tap opens the agent's page, which says what to do. */
+  offline?: Props['agents'];
+  onOffline?: (agent: { id: string; name: string }) => void;
   /** Given only to a person with no agents at all: the way to their first call. */
   onConnect?: () => void;
 }
 
 const GAP = space.md;
+const HINT = 'Opens this agent';
 /** The page's own margins (Screen), both sides. */
 const PAGE = 44;
 
 /** Recents with nothing in it: what will be here, and a face to tap to make the first call. */
-export function RecentsEmpty({ agents, onCall, onConnect }: Props) {
+export function RecentsEmpty({ agents, onCall, offline = [], onOffline, onConnect }: Props) {
   const palette = usePalette();
+  const away = agents.length === 0;
+  const shown = away ? offline : agents;
+  const tap = (agent: { id: string; name: string }) => (away ? onOffline?.(agent) : onCall(agent));
+  const label = (name: string) => (away ? `${name}, offline` : `Call ${name}`);
   const { width, fontScale } = useWindowDimensions();
   const column = Math.floor((width - PAGE - GAP * (QUICK_CALLS - 1)) / QUICK_CALLS);
   const face = Math.min(92, column);
@@ -41,65 +49,71 @@ export function RecentsEmpty({ agents, onCall, onConnect }: Props) {
       {onConnect !== undefined && (
         <PrimaryButton label={RECENTS_EMPTY.connect} onPress={onConnect} />
       )}
-      {agents.length > 0 && (
+      {shown.length > 0 && (
         <View style={styles.quick}>
           <Text
             accessibilityRole="header"
             style={[type.sectionLabel, { color: palette.textSecondary }]}
           >
-            {RECENTS_EMPTY.call}
+            {away ? RECENTS_EMPTY.offline : RECENTS_EMPTY.call}
           </Text>
           {/* Three names side by side are cut with large text: then one row each. */}
           {fontScale > 1.3 ? (
-            agents.map((agent) => (
+            shown.map((agent) => (
               <ListRow
                 key={agent.id}
                 look="compact"
                 avatar={
-                  <Avatar
-                    id={agent.id}
-                    name={agent.name}
-                    avatarVersion={agent.avatar_version}
-                    size={44}
-                  />
+                  <View style={away && styles.away}>
+                    <Avatar
+                      id={agent.id}
+                      name={agent.name}
+                      avatarVersion={agent.avatar_version}
+                      size={44}
+                    />
+                  </View>
                 }
                 title={agent.name}
                 titleLines={2}
-                line="Call"
-                lineIcon="phone"
-                accessibilityLabel={`Call ${agent.name}`}
-                onPress={() => onCall(agent)}
+                line={away ? 'Offline' : 'Call'}
+                {...(!away && { lineIcon: 'phone' as const })}
+                accessibilityLabel={label(agent.name)}
+                {...(away && { accessibilityHint: HINT })}
+                onPress={() => tap(agent)}
               />
             ))
           ) : (
             <View style={styles.faces}>
-              {agents.map((agent) => (
+              {shown.map((agent) => (
                 <Pressable
                   key={agent.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`Call ${agent.name}`}
-                  onPressIn={warmCall}
-                  onPress={() => onCall(agent)}
+                  accessibilityLabel={label(agent.name)}
+                  {...(away && { accessibilityHint: HINT })}
+                  {...(!away && { onPressIn: warmCall })}
+                  onPress={() => tap(agent)}
                   style={({ pressed }) => [
                     styles.agent,
                     { width: column, opacity: pressed ? 0.6 : 1 },
                   ]}
                 >
-                  <View>
+                  <View style={away && styles.away}>
                     <Avatar
                       id={agent.id}
                       name={agent.name}
                       avatarVersion={agent.avatar_version}
                       size={face}
                     />
-                    <View
-                      style={[
-                        styles.phone,
-                        { backgroundColor: palette.accent, borderColor: palette.background },
-                      ]}
-                    >
-                      <Icon name="phone" size={16} color={palette.onAccent} />
-                    </View>
+                    {!away && (
+                      <View
+                        style={[
+                          styles.phone,
+                          { backgroundColor: palette.accent, borderColor: palette.background },
+                        ]}
+                      >
+                        <Icon name="phone" size={16} color={palette.onAccent} />
+                      </View>
+                    )}
                   </View>
                   <Text
                     numberOfLines={2}
@@ -110,6 +124,11 @@ export function RecentsEmpty({ agents, onCall, onConnect }: Props) {
                 </Pressable>
               ))}
             </View>
+          )}
+          {away && (
+            <Text style={[type.support, { color: palette.textSecondary }]}>
+              {RECENTS_EMPTY.offlineHelp}
+            </Text>
           )}
         </View>
       )}
@@ -123,6 +142,7 @@ const styles = StyleSheet.create({
   quick: { gap: space.lg },
   faces: { flexDirection: 'row', gap: GAP },
   agent: { alignItems: 'center', gap: space.md },
+  away: { opacity: 0.6 },
   /** The phone sits on the edge of the face, cut out of it by a ring in the page's black. */
   phone: {
     position: 'absolute',

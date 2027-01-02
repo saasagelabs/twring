@@ -14,7 +14,6 @@ vi.mock('react-native', () => ({
   StyleSheet: { create: (s: unknown) => s },
   View: 'View',
   Text: 'Text',
-  BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
 }));
 vi.mock('expo-router', () => ({
   router: { replace: vi.fn() },

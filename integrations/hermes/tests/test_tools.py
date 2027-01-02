@@ -87,6 +87,16 @@ def test_message_hands_text_to_twring(ctx, monkeypatch):
     assert json.loads(out)["t"] == "Backup done."
 
 
+def test_message_hands_on_how_soon_it_is_needed(ctx, monkeypatch):
+    seen = []
+    monkeypatch.setattr(twring_outbound, "send_message", lambda *a, **k: seen.append((a, k)) or {"delivered": "chat"})
+    send = ctx.tools["twring_message_owner"]["handler"]
+    send({"text": "a", "urgency": "soon"})
+    send({"text": "b", "file": "/x.pdf", "urgency": "urgent"})
+    send({"text": "c"})
+    assert seen == [(("a",), {"urgency": "soon"}), (("b", "/x.pdf"), {"urgency": "urgent"}), (("c",), {})]
+
+
 @pytest.mark.parametrize(
     "name,args",
     [
@@ -95,6 +105,8 @@ def test_message_hands_text_to_twring(ctx, monkeypatch):
         ("twring_ring_owner", {"reason": "ok", "details": ["x"]}),
         ("twring_message_owner", {"text": ""}),
         ("twring_message_owner", None),
+        ("twring_message_owner", {"text": "ok", "urgency": "now"}),
+        ("twring_message_owner", {"text": "ok", "urgency": ["urgent"]}),
     ],
 )
 def test_bad_arguments_are_refused_without_sending(ctx, monkeypatch, name, args):

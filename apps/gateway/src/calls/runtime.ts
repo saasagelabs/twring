@@ -4,6 +4,7 @@ import type { GatewayEnv } from '@twring/config/gateway';
 import type {
   CallUsage,
   DeviceInfoMessage,
+  MicProfile,
   GatewayEndReason,
   ListeningProvider,
   SpeakerLanguage,
@@ -24,14 +25,29 @@ import {
 import { SttAudioCapture } from '../audio/capture';
 import { ConversationController } from '../conversation/controller';
 import type { LineLanguage } from '../conversation/lines';
+import type { WorkReach } from '../conversation/presence';
 import { toSafeError } from '../redact';
-import { DUCK_GAIN, DuckDetector, UNDUCK_RAMP_FRAMES, applyGain } from '../voice/duck';
+import {
+  DUCK_GAIN,
+  DuckDetector,
+  UNDUCK_RAMP_FRAMES,
+  applyGain,
+  type SpeakerHold,
+} from '../voice/duck';
 import { VoiceEpisodeTracker } from '../voice/voice-episode';
+import { VoiceTrace } from '../voice/voice-trace';
 import { VoicePipeline } from '../voice/pipeline';
-import { VoiceProviderError, type SttProvider, type TtsProvider } from '../voice/types';
+import {
+  VoiceProviderError,
+  type AttachedStt,
+  type SttProvider,
+  type TtsProvider,
+  type VoiceError,
+} from '../voice/types';
 
 import { CALL_TIMEOUTS, ECHO_DELAY_MS } from './limits';
 import type { AgentFactory } from './agents';
+import { HoldLine } from './hold-line';
 import type { Scheduler } from './scheduler';
 import type { MediaTransport, TransportEvent } from './transport';
 import { estimateCost, seconds, type UsageRates } from './usage';
@@ -155,6 +171,11 @@ export interface CallRuntimeOptions {
   voice?: { stt: SttProvider; tts: TtsProvider };
   /** The voice for a caller found to speak another language (ADR-069); absent: no switch. */
   ttsForLanguage?: (language: SpeakerLanguage) => TtsProvider;
+  /**
+   * The English voice for a call in a language it cannot read (ADR-069), for when `voice.tts` is lost:
+   * the call then goes on in English. `unless`: an error that ends the call instead.
+   */
+  englishTts?: { provider: TtsProvider; unless: (error: VoiceError) => boolean };
   /** Builds this call's agent; required when `audioMode` holds a conversation. */
   createAgent?: AgentFactory;
   /** Development only (config-enforced): record STT input and captions to this folder. */
@@ -175,6 +196,8 @@ export interface CallRuntimeOptions {
     reason: EndReason;
     failed: boolean;
     usage: CallUsage;
+    /** How long the caller had been gone when it ended; absent while they were in the room. */
+    awayMs?: number;
     /** What was said (ADR-050), memory only: for the chat, never logged. */
     transcript?: CallTranscript;
   }) => void;
@@ -185,6 +208,11 @@ export interface CallRuntimeOptions {
   openingTurn?: string;
   /** The answered ring's message, spoken as the opening turn's first agent text. */
   openingLine?: string;
+  /**
+   * Twring greets the caller itself, in the agent's voice, once their audio is up (ADR-077).
+   * Never together with `openingTurn`, which already speaks first.
+   */
+  greeting?: { callerName?: string };
   /** The agent's display name ("Hermes, stop" is a stop request, ADR-028). */
   agentName?: string;
   /** The language the owner speaks (Twring's own lines in calls). Default 'en'. */
@@ -193,6 +221,37 @@ export interface CallRuntimeOptions {
   presenceCues?: boolean;
   /** The short spoken acknowledgement while the agent is still silent (ADR-032). */
   acknowledge?: boolean;
+  /** When that comes, and whether a short line of Twring's is heard to its end (ADR-032). */
+  ackAfterMs?: number;
+  /** "Still working on it." goes on for as long as the agent works in silence (ADR-028). */
+  longWaitLines?: boolean;
+  /** Whether work that goes on after the hang-up reaches the person, and how (ADR-028). */
+  workReach?: () => Promise<WorkReach | undefined>;
+  /** "About one minute left." also before the call's or the day's limit, not only plan minutes. */
+  limitWarning?: boolean;
+  /** The line that says words waiting behind a working turn were heard (ADR-028). */
+  heardLine?: boolean;
+  /** How many dB quieter the agent plays on an Android loudspeaker (ADR-015); 0 or absent is off. */
+  speakerQuietDb?: number;
+  /** One short word silences the agent on an Android loudspeaker (ADR-015); absent is off. */
+  speakerHold?: SpeakerHold;
+  /** What only the second listener heard in such a hold may be the caller's turn; absent is off. */
+  speakerHoldSecond?: SpeakerHold;
+  /** Loud scraps of a voice the speech detector is not sure of start such a hold too; absent is off. */
+  speakerHoldLoud?: SpeakerHold;
+  /**
+   * A voice for the short "Yes?" said when such a hold got no words (ADR-015), on a connection of
+   * its own; absent is off.
+   */
+  holdLineTts?: (language: SpeakerLanguage) => TtsProvider;
+  /** Logs the levels of an Android loudspeaker call (VOICE_TRACE), numbers only. */
+  voiceTrace?: boolean;
+  /** The microphone setup by Android model, `*` for the rest (ADR-075). */
+  micProfiles?: ReadonlyMap<string, MicProfile>;
+  /** A permission question also says what a command can do (ADR-029). */
+  approvalFacts?: boolean;
+  /** Self-hosted: the agent runs on the computer of its owner, who is not this caller. */
+  sharedAgent?: boolean;
   /** Grace for a one- or two-word normal turn. */
   shortTurnHoldMs?: number;
   /**
@@ -223,6 +282,12 @@ export const OPENING_AUDIO_WAIT_MS = 1_500;
  */
 export const OPENING_LEAD_IN_MS = 1_000;
 /**
+ * A voice, or a noise like one, holds the greeting back (ADR-077): looked at again this often, and
+ * given up after this many tries.
+ */
+export const GREETING_RETRY_MS = 500;
+export const GREETING_TRIES = 12;
+/**
  * No caller audio at all for this long, mid-call, is logged as a stall: an Android phone has been
  * seen to stop sending its microphone while the call kept running ("Waiting for audio…").
  */
@@ -234,9 +299,12 @@ export const CALLER_AUDIO_STALL_MS = 5_000;
  */
 const DUCK_REPLAY_MS = 200;
 
-/** "About one minute left." is due this long before the plan minutes end the call. */
+/** The short line in a loudspeaker hold is softer than the answer (about 4 dB). */
+const HOLD_LINE_GAIN = 0.65;
+
+/** "About one minute left." is due this long before the plan minutes, or a limit, end the call. */
 export const MINUTE_LEFT_BEFORE_MS = 60_000;
-/** Calls that start with less than this of plan minutes get no line (the cutoff is too near). */
+/** Calls answered with less than this left get no line (the cutoff is too near). */
 export const MINUTE_LEFT_MIN_MINUTES_MS = 70_000;
 /** How often a line that met someone speaking tries again. */
 const MINUTE_LEFT_RETRY_MS = 250;
@@ -246,6 +314,8 @@ const MINUTE_LEFT_LATEST_BEFORE_MS = 15_000;
 /** A frame to publish, or (no frame) a marker whose callback runs when playback reaches it. */
 interface QueuedFrame {
   frame?: Int16Array;
+  /** Twring's short line in a voice pause: no part of the answer, never queued again. */
+  aside?: true;
   onPublished?: () => void;
 }
 
@@ -270,8 +340,16 @@ export class CallRuntime {
   private gainTarget = 1;
   /** Where a ramp up starts from: DUCK_GAIN after a duck, silence after a voice pause. */
   private rampFrom = DUCK_GAIN;
+  /** Level for the phone's audio route, under every other gain, and where it is heading. */
+  private routeGain = 1;
+  private routeGainTarget = 1;
   /** Voice pause (ADR-015): speech waits in the queue, nothing is published. */
   private paused = false;
+  /** Twring's short line in a voice pause: the only sound published while `paused`. */
+  private aside: Int16Array[] = [];
+  /** Some of it went to the transport, which may still hold its end. */
+  private asideSent = false;
+  private holdLine: HoldLine | undefined;
   /** Speech frames handed to the transport lately, to queue again ducked (DUCK_REPLAY_MS). */
   private readonly recentFrames: { frame: Int16Array; at: number }[] = [];
   /** The frame the pump is handing to the transport right now (awaiting publishFrame). */
@@ -284,18 +362,28 @@ export class CallRuntime {
   private conversation: ConversationController | undefined;
   /** The language this call switched to by itself (ADR-069), while it is in it. */
   private switchedTo: SpeakerLanguage | undefined;
+  /** The phone was told a language: it is told again when it comes back. */
+  private languageTold = false;
   /** The second listener's audio (language detection, ADR-068), when this call may have one. */
-  private languageDetect: { detectAudioMs(): number | undefined } | undefined;
+  private languageDetect: AttachedStt | undefined;
   private capture: SttAudioCapture | undefined;
   private readonly drainedCallbacks: (() => void)[] = [];
   private pumping = false;
   private chimePlaying = false;
   private speechBacklogFullLogged = false;
   private callerPresent = false;
+  /** Scheduler time the caller left the room, until they are back. */
+  private leftAt: number | undefined;
   private everJoined = false;
   private firstCallerFrameLogged = false;
   private firstDevice: DeviceInfoMessage | undefined;
   private lastRoute: string | undefined;
+  /** `speakerHold` while the phone plays the agent on an Android loudspeaker, else off. */
+  private speakerHold: SpeakerHold = 'off';
+  /** The hold came to nothing too often: off for the rest of the call, on every route. */
+  private holdDisabled = false;
+  /** Set while the phone is on an Android loudspeaker and VOICE_TRACE is on. */
+  private voiceTrace: VoiceTrace | undefined;
   private deviceReports = 0;
   private windowFrames = 0;
   private windowPeak = SILENCE_DBFS;
@@ -312,8 +400,10 @@ export class CallRuntime {
   private joinedAt: number | undefined;
   private gatewayReady = false;
   private openingSent = false;
+  private greetingTries = 0;
+  private greetingRetry: (() => void) | undefined;
   /**
-   * An answered ring's opening is spoken once the caller's audio is flowing (their media is up),
+   * An answered ring's opening, or the greeting, is spoken once the caller's audio is flowing (their media is up),
    * or after `OPENING_AUDIO_WAIT_MS` at most: spoken the instant they joined, its first words were
    * lost while the phone's audio came up.
    */
@@ -343,26 +433,25 @@ export class CallRuntime {
     const { minutes, scheduler } = this.options;
     if (minutes !== undefined) {
       this.timer('minutes', minutes.ms, () => void this.end(minutes.reason));
-      this.armMinuteLeft(minutes.ms);
     }
+    this.armMinuteLeft(minutes?.ms);
     this.options.onAgentAnswered?.(scheduler.now());
   }
 
   /**
    * "About one minute left." (owner, 2026-12-09): once, about a minute before the plan minutes end
-   * the call, only when they and not the daily or call cap are what ends it, and only when the call
-   * had more than a little over a minute. `minutes` is set only while billing is enforced.
+   * the call, and with `limitWarning` also before the daily or call cap does (2027-01-01), only when
+   * the call had more than a little over a minute. `minutes` is set only while billing is enforced.
    */
-  private armMinuteLeft(minutesMs: number): void {
-    if (minutesMs < MINUTE_LEFT_MIN_MINUTES_MS) return;
+  private armMinuteLeft(minutesMs = Infinity): void {
     const now = this.options.scheduler.now();
     // The cap timer runs from the call's start; the minutes from the answer.
     const capLeftMs = this.options.maxDurationMs - (now - this.startedAt);
-    if (minutesMs >= capLeftMs) return;
-    const cutoffAt = now + minutesMs;
-    this.timer('minute_left', minutesMs - MINUTE_LEFT_BEFORE_MS, () =>
-      this.minuteLeftDue(cutoffAt),
-    );
+    if (minutesMs >= capLeftMs && this.options.limitWarning !== true) return;
+    const leftMs = Math.min(minutesMs, capLeftMs);
+    if (leftMs < MINUTE_LEFT_MIN_MINUTES_MS) return;
+    const cutoffAt = now + leftMs;
+    this.timer('minute_left', leftMs - MINUTE_LEFT_BEFORE_MS, () => this.minuteLeftDue(cutoffAt));
   }
 
   /** Says the line in a quiet moment, retrying briefly; skipped if none comes in time. */
@@ -456,14 +545,19 @@ export class CallRuntime {
   private async release(reason: EndReason): Promise<void> {
     const failed = FAILURE_REASONS.has(reason);
     this.controller.abort();
+    if (this.options.greeting !== undefined && this.everJoined && !this.openingSent)
+      this.log('greeting_skipped', { reason: 'call_ended' });
+    this.holdGreeting();
     for (const cancel of this.cancelTimers.values()) cancel();
     this.cancelTimers.clear();
     this.output.length = 0;
+    this.aside = [];
     this.echo.clear();
     this.speechDetector?.close();
+    this.flushTrace();
     const episode = this.voiceEpisode.close();
     if (episode !== undefined) this.conversation?.callerVoiceEnded(episode);
-    this.conversation?.close();
+    this.conversation?.close(reason === 'hangup' || reason === 'caller_left' ? reason : undefined);
     await this.voice?.close();
     this.capture?.close();
 
@@ -489,13 +583,23 @@ export class CallRuntime {
     // One line per call, counts and durations only (OBSERVABILITY_AND_SLOS §16): no transcript.
     this.log('call_usage', { reason, ...usage, ...this.diagnostics() });
     const transcript = this.conversation?.transcript();
-    this.options.onEnded?.({ reason, failed, usage, ...(transcript && { transcript }) });
+    this.options.onEnded?.({
+      reason,
+      failed,
+      usage,
+      ...(this.leftAt !== undefined && { awayMs: this.options.scheduler.now() - this.leftAt }),
+      ...(transcript && { transcript }),
+    });
   }
 
-  /** Sends the opening turn once: gateway ready, conversation up, and the caller in the room. */
+  /**
+   * Sends the opening turn, or says the greeting, once: gateway ready, conversation up, and the
+   * caller in the room.
+   */
   private maybeSendOpening(): void {
-    const text = this.options.openingTurn;
-    if (text === undefined || this.openingSent || this.ending !== undefined) return;
+    const { openingTurn: text, greeting } = this.options;
+    if (this.openingSent || this.ending !== undefined || this.greetingRetry !== undefined) return;
+    if (text === undefined && (greeting === undefined || !this.callerPresent)) return;
     if (!this.gatewayReady || !this.everJoined || this.conversation === undefined) return;
     if (!this.openingAudioReady) {
       if (this.firstCallerFrameLogged) {
@@ -518,8 +622,31 @@ export class CallRuntime {
     this.openingWait = undefined;
     this.openingLeadIn?.();
     this.openingLeadIn = undefined;
-    this.openingSent = true;
-    this.conversation.openingTurn(text, this.options.openingLine);
+    if (text !== undefined) {
+      this.openingSent = true;
+      this.conversation.openingTurn(text, this.options.openingLine);
+      return;
+    }
+    this.greetingTries += 1;
+    const last = this.greetingTries >= GREETING_TRIES;
+    this.openingSent = this.conversation.greet(greeting?.callerName, last);
+    if (this.openingSent) return;
+    this.greetingRetry = this.options.scheduler.setTimeout(() => {
+      this.greetingRetry = undefined;
+      this.maybeSendOpening();
+    }, GREETING_RETRY_MS);
+  }
+
+  /** The phone left before the greeting was said: the wait starts again once it is back. */
+  private holdGreeting(): void {
+    if (this.options.openingTurn !== undefined || this.openingSent) return;
+    this.openingWait?.();
+    this.openingWait = undefined;
+    this.openingLeadIn?.();
+    this.openingLeadIn = undefined;
+    this.greetingRetry?.();
+    this.greetingRetry = undefined;
+    this.openingAudioReady = false;
   }
 
   /**
@@ -533,14 +660,34 @@ export class CallRuntime {
     this.maybeSendOpening();
   }
 
+  private setSpeakerHold(mode: SpeakerHold): void {
+    this.speakerHold = mode;
+    this.voiceEpisode.setSure(mode !== 'off');
+    this.voiceEpisode.setLoud(mode === 'on' && (this.options.speakerHoldLoud ?? 'off') !== 'off');
+    this.duckDetector?.setSpeechGuard(mode === 'on');
+    this.conversation?.setHold(mode);
+  }
+
   /**
    * The phone's device and audio route: logged when the route changes (repeats are skipped), the
    * first report kept for the call's usage line. Metadata only, never words.
    */
   private onDeviceInfo(info: DeviceInfoMessage): void {
+    // Before the cap on reports: that is for the log, the level always follows the phone.
+    const loudspeaker = info.platform === 'android' && info.route === 'speaker';
+    const quietDb = loudspeaker ? (this.options.speakerQuietDb ?? 0) : 0;
+    this.routeGainTarget = 10 ** (-quietDb / 20);
+    this.setSpeakerHold(
+      loudspeaker && !this.holdDisabled ? (this.options.speakerHold ?? 'off') : 'off',
+    );
+    if (!loudspeaker) this.flushTrace();
+    else if (this.options.voiceTrace === true) this.voiceTrace ??= new VoiceTrace();
     if (this.deviceReports >= MAX_DEVICE_REPORTS) return;
     this.deviceReports += 1;
-    this.firstDevice ??= info;
+    if (this.firstDevice === undefined) {
+      this.firstDevice = info;
+      this.sendMicProfile(info);
+    }
     if (info.route === this.lastRoute) return;
     this.lastRoute = info.route;
     this.log('call_route', {
@@ -549,7 +696,21 @@ export class CallRuntime {
       os: info.os,
       model: info.model,
       app_build: info.app_build,
+      ...(quietDb > 0 && { quiet_db: quietDb }),
     });
+  }
+
+  /**
+   * Tells an Android phone its microphone setup, `default` when none is set for its model. A server
+   * with no setups at all says nothing, so it never undoes another server's choice.
+   */
+  private sendMicProfile(info: DeviceInfoMessage): void {
+    const { micProfiles, transport, callId } = this.options;
+    if (info.platform !== 'android' || !micProfiles?.size) return;
+    const profile = micProfiles.get(info.model ?? '') ?? micProfiles.get('*') ?? 'default';
+    transport
+      .sendStatus({ v: 1, type: 'mic_profile', call_id: callId, profile }, { reliable: true })
+      .catch(() => undefined);
   }
 
   /** Diagnostics for the call's usage line (not part of billed usage). */
@@ -626,15 +787,27 @@ export class CallRuntime {
         this.callerPresent = true;
         this.log(this.everJoined ? 'caller_rejoined' : 'caller_joined', {
           duration_ms: this.elapsed(),
+          ...(this.leftAt !== undefined && {
+            away_ms: Math.round(this.options.scheduler.now() - this.leftAt),
+          }),
         });
+        this.leftAt = undefined;
         if (!this.everJoined) this.options.onCallerJoined?.();
-        else this.conversation?.resendFloor();
+        else {
+          this.conversation?.callerBack();
+          // The last one may have gone out while the phone was away.
+          if (this.languageTold) this.tellLanguage();
+          this.timer('caller_hears', CALL_TIMEOUTS.callerHearsMs, () => this.callerHears());
+        }
         this.everJoined = true;
         this.maybeSendOpening();
         return;
       }
       case 'caller_left':
+        this.cancel('caller_hears');
         this.callerPresent = false;
+        this.leftAt ??= this.options.scheduler.now();
+        this.holdGreeting();
         this.resetCallerStall();
         this.echo.clear();
         this.log('caller_left');
@@ -646,6 +819,7 @@ export class CallRuntime {
         return;
       case 'caller_listening':
         if (this.options.audioMode !== 'off') this.playChime();
+        if (this.cancelTimers.has('caller_hears')) this.callerHears();
         return;
       case 'caller_muted':
       case 'caller_unmuted':
@@ -686,6 +860,9 @@ export class CallRuntime {
       case 'device_info':
         this.onDeviceInfo(event.info);
         return;
+      case 'wrong_language':
+        this.languageDetect?.takeBack?.(event.language);
+        return;
       case 'caller_data_flood':
         // Not something the app does. Every call shares this process, so this one ends.
         this.options.logger.warn(
@@ -718,8 +895,14 @@ export class CallRuntime {
     this.voice?.pushCallerAudio(samples);
     this.speechDetector?.push(samples);
     const now = this.options.scheduler.now();
+    const trace = this.voiceTrace?.callerFrame({
+      peakDbfs: peak,
+      speech: this.speechDetector?.probability(),
+      output: this.paused ? 2 : this.gainTarget < 1 ? 1 : 0,
+    });
+    if (trace !== undefined) this.log('voice_trace', { ...trace });
     const wasActive = this.duckDetector?.callerActive() === true;
-    const onset = this.duckDetector?.callerFrame(now, peak);
+    const onset = this.duckDetector?.callerFrame(now, peak, this.speechDetector?.probability());
     if (onset !== undefined) {
       this.duckOnsetPeak = onset.peakDbfs;
       this.voiceEpisode.onset(now, onset.peakDbfs, onset.floorDbfs);
@@ -732,9 +915,10 @@ export class CallRuntime {
         this.duckDetector.lastFrameLoud(),
         this.speechDetector?.probability(),
       );
-      if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
+      // The pause first: ended on the same frame (the episode cap), it must still see its end.
       const sustained = this.voiceEpisode.sustained();
       if (sustained !== undefined) this.conversation?.callerVoiceSustained(sustained);
+      if (ended !== undefined) this.conversation?.callerVoiceEnded(ended);
       if (wasActive && !this.duckDetector.callerActive()) this.conversation?.callerQuiet();
     }
     if (this.options.audioMode === 'echo' && !this.chimePlaying) {
@@ -779,6 +963,16 @@ export class CallRuntime {
       ...(this.capture && { capture: this.capture }),
       stt: voice.stt,
       tts: voice.tts,
+      ...(this.options.englishTts !== undefined && {
+        fallback: {
+          ...this.options.englishTts,
+          onFailed: () => {
+            const language = this.options.language ?? 'en';
+            this.log('lang_voice_lost', { language });
+            conversation.leaveLanguage(language, 'en', 'voice_failed');
+          },
+        },
+      }),
       scheduler,
       logger,
       onUserSpeechStarted: () => {
@@ -817,6 +1011,16 @@ export class CallRuntime {
         void this.end(this.keyRefused(error.code, which) ?? 'voice_failed');
       },
     });
+    const holdSecond = this.options.speakerHoldSecond ?? 'off';
+    const { holdLineTts } = this.options;
+    if (holdLineTts !== undefined) {
+      this.holdLine = new HoldLine({
+        tts: holdLineTts,
+        scheduler,
+        signal: this.controller.signal,
+        onFailed: (reason) => this.log('hold_line_failed', { reason_code: reason }),
+      });
+    }
     const conversation = new ConversationController({
       callId,
       turnIdPrefix: callId.replace(/^call_/, 'turn_'),
@@ -837,11 +1041,25 @@ export class CallRuntime {
         void this.end('agent_unavailable');
       },
       onAgentHangup: () => void this.end('agent_hangup'),
+      onHoldDisabled: () => {
+        this.holdDisabled = true;
+        this.setSpeakerHold('off');
+      },
+      holdSecond,
+      holdLoud: this.options.speakerHoldLoud ?? 'off',
+      holdLine: this.holdLine !== undefined,
+      approvalFacts: this.options.approvalFacts === true,
       onAgentAnswered: () => this.agentAnswered(),
       ...(this.options.agentName !== undefined && { agentName: this.options.agentName }),
       ...(this.options.language !== undefined && { language: this.options.language }),
       presenceCues: this.options.presenceCues === true,
       acknowledge: this.options.acknowledge === true,
+      ...(this.options.ackAfterMs !== undefined && { ackAfterMs: this.options.ackAfterMs }),
+      longWaitLines: this.options.longWaitLines === true,
+      ...(this.options.workReach !== undefined && { workReach: this.options.workReach }),
+      heardLine: this.options.heardLine === true,
+      sharedAgent: this.options.sharedAgent === true,
+      callerPresent: () => this.callerPresent,
       shortTurnHoldMs: this.options.shortTurnHoldMs,
       speech: {
         begin: (committedAt) => pipeline.beginSpeech(committedAt),
@@ -852,9 +1070,16 @@ export class CallRuntime {
         duck: () => this.duckOutput(),
         pause: () => this.pauseOutput(),
         resume: () => this.resumeOutput(),
+        prepareHoldLine: (language, text) => this.holdLine?.prepare(language, text),
+        sayInHold: (language) => this.sayInHold(language),
         unduck: (falseOnset) => this.unduckOutput(falseOnset),
         duckSnapshot: () => this.duckDetector?.snapshot(this.options.scheduler.now()),
         callerActive: () => this.duckDetector?.callerActive() === true,
+        callerLoudAt: () => this.duckDetector?.lastLoudAt(),
+        callerSpeechMs: (since, minProb) =>
+          this.speechDetector?.probability() === undefined
+            ? undefined
+            : this.duckDetector?.speechMsSince(since, minProb),
         callerVoiceMs: () => this.voiceEpisode.voiceMs(),
         hearingBackAt: () => pipeline.hearingBackAt(),
         playedMs: (id) => pipeline.playedMs(id),
@@ -866,17 +1091,23 @@ export class CallRuntime {
     });
     this.voice = pipeline;
     this.conversation = conversation;
+    conversation.setHold(this.speakerHold);
     this.languageDetect = voice.stt.attachCall?.({
       callId,
       agentAudible: () => conversation.agentIsAudible(),
       ...(this.options.ttsForLanguage !== undefined && {
         onLanguage: (language: SpeakerLanguage) =>
           this.switchLanguage(language, conversation, pipeline),
-        undoLanguage: () => this.undoLanguage(conversation, pipeline),
+        undoLanguage: (tapped: boolean) => this.undoLanguage(conversation, pipeline, tapped),
         ownVoice: (text: string) => conversation.isOwnVoice(text),
+      }),
+      ...(holdSecond !== 'off' && {
+        besideHeard: (event) => conversation.secondHeard(event),
+        besideGone: () => conversation.secondGone(),
       }),
     });
     this.duckDetector = new DuckDetector();
+    this.duckDetector.setSpeechGuard(this.speakerHold === 'on');
     this.speechDetector = this.options.speechDetector?.({
       onError: (error) =>
         logger.warn(
@@ -936,20 +1167,41 @@ export class CallRuntime {
     if (tts === undefined) throw new Error('no voice for the language');
     pipeline.replaceTts(tts, () => {
       this.switchedTo = undefined;
+      this.tellLanguage();
       this.log('lang_switch_rolled_back', { language, reason_code: 'voice' });
       conversation.leaveLanguage(language, this.options.language ?? 'en', 'voice_failed');
     });
     conversation.setLanguage(language);
     this.switchedTo = language;
+    this.tellLanguage();
+  }
+
+  /** The phone shows the language the call changed to by itself, with a way to take it back. */
+  private tellLanguage(): void {
+    const { callId, transport } = this.options;
+    const language = this.switchedTo ?? this.options.language ?? 'en';
+    const switched = this.switchedTo !== undefined;
+    this.languageTold = true;
+    transport
+      .sendStatus(
+        { v: 1, type: 'language', call_id: callId, language, switched },
+        { reliable: true },
+      )
+      .catch(() => undefined);
   }
 
   /** The switch was wrong (ADR-069): the first lines and voice again. False when neither is away. */
-  private undoLanguage(conversation: ConversationController, pipeline: VoicePipeline): boolean {
+  private undoLanguage(
+    conversation: ConversationController,
+    pipeline: VoicePipeline,
+    tapped: boolean,
+  ): boolean {
     const from = this.switchedTo;
     if (from === undefined || this.ending !== undefined) return false;
     this.switchedTo = undefined;
+    this.tellLanguage();
     pipeline.undoReplaceTts();
-    conversation.leaveLanguage(from, this.options.language ?? 'en', 'undone');
+    conversation.leaveLanguage(from, this.options.language ?? 'en', tapped ? 'tapped' : 'undone');
     return true;
   }
 
@@ -1093,12 +1345,13 @@ export class CallRuntime {
     this.pumping = true;
     try {
       let item: QueuedFrame | undefined;
-      while (
-        this.ending === undefined &&
-        !this.paused &&
-        (item = this.output.shift()) !== undefined
-      ) {
-        if (item.frame !== undefined) {
+      while (this.ending === undefined && (item = this.nextItem()) !== undefined) {
+        if (item.aside === true) {
+          this.asideSent = true;
+          await this.options.transport.publishFrame(this.withGain(item.frame!));
+          this.duckDetector?.agentFrame(this.options.scheduler.now());
+          this.voiceTrace?.agentFrame();
+        } else if (item.frame !== undefined) {
           const epoch = this.duckEpoch;
           this.inFlight = item.frame;
           await this.options.transport.publishFrame(this.withGain(item.frame));
@@ -1126,6 +1379,13 @@ export class CallRuntime {
     }
   }
 
+  /** In a voice pause only Twring's short line plays: the answer waits in the queue. */
+  private nextItem(): QueuedFrame | undefined {
+    if (!this.paused) return this.output.shift();
+    const frame = this.aside.shift();
+    return frame === undefined ? undefined : { frame, aside: true };
+  }
+
   /** Outgoing speech at the current gain, stepping toward the target (down at once, up ramped). */
   private withGain(frame: Int16Array): Int16Array {
     const from = this.gain;
@@ -1134,7 +1394,10 @@ export class CallRuntime {
         ? Math.min(this.gainTarget, from + (1 - this.rampFrom) / UNDUCK_RAMP_FRAMES)
         : this.gainTarget;
     this.gain = to;
-    return applyGain(frame, from, to);
+    // The route's level changes across one frame: a ramp of 20 ms, no click.
+    const routeFrom = this.routeGain;
+    this.routeGain = this.routeGainTarget;
+    return applyGain(frame, from * routeFrom, to * this.routeGain);
   }
 
   private agentFramePublished(frame: Int16Array): void {
@@ -1142,6 +1405,7 @@ export class CallRuntime {
     if (detector === undefined) return;
     const now = this.options.scheduler.now();
     detector.agentFrame(now);
+    this.voiceTrace?.agentFrame();
     this.recentFrames.push({ frame, at: now });
     while (this.recentFrames.length > DUCK_REPLAY_MS / FRAME_MS) this.recentFrames.shift();
   }
@@ -1195,12 +1459,34 @@ export class CallRuntime {
     this.output.unshift(...replay.map(({ frame }) => ({ frame })));
   }
 
+  /**
+   * Says the short line in a voice pause, softer than the answer. Returns how long it is, or
+   * undefined when there is nothing to say it in or with.
+   */
+  private sayInHold(language: SpeakerLanguage): number | undefined {
+    const frames = this.holdLine?.frames(language);
+    if (!this.paused || frames === undefined) return undefined;
+    this.aside = frames.map((frame) => applyGain(frame, HOLD_LINE_GAIN, HOLD_LINE_GAIN));
+    void this.pump();
+    return frames.length * FRAME_MS;
+  }
+
+  /** The line stops with the pause: what the transport still holds of it is dropped. */
+  private stopAside(): void {
+    if (this.aside.length === 0 && !this.asideSent) return;
+    this.aside = [];
+    this.asideSent = false;
+    this.options.transport.clearOutput();
+  }
+
   /** The pause came to nothing: playout goes on where it stopped, ramped up from silence. */
   private resumeOutput(): void {
     if (!this.paused) return;
+    this.stopAside();
     this.paused = false;
     this.gain = 0;
     this.gainTarget = 1;
+    this.duckDetector?.keepArmed(this.options.scheduler.now());
     this.rampFrom = 0;
     void this.pump();
   }
@@ -1218,6 +1504,8 @@ export class CallRuntime {
   /** Speech stopped (cut, superseded, voice lost): the next speech starts at full volume. */
   private resetDuck(): void {
     this.paused = false;
+    this.aside = [];
+    this.asideSent = false;
     this.gain = 1;
     this.gainTarget = 1;
     this.rampFrom = DUCK_GAIN;
@@ -1226,6 +1514,11 @@ export class CallRuntime {
     this.duckEpoch += 1;
     this.duckOnsetPeak = undefined;
     this.duckDetector?.setFrozen(false);
+  }
+
+  private callerHears(): void {
+    this.cancel('caller_hears');
+    this.conversation?.callerHears();
   }
 
   private timer(name: string, ms: number, callback: () => void): void {
@@ -1276,6 +1569,12 @@ export class CallRuntime {
         silent_ms: Math.round(now - this.callerSilentSince),
       });
     }
+  }
+
+  private flushTrace(): void {
+    const rest = this.voiceTrace?.flush();
+    this.voiceTrace = undefined;
+    if (rest !== undefined) this.log('voice_trace', { ...rest });
   }
 
   private log(event: string, fields: Record<string, unknown> = {}): void {

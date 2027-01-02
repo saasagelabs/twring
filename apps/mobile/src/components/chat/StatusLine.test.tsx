@@ -8,15 +8,7 @@ vi.mock('react-native', () => ({
   Pressable: 'Pressable',
 }));
 vi.mock('@/theme/fonts', () => ({ font: { mono: 'mono' } }));
-vi.mock('react-native-reanimated', () => ({
-  default: { View: 'Animated.View' },
-  useAnimatedStyle: () => ({}),
-  useReducedMotion: () => false,
-  useSharedValue: (v: number) => ({ value: v }),
-  withDelay: () => 0,
-  withRepeat: () => 0,
-  withTiming: () => 0,
-}));
+vi.mock('@/components/WorkingOrb', () => ({ WorkingOrb: 'WorkingOrb' }));
 vi.mock('@/theme/tokens', () => ({
   radius: { pill: 999 },
   usePalette: () => ({ accent: 'a', danger: 'd', textTertiary: 't', textSecondary: 's' }),
@@ -55,6 +47,21 @@ it('the working line still keeps to one line', () => {
   expect(working.props.numberOfLines).toBe(1);
 });
 
+it('the globe turns only while the agent works, not while it waits for the person', () => {
+  const globes = (spoken?: string) =>
+    JSON.stringify(
+      StatusLine({
+        name: 'Hermes',
+        content: { kind: 'working', text: 'x', spoken },
+        onStop: vi.fn(),
+        onRetry: vi.fn(),
+        onDelete: vi.fn(),
+      }),
+    ).includes('WorkingOrb');
+  expect(globes()).toBe(true);
+  expect(globes('Hermes is waiting for your answer')).toBe(false);
+});
+
 it('Stop sits right after the working words, with a full touch target', () => {
   const onStop = vi.fn();
   const line = StatusLine({
@@ -78,8 +85,9 @@ it('Stop sits right after the working words, with a full touch target', () => {
     )
     .filter((part) => isValidElement<Any>(part));
   const at = parts.findIndex((part) => part.props.accessibilityLabel === 'Stop');
-  // Words, dots, Stop: nothing between them that could push Stop to the other side.
+  // Orb, words, Stop: nothing between them that could push Stop to the other side.
   expect(parts.slice(at - 2, at).some((part) => part.props.style?.flex)).toBe(false);
+  expect(parts.slice(at - 2, at).map((part) => part.type)).toEqual(['WorkingOrb', 'Text']);
   expect(parts[at].props.style?.minHeight).toBeGreaterThanOrEqual(48);
   parts[at].props.onPress?.();
   expect(onStop).toHaveBeenCalledOnce();

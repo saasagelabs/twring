@@ -1,4 +1,4 @@
-import type { ApprovalAction, FileMimeType } from '@twring/contracts';
+import type { ApprovalAction, FileMimeType, TaskState } from '@twring/contracts';
 import type { LocalFile } from './turn-files';
 
 /**
@@ -11,6 +11,8 @@ export type LocalAgentEvent =
   | { type: 'tool.start'; id: string; name: string; label?: string }
   | { type: 'tool.end'; id: string; status: 'success' | 'error' | 'cancelled' }
   | { type: 'activity'; label: string }
+  /** A job the agent wrote down in its reply (the work line, ADR-084). */
+  | { type: 'task'; name: string; state: TaskState; text: string }
   | { type: 'file'; name: string; mimeType: FileMimeType; data: Uint8Array }
   | {
       type: 'approval.required';
@@ -27,6 +29,8 @@ export interface LocalTurnOptions {
   files?: LocalFile[];
   /** The owner's app can open a request too long for its card and read all of it (ADR-065). */
   approvalDetail?: boolean;
+  /** A private chat's turn: nothing of it may reach Twring, so the agent is told of no work list. */
+  sealed?: boolean;
 }
 
 /**

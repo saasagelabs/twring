@@ -40,6 +40,15 @@ MAX_APPROVAL_DESCRIPTION = 200
 #: (`connector.ready`), this computer (`connector.hello`) and, in a typed turn, the owner's app
 #: (`app_features`) all say this. Its limits are in UTF-16 units and in UTF-8 bytes.
 APPROVAL_DETAIL = "approval_detail"
+#: Word and Excel files (packages/contracts/src/files.ts): said, or Twring never sends one here.
+OFFICE_FILES = "office_files"
+#: A question with fixed answers as a card (packages/contracts/src/choices.ts), said by all three too.
+CHOICES = "choices"
+#: This plugin says `busy` in session.ready, so Twring may give it the jobs a call left open
+#: (packages/contracts/src/tasks.ts).
+AFTER_CALL_JOBS = "after_call_jobs"
+MAX_CHOICE_QUESTION, MAX_CHOICE_LABEL, MAX_CHOICE_OPTIONS = 500, 80, 10
+CHOICE_EXPIRES_MIN_S, CHOICE_EXPIRES_MAX_S = 10, 1800
 MAX_APPROVAL_DETAIL, MAX_APPROVAL_DETAIL_BYTES = 20_000, 48_000
 #: Largest event Twring takes in a turn, as sent, and room in it for all but an approval's `detail`.
 MAX_EVENT_BYTES, EVENT_REST_BYTES = 64 * 1024, 3072
@@ -49,6 +58,14 @@ READ_ALL_FIRST = "Read all of it before you answer."
 MAX_KEPT_REPLY = 20_000
 #: Commands Twring may deliver while another turn runs (`delivery: "control"` on `user.turn`).
 CONTROL_COMMANDS = ("stop", "approve", "deny", "status")
+#: Twring's limits for the commands its chat offers after "/" (`commands` in `connector.hello`).
+MAX_COMMAND_DESCRIPTION = 80
+#: The only commands offered, in this order, each if this Hermes has it. Any other, such as one that
+#: restarts Hermes or changes its approvals, works as before when typed.
+_COMMANDS_OFFERED = (
+    "new", "stop", "status", "help", "model", "resume", "sessions", "retry", "compress", "usage", "reasoning",
+    "title", "queue",
+)
 #: How long an approval card may say it waits (`expires_in_s` in packages/contracts/src/agent.ts).
 APPROVAL_EXPIRES_MIN_S, APPROVAL_EXPIRES_MAX_S = 10, 600
 
@@ -62,17 +79,35 @@ RESTART_RETRY_S = 0.5
 PAIRING_HEADER = "x-twring-pairing"
 
 
-def connector_hello(version: str) -> dict[str, Any]:
+def connector_hello(version: str, commands: list[dict[str, str]] | None = None) -> dict[str, Any]:
     """The first frame on the relay socket."""
-    return {
+    hello = {
         "type": "connector.hello",
         "protocol": RELAY_PROTOCOL,
         "agent_protocol": AGENT_PROTOCOL,
         "agents": [{"id": AGENT_ID, "label": AGENT_LABEL, "kind": AGENT_KIND}],
         "version": version,
-        "features": [APPROVAL_DETAIL],
+        "features": [APPROVAL_DETAIL, OFFICE_FILES, CHOICES, AFTER_CALL_JOBS],
         "control_commands": list(CONTROL_COMMANDS),
     }
+    if commands:
+        hello["commands"] = commands
+    return hello
+
+
+def command_list(registry: Any) -> list[dict[str, str]]:
+    """The commands of this Hermes that Twring offers in its chat."""
+    found: dict[str, str] = {}
+    for command in registry:
+        name = getattr(command, "name", None)
+        if name not in _COMMANDS_OFFERED or getattr(command, "cli_only", False):
+            continue
+        words = no_em_dashes(" ".join(str(getattr(command, "description", "") or "").split()))
+        limit = MAX_COMMAND_DESCRIPTION
+        while _js_len(_cut(words, limit)) > MAX_COMMAND_DESCRIPTION:
+            limit -= 1
+        found.setdefault(name, _cut(words, limit))
+    return [{"name": name, "description": found[name]} for name in _COMMANDS_OFFERED if name in found]
 
 
 def says(features: Any, feature: str) -> bool:
@@ -89,10 +124,11 @@ def control_command(message: dict[str, Any]) -> str | None:
     return word[1:] if word.startswith("/") and word[1:] in CONTROL_COMMANDS else None
 
 
-def session_ready(tools: bool = False) -> dict[str, Any]:
+def session_ready(tools: bool = False, busy: bool = False) -> dict[str, Any]:
     """The answer to a channel's `session.hello`. Hermes runs its own tools; `tools` says only
-    whether the plugin reports when one starts and ends (Hermes's tool hooks are registered)."""
-    return {
+    whether the plugin reports when one starts and ends (Hermes's tool hooks are registered).
+    `busy` says Hermes still works on an earlier turn, and is left out otherwise (ADR-084)."""
+    ready: dict[str, Any] = {
         "type": "session.ready",
         "protocol": AGENT_PROTOCOL,
         "capabilities": {
@@ -103,6 +139,9 @@ def session_ready(tools: bool = False) -> dict[str, Any]:
             "approvals": True,
         },
     }
+    if busy:
+        ready["busy"] = True
+    return ready
 
 
 #: Twring's limits for tool events (tool.start / tool.end).
@@ -152,6 +191,7 @@ class TurnState:
         self.turn_id = turn_id
         self.surface = surface
         self.takes_detail = False  # the owner's app can show a request too long for its card
+        self.takes_choices = False  # the owner's app can show a question with fixed answers
         self.reply = ReplyStream()
         self._seq = 0
         self._message_id: str | None = None
@@ -162,7 +202,9 @@ class TurnState:
         self.arrival = 0  # its place among the turns and channels that came to the plugin
         self.asked_on: str | None = None  # the call, or typed message, it came on
         self.worked = False  # Hermes ran a tool, sent a file or had other work going while it was open
+        self.came_at: float | None = None  # when it came to the plugin (loop time)
         self.hung_up_at: float | None = None  # when the owner hung up on it (loop time)
+        self.waited = False  # the caller had waited long without a word when they hung up
 
     def event(self, event_type: str, /, **fields: Any) -> dict[str, Any]:
         """One event for this turn; `fields` may include Twring's own `kind` (activity events)."""
@@ -361,6 +403,7 @@ def _js_len(text: str) -> int:
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
+_TURN_CHOICE_ID = re.compile(r"\S{1,128}")
 _COMMAND_WORD = re.compile(r"[^\s'\"`;|&()<>,]{4,}")
 #: In a path, an address, a number, a setting: what a command says and a plain reason does not.
 _NOT_PLAIN = re.compile(r"[\d/\\.=@:$~]")
@@ -435,6 +478,34 @@ def typed_approval_required(
         return None
     summary = approval_summary(command, description)
     return turn.event("approval.required", **fields, description=summary, detail=detail)
+
+
+def choice_required(
+    turn: TurnState, choice_id: str, question: str, choices: list[str], *, multiple: bool, expires_in_s: float
+) -> dict[str, Any] | None:
+    """The card of a question with fixed answers. None when any part of it does not fit: a cut label
+    could be mistaken for another, so Hermes then asks in text. The owner may always answer in their
+    own words, as Hermes allows. `expires_in_s` of 0 or less is Hermes's "no limit"."""
+    labels = [str(choice).strip() for choice in choices]
+    if not 2 <= len(labels) <= MAX_CHOICE_OPTIONS or len({" ".join(label.split()).lower() for label in labels}) < len(labels):
+        return None
+    if any(not label or len(label.splitlines()) != 1 or _js_len(label) > MAX_CHOICE_LABEL for label in labels):
+        return None
+    question = question.strip()
+    if not question or _js_len(question) > MAX_CHOICE_QUESTION or not _TURN_CHOICE_ID.fullmatch(choice_id):
+        return None
+    if 0 < expires_in_s < CHOICE_EXPIRES_MIN_S:
+        return None
+    wait = CHOICE_EXPIRES_MAX_S if expires_in_s <= 0 else min(CHOICE_EXPIRES_MAX_S, int(expires_in_s))
+    return turn.event(
+        "choice.required",
+        choice_id=choice_id,
+        question=question,
+        options=[{"id": f"o{index}", "label": label} for index, label in enumerate(labels)],
+        **({"multiple": True} if multiple else {}),
+        other=True,
+        expires_in_s=wait,
+    )
 
 
 def approval_choice(decision: str) -> str:

@@ -57,7 +57,29 @@ it('a tap on a face calls that agent', () => {
   expect(onCall).toHaveBeenCalledExactlyOnceWith(AGENTS[1]);
 });
 
-it('says only what the list is for when nobody can be called now', () => {
+it('with nobody online it shows who is offline, and a tap opens that agent, never a call', () => {
+  const onOffline = vi.fn();
+  for (const fontScale of [1, 1.5]) {
+    onOffline.mockClear();
+    screen.fontScale = fontScale;
+    const tree = show({ agents: [], offline: AGENTS, onOffline });
+    expect(words(tree)).toContain('Your agents are offline');
+    expect(words(tree)).toContain('Tap one to see what to do.');
+    expect(tree.some((e) => e.type === 'Icon')).toBe(false);
+    const faces = tree.filter((e) => e.type === 'Pressable' || e.type === 'ListRow');
+    expect(faces.map((e) => e.props.accessibilityLabel)).toEqual([
+      'Hermes, offline',
+      'Codex, offline',
+      'Claude Code, offline',
+    ]);
+    expect(faces[0]?.props.accessibilityHint).toBe('Opens this agent');
+    (faces[0]?.props.onPress as () => void)();
+    expect(onOffline).toHaveBeenCalledExactlyOnceWith(AGENTS[0]);
+  }
+  expect(onCall).not.toHaveBeenCalled();
+});
+
+it('says only what the list is for when there is no agent to show', () => {
   const tree = show({ agents: [] });
   expect(words(tree)).toEqual(['No recent calls', 'Your calls and missed calls show up here.']);
   expect(tree.some((e) => e.type === 'PrimaryButton')).toBe(false);

@@ -2,27 +2,32 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   addWordsInputSchema,
+  connectorTaskUpsertSchema,
+  MAX_OPEN_TASKS_PER_AGENT,
+  MAX_TASK_NOTE_CHARS,
+  MAX_TASK_TITLE_CHARS,
   checkRepliesInputSchema,
   messageMeInputSchema,
   ringMeInputSchema,
   twringStatusInputSchema,
   mcpClientIdSchema,
   stripHangupMarkers,
+  type MessageRing,
 } from '@twring/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AuthError, type McpIdentity } from '../auth';
 import { FixedWindowLimiter } from '../rate-limit';
 import { ownerUnavailable, type RingRefusal, type RingService } from '../ring/service';
-import type { ThreadService } from '../threads/service';
+import { ThreadServiceError, type ThreadService } from '../threads/service';
 import type { SqliteThreadStore } from '../threads/store';
 import type { FileService } from '../files/service';
 import { fetchAgentFile } from '../files/fetch-agent-file';
-import { sniffFile } from '../files/sniff';
 import { RecordLimitError } from '../store/record-limits';
 import type { AgentRepository } from '../store/repositories';
 import { addAgentWords } from '../agents/words';
 import { ConnectedAppBlocked, type McpContacts } from './contacts';
 import { withQuote } from '../threads/quote';
+import { taskKeyFor } from './task-key';
 
 type RpcId = string | number | null;
 const rpcSchema = z.object({
@@ -32,6 +37,8 @@ const rpcSchema = z.object({
   params: z.unknown().optional(),
 });
 const versions = new Set(['2025-03-26', '2025-06-18', '2025-11-25']);
+const URGENCY_DESCRIPTION =
+  "Leave it out for an ordinary notification. normal makes no sound: use it for news that can wait. Use soon only if waiting would cost the owner something: it rings later if they have not seen it. Use urgent only if it can't wait at all: it rings now. Both share the limit of 6 rings per hour.";
 const schemas = {
   ring_me: {
     type: 'object',
@@ -55,6 +62,11 @@ const schemas = {
           required: ['url'],
           additionalProperties: false,
         },
+      },
+      urgency: {
+        type: 'string',
+        enum: ['normal', 'soon', 'urgent'],
+        description: URGENCY_DESCRIPTION,
       },
     },
     anyOf: [
@@ -80,6 +92,37 @@ const schemas = {
       },
     },
     required: ['words'],
+    additionalProperties: false,
+  },
+  note_work: {
+    type: 'object',
+    properties: {
+      title: {
+        type: 'string',
+        minLength: 1,
+        maxLength: MAX_TASK_TITLE_CHARS,
+        description: 'What the owner asked for, in their words. Needed for a new job.',
+      },
+      state: {
+        type: 'string',
+        enum: ['working', 'needs_you', 'done', 'stopped'],
+        description:
+          'working when you leave it out on a new job. needs_you: it waits for the owner. stopped: you ended it without finishing.',
+      },
+      name: {
+        type: 'string',
+        minLength: 1,
+        maxLength: MAX_TASK_TITLE_CHARS,
+        description:
+          'Your own short name for the job. Use the same one for every update. Without it the title is the name.',
+      },
+      note: {
+        type: 'string',
+        maxLength: MAX_TASK_NOTE_CHARS,
+        description: 'One short line: the result, or what you need.',
+      },
+    },
+    anyOf: [{ required: ['title'] }, { required: ['name'] }],
     additionalProperties: false,
   },
 } as const;
@@ -139,7 +182,37 @@ export const mcpTools = [
       openWorldHint: false,
     },
   },
+  {
+    name: 'note_work',
+    title: 'Keep the work list',
+    description:
+      "Use when the owner asks for work that goes on after this reply: one call per job, and again with the same name when its state changes. It shows on the work list in their Twring app. It sends no message and does not ring, and it is never the owner's approval.",
+    inputSchema: schemas.note_work,
+    annotations: {
+      title: 'Keep the work list',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
 ] as const;
+
+/** The limits and the cleaning of the computers' work list (ADR-064), with names in place of keys. */
+const { title, state, note } = connectorTaskUpsertSchema.shape;
+const noteWorkInputSchema = z
+  .object({ title, state, name: title, note })
+  .strict()
+  .refine((job) => job.title !== undefined || job.name !== undefined);
+const NOTE_WORK_INVALID = `Not saved: give a title or a name, each 1 to ${MAX_TASK_TITLE_CHARS} characters, a note of at most ${MAX_TASK_NOTE_CHARS}, and a state of working, needs_you, done or stopped.`;
+/** Why a job was not saved, in words for the agent. Any other failure is a fault of the server. */
+const NOTE_WORK_REFUSALS: Partial<Record<ThreadServiceError['code'], string>> = {
+  private_thread:
+    'Not saved: the owner made this chat private, so Twring keeps no work list for it.',
+  tasks_full: `Not saved: ${MAX_OPEN_TASKS_PER_AGENT} jobs are open already. Mark finished ones done or stopped first.`,
+  task_not_found: 'Not saved: that job is not on the list. Call again with its title.',
+  agent_not_found: 'Not saved: this AI app is no longer connected to Twring.',
+};
 
 const refusal: Record<RingRefusal, string> = {
   agent_not_saved: 'This AI app is no longer connected. Use message_me instead.',
@@ -151,6 +224,13 @@ const refusal: Record<RingRefusal, string> = {
     "The owner has no voice minutes left, so the phone won't ring. Use message_me instead.",
   ring_pending: 'The phone is already ringing. Use message_me instead.',
   ring_rate_limited: 'The ring limit of 6 per hour was reached. Use message_me instead.',
+};
+/** What `message_me` with an urgency did to the phone (ADR-073). */
+const MESSAGE_RING_TEXT: Record<MessageRing, string> = {
+  now: 'Sent. Their phone is ringing. Do not ring again for this.',
+  later:
+    'Sent. Their phone rings once later if they have not seen it and rings are allowed then. Do not ring again for this.',
+  no: 'Sent. Their phone did not ring; the message is in their chat. Do not ring for this.',
 };
 /** `ring_me` while the owner is on another call: the ring is held (ADR-063). */
 const HELD_RING_TEXT =
@@ -177,6 +257,8 @@ export interface McpRoutesOptions {
   threads: ThreadService;
   threadStore: SqliteThreadStore;
   ring: RingService;
+  /** `WORK_LINE_ENABLED`: whether apps are offered `note_work` (ADR-084). */
+  workList: boolean;
   files?: FileService;
   fileFetchEnv?: 'development' | 'staging' | 'production';
   fetchFile?: typeof fetchAgentFile;
@@ -186,6 +268,7 @@ export interface McpRoutesOptions {
 
 export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOptions): void {
   registerMcpMetadata(app, options.publicUrl, options.supabaseUrl);
+  const tools = mcpTools.filter((tool) => tool.name !== 'note_work' || options.workList);
   const requestLimit = new FixedWindowLimiter(120, 60_000);
   const contactMessages = new FixedWindowLimiter(30, 60_000);
   const userMessages = new FixedWindowLimiter(60, 60_000);
@@ -275,11 +358,14 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
           capabilities: { tools: {} },
           serverInfo: { name: 'twring', title: 'Twring', version: '0.0.0' },
           instructions:
-            'Ring the owner when attention is needed now. Message them for updates or files, then check replies later. A ring opens this chat when answered.',
+            'Ring the owner when attention is needed now. Message them for updates or files, then check replies later. A ring opens this chat when answered.' +
+            (options.workList
+              ? ' Note work that goes on after your reply with note_work, and keep its state true.'
+              : ''),
         });
       }
       if (rpc.method === 'ping') return rpcResult(rpc.id ?? null, {});
-      if (rpc.method === 'tools/list') return rpcResult(rpc.id ?? null, { tools: mcpTools });
+      if (rpc.method === 'tools/list') return rpcResult(rpc.id ?? null, { tools });
       if (rpc.method !== 'tools/call') return fail(-32601, 'Method not found');
       const call = z
         .object({ name: z.string(), arguments: z.unknown().optional() })
@@ -287,7 +373,7 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
       if (!call.success) return fail(-32602, 'Invalid params');
       const args = call.data.arguments ?? {};
       const name = call.data.name;
-      const loggedTool = mcpTools.some((tool) => tool.name === name) ? name : 'unknown';
+      const loggedTool = tools.some((tool) => tool.name === name) ? name : 'unknown';
       const logTool = (outcome: string) =>
         request.log.info(
           { event: 'mcp_tool', client_id: identity.clientId, tool: loggedTool, outcome },
@@ -361,6 +447,7 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
         const fileIds: string[] = [];
         for (const [index, file] of (input.data.files ?? []).entries()) {
           const name = file.name || `file ${index + 1}`;
+          let why = '';
           try {
             if (!options.files) throw new Error('Files are unavailable');
             const fetched = await (options.fetchFile ?? fetchAgentFile)(
@@ -368,8 +455,11 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
               AbortSignal.timeout(20_000),
               { env: options.fileFetchEnv ?? 'production' },
             );
-            const type = sniffFile(fetched.bytes, fetched.contentType, name);
-            if (!type) throw new Error('Unsupported file type');
+            const { type, refusal } = options.files.check(fetched.bytes, fetched.contentType, name);
+            if (refusal !== undefined) {
+              why = ` ${refusal}`;
+              throw new Error('Unsupported file type');
+            }
             const saved = await options.files.upload({
               userId: identity.id,
               agentId: agent.id,
@@ -383,19 +473,26 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
             });
             fileIds.push(saved.file.id);
           } catch {
-            output = result(`Could not attach ${name}.`, { isError: true });
+            output = result(`Could not attach ${name}.${why}`, { isError: true });
             logTool('file_error');
             return rpcResult(rpc.id ?? null, output);
           }
         }
-        await options.threads.deliverResult(identity.id, agent.id, {
+        const { urgency } = input.data;
+        const sent = await options.threads.deliverResult(identity.id, agent.id, {
           text: input.data.text ?? '',
+          ...(urgency !== undefined && { urgency }),
           origin: 'agent',
           idempotencyKey: key,
           ...(fileIds.length && { fileIds }),
           target: { agentName: agent.name },
         });
-        output = result('Sent.');
+        // A normal one was never meant to ring.
+        output = result(
+          urgency === undefined || urgency === 'normal' || sent.ring === undefined
+            ? 'Sent.'
+            : MESSAGE_RING_TEXT[sent.ring],
+        );
       } else if (name === 'check_replies' || name === 'twring_status') {
         const input =
           name === 'check_replies'
@@ -480,6 +577,31 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
             ? ` The list is full (40 words); not added: ${added.notAdded.join(', ')}. The owner can remove words in the Twring app.`
             : '';
           output = result(`From now on, Twring will listen for: ${added.words.join(', ')}.${full}`);
+        }
+      } else if (name === 'note_work' && options.workList) {
+        const input = noteWorkInputSchema.safeParse(args);
+        if (!input.success) {
+          logTool('invalid_params');
+          return rpcResult(rpc.id, result(NOTE_WORK_INVALID, { isError: true }));
+        }
+        const { name: called, ...job } = input.data;
+        try {
+          const saved = await options.threads.saveTask(identity.id, agent.id, {
+            ...job,
+            key: taskKeyFor(called ?? job.title ?? ''),
+          });
+          if (saved.removed) outcome = 'removed';
+          output = result(
+            saved.removed
+              ? 'Not saved: the owner took this off the list. Leave it off.'
+              : `Saved. The owner sees it on the work list as ${saved.state}.`,
+          );
+        } catch (cause) {
+          const why =
+            cause instanceof ThreadServiceError ? NOTE_WORK_REFUSALS[cause.code] : undefined;
+          if (why === undefined) throw cause;
+          outcome = 'refused';
+          output = result(why, { isError: true });
         }
       } else {
         logTool('unknown_tool');

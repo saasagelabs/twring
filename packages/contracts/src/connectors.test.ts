@@ -138,6 +138,28 @@ describe('per-person sessions on shared agents', () => {
       relayConnectorMessageSchema.parse({ ...hello, features: ['scoped_sessions'] }),
     ).toMatchObject({ features: ['scoped_sessions'] });
   });
+  it('connector.hello lists commands for the menu; a malformed list never refuses it (ADR-074)', () => {
+    const commands = (list: unknown) => {
+      const parsed = relayConnectorMessageSchema.parse({
+        type: 'connector.hello',
+        protocol: 'cord-relay/1',
+        agent_protocol: 'cord-agent/1',
+        agents: [{ id: 'hermes', label: 'Hermes', kind: 'command' }],
+        commands: list,
+      });
+      return parsed.type === 'connector.hello' ? parsed.commands : 'wrong';
+    };
+    const one = { name: 'help', description: 'Show help' };
+    expect(commands([one])).toEqual([one]);
+    for (const bad of [
+      'help',
+      [{ name: '/help', description: '' }],
+      [{ name: 'help' }],
+      [{ name: 'help', description: 'x'.repeat(81) }],
+      Array.from({ length: 51 }, (_, i) => ({ name: `c${i}`, description: '' })),
+    ])
+      expect(commands(bad)).toBeUndefined();
+  });
   it('connector.hello declares control commands; a malformed list counts as absent (ADR-065)', () => {
     const hello = {
       type: 'connector.hello',

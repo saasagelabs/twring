@@ -171,9 +171,9 @@ describe('Your server', () => {
     );
   });
 
-  it("shows Twring's audio line when the server uses it", () => {
+  it("says calls are not set up when the server counts on Twring's audio", () => {
     expect(labels(render(profile('member', 'twring')))).toContain(
-      "Calls on this server use Twring's audio service",
+      "Calls aren't set up on this server yet",
     );
   });
 

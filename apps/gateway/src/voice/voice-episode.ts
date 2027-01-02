@@ -1,6 +1,19 @@
 import { FRAME_MS } from '../audio/pcm';
 import type { Scheduler } from '../calls/scheduler';
-import { VOICE_CUT_GAP_MS, VOICE_CUT_MS, VOICE_SPEECH_THRESHOLD } from './duck';
+import {
+  VOICE_CUT_GAP_MS,
+  VOICE_CUT_MS,
+  VOICE_LOUD_DBFS,
+  VOICE_LOUD_MARGIN_DB,
+  VOICE_LOUD_MS,
+  VOICE_LOUD_THRESHOLD,
+  VOICE_LOUD_WINDOW_MS,
+  VOICE_SPEECH_THRESHOLD,
+  VOICE_SURE_LAG_MS,
+  VOICE_SURE_MARGIN_DB,
+  VOICE_SURE_MS,
+  VOICE_SURE_THRESHOLD,
+} from './duck';
 
 /**
  * Caller voice episodes (diagnostics only, 2026-12-05): one per stretch of the caller's voice the
@@ -37,8 +50,14 @@ export interface SustainedVoice {
   voiceMs: number;
   /** From the onset to now. */
   detectMs: number;
-  /** The speech probability on the frame that reported it, when known. */
+  /** The speech probability on the frame that reported it, when known; the highest when `sure` or `loud`. */
   speechProb?: number;
+  /** Reported early, at VOICE_SURE_MS, because the speech detector was sure (`setSure`). */
+  sure?: true;
+  /** Reported on loud scraps the speech detector was not sure of (`setLoud`). */
+  loud?: true;
+  /** The loudest frame since the onset, over the echo floor at it (with `setSure`). */
+  marginDb?: number;
 }
 
 /** Loud ms since the latest onset, and whether it can still become a voice pause. */
@@ -51,6 +70,14 @@ interface CutCandidate {
   quietMs: number;
   alive: boolean;
   reported: boolean;
+  sureReported: boolean;
+  loudReported: boolean;
+  peakDbfs: number;
+  floorDbfs: number;
+  /** The last loud frame that counted as speech. */
+  speechAt: number | undefined;
+  /** Highest speech probability up to VOICE_SURE_LAG_MS after `speechAt`. */
+  speechMax: number;
 }
 
 interface OpenEpisode {
@@ -72,6 +99,21 @@ export class VoiceEpisodeTracker {
   /** Kept after the episode ends: a duck released later asks how loud its onset got. */
   private candidate: CutCandidate | undefined;
   private sustainedNow: SustainedVoice | undefined;
+  private sure = false;
+  private loud = false;
+  /** With `setLoud`: the loud frames of the last VOICE_LOUD_WINDOW_MS, also from before an onset. */
+  private scraps: { at: number; peakDbfs: number; prob: number }[] = [];
+
+  /** Report short pieces the speech detector is sure of too (Android loudspeaker hold). */
+  setSure(on: boolean): void {
+    this.sure = on;
+  }
+
+  /** Report loud scraps of a voice too (Android loudspeaker hold, SPEAKER_HOLD_LOUD). */
+  setLoud(on: boolean): void {
+    this.loud = on;
+    this.scraps = [];
+  }
 
   /** The detector fired. A new onset while one is open extends it (and starts a new candidate). */
   onset(now: number, peakDbfs: number, floorDbfs: number): void {
@@ -82,6 +124,12 @@ export class VoiceEpisodeTracker {
       quietMs: 0,
       alive: true,
       reported: false,
+      sureReported: false,
+      loudReported: false,
+      peakDbfs,
+      floorDbfs,
+      speechAt: undefined,
+      speechMax: 0,
     };
     if (this.open !== undefined) return;
     this.open = {
@@ -110,10 +158,15 @@ export class VoiceEpisodeTracker {
     speechProb?: number,
   ): VoiceEpisodeStats | undefined {
     this.sustainedNow = undefined;
+    if (this.loud && loud) {
+      this.scraps.push({ at: now, peakDbfs, prob: speechProb ?? 0 });
+      this.scraps = this.scraps.filter(({ at }) => now - at < VOICE_LOUD_WINDOW_MS);
+    }
     const open = this.open;
     if (open === undefined) return undefined;
     const speech = speechProb === undefined ? undefined : speechProb >= VOICE_SPEECH_THRESHOLD;
-    this.cutFrame(now, loud, speech, speechProb);
+    this.cutFrame(now, peakDbfs, loud, speech, speechProb);
+    if (this.loud && loud) this.reportLoud(now);
     if (speechProb !== undefined) open.speechMax = Math.max(open.speechMax ?? 0, speechProb);
     if (loud) {
       if (speech === true) open.speechMs += FRAME_MS;
@@ -141,13 +194,18 @@ export class VoiceEpisodeTracker {
     return this.candidate?.rawLoudMs;
   }
 
-  /** Set on the frame that held the voice over the bar for VOICE_CUT_MS, once per onset. */
+  /**
+   * Set on the frame that held the voice over the bar for VOICE_CUT_MS, once per onset; with
+   * `setSure` also before that, once, on a short piece that is surely speech (`sure`); with
+   * `setLoud` also once on loud scraps, before either of them (`loud`).
+   */
   sustained(): SustainedVoice | undefined {
     return this.sustainedNow;
   }
 
   private cutFrame(
     now: number,
+    peakDbfs: number,
     loud: boolean,
     speech: boolean | undefined,
     speechProb: number | undefined,
@@ -157,22 +215,69 @@ export class VoiceEpisodeTracker {
     if (!loud) {
       c.quietMs += FRAME_MS;
       if (c.quietMs > VOICE_CUT_GAP_MS && !c.reported) c.alive = false;
+      this.reportSure(c, now, speechProb);
       return;
     }
     c.rawLoudMs += FRAME_MS;
+    c.peakDbfs = Math.max(c.peakDbfs, peakDbfs);
     // Loud but not speech (a cough, a tap): neutral. Not counted, so noise never reaches
     // VOICE_CUT_MS; not quiet either, so the VAD's lag at a word's start does not end the candidate.
     if (speech === false) return;
     c.quietMs = 0;
     c.loudMs += FRAME_MS;
+    c.speechAt = now;
     if (c.alive && !c.reported && c.loudMs >= VOICE_CUT_MS) {
       c.reported = true;
       this.sustainedNow = {
         voiceMs: c.loudMs,
         detectMs: now - c.onsetAt,
         ...(speechProb !== undefined && { speechProb: round2(speechProb) }),
+        ...(this.sure && { marginDb: round1(c.peakDbfs - c.floorDbfs) }),
       };
+      return;
     }
+    this.reportSure(c, now, speechProb);
+  }
+
+  /**
+   * The echo canceller chops a word into pieces, so gaps do not matter here: only how much speech
+   * came since the onset, how loud, and how sure the detector got.
+   */
+  private reportSure(c: CutCandidate, now: number, speechProb: number | undefined): void {
+    if (!this.sure || c.reported || c.sureReported) return;
+    if (speechProb === undefined || c.speechAt === undefined) return;
+    if (now - c.speechAt > VOICE_SURE_LAG_MS) return;
+    c.speechMax = Math.max(c.speechMax, speechProb);
+    const marginDb = c.peakDbfs - c.floorDbfs;
+    if (c.loudMs < VOICE_SURE_MS || c.speechMax < VOICE_SURE_THRESHOLD) return;
+    if (marginDb < VOICE_SURE_MARGIN_DB) return;
+    c.sureReported = true;
+    this.sustainedNow = {
+      voiceMs: c.loudMs,
+      detectMs: now - c.onsetAt,
+      speechProb: round2(c.speechMax),
+      sure: true,
+      marginDb: round1(marginDb),
+    };
+  }
+
+  /** Loud scraps since just before the onset, one of them a little like speech. */
+  private reportLoud(now: number): void {
+    const c = this.candidate;
+    if (c === undefined || c.reported || c.sureReported || c.loudReported) return;
+    const bar = Math.max(VOICE_LOUD_DBFS, c.floorDbfs + VOICE_LOUD_MARGIN_DB);
+    const scraps = this.scraps.filter(({ peakDbfs }) => peakDbfs >= bar);
+    const speechProb = Math.max(...scraps.map(({ prob }) => prob));
+    const voiceMs = scraps.length * FRAME_MS;
+    if (voiceMs < VOICE_LOUD_MS || speechProb < VOICE_LOUD_THRESHOLD) return;
+    c.loudReported = true;
+    this.sustainedNow = {
+      voiceMs,
+      detectMs: now - c.onsetAt,
+      speechProb: round2(speechProb),
+      loud: true,
+      marginDb: round1(Math.max(...scraps.map(({ peakDbfs }) => peakDbfs)) - c.floorDbfs),
+    };
   }
 
   /** Ends the open episode now (call end), if there is one. */
@@ -219,6 +324,8 @@ interface Episode {
   cutSource: 'voice' | 'stt' | undefined;
   paused: boolean;
   resumed: boolean;
+  /** SPEAKER_HOLD=shadow: `on` would have held the agent. */
+  wouldHold: boolean;
   stats: VoiceEpisodeStats | undefined;
   /** Set once the voice ended: the STT grace runs, then the line is logged. */
   cancelGrace: (() => void) | undefined;
@@ -260,6 +367,7 @@ export class CallerVoiceDiagnostics {
       cutSource: undefined,
       paused: false,
       resumed: false,
+      wouldHold: false,
       stats: undefined,
       cancelGrace: undefined,
     };
@@ -278,6 +386,11 @@ export class CallerVoiceDiagnostics {
   /** The voice paused the agent (voice pause). */
   paused(): void {
     if (this.episode !== undefined) this.episode.paused = true;
+  }
+
+  /** The loudspeaker hold would have started (shadow). */
+  wouldHold(): void {
+    if (this.episode !== undefined) this.episode.wouldHold = true;
   }
 
   /** A voice pause came to nothing: the agent went on. */
@@ -340,6 +453,7 @@ export class CallerVoiceDiagnostics {
       cut_source: episode.cutSource ?? null,
       paused: episode.paused,
       resumed: episode.resumed,
+      ...(episode.wouldHold && { would_hold: true }),
       heard,
     });
   }

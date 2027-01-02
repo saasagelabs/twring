@@ -7,8 +7,9 @@ import {
   type AgentEvent,
   type StatusMessage,
   type UserTurn,
+  agentFailureReasonSchema,
 } from '@twring/contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ManualScheduler, flushMicrotasks, recordingLogger } from '../calls/testing';
 
@@ -214,7 +215,15 @@ function setup(
   onAgentUnusable?: (code: string) => void,
   timeouts?: ConversationOptions['timeouts'],
   extra: Partial<
-    Pick<ConversationOptions, 'agentName' | 'presenceCues' | 'shortTurnHoldMs' | 'wallClock'>
+    Pick<
+      ConversationOptions,
+      | 'agentName'
+      | 'onHoldDisabled'
+      | 'presenceCues'
+      | 'sharedAgent'
+      | 'shortTurnHoldMs'
+      | 'wallClock'
+    >
   > = {},
 ) {
   const speech = new RecordingSpeech();
@@ -749,7 +758,7 @@ describe('ConversationController edge cases (verifier)', () => {
     conversation.speechState('gen_1', 'finished');
     conversation.userSpeechStarted();
     conversation.userSpeechDiscarded();
-    conversation.resendFloor();
+    conversation.callerBack();
     await flushMicrotasks();
     expect(sent).toHaveLength(count);
   });
@@ -852,8 +861,12 @@ describe('ConversationController edge cases (verifier)', () => {
 });
 
 /** A turn whose answer is playing out: `Part one ` spoken so far, the agent still answering. */
-async function speaking() {
-  const ctx = setup();
+async function speaking(
+  extra: Partial<
+    Pick<ConversationOptions, 'onHoldDisabled' | 'holdSecond' | 'holdLoud' | 'holdLine'>
+  > = {},
+) {
+  const ctx = setup(undefined, undefined, undefined, extra);
   ctx.conversation.userTurn('tell me a story');
   await flushMicrotasks();
   const agent = ctx.adapter.channels[0]!;
@@ -4731,13 +4744,14 @@ describe('ConversationController instant acknowledgement (ADR-032)', () => {
     const speech = new RecordingSpeech();
     const scheduler = new ManualScheduler();
     const logger = recordingLogger();
+    const sent: StatusMessage[] = [];
     const conversation = new ConversationController({
       callId: CALL_ID,
       adapter,
       speech,
       scheduler,
       logger,
-      send: () => undefined,
+      send: (message) => sent.push(message),
       wallClock: () => Date.UTC(2026, 8, 26, 12, 0, 0),
       presenceCues: options.presenceCues ?? true,
       acknowledge: options.acknowledge ?? true,
@@ -4747,7 +4761,7 @@ describe('ConversationController instant acknowledgement (ADR-032)', () => {
       speech.calls.filter(
         (c) => c.startsWith('append ') && ACK_LINES.some((line) => c.endsWith(` ${line}`)),
       );
-    return { adapter, speech, scheduler, logger, conversation, acks };
+    return { adapter, speech, scheduler, logger, sent, conversation, acks };
   }
 
   async function said(p = ack(), text = 'check the build') {
@@ -4784,6 +4798,12 @@ describe('ConversationController instant acknowledgement (ADR-032)', () => {
     expect(p.acks()).toEqual([`append gen_1 ${ACK_LINES[0]}`]);
     expect(p.speech.calls).toContain('end gen_1');
     expect(fields(p.logger, 'ack_line')).toEqual([expect.objectContaining({ turn_id: 'turn_1' })]);
+    // On the call screen once it is heard, and only once.
+    const lines = () => p.sent.filter((message) => message.type === 'agent_line');
+    expect(lines()).toEqual([]);
+    p.conversation.speechState('gen_1', 'playing');
+    p.conversation.speechState('gen_1', 'playing');
+    expect(lines()).toEqual([expect.objectContaining({ line_id: 'gen_1', text: ACK_LINES[0] })]);
     // Twring's own words: never sent to the agent, never a turn.
     expect(p.adapter.channels).toHaveLength(1);
     expect(p.conversation.usage()).toMatchObject({ turns: 1, completed: 0, bargeIns: 0 });
@@ -5448,20 +5468,21 @@ describe('ConversationController an answer that breaks off', () => {
     const speech = new RecordingSpeech();
     const scheduler = new ManualScheduler();
     const logger = recordingLogger();
+    const sent: StatusMessage[] = [];
     const conversation = new ConversationController({
       callId: CALL_ID,
       adapter,
       speech,
       scheduler,
       logger,
-      send: () => undefined,
+      send: (message) => sent.push(message),
       wallClock: () => Date.UTC(2026, 10, 23, 12, 0, 0),
       agentName: 'Hermes',
     });
     conversation.userSpeechStarted();
     conversation.userTurn('tell me about the build');
     await flushMicrotasks();
-    return { adapter, speech, scheduler, logger, conversation, agent: adapter.channels[0]! };
+    return { adapter, speech, scheduler, logger, sent, conversation, agent: adapter.channels[0]! };
   }
 
   const broken = (speech: RecordingSpeech) =>
@@ -5482,6 +5503,9 @@ describe('ConversationController an answer that breaks off', () => {
     p.conversation.speechState('gen_1', 'finished');
     expect(broken(p.speech)).toEqual([`append gen_2 ${LINES.en.replyBroken}`]);
     expect(p.speech.calls).toContain('end gen_2');
+    // Its text stays on the call screen: the line does not take its place.
+    p.conversation.speechState('gen_2', 'playing');
+    expect(p.sent.some((message) => message.type === 'agent_line')).toBe(false);
     // Twring's own words: never sent to the agent.
     expect(p.adapter.channels).toHaveLength(1);
   });
@@ -5845,6 +5869,310 @@ describe('ConversationController an agent that fails before any words', () => {
     p.agent.push({ type: 'error', code: 'agent_failed' });
     await flushMicrotasks();
     expect(failedLine(p.speech)).toEqual([]);
+  });
+});
+
+// The caller hears why, when a stable code says so, and never the agent's own words.
+describe('ConversationController an agent that fails for a known reason', () => {
+  const REASONS = agentFailureReasonSchema.options;
+  const ENGLISH = new Set<string>([
+    ...REASONS.map((reason) => LINES.en.failed[reason]),
+    LINES.en.agentFailed,
+    LINES.en.replyBroken,
+    LINES.en.noAnswer,
+  ]);
+  /** Every failure line spoken, in order. */
+  const failures = (speech: RecordingSpeech, lines: ReadonlySet<string> = ENGLISH) =>
+    speech.calls.flatMap((c) => {
+      const text = /^append \S+ (.*)$/s.exec(c)?.[1];
+      return text !== undefined && lines.has(text) ? [text] : [];
+    });
+  const { failed } = LINES.en;
+
+  async function asked(
+    options: { onComputer?: boolean; extra?: Parameters<typeof setup>[3] } = {},
+  ) {
+    const adapter = new ScriptedAdapter();
+    if (options.onComputer ?? true) adapter.name = 'cord-connector';
+    const p = setup(adapter, undefined, undefined, options.extra);
+    p.conversation.userSpeechStarted();
+    p.conversation.userTurn('tell me about the build');
+    await flushMicrotasks();
+    return { ...p, agent: p.adapter.channels[0]! };
+  }
+  const fail = async (agent: ScriptedAdapter['channels'][0], code: string) => {
+    agent.push({ type: 'error', code });
+    await flushMicrotasks();
+  };
+
+  it.each([
+    ['agent_signed_out', 'sign_in_expired'],
+    ['agent_usage_limit', 'usage_limit'],
+    ['agent_unavailable', 'agent_not_running'],
+    ['agent_provider_error', 'provider_error'],
+  ] as const)('%s: says so once, and tells the phone', async (code, reason) => {
+    for (const language of ['en', 'ta'] as const) {
+      const p = await asked();
+      p.conversation.setLanguage(language);
+      await fail(p.agent, code);
+      p.scheduler.advance(120_000);
+      await flushMicrotasks();
+      const lines = LINES[language];
+      const all = new Set([...Object.values(lines.failed), lines.agentFailed, lines.replyBroken]);
+      expect(failures(p.speech, all)).toEqual([lines.failed[reason]]);
+      expect(p.of('notice')).toEqual([
+        { v: 1, type: 'notice', call_id: CALL_ID, code: 'agent_failed', reason },
+      ]);
+      expect(p.logger.events.map((e) => e.fields)).toContainEqual(
+        expect.objectContaining({ event: 'no_answer_line', reason: 'failed', why: reason }),
+      );
+    }
+  });
+
+  it.each([
+    'agent_failed',
+    'agent_key_missing',
+    'constructor',
+    'key sk-123 refused by example.com',
+  ])('an unknown code (%s) keeps the general line, and its text goes nowhere', async (code) => {
+    const p = await asked();
+    await fail(p.agent, code);
+    expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+    expect(p.of('notice')).toEqual([
+      { v: 1, type: 'notice', call_id: CALL_ID, code: 'agent_failed' },
+    ]);
+    if (code.includes(' '))
+      expect(p.speech.calls.join() + JSON.stringify(p.sent)).not.toContain(code);
+  });
+
+  it.each([
+    ['connection_lost', 'computer_offline', 'agent_unreachable'],
+    ['agent_offline', 'computer_offline', 'agent_unreachable'],
+  ] as const)('the computer going away (%s) is named, once', async (code, reason, notice) => {
+    const p = await asked();
+    p.agent.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'Bash' });
+    p.agent.fail(new AdapterError(code));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([failed[reason]]);
+    expect(p.of('notice')).toEqual([expect.objectContaining({ code: notice, reason })]);
+    // The phone rejoins, and the computer is back: the old failure is not said again.
+    p.conversation.speechState('gen_1', 'finished');
+    p.conversation.callerBack();
+    p.conversation.userSpeechStarted();
+    p.conversation.userTurn('what about the tests');
+    await flushMicrotasks();
+    p.adapter.channels[1]!.text('They pass. ');
+    p.adapter.channels[1]!.done();
+    await flushMicrotasks();
+    expect(failures(p.speech)).toHaveLength(1);
+    expect(p.of('notice')).toHaveLength(1);
+  });
+
+  it('a computer that cannot be reached for a later turn keeps the unreachable notice', async () => {
+    const p = await asked();
+    p.agent.text('Done. ');
+    p.agent.done();
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'finished');
+    p.conversation.userTurn('what about the tests');
+    await flushMicrotasks();
+    p.adapter.channels[1]!.fail(new AdapterError('connection_failed'));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([failed.computer_offline]);
+    expect(p.of('notice')).toEqual([
+      expect.objectContaining({ code: 'agent_unreachable', reason: 'computer_offline' }),
+    ]);
+  });
+
+  it('someone the agent is shared with hears nothing about "your computer"', async () => {
+    const { usage_limit, provider_error } = failed;
+    for (const [code, line] of [
+      ['agent_signed_out', LINES.en.agentFailed],
+      ['agent_unavailable', LINES.en.agentFailed],
+      ['agent_usage_limit', usage_limit],
+      ['agent_provider_error', provider_error],
+    ] as const) {
+      const p = await asked({ extra: { sharedAgent: true } });
+      await fail(p.agent, code);
+      expect(failures(p.speech)).toEqual([line]);
+      expect(line).not.toMatch(/computer/);
+    }
+    const p = await asked({ extra: { sharedAgent: true } });
+    p.agent.fail(new AdapterError('connection_lost'));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+    expect(p.of('notice')[0]).not.toHaveProperty('reason');
+  });
+
+  it('an agent whose computer no longer offers it gets the general line', async () => {
+    const p = await asked();
+    p.agent.fail(new AdapterError('agent_not_on_computer'));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+  });
+
+  it('an agent elsewhere is never said to be on the computer', async () => {
+    for (const code of ['agent_signed_out', 'agent_unavailable']) {
+      const p = await asked({ onComputer: false });
+      await fail(p.agent, code);
+      expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+    }
+    const p = await asked({ onComputer: false });
+    p.agent.fail(new AdapterError('connection_lost'));
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([LINES.en.agentFailed]);
+    expect(p.of('notice')[0]).not.toHaveProperty('reason');
+  });
+
+  it('after part of the answer, the reason comes in place of "I lost the rest"', async () => {
+    const p = await asked();
+    p.agent.text('The first is ');
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'playing');
+    await fail(p.agent, 'agent_usage_limit');
+    expect(failures(p.speech)).toEqual([]);
+    p.conversation.speechState('gen_1', 'finished');
+    p.scheduler.advance(120_000);
+    expect(failures(p.speech)).toEqual([failed.usage_limit]);
+  });
+
+  it.each([
+    ['agent_usage_limit', LINES.en.failed.usage_limit],
+    ['agent_failed', LINES.en.replyBroken],
+  ])(
+    'part of the answer, then a noise as it ends (%s): the line waits it out',
+    async (code, line) => {
+      const p = await asked();
+      p.agent.text('The first is ');
+      await flushMicrotasks();
+      p.conversation.speechState('gen_1', 'playing');
+      await fail(p.agent, code);
+      p.conversation.userSpeechStarted();
+      p.conversation.speechState('gen_1', 'finished');
+      expect(failures(p.speech)).toEqual([]);
+      p.conversation.userSpeechDiscarded();
+      expect(failures(p.speech)).toEqual([line]);
+    },
+  );
+
+  it('waits out a noise, and the next words drop it', async () => {
+    const noise = await asked();
+    noise.conversation.userSpeechStarted();
+    await fail(noise.agent, 'agent_usage_limit');
+    expect(failures(noise.speech)).toEqual([]);
+    noise.conversation.userSpeechDiscarded();
+    expect(failures(noise.speech)).toEqual([failed.usage_limit]);
+
+    const words = await asked();
+    words.conversation.userSpeechStarted();
+    await fail(words.agent, 'agent_usage_limit');
+    words.conversation.userTurn('what about the tests');
+    await flushMicrotasks();
+    expect(failures(words.speech)).toEqual([]);
+    expect(words.adapter.channels).toHaveLength(2);
+  });
+
+  it('a barge-in on the answer: nothing over the caller, and their words go on', async () => {
+    const p = await asked();
+    p.agent.text('The first is a long one ');
+    await flushMicrotasks();
+    p.conversation.speechState('gen_1', 'playing');
+    p.conversation.userSpeechStarted();
+    p.conversation.userPartial('what about the weather');
+    await fail(p.agent, 'agent_usage_limit');
+    p.conversation.userTurn('what about the weather');
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([]);
+    expect(p.adapter.channels).toHaveLength(2);
+    // The same limit again: said now, once.
+    await fail(p.adapter.channels[1]!, 'agent_usage_limit');
+    expect(failures(p.speech)).toEqual([failed.usage_limit]);
+  });
+
+  it('words queued behind the failing turn are sent, without a line in between', async () => {
+    const p = await asked();
+    p.agent.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'Bash' });
+    await flushMicrotasks();
+    p.conversation.userSpeechStarted();
+    p.conversation.userTurn('and what is the weather');
+    await flushMicrotasks();
+    expect(p.adapter.channels).toHaveLength(1);
+    await fail(p.agent, 'agent_provider_error');
+    expect(failures(p.speech)).toEqual([]);
+    expect(p.adapter.channels).toHaveLength(2);
+    await fail(p.adapter.channels[1]!, 'agent_provider_error');
+    expect(failures(p.speech)).toEqual([failed.provider_error]);
+  });
+
+  it('while its own request is open: the request is closed, then one line', async () => {
+    const p = await asked();
+    p.agent.push({
+      type: 'approval.required',
+      approval_id: 'apr_1',
+      action: 'delete_files',
+      title: 'Delete files',
+    });
+    await flushMicrotasks();
+    await fail(p.agent, 'agent_signed_out');
+    expect(p.of('approval_resolved')).toEqual([
+      expect.objectContaining({ approval_id: 'apr_1', decision: 'deny' }),
+    ]);
+    p.scheduler.advance(120_000);
+    expect(failures(p.speech)).toEqual([failed.sign_in_expired]);
+  });
+
+  it('a timeout keeps its own line', async () => {
+    const p = await asked();
+    p.scheduler.advance(AGENT_TIMEOUTS.firstEventMs);
+    await flushMicrotasks();
+    expect(failures(p.speech)).toEqual([LINES.en.noAnswer]);
+    expect(p.of('notice')[0]).not.toHaveProperty('reason');
+  });
+
+  it.each(REASONS)('the echo of the %s line is not a turn, in any language', async (reason) => {
+    const code = {
+      sign_in_expired: 'agent_signed_out',
+      usage_limit: 'agent_usage_limit',
+      agent_not_running: 'agent_unavailable',
+      provider_error: 'agent_provider_error',
+      computer_offline: 'connection_lost',
+    }[reason];
+    for (const language of Object.keys(LINES) as (keyof typeof LINES)[]) {
+      const p = await asked();
+      p.conversation.setLanguage(language);
+      await fail(p.agent, code);
+      const id = `gen_${p.speech.calls.filter((c) => c.startsWith('begin')).length}`;
+      p.conversation.speechState(id, 'playing');
+      p.speech.totals.set(id, 5_000);
+      const line = LINES[language].failed[reason];
+      p.conversation.userSpeechStarted();
+      // The phone's speaker is heard as it plays, and all of it is taken for the caller's words.
+      for (let played = 500; played <= 5_000; played += 500) {
+        p.speech.played.set(id, played);
+        p.scheduler.advance(500);
+        const heard = line.slice(0, Math.floor((line.length * played) / 5_000));
+        // Whole words only, as speech recognition gives them (Japanese has no spaces).
+        p.conversation.userPartial(heard.replace(language === 'ja' ? /[A-Z]+$/ : /\S*$/, ''));
+      }
+      p.conversation.userTurn(line);
+      await flushMicrotasks();
+      expect(p.adapter.channels, `${language}: ${line}`).toHaveLength(1);
+    }
+  });
+
+  it('twenty failures in a row: one line each, never two at once', async () => {
+    const p = await asked();
+    for (let i = 0; i < 20; i += 1) {
+      await fail(p.adapter.channels[i]!, i % 2 === 0 ? 'agent_usage_limit' : 'agent_failed');
+      expect(failures(p.speech)).toHaveLength(i + 1);
+      p.conversation.speechState(`gen_${i + 1}`, 'playing');
+      p.conversation.speechState(`gen_${i + 1}`, 'finished');
+      p.scheduler.advance(10_000);
+      p.conversation.userSpeechStarted();
+      p.conversation.userTurn(`please try number ${i} again`);
+      await flushMicrotasks();
+    }
+    expect(p.speech.calls.filter((c) => c.startsWith('cancel'))).toEqual([]);
   });
 });
 
@@ -6412,6 +6740,89 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     conversation.userSpeechStarted();
     conversation.userPartial('hold on');
     expect(speech.calls.at(-1)).toBe('cancel barge_in');
+  });
+
+  describe('a duck on a sure voice STT gave no words for (ADR-086)', () => {
+    /** `ms` of the caller's audio surely was speech. */
+    const voiceFor = (ms: number | undefined) => ({
+      callerSpeechMs: (_since: number, minProb = 0.5) => (minProb >= 0.9 ? ms : 400),
+    });
+    const ducks = (speech: { calls: string[] }) => speech.calls.filter((c) => c === 'duck').length;
+
+    it('does not turn ducking off: the next try still ducks', async () => {
+      const { speech, conversation, logger, scheduler } = await ducking();
+      Object.assign(speech, voiceFor(100));
+      for (let i = 0; i < 5; i += 1) {
+        conversation.callerOnset(ONSET);
+        scheduler.advance(1_200);
+      }
+      expect(ducks(speech)).toBe(5);
+      expect(logger.names()).not.toContain('duck_disabled');
+      // Released and learned exactly as before.
+      expect(speech.calls.filter((c) => c === 'unduck learn')).toHaveLength(5);
+      expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields).toMatchObject({
+        reason: 'timeout',
+        voice: true,
+      });
+    });
+
+    it('a whole turn that was the agent’s own echo, with no words before it, counts as before', async () => {
+      const { speech, conversation, logger } = await ducking();
+      Object.assign(speech, voiceFor(400));
+      for (let i = 0; i < 2; i += 1) {
+        conversation.callerOnset(ONSET);
+        conversation.userSpeechStarted();
+        conversation.userTurn('part one');
+      }
+      expect(released(logger)).toEqual(['echo', 'echo']);
+      expect(logger.names()).toContain('duck_disabled');
+      conversation.callerOnset(ONSET);
+      expect(ducks(speech)).toBe(2);
+    });
+
+    it('a voice that never becomes words (a TV) still turns it off, after six', async () => {
+      const { speech, conversation, logger, scheduler } = await ducking();
+      Object.assign(speech, voiceFor(400));
+      for (let i = 0; i < 8; i += 1) {
+        conversation.callerOnset(ONSET);
+        scheduler.advance(1_200);
+      }
+      expect(ducks(speech)).toBe(6);
+      expect(logger.names().filter((n) => n === 'duck_disabled')).toHaveLength(1);
+      conversation.userSpeechStarted();
+      conversation.userPartial('hold on');
+      expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    });
+
+    it('noise in between still counts: two of those turn it off as before', async () => {
+      const { speech, conversation, logger, scheduler } = await ducking();
+      for (const ms of [200, 0, 200, 80]) {
+        Object.assign(speech, voiceFor(ms));
+        conversation.callerOnset(ONSET);
+        scheduler.advance(1_200);
+      }
+      expect(logger.names()).toContain('duck_disabled');
+      conversation.callerOnset(ONSET);
+      expect(ducks(speech)).toBe(4);
+    });
+
+    it.each([
+      ['words that were the agent’s own echo', 400],
+      ['no speech detector', undefined],
+    ])('%s count as before', async (_name, ms) => {
+      const { speech, conversation, logger, scheduler } = await ducking();
+      Object.assign(speech, voiceFor(ms));
+      for (let i = 0; i < 2; i += 1) {
+        conversation.callerOnset(ONSET);
+        if (ms !== undefined) {
+          conversation.userSpeechStarted();
+          conversation.userPartial('part one');
+          conversation.userSpeechDiscarded();
+        }
+        scheduler.advance(1_200);
+      }
+      expect(logger.names()).toContain('duck_disabled');
+    });
   });
 
   it('does not duck once STT heard the turn start, or before the answer is audible', async () => {
@@ -7069,6 +7480,99 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields.source).toBe('stt');
   });
 
+  describe('in the first second of an answer (ADR-086)', () => {
+    /** The detector is sure on the very frame that reports the voice. */
+    const CLEAR = { ...VOICE, speechProb: 0.95 };
+
+    it('a loud noise right after speech is not a voice: the detector has let go by then', async () => {
+      const { speech, conversation } = await early(200);
+      conversation.callerVoiceSustained({ ...VOICE, speechProb: 0.89 });
+      conversation.callerVoiceSustained(VOICE);
+      expect(speech.calls).not.toContain('pause');
+    });
+
+    it('no pause once the loudspeaker holds turned themselves off: that echo fooled them already', async () => {
+      const { speech, conversation, logger, scheduler } = await pausing();
+      conversation.setHold('on');
+      for (let i = 0; i < 3; i += 1) {
+        conversation.callerVoiceSustained({ ...CLEAR, sure: true });
+        conversation.callerVoiceEnded(ENDED);
+        scheduler.advance(6_000);
+      }
+      expect(logger.names()).toContain('voice_hold_disabled');
+      conversation.setHold('off'); // what the runtime does then
+      const before = speech.calls.filter((c) => c === 'pause').length;
+      speech.played.set('gen_1', 400);
+      Object.assign(speech, { callerSpeechMs: () => 200 });
+      conversation.callerVoiceSustained(CLEAR);
+      expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(before);
+      // Past the first second the ordinary pause is there, as before.
+      speech.played.set('gen_1', 2_000);
+      conversation.callerVoiceSustained(CLEAR);
+      expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(before + 1);
+    });
+
+    const clear = (ms: number) => ({
+      callerSpeechMs: (_since: number, minProb = 0.5) => (minProb >= 0.9 ? ms : 200),
+    });
+    const early = async (ms: number, played = 400) => {
+      const ctx = await speaking();
+      ctx.speech.played.set('gen_1', played);
+      Object.assign(ctx.speech, clear(ms));
+      return ctx;
+    };
+
+    it('a clear voice pauses the answer, still without ducking it, and the word cuts', async () => {
+      const { speech, conversation } = await early(100);
+      conversation.callerOnset({ peakDbfs: -10, floorDbfs: -40 });
+      expect(speech.calls).not.toContain('duck');
+      conversation.callerVoiceSustained(CLEAR);
+      expect(speech.calls.at(-1)).toBe('pause');
+      conversation.userSpeechStarted();
+      conversation.userPartial('hold on');
+      expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    });
+
+    it('with no words the answer goes on after a second, and it counts as any other pause', async () => {
+      const { speech, conversation, logger, scheduler } = await early(100);
+      conversation.callerVoiceSustained(CLEAR);
+      conversation.callerVoiceEnded(ENDED);
+      scheduler.advance(1_300);
+      expect(speech.calls.at(-1)).toBe('resume');
+      expect(resumed(logger)[0]?.false_voice_pauses).toBe(1);
+    });
+
+    it.each([
+      ['not clearly a voice', 80, 400],
+      ['the line before it is still in the last 200 ms', 200, 180],
+    ])('no pause: %s', async (_name, ms, played) => {
+      const { speech, conversation, logger } = await early(ms, played);
+      conversation.callerVoiceSustained(CLEAR);
+      expect(speech.calls).not.toContain('pause');
+      expect(
+        logger.events.find((e) => e.fields.event === 'voice_pause_skipped')?.fields.reason,
+      ).toBe('answer_start');
+    });
+
+    it.each(['shadow', 'on'] as const)(
+      'no pause on an Android loudspeaker (hold %s): its echo is loudest there',
+      async (mode) => {
+        const { speech, conversation } = await early(200);
+        conversation.setHold(mode);
+        conversation.callerVoiceSustained(CLEAR);
+        conversation.callerVoiceSustained({ ...CLEAR, sure: true });
+        expect(speech.calls).not.toContain('pause');
+      },
+    );
+
+    it('a short answer in its last second is still left to end', async () => {
+      const { speech, conversation } = await early(200);
+      speech.totals.set('gen_1', 1_200);
+      conversation.callerVoiceSustained(CLEAR);
+      expect(speech.calls).not.toContain('pause');
+    });
+  });
+
   it('never in the first second, muted, over Twring lines, or on words STT judged echo', async () => {
     const early = await speaking();
     early.speech.played.set('gen_1', 999);
@@ -7156,6 +7660,17 @@ describe('an approval when the call switches to Tamil (ADR-069)', () => {
     conversation.close();
   });
 
+  it.each(['before', 'after'] as const)(
+    'asked %s the switch, the card asks for a tap, and is sent once more at most',
+    async (when) => {
+      const { conversation, sent } = await ask(when);
+      conversation.setLanguage('ta');
+      const cards = sent.flatMap((one) => (one.type === 'approval' ? [one.tap_only] : []));
+      expect(cards).toEqual(when === 'before' ? [true] : [undefined, true]);
+      conversation.close();
+    },
+  );
+
   it('a stop still refuses it', async () => {
     const { conversation, adapter } = await ask('after');
     conversation.userTurn('stop');
@@ -7208,5 +7723,1926 @@ describe('an approval when the call switches to Tamil (ADR-069)', () => {
     expect(asks(speech, LINES.ta.approvalPrompt('Hermes', 'delete_files'))).toBe(2);
     expect(conversation.resolveApproval('apr_1', 'approve', 'tap')).toBe(true);
     conversation.close();
+  });
+});
+
+describe('ConversationController loudspeaker hold (ADR-015, 2026-12-30)', () => {
+  const SURE = {
+    voiceMs: 40,
+    detectMs: 20,
+    speechProb: 0.99,
+    sure: true as const,
+    marginDb: 18.2,
+  };
+  const VOICE = { voiceMs: 200, detectMs: 220 };
+  const ENDED = {
+    peakDbfs: -10,
+    floorDbfs: -40,
+    loudMs: 40,
+    spanMs: 40,
+    gaps: 0,
+    longestGapMs: 0,
+    endQuietMs: 700,
+  };
+  async function holding(mode: 'off' | 'shadow' | 'on' = 'on', onHoldDisabled?: () => void) {
+    const ctx = await speaking(onHoldDisabled === undefined ? {} : { onHoldDisabled });
+    ctx.speech.played.set('gen_1', 2_000);
+    ctx.conversation.setHold(mode);
+    const count = (call: string) => ctx.speech.calls.filter((c) => c === call).length;
+    const logged = (event: string) =>
+      ctx.logger.events.filter((e) => e.fields.event === event).map((e) => e.fields);
+    /** One short word that comes to nothing: held, then resumed 3 s after it. */
+    const falseHold = () => {
+      ctx.conversation.callerVoiceSustained(SURE);
+      ctx.scheduler.advance(700);
+      ctx.conversation.callerVoiceEnded(ENDED);
+      ctx.scheduler.advance(2_300);
+    };
+    return { ...ctx, count, logged, falseHold };
+  }
+
+  it('a short word silences the agent, which listens for 3 s and goes on in the same turn', async () => {
+    const { conversation, count, logged, scheduler, floors, of } = await holding();
+    const [speakingTurn] = of('floor').slice(-1);
+    conversation.callerOnset({ peakDbfs: -20, floorDbfs: -38 });
+    conversation.callerVoiceSustained(SURE);
+    expect(count('pause')).toBe(1);
+    expect(floors().at(-1)).toBe('listening');
+    expect(logged('voice_hold')).toEqual([
+      expect.objectContaining({
+        generation_id: 'gen_1',
+        voice_ms: 40,
+        speech_prob: 0.99,
+        margin_db: 18.2,
+        sure: true,
+      }),
+    ]);
+    expect(logged('voice_paused')).toEqual([]);
+    scheduler.advance(700);
+    conversation.callerVoiceEnded(ENDED);
+    scheduler.advance(2_299);
+    expect(count('resume')).toBe(0);
+    expect(floors().at(-1)).toBe('listening');
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    expect(floors().slice(-3)).toEqual(['agent_speaking', 'listening', 'agent_speaking']);
+    expect(of('floor').at(-1)?.turn_id).toBe(speakingTurn?.turn_id);
+    expect(logged('voice_resumed')).toEqual([
+      expect.objectContaining({
+        reason: 'quiet',
+        paused_ms: 3_000,
+        hold: true,
+        hold_strikes: 1,
+        false_voice_pauses: 0,
+      }),
+    ]);
+  });
+
+  it('the 200 ms pause uses the same times on this route', async () => {
+    const { conversation, count, scheduler } = await holding();
+    conversation.callerVoiceSustained(VOICE);
+    conversation.callerVoiceEnded(ENDED);
+    scheduler.advance(2_299);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+  });
+
+  it('counts 3 s from the last loud frame, also one no onset fired for', async () => {
+    const { speech, conversation, count, scheduler } = await holding();
+    let loudAt = scheduler.now();
+    Object.assign(speech, { callerLoudAt: () => loudAt });
+    conversation.callerVoiceSustained(SURE);
+    scheduler.advance(700);
+    conversation.callerVoiceEnded(ENDED);
+    scheduler.advance(1_300);
+    loudAt = scheduler.now(); // 2 s in
+    scheduler.advance(2_999);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+  });
+
+  it('a word during the hold is the cut; "wait" only takes the floor', async () => {
+    for (const [words, sent] of [
+      ['what about tomorrow then', 2],
+      ['wait', 1],
+    ] as const) {
+      const { adapter, conversation, speech, count, logged, floors, scheduler } = await holding();
+      conversation.callerVoiceSustained(SURE);
+      scheduler.advance(1_500);
+      conversation.userSpeechStarted();
+      expect(floors().at(-1)).toBe('listening');
+      conversation.userPartial(words);
+      expect(speech.calls.at(-1)).toBe('cancel barge_in');
+      expect(logged('barge_in')).toEqual([
+        expect.objectContaining({ source: 'voice', hold: true, voice_ms: 40, pause_ms: 1_500 }),
+      ]);
+      conversation.userTurn(words);
+      await flushMicrotasks();
+      expect(adapter.channels).toHaveLength(sent);
+      expect(logged('floor_control')).toHaveLength(sent === 1 ? 1 : 0);
+      if (sent === 1) expect(floors().at(-1)).toBe('listening');
+      scheduler.advance(10_000);
+      expect(count('resume')).toBe(0);
+    }
+  });
+
+  it('"mm-hmm" goes on at once without a strike', async () => {
+    const { adapter, conversation, count, logged, falseHold, scheduler, floors } = await holding();
+    falseHold();
+    falseHold();
+    conversation.callerVoiceSustained(SURE);
+    scheduler.advance(1_200);
+    conversation.userSpeechStarted();
+    conversation.userPartial('Mm-hmm');
+    conversation.userTurn('Mm-hmm.');
+    await flushMicrotasks();
+    expect(count('resume')).toBe(3);
+    expect(count('cancel barge_in')).toBe(0);
+    expect(adapter.channels).toHaveLength(1);
+    expect(floors().at(-1)).toBe('agent_speaking');
+    expect(logged('voice_resumed').at(-1)).toMatchObject({
+      reason: 'backchannel',
+      hold_strikes: 0,
+    });
+    expect(logged('voice_hold_disabled')).toEqual([]);
+  });
+
+  it('3 holds in a row that came to nothing put the call back on the 200 ms and 1 s rule', async () => {
+    const { conversation, count, logged, falseHold, scheduler, floors } = await holding();
+    for (let i = 0; i < 3; i += 1) falseHold();
+    expect(count('resume')).toBe(3);
+    expect(logged('voice_hold_disabled')).toEqual([
+      expect.objectContaining({ reason: 'in_a_row', hold_strikes: 3, hold_strikes_total: 3 }),
+    ]);
+    conversation.callerVoiceSustained(SURE);
+    expect(count('pause')).toBe(3);
+    for (let i = 0; i < 3; i += 1) {
+      conversation.callerVoiceSustained(VOICE);
+      expect(floors().at(-1)).toBe('agent_speaking');
+      conversation.callerVoiceEnded(ENDED);
+      scheduler.advance(300);
+    }
+    expect(count('resume')).toBe(6);
+    expect(logged('voice_pause_disabled')).toEqual([
+      expect.objectContaining({ false_voice_pauses: 3 }),
+    ]);
+    conversation.callerVoiceSustained(VOICE);
+    expect(count('pause')).toBe(6);
+  });
+
+  it('a hold that became a barge-in starts the count again', async () => {
+    const { adapter, conversation, speech, count, logged, falseHold, scheduler } = await holding();
+    falseHold();
+    falseHold();
+    conversation.callerVoiceSustained(SURE);
+    scheduler.advance(1_000);
+    conversation.userSpeechStarted();
+    conversation.userTurn('tell me something else instead');
+    await flushMicrotasks();
+    adapter.channels[1]!.text('Another answer entirely ');
+    await flushMicrotasks();
+    conversation.speechState('gen_2', 'playing');
+    speech.played.set('gen_2', 2_000);
+    falseHold();
+    falseHold();
+    expect(logged('voice_hold_disabled')).toEqual([]);
+    falseHold();
+    expect(logged('voice_hold_disabled')).toHaveLength(1);
+    expect(count('resume')).toBe(5);
+  });
+
+  it('goes on after 8 s whatever STT is doing', async () => {
+    const { conversation, count, logged, scheduler } = await holding();
+    conversation.callerVoiceSustained(SURE);
+    conversation.userSpeechStarted();
+    scheduler.advance(7_999);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(logged('voice_resumed')).toEqual([
+      expect.objectContaining({ reason: 'cap', hold_strikes: 1 }),
+    ]);
+  });
+
+  it('a word the agent also said is the caller once its echo is gone, and echo before that', async () => {
+    const late = await holding();
+    const from = late.scheduler.now();
+    // Speech from 1 s into the hold on.
+    Object.assign(late.speech, {
+      callerSpeechMs: (since: number) => (since >= from + 1_000 ? 100 : 400),
+    });
+    late.conversation.callerVoiceSustained(SURE);
+    late.scheduler.advance(1_000);
+    late.conversation.userSpeechStarted();
+    late.conversation.userPartial('part one');
+    expect(late.speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(late.conversation.isOwnVoice('part one')).toBe(false);
+    late.conversation.userTurn('part one');
+    expect(late.logged('echo_rejected')).toEqual([]);
+    expect(late.logged('short_turn_held')).toHaveLength(1);
+
+    const early = await holding();
+    early.conversation.callerVoiceSustained(SURE);
+    early.scheduler.advance(999);
+    early.conversation.userSpeechStarted();
+    early.conversation.userPartial('part one');
+    expect(early.count('resume')).toBe(1);
+    expect(early.logged('voice_resumed')[0]).toMatchObject({ reason: 'echo', hold_strikes: 1 });
+  });
+
+  it('a turn STT began early counts as the caller too, once they were loud after the echo', async () => {
+    const { speech, conversation, scheduler, logged } = await holding();
+    let spokeMs = 0;
+    Object.assign(speech, { callerSpeechMs: () => spokeMs });
+    conversation.callerVoiceSustained(SURE);
+    scheduler.advance(200);
+    conversation.userSpeechStarted();
+    scheduler.advance(1_300);
+    spokeMs = 100;
+    conversation.userPartial('part one');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    expect(logged('echo_rejected')).toEqual([]);
+  });
+
+  it('a noise in the hold is not the caller: the words of the agent stay echo', async () => {
+    const { speech, conversation, scheduler, logged } = await holding();
+    // A cough 1.2 s in: loud, 80 ms of it scored as speech at most.
+    Object.assign(speech, { callerLoudAt: () => scheduler.now(), callerSpeechMs: () => 80 });
+    conversation.callerVoiceSustained(SURE);
+    scheduler.advance(1_500);
+    conversation.userSpeechStarted();
+    conversation.userPartial('part one');
+    expect(speech.calls).not.toContain('cancel barge_in');
+    expect(logged('echo_rejected')).toHaveLength(1);
+  });
+
+  /** The caller said this much, clearly, right at the onset. */
+  const clearly = (ms: number) => ({
+    callerSpeechMs: (_since: number, minProb = 0.5) => (minProb >= 0.9 ? ms : 400),
+  });
+
+  it('after 100 ms of clear speech it waits 4.5 s for the word, below that 3 s', async () => {
+    for (const [ms, wait] of [
+      [100, 4_500],
+      [80, 3_000],
+    ] as const) {
+      const { speech, conversation, count, scheduler } = await holding();
+      const asked: number[] = [];
+      Object.assign(speech, {
+        callerSpeechMs: (since: number, minProb = 0.5) => {
+          if (minProb === 0.9) asked.push(since);
+          return minProb === 0.9 ? ms : 400;
+        },
+      });
+      const from = scheduler.now();
+      conversation.callerVoiceSustained(SURE);
+      scheduler.advance(700);
+      conversation.callerVoiceEnded(ENDED);
+      scheduler.advance(wait - 701);
+      expect(count('resume')).toBe(0);
+      scheduler.advance(1);
+      expect(count('resume')).toBe(1);
+      // From the onset 20 ms before the hold, with half a frame of slack.
+      expect(new Set(asked)).toEqual(new Set([from - 30]));
+    }
+  });
+
+  it('a word STT reports 3.6 s after the onset stops the agent, which never went on', async () => {
+    const { speech, conversation, count, logged, scheduler } = await holding();
+    Object.assign(speech, clearly(180));
+    conversation.callerVoiceSustained(SURE);
+    scheduler.advance(700);
+    conversation.callerVoiceEnded(ENDED);
+    scheduler.advance(2_880);
+    conversation.userSpeechStarted();
+    conversation.userPartial('stop');
+    expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    scheduler.advance(10_000);
+    expect(count('resume')).toBe(0);
+    expect(logged('voice_resumed')).toEqual([]);
+  });
+
+  it('the cap is a full strike, also after clear speech', async () => {
+    const { speech, conversation, logged, scheduler } = await holding();
+    Object.assign(speech, clearly(300));
+    conversation.callerVoiceSustained(SURE);
+    conversation.userSpeechStarted();
+    scheduler.advance(8_000);
+    expect(logged('voice_resumed')).toEqual([
+      expect.objectContaining({ reason: 'cap', hold_strikes: 1, hold_strikes_total: 1 }),
+    ]);
+  });
+
+  it('6 strikes over the call end the hold, however many barge-ins came between', async () => {
+    const onHoldDisabled = vi.fn();
+    const { adapter, conversation, speech, logged, falseHold, scheduler } = await holding(
+      'on',
+      onHoldDisabled,
+    );
+    for (let i = 0; i < 3; i += 1) {
+      falseHold();
+      if (i === 2) expect(onHoldDisabled).not.toHaveBeenCalled();
+      falseHold();
+      if (i === 2) break;
+      conversation.callerVoiceSustained(SURE);
+      scheduler.advance(1_000);
+      conversation.userSpeechStarted();
+      conversation.userTurn('tell me something else instead');
+      await flushMicrotasks();
+      adapter.channels[i + 1]!.text('Another answer entirely ');
+      await flushMicrotasks();
+      conversation.speechState(`gen_${i + 2}`, 'playing');
+      speech.played.set(`gen_${i + 2}`, 2_000);
+    }
+    expect(logged('barge_in')).toHaveLength(2);
+    expect(logged('voice_hold_disabled')).toEqual([
+      expect.objectContaining({ reason: 'total', hold_strikes: 2, hold_strikes_total: 6 }),
+    ]);
+    expect(onHoldDisabled).toHaveBeenCalledTimes(1);
+    const holds = logged('voice_hold').length;
+    conversation.setHold('on'); // the route is reported again: still off
+    falseHold();
+    expect(logged('voice_hold')).toHaveLength(holds);
+  });
+
+  it('without a speech detector, a turn that began 1 s into the hold is never echo', async () => {
+    for (const [at, echo] of [
+      [999, true],
+      [1_000, false],
+    ] as const) {
+      const { speech, conversation, scheduler, logged } = await holding();
+      Object.assign(speech, { callerSpeechMs: () => undefined });
+      conversation.callerVoiceSustained(VOICE);
+      scheduler.advance(at);
+      conversation.userSpeechStarted();
+      scheduler.advance(500);
+      conversation.userPartial('part one');
+      expect(logged('echo_rejected')).toHaveLength(echo ? 1 : 0);
+      expect(logged('barge_in')).toHaveLength(echo ? 0 : 1);
+    }
+  });
+
+  it('a caller STT did not hear counts half: 6 such holds in a row, not 3', async () => {
+    const { speech, logged, falseHold: hold, scheduler } = await holding();
+    Object.assign(speech, clearly(300));
+    const falseHold = () => {
+      hold();
+      scheduler.advance(1_500);
+    };
+    for (let i = 0; i < 5; i += 1) falseHold();
+    expect(logged('voice_hold')).toHaveLength(5);
+    expect(logged('voice_hold_disabled')).toEqual([]);
+    falseHold();
+    expect(logged('voice_hold_disabled')).toEqual([expect.objectContaining({ hold_strikes: 3 })]);
+    falseHold();
+    expect(logged('voice_hold')).toHaveLength(6);
+  });
+
+  it('once the agent goes on, what STT hears may be its echo again', async () => {
+    const { speech, conversation, scheduler, logged } = await holding();
+    conversation.callerVoiceSustained(SURE);
+    scheduler.advance(2_000);
+    conversation.userSpeechStarted();
+    scheduler.advance(6_000); // the cap
+    conversation.userPartial('part one');
+    expect(speech.calls).not.toContain('cancel barge_in');
+    expect(logged('echo_rejected')).toHaveLength(1);
+  });
+
+  it('an approval during a hold releases the output and is asked', async () => {
+    const { speech, agent, conversation, scheduler, floors, logged } = await holding();
+    conversation.callerVoiceSustained(SURE);
+    agent.push({
+      type: 'approval.required',
+      approval_id: 'apr_1',
+      action: 'delete_files',
+      title: 'Delete files',
+    });
+    await flushMicrotasks();
+    expect(speech.calls).toContain('resume');
+    expect(speech.calls.indexOf('resume')).toBeLessThan(speech.calls.indexOf('begin gen_2'));
+    expect(floors().at(-1)).not.toBe('listening');
+    conversation.speechState('gen_2', 'playing');
+    speech.played.set('gen_2', 2_000);
+    conversation.callerVoiceSustained(SURE); // never over the question
+    expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(1);
+    scheduler.advance(10_000);
+    expect(logged('voice_resumed')).toEqual([]);
+  });
+
+  it('a voice that fails during a hold releases the output and the floor', async () => {
+    const { conversation, count, scheduler, floors, logged } = await holding();
+    conversation.callerVoiceSustained(SURE);
+    conversation.speechState('gen_1', 'failed');
+    expect(count('resume')).toBe(1);
+    expect(floors().at(-1)).toBe('agent_working');
+    scheduler.advance(10_000);
+    expect(count('resume')).toBe(1);
+    expect(logged('voice_resumed')).toEqual([]);
+  });
+
+  it('playback stopped elsewhere gives the floor back', async () => {
+    const { conversation, floors } = await holding();
+    conversation.callerVoiceSustained(SURE);
+    conversation.playbackStopped();
+    expect(floors().at(-1)).toBe('agent_speaking');
+  });
+
+  it('the call ending during a hold leaves no timer, resumes nothing and sends no floor', async () => {
+    const { conversation, count, scheduler, of } = await holding();
+    conversation.callerVoiceSustained(SURE);
+    conversation.callerVoiceEnded(ENDED);
+    const floorsSent = of('floor').length;
+    conversation.close();
+    scheduler.advance(10_000);
+    expect(count('resume')).toBe(0);
+    expect(of('floor')).toHaveLength(floorsSent);
+    expect(scheduler.pending).toBe(0);
+  });
+
+  it('text that arrives during a hold goes to the same speech, in order, and the floor stays', async () => {
+    const { speech, agent, conversation, floors, falseHold, scheduler } = await holding();
+    conversation.callerVoiceSustained(SURE);
+    agent.text('part two. ');
+    agent.text('part three. ');
+    await flushMicrotasks();
+    expect(floors().at(-1)).toBe('listening');
+    conversation.callerVoiceEnded(ENDED);
+    scheduler.advance(2_300);
+    const texts = speech.calls.filter((c) => c.startsWith('append')).join('|');
+    expect(texts).toMatch(/^append gen_1 Part one .*part two.*part three/s);
+    expect(speech.calls.filter((c) => c.startsWith('begin'))).toHaveLength(1);
+    expect(speech.calls.at(-1)).toBe('resume');
+    falseHold();
+  });
+
+  it('a hang-up the agent asked for during a hold waits until the answer has played', async () => {
+    const adapter = new ScriptedAdapter();
+    const hangups: number[] = [];
+    const speech = new RecordingSpeech();
+    const scheduler = new ManualScheduler();
+    const conversation = new ConversationController({
+      callId: CALL_ID,
+      adapter,
+      speech,
+      scheduler,
+      logger: recordingLogger(),
+      send: () => undefined,
+      onAgentHangup: () => hangups.push(scheduler.now()),
+    });
+    conversation.setHold('on');
+    conversation.userTurn('that is all');
+    await flushMicrotasks();
+    adapter.channels[0]!.text('Goodbye then, talk to you soon. ');
+    await flushMicrotasks();
+    conversation.speechState('gen_1', 'playing');
+    speech.played.set('gen_1', 2_000);
+    conversation.callerVoiceSustained(SURE);
+    adapter.channels[0]!.text('[[hangup]]');
+    adapter.channels[0]!.done();
+    await flushMicrotasks();
+    scheduler.advance(7_999);
+    expect(hangups).toEqual([]);
+    scheduler.advance(1);
+    expect(speech.calls.at(-1)).toBe('resume');
+    conversation.speechState('gen_1', 'finished');
+    expect(hangups).toEqual([]);
+    scheduler.advance(60_000);
+    expect(hangups).toHaveLength(1);
+  });
+
+  it('shadow only logs a short word, and pauses as before at 200 ms', async () => {
+    const { speech, conversation, count, logged, scheduler, floors } = await holding('shadow');
+    conversation.callerOnset({ peakDbfs: -20, floorDbfs: -38 });
+    const before = [...speech.calls];
+    conversation.callerVoiceSustained(SURE);
+    expect(speech.calls).toEqual(before);
+    expect(floors().at(-1)).toBe('agent_speaking');
+    expect(logged('voice_hold_shadow')).toEqual([
+      expect.objectContaining({ voice_ms: 40, speech_prob: 0.99, margin_db: 18.2 }),
+    ]);
+    conversation.callerVoiceSustained(VOICE);
+    expect(logged('voice_paused')).toHaveLength(1);
+    conversation.callerVoiceEnded(ENDED);
+    conversation.callerVoiceSustained(SURE); // during a pause: must not hold it longer
+    scheduler.advance(300);
+    expect(count('resume')).toBe(1);
+    expect(logged('voice_hold_shadow')).toHaveLength(1);
+    scheduler.advance(5_000);
+    expect(logged('caller_voice_episode')).toEqual([expect.objectContaining({ would_hold: true })]);
+  });
+
+  it('shadow logs nothing where a hold could not start, and off ignores short words', async () => {
+    const start = await holding('shadow');
+    start.speech.played.set('gen_1', 999);
+    start.conversation.callerVoiceSustained(SURE);
+    expect(start.logged('voice_hold_shadow')).toEqual([]);
+    expect(start.logged('voice_pause_skipped')).toEqual([]);
+
+    const off = await holding('off');
+    off.conversation.callerVoiceSustained(SURE);
+    expect(off.count('pause')).toBe(0);
+  });
+});
+
+describe('ConversationController hold on loud scraps (ADR-015, SPEAKER_HOLD_LOUD)', () => {
+  type Mode = 'off' | 'shadow' | 'on';
+  const LOUD = {
+    voiceMs: 100,
+    detectMs: 60,
+    speechProb: 0.42,
+    loud: true as const,
+    marginDb: 18.2,
+  };
+  const SURE = { voiceMs: 40, detectMs: 20, speechProb: 0.99, sure: true as const, marginDb: 18.2 };
+  const ENDED = {
+    peakDbfs: -10,
+    floorDbfs: -40,
+    loudMs: 100,
+    spanMs: 100,
+    gaps: 0,
+    longestGapMs: 0,
+    endQuietMs: 700,
+  };
+  async function scraps(holdLoud?: Mode, hold: Mode = 'on') {
+    const ctx = await speaking(holdLoud === undefined ? {} : { holdLoud });
+    ctx.speech.played.set('gen_1', 2_000);
+    ctx.conversation.setHold(hold);
+    /** Loud speech at a score of 0.7 or more, and at 0.9 or more, since any moment. */
+    const heard = { sure: 0, clear: 0 };
+    Object.assign(ctx.speech, {
+      callerSpeechMs: (_since: number, minProb = 0.5) =>
+        minProb >= 0.9 ? heard.clear : minProb >= 0.7 ? heard.sure : 0,
+    });
+    const count = (call: string) => ctx.speech.calls.filter((c) => c === call).length;
+    const logged = (event: string) =>
+      ctx.logger.events.filter((e) => e.fields.event === event).map((e) => e.fields);
+    /** The voice went quiet 700 ms ago, and `ms` more pass. */
+    const quiet = (ms: number) => {
+      ctx.scheduler.advance(700);
+      ctx.conversation.callerVoiceEnded(ENDED);
+      ctx.scheduler.advance(ms);
+    };
+    const falseLoud = () => {
+      ctx.conversation.callerVoiceSustained(LOUD);
+      quiet(800);
+    };
+    const falseSure = () => {
+      ctx.conversation.callerVoiceSustained(SURE);
+      quiet(2_300);
+    };
+    return { ...ctx, heard, count, logged, quiet, falseLoud, falseSure };
+  }
+
+  it('silences the agent, and without speech in it goes on after 1.5 s of quiet', async () => {
+    const { conversation, count, logged, quiet, scheduler, floors } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(1);
+    expect(floors().at(-1)).toBe('listening');
+    expect(logged('voice_hold')).toEqual([
+      expect.objectContaining({
+        trigger: 'loud',
+        voice_ms: 100,
+        speech_prob: 0.42,
+        margin_db: 18.2,
+      }),
+    ]);
+    quiet(799);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    expect(logged('voice_resumed')).toEqual([
+      expect.objectContaining({
+        reason: 'quiet',
+        paused_ms: 1_500,
+        trigger: 'loud',
+        loud_strikes: 1,
+        loud_strikes_total: 1,
+        hold_strikes: 0,
+        hold_strikes_total: 0,
+      }),
+    ]);
+  });
+
+  it('STT in a turn without words does not keep such a hold, before or after the quiet', async () => {
+    for (const early of [true, false]) {
+      const { conversation, count, quiet, scheduler } = await scraps('on');
+      conversation.callerVoiceSustained(LOUD);
+      if (early) conversation.userSpeechStarted();
+      quiet(400);
+      if (!early) conversation.userSpeechStarted();
+      scheduler.advance(399);
+      expect(count('resume')).toBe(0);
+      scheduler.advance(1);
+      expect(count('resume')).toBe(1);
+    }
+  });
+
+  it('speech in it makes it an ordinary hold: 3 s, 4.5 s when clear', async () => {
+    for (const [sure, clear, rest] of [
+      [20, 0, 800],
+      [40, 0, 2_300],
+      [100, 100, 3_800],
+    ] as const) {
+      const { conversation, count, heard, quiet, scheduler } = await scraps('on');
+      conversation.callerVoiceSustained(LOUD);
+      Object.assign(heard, { sure, clear });
+      quiet(rest - 1);
+      expect(count('resume')).toBe(0);
+      scheduler.advance(1);
+      expect(count('resume')).toBe(1);
+    }
+  });
+
+  it('speech that shows up during the short wait still makes it the long one', async () => {
+    const { conversation, count, heard, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    quiet(500);
+    heard.sure = 40;
+    scheduler.advance(1_799);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+  });
+
+  it('with speech in it, an open turn of STT is waited for up to the 8 s cap', async () => {
+    const { conversation, count, heard, logged, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    conversation.userSpeechStarted();
+    quiet(100);
+    heard.sure = 40;
+    scheduler.advance(7_199);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(logged('voice_resumed')).toEqual([expect.objectContaining({ reason: 'cap' })]);
+  });
+
+  it('a sure piece during it makes it an ordinary hold too', async () => {
+    const { conversation, count, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    scheduler.advance(100);
+    conversation.callerVoiceSustained(SURE);
+    expect(count('pause')).toBe(1);
+    quiet(2_299);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+  });
+
+  it('3 in a row turn only this trigger off; the ordinary hold keeps all its strikes', async () => {
+    const { conversation, count, logged, falseLoud, falseSure } = await scraps('on');
+    for (let i = 0; i < 3; i += 1) falseLoud();
+    expect(logged('voice_hold_loud_disabled')).toEqual([
+      expect.objectContaining({ reason: 'in_a_row', loud_strikes: 3, loud_strikes_total: 3 }),
+    ]);
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(3);
+    falseSure();
+    falseSure();
+    expect(count('pause')).toBe(5);
+    expect(logged('voice_hold_disabled')).toEqual([]);
+    falseSure();
+    expect(logged('voice_hold_disabled')).toEqual([
+      expect.objectContaining({ hold_strikes: 3, hold_strikes_total: 3 }),
+    ]);
+  });
+
+  it('counts its own false alarms; a hold with speech in it is an ordinary one, whatever began it', async () => {
+    const { conversation, logged, heard, falseLoud, falseSure, quiet } = await scraps('on');
+    falseSure();
+    falseSure();
+    falseLoud();
+    expect(logged('voice_resumed').at(-1)).toMatchObject({ hold_strikes: 2, loud_strikes: 1 });
+    conversation.callerVoiceSustained(LOUD);
+    Object.assign(heard, { sure: 100, clear: 100 });
+    quiet(3_800);
+    // The caller clearly spoke and STT missed it: half.
+    expect(logged('voice_resumed').at(-1)).toMatchObject({ hold_strikes: 2.5, loud_strikes: 1 });
+    expect(logged('voice_hold_disabled')).toEqual([]);
+  });
+
+  it('a TV that begins them and scores as speech turns the hold off after 3, not after 6', async () => {
+    const { conversation, count, logged, heard, quiet } = await scraps('on');
+    heard.sure = 40;
+    for (let i = 0; i < 5; i += 1) {
+      conversation.callerVoiceSustained(LOUD);
+      quiet(2_300);
+    }
+    expect(count('pause')).toBe(3);
+    expect(logged('voice_hold_disabled')).toHaveLength(1);
+  });
+
+  it('a noise that never goes quiet ends it after 3 s; speech in it keeps the 8 s cap', async () => {
+    for (const [sure, cap] of [
+      [0, 3_000],
+      [40, 8_000],
+    ] as const) {
+      const { conversation, count, heard, logged, scheduler } = await scraps('on');
+      conversation.callerVoiceSustained(LOUD);
+      heard.sure = sure;
+      scheduler.advance(cap - 1);
+      expect(count('resume')).toBe(0);
+      scheduler.advance(1);
+      expect(logged('voice_resumed')).toEqual([
+        expect.objectContaining({ reason: 'cap', paused_ms: cap }),
+      ]);
+      scheduler.advance(20_000);
+      expect(count('resume')).toBe(1);
+    }
+  });
+
+  it('a barge-in out of one starts the row again; 6 in the call are the end of it', async () => {
+    const { adapter, conversation, speech, logged, falseLoud, scheduler } = await scraps('on');
+    for (let round = 1; round <= 3; round += 1) {
+      falseLoud();
+      falseLoud();
+      if (round === 3) break;
+      expect(logged('voice_hold_loud_disabled')).toEqual([]);
+      conversation.callerVoiceSustained(LOUD);
+      scheduler.advance(1_000);
+      conversation.userSpeechStarted();
+      conversation.userTurn('tell me something else instead');
+      expect(logged('barge_in')).toHaveLength(round);
+      expect(logged('barge_in').at(-1)).toMatchObject({ hold: true, trigger: 'loud' });
+      await flushMicrotasks();
+      adapter.channels[round]!.text('Another answer entirely ');
+      await flushMicrotasks();
+      conversation.speechState(`gen_${round + 1}`, 'playing');
+      speech.played.set(`gen_${round + 1}`, 2_000);
+    }
+    expect(logged('voice_hold_loud_disabled')).toEqual([
+      expect.objectContaining({ reason: 'total', loud_strikes: 2, loud_strikes_total: 6 }),
+    ]);
+  });
+
+  it('never in the first or last second of an answer', async () => {
+    const { conversation, speech, count, logged } = await scraps('on');
+    speech.played.set('gen_1', 999);
+    conversation.callerVoiceSustained(LOUD);
+    speech.played.set('gen_1', 2_000);
+    Object.assign(speech, { totalAudioMs: () => 2_999 });
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(0);
+    expect(logged('voice_pause_skipped').map((e) => e.reason)).toEqual([
+      'answer_start',
+      'answer_end',
+    ]);
+    Object.assign(speech, { totalAudioMs: () => 3_000 });
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(1);
+  });
+
+  it('never while an approval waits', async () => {
+    const { adapter, speech, conversation, count, scheduler, logged } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    adapter.channels[0]!.push({
+      type: 'approval.required',
+      approval_id: 'apr_1',
+      action: 'delete_files',
+      title: 'Delete files',
+    });
+    await flushMicrotasks();
+    expect(count('resume')).toBe(1); // the hold gives way to the question
+    conversation.speechState('gen_2', 'playing');
+    speech.played.set('gen_2', 2_000);
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(1);
+    scheduler.advance(10_000);
+    expect(logged('voice_resumed')).toEqual([]);
+  });
+
+  it('off, or without the hold itself, it does nothing at all', async () => {
+    for (const [loud, hold] of [
+      [undefined, 'on'],
+      ['off', 'on'],
+      ['on', 'off'],
+      ['on', 'shadow'],
+      ['shadow', 'shadow'],
+    ] as const) {
+      const { conversation, count, logger } = await scraps(loud, hold);
+      const lines = logger.events.length;
+      conversation.callerVoiceSustained(LOUD);
+      expect(count('pause')).toBe(0);
+      expect(logger.events).toHaveLength(lines);
+    }
+  });
+
+  it('shadow logs one line and leaves an ordinary hold as it is', async () => {
+    const { conversation, count, logged, quiet, scheduler } = await scraps('shadow');
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(0);
+    expect(logged('voice_hold_shadow')).toEqual([
+      expect.objectContaining({ trigger: 'loud', voice_ms: 100 }),
+    ]);
+    conversation.callerVoiceSustained(SURE);
+    conversation.callerVoiceSustained(LOUD);
+    expect(logged('voice_hold')).toEqual([expect.objectContaining({ trigger: 'sure' })]);
+    quiet(2_299);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    expect(logged('voice_hold_shadow')).toHaveLength(1);
+    expect(logged('voice_resumed')[0]).not.toHaveProperty('trigger');
+  });
+
+  it('a route change during it changes nothing of its end', async () => {
+    const { conversation, count, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    conversation.setHold('off');
+    quiet(799);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    conversation.callerVoiceSustained(LOUD);
+    expect(count('pause')).toBe(1);
+  });
+
+  it('the end of the call during it leaves no timer that does anything', async () => {
+    const { conversation, count, logged, quiet, scheduler } = await scraps('on');
+    conversation.callerVoiceSustained(LOUD);
+    quiet(100);
+    conversation.close();
+    scheduler.advance(20_000);
+    expect(count('resume')).toBe(0);
+    expect(logged('voice_resumed')).toEqual([]);
+  });
+});
+
+describe('ConversationController second listener in a hold (ADR-015, SPEAKER_HOLD_SECOND)', () => {
+  const SURE = { voiceMs: 40, detectMs: 20, speechProb: 0.99, sure: true as const, marginDb: 18.2 };
+  const ENDED = {
+    peakDbfs: -10,
+    floorDbfs: -40,
+    loudMs: 40,
+    spanMs: 40,
+    gaps: 0,
+    longestGapMs: 0,
+    endQuietMs: 700,
+  };
+  type Mode = NonNullable<ConversationOptions['holdSecond']>;
+
+  /** The agent speaks on an Android loudspeaker; `say` is clear speech our own detector hears. */
+  async function listening(holdSecond: Mode = 'on', hold: Mode = 'on') {
+    const ctx = await speaking({ holdSecond });
+    const { conversation, scheduler, speech, logger, adapter } = ctx;
+    speech.played.set('gen_1', 2_000);
+    conversation.setHold(hold);
+    const spoken: { at: number; ms: number; prob: number }[] = [];
+    const detector = { on: true };
+    Object.assign(speech, {
+      callerSpeechMs: (since: number, minProb = 0.5) =>
+        detector.on
+          ? spoken
+              .filter(({ at, prob }) => at >= since && prob >= minProb)
+              .reduce((sum, { ms }) => sum + ms, 0)
+          : undefined,
+    });
+    const say = (ms = 300, prob = 0.98) => void spoken.push({ at: scheduler.now() - 1, ms, prob });
+    /** What the phone's echo canceller leaves of a short word said over the agent. */
+    const weakly = () => say(40, 0.86);
+    let index = -1;
+    const start = () => {
+      index += 1;
+      conversation.secondHeard({ type: 'speech_started', turnIndex: index });
+    };
+    const partial = (text: string) =>
+      conversation.secondHeard({ type: 'partial', turnIndex: index, text });
+    const end = (text: string, mean = 0.9) =>
+      conversation.secondHeard({
+        type: 'turn_ended',
+        turnIndex: index,
+        text,
+        confidence: { mean, min: mean, lowWords: 0 },
+      });
+    /** The second listener hears a whole turn at once. */
+    const turn = (text: string) => {
+      start();
+      partial(text);
+      end(text);
+    };
+    const count = (call: string) => speech.calls.filter((c) => c === call).length;
+    const logged = (event: string) =>
+      logger.events.filter((e) => e.fields.event === event).map((e) => e.fields);
+    /** What the agent was asked after the first turn. */
+    const asked = async () => {
+      await flushMicrotasks();
+      return adapter.channels.slice(1).map(({ turn }) => turn.text);
+    };
+    /** Main says the whole turn, 200 ms from its start to its end. */
+    const main = (text: string) => {
+      conversation.userSpeechStarted();
+      conversation.userPartial(text);
+      scheduler.advance(200);
+      conversation.userTurn(text);
+    };
+    /** Held, said clearly, committed 1.5 s after the turn's end. */
+    const committed = (text: string) => {
+      conversation.callerVoiceSustained(SURE);
+      say();
+      scheduler.advance(500);
+      turn(text);
+      scheduler.advance(1_500);
+    };
+    return {
+      ...ctx,
+      detector,
+      say,
+      weakly,
+      start,
+      partial,
+      end,
+      turn,
+      count,
+      logged,
+      asked,
+      main,
+      committed,
+    };
+  }
+
+  it('sends what only it heard 1.5 s after its last turn, long before the cap', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.conversation.userSpeechStarted(); // the call's own hearing: a turn without a word
+    for (const text of ['Stop that please.', 'What is the weather', 'in Chennai tomorrow?']) {
+      t.say();
+      t.scheduler.advance(600);
+      t.turn(text);
+    }
+    t.scheduler.advance(1_499);
+    expect(await t.asked()).toEqual([]);
+    expect(t.count('cancel barge_in')).toBe(0);
+    t.scheduler.advance(1);
+    expect(await t.asked()).toEqual(['Stop that please. What is the weather in Chennai tomorrow?']);
+    expect(t.logged('second_turn_committed')).toEqual([
+      {
+        event: 'second_turn_committed',
+        call_id: CALL_ID,
+        generation_id: 'gen_1',
+        reason: 'second_done',
+        turns: 3,
+        words: 10,
+        hold_ms: 3_300,
+        since_last_ms: 1_500,
+        main: 'open',
+        conf_mean: 0.9,
+      },
+    ]);
+    expect(t.logged('barge_in')).toEqual([
+      expect.objectContaining({ heard_by: 'second', hold: true, source: 'voice' }),
+    ]);
+    t.scheduler.advance(10_000);
+    expect(t.count('resume')).toBe(0);
+    expect(t.logged('voice_resumed')).toEqual([]);
+    expect(await t.asked()).toHaveLength(1);
+    // Numbers and codes only.
+    expect(JSON.stringify(t.logger.events)).not.toMatch(/Chennai|weather/i);
+  });
+
+  it('a new turn of its own starts the 1.5 s again', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.say();
+    t.turn('Cancel the meeting');
+    t.scheduler.advance(1_400);
+    t.start(); // no word yet
+    t.scheduler.advance(1_000);
+    expect(await t.asked()).toEqual([]);
+    t.end('with the bank on Friday');
+    t.scheduler.advance(1_499);
+    expect(await t.asked()).toEqual([]);
+    t.scheduler.advance(1);
+    expect(await t.asked()).toEqual(['Cancel the meeting with the bank on Friday']);
+  });
+
+  it('clear speech since its last turn holds the early send back until it is heard', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.say();
+    t.turn('Cancel the meeting');
+    t.scheduler.advance(1_000);
+    t.say();
+    t.scheduler.advance(1_000);
+    expect(await t.asked()).toEqual([]);
+    t.turn('no wait keep it');
+    t.scheduler.advance(1_500);
+    expect(await t.asked()).toEqual(['Cancel the meeting no wait keep it']);
+  });
+
+  it('a turn it gave up on lets the wait go on', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.say();
+    t.turn('Cancel the meeting');
+    t.scheduler.advance(1_000);
+    t.start();
+    t.scheduler.advance(1_000);
+    t.conversation.secondHeard({ type: 'speech_discarded', turnIndex: 1 });
+    t.scheduler.advance(0);
+    expect(await t.asked()).toEqual(['Cancel the meeting']);
+  });
+
+  it('without clear speech nothing is sent: 4.5 s, then on with half a strike', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.say(80);
+    t.scheduler.advance(700);
+    t.conversation.callerVoiceEnded(ENDED);
+    t.scheduler.advance(1_000);
+    t.turn('Cancel the meeting'); // after the 3 s wait had begun
+    t.scheduler.advance(2_799);
+    expect(t.count('resume')).toBe(0);
+    t.scheduler.advance(1);
+    expect(await t.asked()).toEqual([]);
+    expect(t.logged('voice_resumed')).toEqual([
+      expect.objectContaining({ reason: 'quiet', paused_ms: 4_500, hold_strikes: 0.5 }),
+    ]);
+    expect(t.logged('second_turn_unused')).toEqual([
+      expect.objectContaining({ reason_code: 'not_clear', words: 3 }),
+    ]);
+    expect(t.logged('second_turn_committed')).toEqual([]);
+  });
+
+  it('commits at the end of the quiet when speech since kept it from doing so before', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.say();
+    t.scheduler.advance(700);
+    t.conversation.callerVoiceEnded(ENDED);
+    t.turn('Cancel the meeting');
+    t.scheduler.advance(100);
+    t.say();
+    t.scheduler.advance(3_700);
+    expect(await t.asked()).toEqual(['Cancel the meeting']);
+    expect(t.logged('second_turn_committed')[0]).toMatchObject({ reason: 'quiet', main: 'silent' });
+  });
+
+  it('a sentence it is still in keeps the agent waiting, but never past the cap', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.say();
+    t.scheduler.advance(700);
+    t.conversation.callerVoiceEnded(ENDED);
+    t.start();
+    t.partial('What about the');
+    t.scheduler.advance(7_299);
+    expect(t.count('resume')).toBe(0);
+    t.scheduler.advance(1);
+    expect(t.logged('voice_resumed')).toEqual([
+      expect.objectContaining({ reason: 'cap', hold_strikes: 1 }),
+    ]);
+    expect(t.logged('second_turn_unused')).toEqual([
+      expect.objectContaining({ reason_code: 'no_turn' }),
+    ]);
+    expect(await t.asked()).toEqual([]);
+  });
+
+  it('echo, an old turn and other letters are never sent', async () => {
+    for (const [text, reason] of [
+      ['Part one', 'echo'],
+      ['what about tomorrow then', 'began_before'],
+      ['வாட் அபௌட் டுமாரோ', 'other_script'],
+    ] as const) {
+      const t = await listening();
+      t.start();
+      if (reason === 'began_before') t.scheduler.advance(1_021);
+      t.conversation.callerVoiceSustained(SURE);
+      t.say();
+      t.partial(text);
+      t.end(text);
+      t.scheduler.advance(8_000);
+      expect(await t.asked()).toEqual([]);
+      expect(t.count('resume')).toBe(1);
+      expect(t.logged('second_ignored')).toEqual([
+        expect.objectContaining({ reason_code: reason }),
+      ]);
+      expect(t.logged('voice_hold_second')).toHaveLength(reason === 'other_script' ? 1 : 0);
+    }
+  });
+
+  it('"mm-hmm" goes on without a strike and is no turn', async () => {
+    const t = await listening();
+    t.committed('Mm-hmm.');
+    expect(await t.asked()).toEqual([]);
+    expect(t.logged('voice_resumed')).toEqual([
+      expect.objectContaining({ reason: 'backchannel', hold_strikes: 0 }),
+    ]);
+    t.main('Mm-hmm.'); // its late copy
+    expect(await t.asked()).toEqual([]);
+    expect(t.count('cancel barge_in')).toBe(0);
+  });
+
+  it('"wait" only takes the floor, and one word waits 1.5 s for more', async () => {
+    const wait = await listening();
+    wait.committed('Wait.');
+    expect(wait.count('cancel barge_in')).toBe(1);
+    expect(wait.logged('floor_control')).toHaveLength(1);
+    wait.scheduler.advance(5_000);
+    expect(await wait.asked()).toEqual([]);
+
+    const word = await listening();
+    word.committed('Tomorrow?');
+    word.scheduler.advance(1_499);
+    expect(await word.asked()).toEqual([]);
+    word.main('Tomorrow?'); // late: dropped, and the held word goes once
+    expect(await word.asked()).toEqual(['Tomorrow?']);
+    word.scheduler.advance(5_000);
+    expect(await word.asked()).toHaveLength(1);
+  });
+
+  it('once the call’s own hearing has words, only those count', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.say();
+    t.conversation.userSpeechStarted();
+    t.conversation.userPartial('yeah');
+    t.turn('yeah what about tomorrow');
+    t.scheduler.advance(2_000);
+    expect(await t.asked()).toEqual([]);
+    expect(t.logged('second_ignored')).toEqual([
+      expect.objectContaining({ reason_code: 'main_words' }),
+    ]);
+    t.conversation.userTurn('yeah what about tomorrow');
+    t.scheduler.advance(10_000);
+    expect(await t.asked()).toEqual(['yeah what about tomorrow']);
+    expect(t.logged('second_turn_committed')).toEqual([]);
+  });
+
+  describe('the same words from the call’s own hearing afterwards', () => {
+    const SAID = 'What about tomorrow then';
+    async function after() {
+      const t = await listening();
+      t.committed(SAID);
+      expect(await t.asked()).toEqual([SAID]);
+      t.adapter.channels[1]!.text('Another answer entirely ');
+      await flushMicrotasks();
+      t.conversation.speechState('gen_2', 'playing');
+      t.speech.played.set('gen_2', 2_000);
+      return t;
+    }
+
+    it('are dropped, and do not cut the answer to them', async () => {
+      const t = await after();
+      t.main('What about tomorrow, Ben?');
+      expect(await t.asked()).toHaveLength(1);
+      expect(t.count('cancel barge_in')).toBe(1);
+      expect(t.floors().at(-1)).toBe('agent_speaking');
+      expect(t.logged('second_late_dropped')).toEqual([
+        expect.objectContaining({ reason_code: 'no_new_speech', words: 4, words_kept: 0 }),
+      ]);
+      t.say(); // new speech changes nothing about the same words
+      t.main('What about tomorrow then?');
+      expect(await t.asked()).toHaveLength(1);
+      expect(t.count('cancel barge_in')).toBe(1);
+      expect(t.logged('second_late_dropped')[1]).toMatchObject({ reason_code: 'same_words' });
+    });
+
+    it('with more said since: only that is sent', async () => {
+      const t = await after();
+      t.say();
+      t.main('What about tomorrow then and also on Friday');
+      expect(t.count('cancel barge_in')).toBe(2);
+      expect(await t.asked()).toEqual([SAID, 'and also on Friday']);
+      expect(t.logged('second_late_trimmed')).toEqual([
+        expect.objectContaining({ words: 8, words_kept: 4 }),
+      ]);
+    });
+
+    it('a new sentence that begins like it is whole', async () => {
+      const t = await after();
+      t.say();
+      t.main('What time is it');
+      expect(await t.asked()).toEqual([SAID, 'What time is it']);
+    });
+
+    it('"stop" and "no" over the new answer cut it, however weak', async () => {
+      for (const [word, weak, sent] of [
+        ['stop', true, 1],
+        ['stop', false, 1], // not a trace of it left for our detector
+        ['one second', false, 1],
+        ['no', true, 2],
+        ['no', false, 2],
+      ] as const) {
+        const t = await after();
+        if (weak) t.weakly();
+        t.conversation.userSpeechStarted();
+        t.conversation.userPartial(word);
+        expect(t.count('cancel barge_in')).toBe(2);
+        t.conversation.userTurn(word);
+        t.scheduler.advance(1_500); // a short word waits for more
+        expect(await t.asked()).toHaveLength(sent);
+        expect(t.logged('floor_control')).toHaveLength(sent === 1 ? 1 : 0);
+        expect(t.logged('second_late_dropped')).toEqual([]);
+      }
+    });
+
+    it('the same in a new hold: the word is the cut, not a hold that goes on', async () => {
+      for (const word of ['stop', 'no']) {
+        const t = await after();
+        t.conversation.callerVoiceSustained(SURE);
+        t.weakly();
+        t.scheduler.advance(500);
+        t.conversation.userSpeechStarted();
+        t.conversation.userPartial(word);
+        expect(t.logged('barge_in')).toHaveLength(2);
+        t.turn('stop it now please'); // the second listener's no longer count
+        t.conversation.userTurn(word);
+        t.scheduler.advance(10_000);
+        expect(t.count('resume')).toBe(0);
+        expect(t.logged('second_turn_committed')).toHaveLength(1);
+        expect((await t.asked()).length).toBe(word === 'no' ? 2 : 1);
+      }
+    });
+
+    it('a short answer heard a little differently is not sent twice', async () => {
+      for (const [said, late] of [
+        ['Sure.', 'Yeah, sure.'],
+        ['Sure.', 'Sure, sure.'],
+        ['Yes.', 'Yeah, okay.'],
+        ['No.', 'Oh no.'],
+        ['Send it.', 'Okay send it.'],
+      ] as const) {
+        const t = await listening();
+        t.committed(said);
+        t.scheduler.advance(1_600); // a short turn waits before it goes
+        expect(await t.asked()).toEqual([said]);
+        t.weakly();
+        t.main(late);
+        t.scheduler.advance(5_000);
+        expect(await t.asked()).toEqual([said]);
+        expect(t.logged('second_late_dropped')).toEqual([
+          expect.objectContaining({ reason_code: 'same_words' }),
+        ]);
+      }
+    });
+
+    it('what follows a short answer is new', async () => {
+      const t = await listening();
+      t.committed('Sure.');
+      t.scheduler.advance(1_600);
+      expect(await t.asked()).toEqual(['Sure.']);
+      t.weakly();
+      t.main('Yeah, sure, book a table for two');
+      t.scheduler.advance(5_000);
+      const asked = await t.asked();
+      expect(asked).toHaveLength(2);
+      expect(asked[1]).toMatch(/Sure\. book a table for two$/); // over the first answer: one request
+      expect(asked[1]).not.toContain('Yeah');
+    });
+
+    it('a short answer heard differently approves nothing', async () => {
+      const t = await listening();
+      t.committed('Sure.');
+      t.scheduler.advance(1_600);
+      await flushMicrotasks();
+      t.adapter.channels[1]!.push({
+        type: 'approval.required',
+        approval_id: 'apr_1',
+        action: 'delete_files',
+        title: 'Delete files',
+      });
+      await flushMicrotasks();
+      t.say();
+      t.main('Yeah, sure.');
+      expect(t.adapter.approvalDecisions).toEqual([]);
+      expect(t.logged('second_late_dropped')).toEqual([
+        expect.objectContaining({ reason_code: 'approval' }),
+      ]);
+      t.conversation.close();
+    });
+
+    it('a new request goes on when little of it is left for our detector', async () => {
+      const t = await after();
+      t.weakly();
+      t.main('Book a table for two');
+      expect(t.count('cancel barge_in')).toBe(2);
+      expect(await t.asked()).toEqual([SAID, 'Book a table for two']);
+    });
+
+    it('a detector that failed since says nothing against new words', async () => {
+      const t = await after();
+      t.detector.on = false;
+      t.main(SAID);
+      expect(await t.asked()).toEqual([SAID]);
+      t.main('Book a table for two');
+      expect(await t.asked()).toEqual([SAID, 'Book a table for two']);
+    });
+
+    it('a stop said again cuts again; other words said again stay a copy', async () => {
+      for (const [word, cuts] of [
+        ['Stop.', 2],
+        ['One second.', 2],
+        ['No.', 1],
+      ] as const) {
+        const t = await listening();
+        t.committed(`${word} What about tomorrow then`);
+        await flushMicrotasks();
+        t.adapter.channels[1]!.text('Another answer entirely ');
+        await flushMicrotasks();
+        t.conversation.speechState('gen_2', 'playing');
+        t.speech.played.set('gen_2', 2_000);
+        t.main(word); // its late copy
+        expect(t.count('cancel barge_in')).toBe(1);
+        t.weakly();
+        t.main(word);
+        expect(t.count('cancel barge_in')).toBe(cuts);
+        t.scheduler.advance(5_000);
+        expect(await t.asked()).toHaveLength(1);
+      }
+    });
+
+    it('"one second" said again into silence is no request', async () => {
+      const t = await listening();
+      t.committed('One second.');
+      t.weakly();
+      t.main('One second.');
+      t.scheduler.advance(5_000);
+      expect(await t.asked()).toEqual([]);
+    });
+
+    describe('in a turn that was open at the time', () => {
+      async function open() {
+        const t = await listening();
+        t.conversation.callerVoiceSustained(SURE);
+        t.conversation.userSpeechStarted();
+        t.say();
+        t.turn(SAID);
+        t.scheduler.advance(1_500);
+        expect(await t.asked()).toEqual([SAID]);
+        return t;
+      }
+
+      it('a "yes" never approves what was asked meanwhile: it is asked again', async () => {
+        const t = await open();
+        t.adapter.channels[1]!.push({
+          type: 'approval.required',
+          approval_id: 'apr_1',
+          action: 'delete_files',
+          title: 'Delete files',
+        });
+        await flushMicrotasks();
+        t.say();
+        t.conversation.userTurn('yes');
+        expect(t.adapter.approvalDecisions).toEqual([]);
+        expect(t.logged('second_late_dropped')).toEqual([
+          expect.objectContaining({ reason_code: 'approval' }),
+        ]);
+        expect(asks(t.speech, 'wants to delete files. Say yes or no')).toBe(2);
+        t.conversation.close();
+      });
+
+      it('the new answer’s echo is dropped, alone or after the words', async () => {
+        for (const text of ['Another answer entirely', `${SAID} another answer entirely`]) {
+          const t = await open();
+          t.adapter.channels[1]!.text('Another answer entirely ');
+          await flushMicrotasks();
+          t.conversation.speechState('gen_2', 'playing');
+          t.speech.played.set('gen_2', 2_000);
+          t.say();
+          t.conversation.userTurn(text);
+          expect(await t.asked()).toEqual([SAID]);
+          expect(t.logged('second_late_dropped')).toEqual([
+            expect.objectContaining({ reason_code: 'echo' }),
+          ]);
+        }
+      });
+
+      it('"one second" over the new answer only takes the floor', async () => {
+        const t = await open();
+        t.adapter.channels[1]!.text('Another answer entirely ');
+        await flushMicrotasks();
+        t.conversation.speechState('gen_2', 'playing');
+        t.speech.played.set('gen_2', 2_000);
+        t.conversation.userTurn('One second.');
+        expect(t.count('cancel barge_in')).toBe(2);
+        expect(await t.asked()).toEqual([SAID]);
+      });
+    });
+
+    it('a "yes" with no voice since the question never approves', async () => {
+      const t = await listening();
+      t.committed(SAID);
+      await flushMicrotasks();
+      t.weakly(); // before the question
+      t.scheduler.advance(100);
+      t.adapter.channels[1]!.push({
+        type: 'approval.required',
+        approval_id: 'apr_1',
+        action: 'delete_files',
+        title: 'Delete files',
+      });
+      await flushMicrotasks();
+      t.main('yes');
+      expect(t.adapter.approvalDecisions).toEqual([]);
+      expect(asks(t.speech, 'wants to delete files. Say yes or no')).toBe(2);
+      hearQuestion(t);
+      t.weakly();
+      t.main('yes');
+      expect(t.adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
+      t.conversation.close();
+    });
+
+    it('6 s later it is a turn like any other', async () => {
+      const t = await after();
+      t.scheduler.advance(6_001);
+      t.main(SAID);
+      expect(await t.asked()).toEqual([SAID, SAID]);
+    });
+
+    it('a turn open at the time is judged whenever it ends', async () => {
+      const t = await listening();
+      t.conversation.callerVoiceSustained(SURE);
+      t.conversation.userSpeechStarted();
+      t.say();
+      t.turn(SAID);
+      t.scheduler.advance(1_500);
+      expect(await t.asked()).toEqual([SAID]);
+      t.scheduler.advance(7_000);
+      t.conversation.userPartial(SAID);
+      t.conversation.userTurn(SAID);
+      expect(await t.asked()).toEqual([SAID]);
+      t.main('and now something else'); // the next turn is not
+      expect(await t.asked()).toHaveLength(2);
+    });
+
+    it('never answer an approval asked meanwhile', async () => {
+      const t = await listening();
+      t.committed('yes do that');
+      await flushMicrotasks();
+      t.adapter.channels[1]!.push({
+        type: 'approval.required',
+        approval_id: 'apr_1',
+        action: 'delete_files',
+        title: 'Delete files',
+      });
+      await flushMicrotasks();
+      t.main('yes do that');
+      t.say();
+      t.main('yes do that yes');
+      expect(t.adapter.approvalDecisions).toEqual([]);
+      expect(t.logged('second_late_dropped').map((f) => f.reason_code)).toEqual([
+        'approval',
+        'approval',
+      ]);
+      expect(asks(t.speech, 'wants to delete files. Say yes or no')).toBe(2);
+      hearQuestion(t);
+      t.scheduler.advance(6_001);
+      t.say();
+      t.main('yes');
+      expect(t.adapter.approvalDecisions).toEqual([{ id: 'apr_1', decision: 'approve' }]);
+      t.conversation.close();
+    });
+  });
+
+  it('words in other letters make the hold wait, but are a whole strike', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.conversation.callerVoiceEnded(ENDED);
+    t.turn('வாட் அபௌட் டுமாரோ');
+    t.scheduler.advance(3_799);
+    expect(t.count('resume')).toBe(0);
+    t.scheduler.advance(1);
+    expect(t.logged('voice_resumed')).toEqual([
+      expect.objectContaining({ reason: 'quiet', hold_strikes: 1 }),
+    ]);
+  });
+
+  it('gone in the middle of a hold: what it finished still counts, and nothing hangs', async () => {
+    const t = await listening();
+    t.conversation.callerVoiceSustained(SURE);
+    t.say();
+    t.turn('Cancel the meeting');
+    t.start();
+    t.partial('with the');
+    t.conversation.secondGone();
+    t.scheduler.advance(1_500);
+    expect(await t.asked()).toEqual(['Cancel the meeting']);
+
+    const open = await listening();
+    open.conversation.callerVoiceSustained(SURE);
+    open.start();
+    open.partial('Cancel the');
+    open.conversation.secondGone();
+    open.conversation.callerVoiceEnded(ENDED);
+    open.scheduler.advance(3_800);
+    expect(open.count('resume')).toBe(1);
+    // The next one numbers its turns from the start.
+    open.conversation.callerVoiceSustained(SURE);
+    open.say();
+    const again = { turnIndex: 0, text: 'Cancel the meeting' };
+    open.conversation.secondHeard({ type: 'turn_ended', ...again });
+    open.scheduler.advance(1_500);
+    expect(await open.asked()).toEqual(['Cancel the meeting']);
+  });
+
+  it('the call ending, or playback stopping, leaves no timer and sends nothing', async () => {
+    for (const stop of ['close', 'playbackStopped'] as const) {
+      const t = await listening();
+      t.conversation.callerVoiceSustained(SURE);
+      t.say();
+      t.turn('Cancel the meeting');
+      const before = t.scheduler.pending;
+      t.conversation[stop]();
+      if (stop === 'close') expect(t.scheduler.pending).toBe(0);
+      else expect(t.scheduler.pending).toBe(before - 2); // the cap and the 1.5 s
+      t.scheduler.advance(10_000);
+      expect(await t.asked()).toEqual([]);
+    }
+  });
+
+  it('off and shadow act alike, and shadow logs what on would send, once', async () => {
+    const run = async (mode: Mode) => {
+      const t = await listening(mode);
+      t.conversation.callerVoiceSustained(SURE);
+      t.say();
+      t.scheduler.advance(700);
+      t.conversation.callerVoiceEnded(ENDED);
+      t.turn('Cancel the meeting');
+      t.start();
+      t.partial('and the');
+      t.scheduler.advance(3_000);
+      t.end('and the other one');
+      t.scheduler.advance(10_000);
+      // A quiet one: words from it alone do not make the wait longer.
+      t.conversation.callerVoiceSustained(SURE);
+      t.turn('Cancel the meeting');
+      t.conversation.callerVoiceEnded(ENDED);
+      t.scheduler.advance(10_000);
+      expect(await t.asked()).toEqual([]);
+      const second = (event: unknown) => String(event).includes('second');
+      const [extra, same] = [true, false].map((want) =>
+        t.logger.events.filter((e) => second(e.fields.event) === want).map((e) => e.fields),
+      );
+      return { calls: t.speech.calls, floors: t.floors(), same, extra: extra! };
+    };
+    const off = await run('off');
+    const { extra, ...shadow } = await run('shadow');
+    expect({ ...shadow, extra: [] }).toEqual(off);
+    expect(extra.filter((f) => f.event === 'second_turn_shadow')).toEqual([
+      expect.objectContaining({ reason: 'quiet', turns: 2 }),
+    ]);
+  });
+
+  it('shadow only logs the early send too', async () => {
+    const t = await listening('shadow');
+    t.committed('Cancel the meeting');
+    expect(t.logged('second_turn_shadow')).toEqual([
+      expect.objectContaining({ reason: 'second_done', words: 3 }),
+    ]);
+    expect(t.logged('second_turn_committed')).toEqual([]);
+    expect(await t.asked()).toEqual([]);
+    expect(t.count('cancel barge_in')).toBe(0);
+    t.scheduler.advance(6_000); // the cap, as without it
+    expect(t.logged('voice_resumed')).toEqual([
+      expect.objectContaining({ reason: 'cap', hold_strikes: 1 }),
+    ]);
+    expect(t.logged('second_turn_shadow')).toHaveLength(1);
+  });
+
+  it('does nothing in an ordinary pause, or once the phone has left the loudspeaker', async () => {
+    const pause = await listening('on', 'off');
+    pause.conversation.callerVoiceSustained({ voiceMs: 200, detectMs: 220 });
+    pause.say();
+    pause.turn('Cancel the meeting');
+    pause.conversation.callerVoiceEnded(ENDED);
+    pause.scheduler.advance(300);
+    expect(pause.count('resume')).toBe(1);
+
+    const left = await listening();
+    left.conversation.callerVoiceSustained(SURE);
+    left.conversation.setHold('off');
+    left.say();
+    left.turn('Cancel the meeting');
+    left.scheduler.advance(8_000);
+    expect(left.count('resume')).toBe(1);
+    for (const t of [pause, left]) {
+      expect(await t.asked()).toEqual([]);
+      expect(t.logger.events.some((e) => String(e.fields.event).includes('second'))).toBe(false);
+    }
+  });
+
+  it('sending resets the strikes in a row, not those of the call', async () => {
+    const t = await listening();
+    const falseHold = () => {
+      t.conversation.callerVoiceSustained(SURE);
+      t.conversation.callerVoiceEnded(ENDED);
+      t.scheduler.advance(3_000);
+    };
+    falseHold();
+    falseHold();
+    t.committed('Tell me something else');
+    expect(await t.asked()).toHaveLength(1);
+    t.adapter.channels[1]!.text('Another answer entirely ');
+    await flushMicrotasks();
+    t.conversation.speechState('gen_2', 'playing');
+    t.speech.played.set('gen_2', 2_000);
+    falseHold();
+    expect(t.logged('voice_resumed').at(-1)).toMatchObject({
+      hold_strikes: 1,
+      hold_strikes_total: 3,
+    });
+  });
+
+  it('waits behind an agent that works with tools, once', async () => {
+    const t = await listening();
+    t.agent.push({ type: 'tool.start', tool_call_id: 't', tool_name: 'read' });
+    await flushMicrotasks();
+    t.agent.text('Part two of it ');
+    await flushMicrotasks();
+    t.conversation.speechState('gen_1', 'finished');
+    await flushMicrotasks();
+    const id = t.speech.calls.filter((c) => c.startsWith('begin')).length;
+    t.conversation.speechState(`gen_${id}`, 'playing');
+    t.speech.played.set(`gen_${id}`, 2_000);
+    t.committed('What about tomorrow then');
+    expect(t.logged('second_turn_committed')).toHaveLength(1);
+    t.main('What about tomorrow then');
+    expect(await t.asked()).toEqual([]);
+    expect(t.logged('turn_queued')).toHaveLength(1);
+    t.conversation.close();
+  });
+});
+
+describe('ConversationController "Yes?" in a hold (ADR-015, SPEAKER_HOLD_LINE)', () => {
+  const SURE = { voiceMs: 40, detectMs: 20, speechProb: 0.99, sure: true as const, marginDb: 18.2 };
+  const ENDED = {
+    peakDbfs: -10,
+    floorDbfs: -40,
+    loudMs: 100,
+    spanMs: 100,
+    gaps: 0,
+    longestGapMs: 0,
+    endQuietMs: 700,
+  };
+  async function held(holdLine = true, ready = true) {
+    const ctx = await speaking({ holdLine, holdSecond: 'on' });
+    ctx.speech.played.set('gen_1', 2_000);
+    ctx.conversation.setHold('on');
+    /** Clear speech since the onset, and since "Yes?" was over. */
+    const heard = { clear: 60, after: 0, loudAt: undefined as number | undefined };
+    const saidAt: number[] = [];
+    Object.assign(ctx.speech, {
+      callerSpeechMs: (since: number) =>
+        since > (saidAt.at(-1) ?? Infinity) ? heard.after : heard.clear,
+      callerLoudAt: () => heard.loudAt,
+      prepareHoldLine: (language: string, text: string) =>
+        ctx.speech.calls.push(`prepare ${language} ${text}`),
+      sayInHold: () => {
+        if (!ready) return undefined;
+        saidAt.push(ctx.scheduler.now());
+        return 400;
+      },
+    });
+    const logged = (event: string) =>
+      ctx.logger.events.filter((e) => e.fields.event === event).map((e) => e.fields);
+    const count = (call: string) => ctx.speech.calls.filter((c) => c === call).length;
+    /** One word over the agent, then quiet for 700 ms (when the episode closes). */
+    const word = () => {
+      ctx.conversation.callerVoiceSustained(SURE);
+      ctx.scheduler.advance(700);
+      ctx.conversation.callerVoiceEnded(ENDED);
+    };
+    return { ...ctx, heard, saidAt, logged, count, word };
+  }
+
+  it('is made ready once the agent plays on such a loudspeaker, in the language of the call', async () => {
+    const { conversation, count } = await held();
+    conversation.speechState('gen_1', 'playing');
+    expect(count('prepare en Yes?')).toBe(1);
+    const off = await held(false);
+    off.conversation.speechState('gen_1', 'playing');
+    expect(off.count('prepare en Yes?')).toBe(0);
+  });
+
+  it('is said once, 0.8 s after the voice ended, and the caller gets 3 s from its end', async () => {
+    const { word, scheduler, saidAt, count, logged } = await held();
+    word();
+    scheduler.advance(99);
+    expect(saidAt).toHaveLength(0);
+    scheduler.advance(1);
+    expect(saidAt).toHaveLength(1);
+    expect(logged('hold_line')).toEqual([
+      expect.objectContaining({ since_hold_ms: 800, since_quiet_ms: 800, audio_ms: 400 }),
+    ]);
+    scheduler.advance(3_399);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    expect(saidAt).toHaveLength(1);
+    expect(logged('hold_line_unanswered')).toHaveLength(1);
+  });
+
+  it('stays silent when words came first, the voice was not surely speech, or it is off', async () => {
+    const words = await held();
+    words.word();
+    words.conversation.userSpeechStarted();
+    words.conversation.userPartial('okay');
+    words.scheduler.advance(2_000);
+    expect(words.saidAt).toHaveLength(0);
+
+    const noise = await held();
+    noise.heard.clear = 20;
+    noise.word();
+    noise.scheduler.advance(2_000);
+    expect(noise.saidAt).toHaveLength(0);
+
+    const off = await held(false);
+    off.word();
+    off.scheduler.advance(2_000);
+    expect(off.saidAt).toHaveLength(0);
+
+    const second = await held();
+    second.word();
+    second.conversation.secondHeard({ type: 'speech_started', turnIndex: 0 });
+    second.conversation.secondHeard({ type: 'partial', turnIndex: 0, text: 'tell me more' });
+    second.scheduler.advance(2_000);
+    expect(second.saidAt).toHaveLength(0);
+  });
+
+  it('waits while the caller goes on talking', async () => {
+    const { word, scheduler, saidAt, heard } = await held();
+    word();
+    heard.loudAt = scheduler.now() + 50;
+    scheduler.advance(100);
+    expect(saidAt).toHaveLength(0);
+    scheduler.advance(749);
+    expect(saidAt).toHaveLength(0);
+    scheduler.advance(1);
+    expect(saidAt).toHaveLength(1);
+  });
+
+  it('a voice that is not ready leaves the hold as it was', async () => {
+    const { word, scheduler, count, logged } = await held(true, false);
+    word();
+    scheduler.advance(2_299);
+    expect(count('resume')).toBe(0);
+    scheduler.advance(1);
+    expect(count('resume')).toBe(1);
+    expect(logged('hold_line_skipped')).toEqual([
+      expect.objectContaining({ reason_code: 'not_ready' }),
+    ]);
+  });
+
+  it('its own echo neither cuts the answer nor reaches the agent', async () => {
+    const { word, scheduler, conversation, adapter, count, logged } = await held();
+    word();
+    scheduler.advance(300);
+    conversation.userSpeechStarted();
+    conversation.userPartial('Yes?');
+    expect(count('cancel barge_in')).toBe(0);
+    expect(count('resume')).toBe(0);
+    conversation.userTurn('Yes?');
+    await flushMicrotasks();
+    expect(adapter.channels).toHaveLength(1);
+    expect(logged('echo_rejected')).toEqual([expect.objectContaining({ phase: 'hold_line' })]);
+    scheduler.advance(4_000);
+    expect(count('resume')).toBe(1);
+  });
+
+  it("its echo in front of the caller's words is taken off, also in a turn that began before it", async () => {
+    for (const before of [true, false]) {
+      const { word, scheduler, conversation, adapter, count, logged } = await held();
+      word();
+      if (before) conversation.userSpeechStarted();
+      scheduler.advance(200);
+      if (!before) conversation.userSpeechStarted();
+      conversation.userPartial('Yes?');
+      conversation.userPartial('Yes? What about tomorrow');
+      expect(count('cancel barge_in')).toBe(1);
+      expect(logged('hold_line_answered')).toHaveLength(1);
+      conversation.userTurn('Yes? What about tomorrow');
+      await flushMicrotasks();
+      expect(adapter.channels.at(-1)!.turn.text).toBe('What about tomorrow');
+    }
+  });
+
+  it('its echo misheard as another word is no word of the caller either', async () => {
+    for (const misheard of ['Guess', 'Yeah.']) {
+      const { word, scheduler, conversation, adapter, count, logged } = await held();
+      word();
+      scheduler.advance(300);
+      conversation.userSpeechStarted();
+      conversation.userPartial(misheard);
+      conversation.userTurn(misheard);
+      await flushMicrotasks();
+      expect(count('cancel barge_in')).toBe(0);
+      expect(adapter.channels).toHaveLength(1);
+      scheduler.advance(4_000);
+      expect(count('resume')).toBe(1);
+      expect(logged('hold_line_unanswered')).toHaveLength(1);
+      expect(logged('hold_line_answered')).toHaveLength(0);
+    }
+  });
+
+  it('keeps a word that stops the agent, one with a voice, and one begun before it', async () => {
+    for (const [said, after, before] of [
+      ['Stop', 0, false],
+      ['No', 0, false],
+      ['Tomorrow', 60, false],
+      ['Tomorrow', 0, true],
+    ] as const) {
+      const { word, scheduler, conversation, heard, count } = await held();
+      word();
+      heard.after = after;
+      if (before) conversation.userSpeechStarted();
+      scheduler.advance(300);
+      if (!before) conversation.userSpeechStarted();
+      conversation.userPartial(said);
+      expect(count('cancel barge_in')).toBe(1);
+    }
+  });
+
+  it('a "Yes, ..." begun well after it keeps its yes', async () => {
+    const { word, scheduler, conversation, heard, adapter } = await held();
+    word();
+    scheduler.advance(1_100);
+    heard.after = 200;
+    conversation.userSpeechStarted();
+    conversation.userTurn('Yes, but only the first one');
+    await flushMicrotasks();
+    expect(adapter.channels.at(-1)!.turn.text).toBe('Yes, but only the first one');
+  });
+
+  it('is not said when the hold is about to end anyway', async () => {
+    const { word, scheduler, conversation, heard, saidAt } = await held();
+    word();
+    for (let i = 0; i < 9; i += 1) {
+      heard.loudAt = scheduler.now();
+      conversation.callerVoiceEnded(ENDED);
+      scheduler.advance(700);
+    }
+    scheduler.advance(2_000);
+    expect(saidAt).toHaveLength(0);
+  });
+
+  it('a "yes" the caller clearly said after it is theirs', async () => {
+    const { word, scheduler, conversation, heard, count } = await held();
+    word();
+    scheduler.advance(1_200);
+    heard.after = 200;
+    conversation.userSpeechStarted();
+    conversation.userPartial('Yes');
+    expect(count('cancel barge_in')).toBe(1);
+  });
+
+  it('the second listener hearing it is no word of the caller', async () => {
+    const { word, scheduler, conversation, adapter, count } = await held();
+    word();
+    scheduler.advance(300);
+    conversation.secondHeard({ type: 'speech_started', turnIndex: 0 });
+    conversation.secondHeard({ type: 'turn_ended', turnIndex: 0, text: 'Yes?' });
+    scheduler.advance(4_500);
+    await flushMicrotasks();
+    expect(count('resume')).toBe(1);
+    expect(adapter.channels).toHaveLength(1);
+  });
+
+  it('nor when it finishes that turn long after the line', async () => {
+    const { word, scheduler, conversation, adapter, heard, count } = await held();
+    heard.clear = 200;
+    word();
+    scheduler.advance(400);
+    conversation.secondHeard({ type: 'speech_started', turnIndex: 0 });
+    conversation.secondHeard({ type: 'partial', turnIndex: 0, text: 'Yes?' });
+    scheduler.advance(1_200);
+    conversation.secondHeard({ type: 'turn_ended', turnIndex: 0, text: 'Yes?' });
+    scheduler.advance(5_000);
+    await flushMicrotasks();
+    expect(count('cancel barge_in')).toBe(0);
+    expect(count('resume')).toBe(1);
+    expect(adapter.channels).toHaveLength(1);
+  });
+
+  it('an answer starts the count of unanswered ones again', async () => {
+    const { word, scheduler, conversation, heard, logged } = await held();
+    heard.after = 60;
+    word();
+    scheduler.advance(5_000);
+    expect(logged('hold_line_unanswered')).toEqual([expect.objectContaining({ in_a_row: 1 })]);
+    word();
+    scheduler.advance(200);
+    conversation.userSpeechStarted();
+    conversation.userPartial('What about tomorrow');
+    expect(logged('hold_line_answered')).toHaveLength(1);
+    expect(logged('hold_line_unanswered')).toHaveLength(1);
+  });
+
+  it('two in a row without an answer end it for the call', async () => {
+    const { word, scheduler, saidAt, heard } = await held();
+    heard.after = 60; // every later word is clear speech as well
+    for (let i = 0; i < 3; i += 1) {
+      word();
+      scheduler.advance(5_000);
+    }
+    expect(saidAt).toHaveLength(2);
+  });
+
+  it('nothing is said after the call ended', async () => {
+    const { word, scheduler, conversation, saidAt } = await held();
+    word();
+    conversation.close();
+    scheduler.advance(5_000);
+    expect(saidAt).toHaveLength(0);
   });
 });

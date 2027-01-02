@@ -10,6 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SwipeArea } from '@/components/BackSwipe';
 import { font } from '@/theme/fonts';
 import { type, callPalette } from '@/theme/tokens';
 
@@ -36,34 +37,36 @@ export function ImageViewer({
     >
       {/* A Modal renders outside the app's root view on Android: gestures need their own root. */}
       <GestureHandlerRootView style={styles.screen}>
-        <View style={[styles.controls, { paddingTop: insets.top + 8 }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close photo"
-            onPress={onClose}
-            style={styles.button}
-          >
-            <Text style={styles.buttonText}>Close</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Share photo"
-            onPress={() =>
-              void onShare().catch(() => setNote("Couldn't share that photo. Try again."))
-            }
-            style={styles.button}
-          >
-            <Text style={styles.buttonText}>Share</Text>
-          </Pressable>
-        </View>
-        {file && source && (
-          <ZoomablePhoto key={file.id} source={source} name={file.name} reduced={reduced} />
-        )}
-        {!!note && (
-          <Text accessibilityLiveRegion="polite" style={styles.note}>
-            {note}
-          </Text>
-        )}
+        <SwipeArea action={onClose} enabled style={styles.page}>
+          <View style={[styles.controls, { paddingTop: insets.top + 8 }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close photo"
+              onPress={onClose}
+              style={styles.button}
+            >
+              <Text style={styles.buttonText}>Close</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Share photo"
+              onPress={() =>
+                void onShare().catch(() => setNote("Couldn't share that photo. Try again."))
+              }
+              style={styles.button}
+            >
+              <Text style={styles.buttonText}>Share</Text>
+            </Pressable>
+          </View>
+          {file && source && (
+            <ZoomablePhoto key={file.id} source={source} name={file.name} reduced={reduced} />
+          )}
+          {!!note && (
+            <Text accessibilityLiveRegion="polite" style={styles.note}>
+              {note}
+            </Text>
+          )}
+        </SwipeArea>
       </GestureHandlerRootView>
     </Modal>
   );
@@ -110,7 +113,8 @@ function ZoomablePhoto({
   );
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: callPalette.background, justifyContent: 'center' },
+  screen: { flex: 1, backgroundColor: callPalette.background },
+  page: { justifyContent: 'center' },
   controls: {
     position: 'absolute',
     top: 0,

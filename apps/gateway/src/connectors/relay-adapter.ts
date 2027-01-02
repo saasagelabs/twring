@@ -9,6 +9,7 @@ import {
 import type {
   AdapterCapabilities,
   AgentEvent,
+  ChoiceAnswer,
   ConnectorEndpoint,
   TurnCancelReason,
   UserTurn,
@@ -72,6 +73,10 @@ export class ConnectorRelayAdapter implements TwringAgentAdapter {
     return { ...this.inner.capabilities, approvals: this.sessionScope === undefined };
   }
 
+  get busy(): boolean | undefined {
+    return this.inner.busy;
+  }
+
   async connect(context: AgentConnectionContext, signal: AbortSignal): Promise<void> {
     // A computer reconnecting after a blip or a server restart gets a short grace to say hello.
     await this.hub.waitForComputer(this.userId, this.endpoint.connectorId, signal);
@@ -121,6 +126,14 @@ export class ConnectorRelayAdapter implements TwringAgentAdapter {
   decideApproval(turnId: string, approvalId: string, decision: 'approve' | 'deny'): Promise<void> {
     if (this.sessionScope !== undefined) return Promise.resolve();
     return this.inner.decideApproval(turnId, approvalId, decision);
+  }
+
+  answerChoice(turnId: string, choiceId: string, answer: ChoiceAnswer): Promise<boolean> {
+    return this.inner.answerChoice(turnId, choiceId, answer);
+  }
+
+  cancelChoice(turnId: string, choiceId: string): Promise<void> {
+    return this.inner.cancelChoice(turnId, choiceId);
   }
 
   close(): Promise<void> {

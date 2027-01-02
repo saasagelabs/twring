@@ -6,8 +6,10 @@ import {
   MAX_NATIVE_MESSAGE_BYTES,
   NATIVE_PROTOCOL,
   nativeControlMessageSchema,
+  withWorkNote,
   type AdapterCapabilities,
   type AgentEvent,
+  type ChoiceAnswer,
   type NativeClientMessage,
   type NativeSessionReady,
   type TurnCancelReason,
@@ -151,6 +153,7 @@ interface ActiveTurn {
 export class NativeWsAdapter implements TwringAgentAdapter {
   readonly name = 'cord-native';
   private caps: AdapterCapabilities = NO_CAPABILITIES;
+  private readyBusy: boolean | undefined;
   private socket: WebSocket | null = null;
   private context: AgentConnectionContext | null = null;
   private active: ActiveTurn | null = null;
@@ -186,6 +189,11 @@ export class NativeWsAdapter implements TwringAgentAdapter {
     return this.caps;
   }
 
+  /** `busy` of the last `session.ready`; a snapshot, not kept up to date. */
+  get busy(): boolean | undefined {
+    return this.readyBusy;
+  }
+
   async connect(context: AgentConnectionContext, signal: AbortSignal): Promise<void> {
     if (this.closed) throw new AdapterError('not_connected', { retryable: false });
     this.context = context;
@@ -211,7 +219,7 @@ export class NativeWsAdapter implements TwringAgentAdapter {
         type: 'user.turn',
         session_id: turn.sessionId,
         turn_id: turn.turnId,
-        text: turn.text,
+        text: turn.note === undefined ? turn.text : withWorkNote(turn.text, turn.note),
         ...(turn.surface !== undefined && { surface: turn.surface }),
         ...(turn.delivery !== undefined && { delivery: turn.delivery }),
         ...(turn.appFeatures?.length && { app_features: turn.appFeatures }),
@@ -269,6 +277,23 @@ export class NativeWsAdapter implements TwringAgentAdapter {
         decision,
       });
     }
+    return Promise.resolve();
+  }
+
+  answerChoice(turnId: string, choiceId: string, answer: ChoiceAnswer): Promise<boolean> {
+    if (this.active?.turnId !== turnId || this.socket === null) return Promise.resolve(false);
+    this.send(this.socket, {
+      type: 'choice.answer',
+      turn_id: turnId,
+      choice_id: choiceId,
+      ...answer,
+    });
+    return Promise.resolve(true);
+  }
+
+  cancelChoice(turnId: string, choiceId: string): Promise<void> {
+    if (this.active?.turnId === turnId && this.socket !== null)
+      this.send(this.socket, { type: 'choice.cancel', turn_id: turnId, choice_id: choiceId });
     return Promise.resolve();
   }
 
@@ -460,6 +485,7 @@ export class NativeWsAdapter implements TwringAgentAdapter {
   /** Moves a handshaken socket into the steady state. */
   private attach(ws: WebSocket, ready: NativeSessionReady): void {
     const declared = ready.capabilities;
+    this.readyBusy = ready.busy;
     this.caps = {
       ...NO_CAPABILITIES,
       streamingText: declared.streaming_text === true,
@@ -514,11 +540,23 @@ export class NativeWsAdapter implements TwringAgentAdapter {
     const active = this.active;
     if (active === null) return; // Late or stray frames between turns are dropped.
     if (!event.success) {
+      // A question this version cannot show must not fail the turn: the agent goes on without.
+      if (this.refuseChoice(active.turnId, parsed)) return;
       active.queue.push({ kind: 'violation' });
       return;
     }
     if (event.data.turn_id === active.turnId)
       active.queue.push({ kind: 'event', event: event.data });
+  }
+
+  /** Whether `frame` is a malformed choice event; the agent hears that no answer is coming. */
+  private refuseChoice(turnId: string, frame: unknown): boolean {
+    if (typeof frame !== 'object' || frame === null) return false;
+    const { type, turn_id: turn, choice_id: id } = frame as Record<string, unknown>;
+    if (type !== 'choice.required' && type !== 'choice.resolved') return false;
+    if (type === 'choice.required' && turn === turnId && typeof id === 'string')
+      if (id.length > 0 && id.length <= 128) void this.cancelChoice(turnId, id);
+    return true;
   }
 
   private scheduleHeartbeat(ws: WebSocket): void {

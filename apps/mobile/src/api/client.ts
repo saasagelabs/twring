@@ -45,6 +45,8 @@ import {
   messagePageResponseSchema,
   mediaPageResponseSchema,
   type MediaPageResponse,
+  starredPageResponseSchema,
+  type StarredPageResponse,
   threadMessageSchema,
   newConversationResponseSchema,
   fileUploadResponseSchema,
@@ -54,7 +56,6 @@ import {
   type CreateCallResponse,
   type ConnectionTestResponse,
   type Connector,
-  type PairingResponse,
   languageSettingsSchema,
   type LanguageSettings,
   type SpeakerLanguage,
@@ -82,9 +83,17 @@ import {
   type StartTrialRequest,
   taskListResponseSchema,
   type Task,
+  agentCommandsResponseSchema,
+  type AgentCommand,
+  type ChoiceAnswer,
+  plannedRingResponseSchema,
+  planRingResponseSchema,
+  type PlannedRing,
+  type PlannedRingResponse,
 } from '@twring/contracts';
 import { z } from 'zod';
 
+import type { AgentKey } from '../agents/agent-choice';
 import { withAuth, type ApiAuth } from '../auth/controller';
 import {
   historyResponseSchema,
@@ -105,6 +114,18 @@ const sealedUploadResponseSchema = z.object({
 });
 
 /** `POST /v1/me/trial` and `POST /v1/me/plan/refresh` answers (gateway billing/routes.ts). */
+/**
+ * A pairing answer with what this server offers for typing it in: the short address, the agents it
+ * is good for, and mailing it. An older or your own server sends none of these, and a malformed one
+ * counts as not sent, so pairing itself never fails over an extra.
+ */
+const appPairingSchema = pairingResponseSchema.extend({
+  go_url: z.string().optional().catch(undefined),
+  go_agents: z.array(z.string()).max(20).optional().catch(undefined),
+  can_email: z.boolean().optional().catch(undefined),
+});
+export type AppPairing = z.infer<typeof appPairingSchema>;
+
 const trialStartedSchema = z.object({ ends_at: z.string().datetime() });
 const planRefreshedSchema = z.object({ refreshed: z.boolean() });
 
@@ -127,7 +148,7 @@ export class ApiError extends Error {
     /** HTTP status of an `http` failure; tells apart codes this build does not know yet. */
     readonly status?: number,
     readonly currentMessage?: ThreadMessage,
-    /** The server's own sentence; only the speech key codes show it (it names the provider). */
+    /** The server's own sentence, kept only for the codes in `keepsServerMessage`. */
     readonly serverMessage?: string,
   ) {
     super(`cord api ${kind}${code ? ` ${code}` : ''}`);
@@ -165,7 +186,12 @@ export interface TwringApi {
     file: { clientId: string; bytes: Uint8Array },
     signal?: AbortSignal,
   ): Promise<{ id: string }>;
-  listThreads(signal?: AbortSignal): Promise<{ threads: ThreadSummary[]; files: boolean }>;
+  listThreads(signal?: AbortSignal): Promise<{
+    threads: ThreadSummary[];
+    files: boolean;
+    /** Only from a server that keeps stars (ADR-076). */
+    stars?: true;
+  }>;
   listMessages(
     agentId: string,
     options?: { beforeSeq?: number; afterRev?: number; limit?: number },
@@ -210,10 +236,25 @@ export interface TwringApi {
   ): Promise<ThreadMessage>;
   /** Deletes one message from Twring (the agent may still remember it). Idempotent. */
   deleteMessage?(agentId: string, messageId: string, signal?: AbortSignal): Promise<void>;
+  /** Stars (ADR-076): both are safe to repeat, and answer with the message as it then is. */
+  starMessage?(agentId: string, messageId: string, signal?: AbortSignal): Promise<ThreadMessage>;
+  unstarMessage?(agentId: string, messageId: string, signal?: AbortSignal): Promise<ThreadMessage>;
+  /** Starred messages with this agent, the newest star first. */
+  listStarred?(
+    agentId: string,
+    options?: { cursor?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<StarredPageResponse>;
   /** The agent's work list (ADR-064), newest update first; 404 on a server from before it. */
   listTasks?(agentId: string, signal?: AbortSignal): Promise<Task[]>;
   /** Takes one task off the list; one already gone is a success too. */
   deleteTask?(agentId: string, taskId: string, signal?: AbortSignal): Promise<void>;
+  /** The ring planned with this agent (ADR-081); undefined when the server has none (404). */
+  plannedRing?(agentId: string, signal?: AbortSignal): Promise<PlannedRingResponse | undefined>;
+  /** Plans it, or moves the one there is; safe to repeat. */
+  planRing?(agentId: string, due: Date, signal?: AbortSignal): Promise<PlannedRing>;
+  /** Safe to repeat: nothing planned is a success too. */
+  cancelPlannedRing?(agentId: string, signal?: AbortSignal): Promise<void>;
   /** Files sent and received with this agent, newest first. */
   listMedia?(
     agentId: string,
@@ -231,6 +272,15 @@ export interface TwringApi {
   ): Promise<ThreadMessage>;
   /** The full text of a long request (ADR-065), only while its card waits. Never kept. */
   approvalDetail?(agentId: string, messageId: string, signal?: AbortSignal): Promise<string>;
+  /** Answers a question with fixed answers (ADR-074); 409 with the card as it is once it ended. */
+  answerChoice?(
+    agentId: string,
+    messageId: string,
+    answer: ChoiceAnswer,
+    signal?: AbortSignal,
+  ): Promise<ThreadMessage>;
+  /** The agent's own commands (ADR-074); 404 on a server from before them. */
+  listCommands?(agentId: string, signal?: AbortSignal): Promise<AgentCommand[]>;
   /** A private chat's approval (C3 #11): the answer goes sealed, the server only relays it. */
   decideSealedApproval(
     agentId: string,
@@ -299,7 +349,13 @@ export interface TwringApi {
   /** Self-hosted, admins: removes a person (409 `last_admin` for the last admin). */
   removePerson(personId: string, signal?: AbortSignal): Promise<void>;
   /** A one-time code for pairing a computer with `cord-connect` (ADR-023). */
-  createPairing(signal?: AbortSignal): Promise<PairingResponse>;
+  createPairing(signal?: AbortSignal, agent?: AgentKey): Promise<AppPairing>;
+  /** Mails the person their own setup line or message; the address comes from their sign-in. */
+  emailPairing(
+    pairingId: string,
+    request: { line: 'short' | 'long'; agent?: AgentKey },
+    signal?: AbortSignal,
+  ): Promise<void>;
   getPairing(pairingId: string, signal?: AbortSignal): Promise<PairingStatusResponse>;
   /** A computer asking to be linked, by the code it shows (ADR-025). */
   getLinkRequest(code: string, signal?: AbortSignal): Promise<LinkRequestDetails>;
@@ -483,6 +539,8 @@ function keepsServerMessage(code: string): boolean {
     code.startsWith('speech_key_') ||
     code === 'device_removed' ||
     code === 'auth_required' ||
+    code === 'unsupported_file_type' ||
+    code === 'demo_limit_reached' || // read for which limit it was, never shown
     PLAN_CODES.has(code)
   );
 }
@@ -626,6 +684,19 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
   const invitePath = (id: string) => `/v1/invites/${encodeURIComponent(id)}`;
   const connectedAppPath = (id: string) => `/v1/me/connected-apps/${encodeURIComponent(id)}`;
 
+  async function star(
+    method: 'PUT' | 'DELETE',
+    agentId: string,
+    messageId: string,
+    signal?: AbortSignal,
+  ): Promise<ThreadMessage> {
+    const path = `${agentPath(agentId)}/messages/${encodeURIComponent(messageId)}/star`;
+    return parse(
+      z.object({ message: threadMessageSchema }),
+      await request(method, path, { signal, features: true }),
+    ).message;
+  }
+
   async function history(signal?: AbortSignal): Promise<HistoryEntry[]> {
     const body = await request('GET', '/v1/calls/history', { signal });
     return parse(historyResponseSchema, withoutUnknownEndReasons(body)).calls;
@@ -766,6 +837,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
           contentType: file.mimeType,
           signal,
           timeoutMs: 60_000,
+          features: true,
         }),
       ).file;
     },
@@ -787,7 +859,11 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         threadListResponseSchema,
         await request('GET', '/v1/threads', { signal, features: true }),
       );
-      return { threads: result.threads, files: result.files === true };
+      return {
+        threads: result.threads,
+        files: result.files === true,
+        ...(result.stars && { stars: true }),
+      };
     },
     async listMessages(agentId, options = {}, signal) {
       const query = new URLSearchParams();
@@ -884,6 +960,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
           contentType: 'audio/mp4',
           signal,
           timeoutMs: 45_000,
+          features: true,
         }),
       ).message;
     },
@@ -893,7 +970,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         await request(
           'POST',
           `${agentPath(agentId)}/messages/${encodeURIComponent(messageId)}/stop`,
-          { body: {}, signal },
+          { body: {}, signal, features: true },
         ),
       ).message;
     },
@@ -913,6 +990,43 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         signal,
       });
     },
+    async plannedRing(agentId, signal) {
+      try {
+        return parse(
+          plannedRingResponseSchema,
+          await request('GET', `${agentPath(agentId)}/planned-ring`, { signal }),
+        );
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return undefined;
+        throw error;
+      }
+    },
+    async planRing(agentId, due, signal) {
+      return parse(
+        planRingResponseSchema,
+        await request('PUT', `${agentPath(agentId)}/planned-ring`, {
+          body: { due_at: due.toISOString() },
+          signal,
+        }),
+      ).planned;
+    },
+    async cancelPlannedRing(agentId, signal) {
+      await request('DELETE', `${agentPath(agentId)}/planned-ring`, { signal });
+    },
+    starMessage: (agentId, messageId, signal) => star('PUT', agentId, messageId, signal),
+    unstarMessage: (agentId, messageId, signal) => star('DELETE', agentId, messageId, signal),
+    async listStarred(agentId, options = {}, signal) {
+      const query = new URLSearchParams();
+      if (options.cursor !== undefined) query.set('cursor', options.cursor);
+      if (options.limit !== undefined) query.set('limit', String(options.limit));
+      return parse(
+        starredPageResponseSchema,
+        await request('GET', `${agentPath(agentId)}/starred${queryString(query)}`, {
+          signal,
+          features: true,
+        }),
+      );
+    },
     async listMedia(agentId, options = {}, signal) {
       const query = new URLSearchParams();
       if (options.cursor !== undefined) query.set('cursor', options.cursor);
@@ -920,7 +1034,7 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
       const suffix = queryString(query);
       return parse(
         mediaPageResponseSchema,
-        await request('GET', `${agentPath(agentId)}/media${suffix}`, { signal }),
+        await request('GET', `${agentPath(agentId)}/media${suffix}`, { signal, features: true }),
       );
     },
     async decideChatApproval(agentId, messageId, decision, signal, read) {
@@ -943,6 +1057,22 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
           { signal, features: true },
         ),
       ).detail;
+    },
+    async answerChoice(agentId, messageId, answer, signal) {
+      return parse(
+        z.object({ message: threadMessageSchema }),
+        await request('POST', `${agentPath(agentId)}/choices/${encodeURIComponent(messageId)}`, {
+          body: answer,
+          signal,
+          features: true,
+        }),
+      ).message;
+    },
+    async listCommands(agentId, signal) {
+      return parse(
+        agentCommandsResponseSchema,
+        await request('GET', `${agentPath(agentId)}/commands`, { signal }),
+      ).commands;
     },
     async decideSealedApproval(agentId, messageId, sealed, signal) {
       return parse(
@@ -1023,11 +1153,20 @@ export function createTwringApi(options: TwringApiOptions): TwringApi {
         await request('DELETE', '/v1/calls/history', { signal }),
       );
     },
-    async createPairing(signal) {
+    async createPairing(signal, agent) {
       return parse(
-        pairingResponseSchema,
-        await request('POST', '/v1/connectors/pairings', { body: {}, signal }),
+        appPairingSchema,
+        await request('POST', '/v1/connectors/pairings', {
+          body: agent === undefined ? {} : { agent },
+          signal,
+        }),
       );
+    },
+    async emailPairing(pairingId, body, signal) {
+      await request('POST', `/v1/connectors/pairings/${encodeURIComponent(pairingId)}/email`, {
+        body,
+        signal,
+      });
     },
     async getPairing(pairingId, signal) {
       return parse(

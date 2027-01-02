@@ -265,7 +265,7 @@ describe.each(['turn', 'computer'] as const)('an unanswered approval rings later
     expect(late.rings()).toEqual([]);
   });
 
-  it.each(['dnd', 'no minutes', 'another ring'] as const)(
+  it.each(['dnd', 'no minutes'] as const)(
     'refused (%s): no ring, no second notification, nothing later',
     async (why) => {
       const t = setup();
@@ -273,18 +273,40 @@ describe.each(['turn', 'computer'] as const)('an unanswered approval rings later
       if (why === 'dnd') await t.settings.put('u1', { dnd: true, quiet_hours: null });
       if (why === 'no minutes') t.state.noMinutes = true;
       await wait(APPROVAL_RING_DELAY_MS - 1_000);
-      const other = { userId: 'u1', agentId: `agt_${'b'.repeat(20)}`, agentName: 'B', reason: 'x' };
-      if (why === 'another ring') await t.ring.ring(other);
       await wait(2_000);
-      const rang = t.rings().length;
-      expect(rang).toBe(why === 'another ring' ? 1 : 0);
+      expect(t.rings()).toEqual([]);
       if (why === 'dnd') await t.settings.put('u1', { dnd: false, quiet_hours: null });
       t.state.noMinutes = false;
       await wait(5 * 60_000);
-      expect(t.rings()).toHaveLength(rang);
+      expect(t.rings()).toEqual([]);
       expect(t.notes()).toHaveLength(1);
     },
   );
+
+  it("its own agent's ring is going: no second ring straight after it", async () => {
+    const t = setup();
+    await ask(t);
+    await wait(APPROVAL_RING_DELAY_MS - 1_000);
+    await t.ring.ring({ userId: 'u1', agentId: A, agentName: 'A', reason: 'x' });
+    await wait(5 * 60_000);
+    expect(t.rings()).toHaveLength(1);
+    expect(t.notes()).toHaveLength(1);
+  });
+
+  it("another agent's ring is going: rings once after it, with no second notification", async () => {
+    const t = setup();
+    await ask(t);
+    await wait(APPROVAL_RING_DELAY_MS - 1_000);
+    const other = { userId: 'u1', agentId: `agt_${'b'.repeat(20)}`, agentName: 'B', reason: 'x' };
+    await t.ring.ring(other);
+    await wait(25_000);
+    expect(t.rings()).toHaveLength(1);
+    await wait(25_000);
+    expect(t.rings()).toHaveLength(2);
+    await wait(4 * 60_000);
+    expect(t.rings()).toHaveLength(2);
+    expect(t.notes()).toHaveLength(1);
+  });
 
   it.each(['inCall', 'callWithAgent'] as const)(
     'on a call at 2:00 (%s): rings once after it, and asking meanwhile leaves no trace',

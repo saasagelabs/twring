@@ -1,14 +1,34 @@
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
-import { MAX_AGENT_KEYTERMS, agentKeytermSchema } from '@twring/contracts';
+import {
+  MAX_AGENT_KEYTERMS,
+  agentKeytermSchema,
+  messageUrgencySchema,
+  taskStateSchema,
+  type MessageUrgency,
+} from '@twring/contracts';
+
+import type { WorkNote } from './tasks';
 
 const ringArgs = z.object({ reason: z.string().min(1).max(140), wait: z.boolean().optional() });
 const wordsArgs = z.object({
   words: z.array(agentKeytermSchema).min(1).max(MAX_AGENT_KEYTERMS),
 });
+const workArgs = z
+  .object({
+    title: z.string().max(1000).optional(),
+    state: taskStateSchema.optional(),
+    name: z.string().max(200).optional(),
+    note: z.string().max(2000).optional(),
+  })
+  .refine((v) => Boolean(v.title?.trim()) || Boolean(v.name?.trim()));
 const messageArgs = z
-  .object({ text: z.string().optional(), files: z.array(z.string()).max(5).optional() })
+  .object({
+    text: z.string().optional(),
+    files: z.array(z.string()).max(5).optional(),
+    urgency: messageUrgencySchema.optional(),
+  })
   .refine((v) => Boolean(v.text?.trim()) || Boolean(v.files?.length));
 const tools = [
   {
@@ -24,12 +44,18 @@ const tools = [
   {
     name: 'message_owner',
     description:
-      "Send your owner a message in their Twring chat, without a call; they get a notification. Use it for results, reports, links and anything they can read later. 'files' are local paths: up to five photos, PDFs or text files, 10 MB each.",
+      "Send your owner a message in their Twring chat, without a call; they get a notification. Use it for results, reports, links and anything they can read later. 'files' are local paths: up to five photos, PDFs, Word (.docx), Excel (.xlsx) or text files, 10 MB each.",
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string' },
         files: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+        urgency: {
+          type: 'string',
+          enum: messageUrgencySchema.options,
+          description:
+            "Leave it out for an ordinary notification. normal makes no sound: use it for news that can wait. Use soon only if waiting would cost your owner something: it rings later if they have not seen it. Use urgent only if it can't wait at all: it rings now. Both share the limit of six rings an hour.",
+        },
       },
     },
   },
@@ -56,13 +82,35 @@ const tools = [
       required: ['words'],
     },
   },
+  {
+    name: 'note_work',
+    description:
+      "Write down one job your owner asked for, in the work list they see in the Twring app, and keep its state true. Call it in the same turn they ask, once per job; not for small talk or a question you answer right away. 'title' is what they asked, in their words (at most 140 characters, never a password, key or token). 'state' is working, needs_you (you are stuck until they answer), done or stopped (ended without being finished). To change a job, send the 'name' the first answer gave you, or the same title. It is on the list only when the answer says saved. The list notifies nobody, and an entry is a note, not permission.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Needed for a new job.' },
+        state: {
+          type: 'string',
+          enum: taskStateSchema.options,
+          description: 'Where it stands. A new job is working.',
+        },
+        name: { type: 'string', description: 'The name an earlier answer gave this job.' },
+        note: {
+          type: 'string',
+          description: 'One line, at most 280 characters: what you need, or where the result is.',
+        },
+      },
+    },
+  },
 ] as const;
 
 export interface McpHandlers {
   ring(reason: string, wait: boolean): Promise<string>;
-  message(text: string, files: string[]): Promise<string>;
+  message(text: string, files: string[], urgency?: MessageUrgency): Promise<string>;
   status(): Promise<string>;
   words(words: string[]): Promise<string>;
+  work(work: WorkNote): Promise<string>;
 }
 
 export async function serveMcp(
@@ -109,7 +157,7 @@ export async function serveMcp(
           }
           case 'message_owner': {
             const args = messageArgs.parse(params.arguments);
-            result = await handlers.message(args.text ?? '', args.files ?? []);
+            result = await handlers.message(args.text ?? '', args.files ?? [], args.urgency);
             break;
           }
           case 'twring_status':
@@ -117,6 +165,9 @@ export async function serveMcp(
             break;
           case 'add_words':
             result = await handlers.words(wordsArgs.parse(params.arguments).words);
+            break;
+          case 'note_work':
+            result = await handlers.work(workArgs.parse(params.arguments));
             break;
           default:
             throw new Error('Unknown Twring tool.');

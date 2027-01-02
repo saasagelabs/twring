@@ -182,7 +182,7 @@ async def test_post_message_asks_why_and_keeps_only_a_known_reason_for_no_notifi
         return httpx.Response(201, json=next(answers))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-        got = [await post_message_delivery(c, SERVER, TOKEN, "hi") for _ in range(6)]
+        got = [(await post_message_delivery(c, SERVER, TOKEN, "hi"))[:2] for _ in range(6)]
     assert asked == ["1"] * 6
     assert got == [
         ("none", "on_call"),

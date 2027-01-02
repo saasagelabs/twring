@@ -78,6 +78,17 @@ export class SpeechUsageStore {
     });
   }
 
+  /** Characters read aloud on Twring's key for the person on a UTC day (the Listen limit). */
+  async listenChars(userId: string, day: string): Promise<number> {
+    const rows = await this.rows.read();
+    return rows
+      .filter(
+        (r) =>
+          r.user_id === userId && r.day === day && r.kind === 'listen' && r.source === 'twring',
+      )
+      .reduce((sum, r) => sum + r.chars, 0);
+  }
+
   deleteAllForUser(userId: string): Promise<number> {
     return this.rows.update((items) => {
       const kept = items.filter((r) => r.user_id !== userId);

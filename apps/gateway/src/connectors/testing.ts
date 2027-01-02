@@ -38,6 +38,8 @@ export interface FakeConnectorOptions {
   /** How a channel's `session.hello` is answered. */
   handshake?: 'ok' | 'silent' | 'auth_failed';
   capabilities?: NativeSessionReady['capabilities'];
+  /** `busy` in `session.ready`, asked for each channel; undefined leaves it out (ADR-084). */
+  busy?: () => boolean | undefined;
   /** Sent in `connector.hello` (e.g. `scoped_sessions`); none, like an older computer. */
   features?: string[];
   /** Sent in `connector.hello` as is (ADR-065); none, like an older computer. */
@@ -217,12 +219,15 @@ export function startFakeConnector(options: FakeConnectorOptions): FakeConnector
                 activity: true,
                 tools: true,
               },
+              ...(options.busy?.() !== undefined && { busy: options.busy() }),
             });
             return;
           case 'ping':
             send({ type: 'pong', id: m.id });
             return;
           case 'approval.decision':
+          case 'choice.answer':
+          case 'choice.cancel':
             return;
           case 'turn.cancel':
             state.turns.get(m.turn_id)?.abort();

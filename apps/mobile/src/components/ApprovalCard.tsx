@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { approvalCountdown, approvalPhrase } from '../call/approval';
+import { approvalCountdown, approvalHint, approvalPhrase } from '../call/approval';
 import type { CallView } from '../call/controller';
 import { playApprovalFeedback } from '../platform/haptics';
 import { callPalette as palette, radius, space, type, glow } from '../theme/tokens';
@@ -67,7 +67,7 @@ export function ApprovalCard({
   );
   const countdown = () => (
     <Text style={[type.mono, styles.footer]}>
-      {`Say yes or no, or tap · ${approvalCountdown(approval.expiresAt, now)} left`}
+      {`${approvalHint(approval)} · ${approvalCountdown(approval.expiresAt, now)} left`}
     </Text>
   );
   return (
@@ -75,7 +75,7 @@ export function ApprovalCard({
       <View accessibilityLiveRegion="polite" style={styles.card}>
         <View style={styles.eyebrow}>
           <StatusDot color={palette.accent} pulse />
-          <Text style={[type.microLabel, styles.eyebrowText]}>NEEDS YOUR OK</Text>
+          <Text style={[type.sectionLabel, styles.eyebrowText]}>Needs your OK</Text>
         </View>
         <Text style={[type.title, styles.title]}>
           {approval.agentName} wants to {phrase}
@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
     boxShadow: glow.accentSoft,
   },
   eyebrow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  eyebrowText: { color: palette.accent, letterSpacing: 1.6 },
+  eyebrowText: { color: palette.accent },
   title: { color: palette.textPrimary, fontSize: type.title.fontSize },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
   button: { flexGrow: 1, minWidth: 120 },

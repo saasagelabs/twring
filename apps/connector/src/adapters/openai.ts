@@ -22,6 +22,57 @@ export function checkOpenAIUrl(input: string): string {
   return url.toString().replace(/\/+$/, '');
 }
 
+/** An error body is read this far and this long, only to tell a spent balance from a limit. */
+const MAX_ERROR_BODY_BYTES = 64_000;
+const ERROR_BODY_TIMEOUT_MS = 2_000;
+
+/** The whole of a short error body; undefined when it is long, slow or broken. */
+async function errorBody(response: Response): Promise<string | undefined> {
+  const reader = (response.body as ReadableStream<Uint8Array> | null)?.getReader();
+  if (reader === undefined) return '';
+  // Cancelling ends a read that is still waiting.
+  let cut = false;
+  const stop = () => {
+    cut = true;
+    reader.cancel().catch(() => undefined);
+  };
+  const timer = setTimeout(stop, ERROR_BODY_TIMEOUT_MS);
+  try {
+    const decoder = new TextDecoder();
+    let text = '';
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (cut) return undefined;
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > MAX_ERROR_BODY_BYTES) {
+        stop();
+        return undefined;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Only what the status proves. 401 and 403 are a key or a permission, which no sign-in fixes; 402,
+ * and a 429 with `insufficient_quota`, are a spent balance, which waiting does not fix.
+ */
+async function httpFailureCode(response: Response): Promise<string> {
+  if (response.status === 429) {
+    const body = await errorBody(response);
+    return body === undefined || body.includes('insufficient_quota')
+      ? 'agent_failed'
+      : 'agent_usage_limit';
+  }
+  return response.status >= 500 ? 'agent_provider_error' : 'agent_failed';
+}
+
 export class OpenAIAdapter implements LocalAgentAdapter {
   private key: string | undefined;
   private active: AbortController | undefined;
@@ -76,7 +127,10 @@ export class OpenAIAdapter implements LocalAgentAdapter {
         signal: controller.signal,
       });
       if (!response.ok || response.body === null)
-        throw new LocalAgentError('agent_failed', `The agent returned HTTP ${response.status}`);
+        throw new LocalAgentError(
+          await httpFailureCode(response),
+          `The agent returned HTTP ${response.status}`,
+        );
       const decoder = new TextDecoder();
       let pending = '';
       let done = false;

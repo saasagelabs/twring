@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ManualScheduler } from '../calls/testing';
-import { CallerVoiceDiagnostics, VoiceEpisodeTracker } from './voice-episode';
+import { CallerVoiceDiagnostics, VoiceEpisodeTracker, type SustainedVoice } from './voice-episode';
 
 /** Feeds `frames` 20 ms frames from `start`; returns the episode if one ended, and the next time. */
 function feed(
@@ -239,5 +239,175 @@ describe('VoiceEpisodeTracker speech gate (2026-12-06)', () => {
     const stats = tracker.close();
     expect(stats).not.toHaveProperty('speechMax');
     expect(stats?.speechMs).toBe(0);
+  });
+});
+
+describe('VoiceEpisodeTracker short pieces that are surely speech (setSure, 2026-12-30)', () => {
+  /** Frames of [count, loud, speech probability, peak]. The echo floor is -40. */
+  function run(pattern: [number, boolean, number | undefined, number?][], sure = true, peak = -20) {
+    const tracker = new VoiceEpisodeTracker();
+    tracker.setSure(sure);
+    tracker.onset(0, peak, -40);
+    let t = 0;
+    const hits: SustainedVoice[] = [];
+    for (const [frames, loud, prob, framePeak = peak] of pattern) {
+      for (let i = 0; i < frames; i += 1) {
+        tracker.frame(t, framePeak, loud, prob);
+        const s = tracker.sustained();
+        if (s !== undefined) hits.push(s);
+        t += 20;
+      }
+    }
+    return hits;
+  }
+
+  it('40 ms at 0.7 reports once, 20 ms does not', () => {
+    expect(
+      run([
+        [2, true, 0.7],
+        [30, false, 0.99],
+      ]),
+    ).toEqual([{ voiceMs: 40, detectMs: 20, speechProb: 0.7, sure: true, marginDb: 20 }]);
+    expect(
+      run([
+        [1, true, 1],
+        [30, false, 1],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('the detector may be sure up to 200 ms after the last loud frame, not 260 ms', () => {
+    const late = (quietFrames: number) =>
+      run([
+        [2, true, 0.6],
+        [quietFrames, false, 0.6],
+        [1, false, 0.95],
+        [10, false, 0.1],
+      ]);
+    expect(late(9)).toMatchObject([{ voiceMs: 40, detectMs: 220, speechProb: 0.95 }]);
+    expect(late(12)).toEqual([]);
+  });
+
+  it('sure on the first loud frame is enough once 40 ms came; 0.69 never is', () => {
+    expect(
+      run([
+        [1, true, 0.96],
+        [1, true, 0.6],
+      ]),
+    ).toMatchObject([{ voiceMs: 40, speechProb: 0.96 }]);
+    expect(run([[8, true, 0.69]])).toEqual([]);
+  });
+
+  it('frames the detector calls not speech do not count', () => {
+    expect(
+      run([
+        [6, true, 0.4],
+        [1, true, 0.97],
+        [20, false, 0.2],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('needs 12 dB over the echo floor', () => {
+    expect(run([[4, true, 0.99]], true, -29)).toEqual([]);
+    expect(run([[4, true, 0.99]], true, -28)).toMatchObject([{ marginDb: 12 }]);
+  });
+
+  it('a voice that goes on also reports at 200 ms, with the margin', () => {
+    expect(run([[12, true, 0.98]])).toEqual([
+      { voiceMs: 40, detectMs: 20, speechProb: 0.98, sure: true, marginDb: 20 },
+      { voiceMs: 200, detectMs: 180, speechProb: 0.98, marginDb: 20 },
+    ]);
+  });
+
+  it('is off unless asked for, and never without a speech detector', () => {
+    expect(run([[8, true, 0.99]], false)).toEqual([]);
+    expect(run([[8, true, undefined]])).toEqual([]);
+  });
+});
+
+describe('VoiceEpisodeTracker loud scraps of a voice (setLoud, 2026-12-30)', () => {
+  /** Frames of [count, peak, speech probability]; the onset comes on the third over -30, floor -40. */
+  function run(pattern: [number, number, number | undefined][], floor = -40, loudOn = true) {
+    const tracker = new VoiceEpisodeTracker();
+    tracker.setSure(true);
+    if (loudOn) tracker.setLoud(true);
+    let t = 0;
+    let inARow = 0;
+    const hits: SustainedVoice[] = [];
+    for (const [frames, peak, prob] of pattern) {
+      for (let i = 0; i < frames; i += 1) {
+        const loud = peak > floor + 10;
+        inARow = loud ? inARow + 1 : 0;
+        if (inARow === 3) tracker.onset(t, peak, floor);
+        tracker.frame(t, peak, loud, prob);
+        const s = tracker.sustained();
+        if (s !== undefined) hits.push(s);
+        t += 20;
+      }
+    }
+    return hits;
+  }
+
+  it('100 ms reports once, counted from before the onset; 80 ms does not', () => {
+    expect(run([[9, -20, 0.4]])).toEqual([
+      { voiceMs: 100, detectMs: 40, speechProb: 0.4, loud: true, marginDb: 20 },
+    ]);
+    expect(run([[4, -20, 0.4]])).toEqual([]);
+  });
+
+  it('the 100 ms may come in pieces, but within 300 ms', () => {
+    const pieces = (gap: number) =>
+      run([
+        [3, -20, 0.4],
+        [gap, -60, 0.4],
+        [2, -20, 0.4],
+      ]);
+    expect(pieces(10)).toMatchObject([{ loud: true, voiceMs: 100 }]);
+    expect(pieces(11)).toEqual([]);
+  });
+
+  it('needs -28 dBFS and 15 dB over the echo on each of them', () => {
+    expect(run([[9, -28, 0.4]], -50)).toMatchObject([{ loud: true, marginDb: 22 }]);
+    expect(run([[9, -29, 0.4]], -50)).toEqual([]);
+    expect(run([[9, -20, 0.4]], -35)).toMatchObject([{ loud: true, marginDb: 15 }]);
+    expect(run([[9, -20, 0.4]], -34)).toEqual([]);
+    expect(
+      run([
+        [4, -20, 0.4],
+        [5, -29, 0.4],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('needs a score of 0.3 on one of them: a knock has none', () => {
+    expect(
+      run([
+        [4, -20, 0.05],
+        [1, -20, 0.3],
+      ]),
+    ).toMatchObject([{ loud: true, speechProb: 0.3 }]);
+    expect(run([[15, -10, 0.29]])).toEqual([]);
+    expect(run([[15, -10, 0]])).toEqual([]);
+    expect(run([[9, -10, undefined]]).filter((hit) => hit.loud)).toEqual([]);
+  });
+
+  it('comes before the sure report, never after it', () => {
+    expect(
+      run([
+        [5, -20, 0.4],
+        [2, -20, 0.9],
+      ]),
+    ).toMatchObject([{ loud: true }, { sure: true }]);
+    expect(
+      run([
+        [4, -20, 0.9],
+        [4, -20, 0.4],
+      ]),
+    ).toMatchObject([{ sure: true }]);
+  });
+
+  it('is off unless asked for', () => {
+    expect(run([[9, -20, 0.4]], -40, false)).toEqual([]);
   });
 });

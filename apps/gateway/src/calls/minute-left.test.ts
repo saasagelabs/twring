@@ -15,7 +15,9 @@ async function settle(times = 6): Promise<void> {
 }
 
 /** A call on the repeat agent whose plan minutes (counted from the answer) are `minutesMs`. */
-async function started(opts: { minutesMs?: number; maxDurationMs?: number } = {}) {
+async function started(
+  opts: { minutesMs?: number; maxDurationMs?: number; limitWarning?: boolean } = {},
+) {
   const transport = new FakeTransport();
   const scheduler = new ManualScheduler();
   const logger = recordingLogger();
@@ -31,6 +33,7 @@ async function started(opts: { minutesMs?: number; maxDurationMs?: number } = {}
     ...(opts.minutesMs !== undefined && {
       minutes: { ms: opts.minutesMs, reason: 'minutes_used_up' as const },
     }),
+    ...(opts.limitWarning === true && { limitWarning: true }),
     scheduler,
     logger,
     voice: { stt, tts },
@@ -148,6 +151,49 @@ describe('"About one minute left." before the plan minutes end the call (owner, 
     await call.replyPlays();
     await call.runtime.end('hangup');
     await call.advance(200_000);
+    expect(call.spoken()).toBe(0);
+  });
+});
+
+describe('"About one minute left." before the limit of a call (2027-01-01)', () => {
+  it('is spoken once, about 60 s before it, with no plan minutes', async () => {
+    const call = await started({ maxDurationMs: 300_000, limitWarning: true });
+    await call.say('hello');
+    await call.replyPlays();
+    // Counted from the start of the call, 400 ms of which the answer took.
+    await call.advance(239_000);
+    expect(call.spoken()).toBe(0);
+    await call.advance(1_000);
+    expect(call.spoken()).toBe(1);
+    await call.advance(59_000);
+    expect(call.spoken()).toBe(1);
+    expect(call.ended).toEqual([]);
+    await call.advance(1_000);
+    expect(call.ended).toEqual(['max_duration']);
+  });
+
+  it.each([
+    ['the limit', 600_000, 300_000, 'max_duration'],
+    ['the minutes', 300_000, 600_000, 'minutes_used_up'],
+  ])('is spoken once when %s comes first', async (_, minutesMs, maxDurationMs, reason) => {
+    const call = await started({ minutesMs, maxDurationMs, limitWarning: true });
+    await call.say('hello');
+    await call.replyPlays();
+    await call.advance(238_000);
+    expect(call.spoken()).toBe(0);
+    await call.advance(3_000);
+    expect(call.spoken()).toBe(1);
+    await call.advance(60_000);
+    expect(call.spoken()).toBe(1);
+    expect(call.ended).toEqual([reason]);
+  });
+
+  it('is not spoken when little is left as the agent first answers', async () => {
+    const call = await started({ maxDurationMs: 100_000, limitWarning: true });
+    await call.advance(40_000);
+    await call.say('hello');
+    await call.replyPlays();
+    await call.advance(59_000);
     expect(call.spoken()).toBe(0);
   });
 });

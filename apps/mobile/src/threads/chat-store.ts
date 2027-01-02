@@ -44,9 +44,37 @@ export function upsert(state: ChatState, incoming: readonly ThreadMessage[]): Ch
   };
 }
 
+/**
+ * Applies changes as they happen (a frame, or catch-up by rev), whatever the age of the message: a
+ * star can be put on a very old one. One from before what is loaded only moves `maxRev`: placed
+ * alone above a gap, it would make older pages skip the messages in between.
+ */
+export function upsertLive(state: ChatState, incoming: readonly ThreadMessage[]): ChatState {
+  const floor = state.hasOlder && state.messages.length ? state.messages[0].seq : -Infinity;
+  const merged = upsert(
+    state,
+    incoming.filter((message) => message.seq >= floor),
+  );
+  const maxRev = Math.max(merged.maxRev, ...incoming.map((message) => message.rev));
+  return maxRev === merged.maxRev ? merged : { ...merged, maxRev };
+}
+
+/** The finished reply to a message whose answer was streamed: the newest one of that turn. */
+export function streamedReply(
+  messages: readonly ThreadMessage[],
+  userMessageId: string | undefined,
+): string | undefined {
+  if (userMessageId === undefined) return undefined;
+  const user = messages.find((message) => message.id === userMessageId);
+  if (user?.kind !== 'user_text' || !user.turn_id) return undefined;
+  return messages.findLast(
+    (message) => message.kind === 'agent_text' && message.turn_id === user.turn_id && message.text,
+  )?.id;
+}
+
 export function applyFrame(state: ChatState, agentId: string, frame: ThreadSocketFrame): ChatState {
   if (frame.type === 'message.upserted')
-    return frame.message.agent_id === agentId ? upsert(state, [frame.message]) : state;
+    return frame.message.agent_id === agentId ? upsertLive(state, [frame.message]) : state;
   if (frame.agent_id !== agentId) return state;
   if (frame.type === 'tasks.changed') return state;
   if (frame.type === 'thread.cleared') return { ...emptyChat(), maxRev: state.maxRev };

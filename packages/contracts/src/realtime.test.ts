@@ -76,6 +76,18 @@ describe('parseStatusMessage', () => {
     expect(parseStatusMessage(JSON.stringify(text))).toEqual(text);
     const notice = { v: 1, type: 'notice', call_id: 'c', code: 'agent_timeout' };
     expect(parseStatusMessage(JSON.stringify(notice))).toEqual(notice);
+    const line = { v: 1, type: 'agent_line', call_id: 'c', line_id: 'gen_1', text: 'One moment.' };
+    expect(parseStatusMessage(JSON.stringify(line))).toEqual(line);
+  });
+
+  it('accepts the language a call is in, and drops one it does not know', () => {
+    const message = {
+      ...{ v: 1, type: 'language', call_id: stats.call_id },
+      ...{ language: 'ta', switched: true },
+    };
+    expect(parseStatusMessage(JSON.stringify(message))).toEqual(message);
+    expect(parseStatusMessage(JSON.stringify({ ...message, language: 'xx' }))).toBeUndefined();
+    expect(parseStatusMessage(JSON.stringify({ ...message, switched: 1 }))).toBeUndefined();
   });
 
   it('drops an agent floor without the turn it belongs to', () => {
@@ -113,6 +125,13 @@ describe('parsePhoneMessage', () => {
 
   it('accepts a full device_info message', () => {
     expect(parsePhoneMessage(JSON.stringify(info))).toEqual(info);
+  });
+
+  it('accepts that the language shown is wrong, for a known one', () => {
+    const wrong = { v: 1, type: 'wrong_language', language: 'ta' };
+    expect(parsePhoneMessage(JSON.stringify(wrong))).toEqual(wrong);
+    expect(parsePhoneMessage(JSON.stringify({ ...wrong, language: 'xx' }))).toBeUndefined();
+    expect(parsePhoneMessage(JSON.stringify({ v: 1, type: 'wrong_language' }))).toBeUndefined();
   });
 
   it('accepts a message with only the route', () => {

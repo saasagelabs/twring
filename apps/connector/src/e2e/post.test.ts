@@ -76,10 +76,10 @@ describe('sealedPost', () => {
     expect(Buffer.from(plain).toString('utf8')).toBe('file body');
   });
 
-  it('with strict, refuses an unsupported, empty or too large file like a plain upload', async () => {
+  it('refuses an unsupported, empty or too large file like a plain upload', async () => {
     const fixture = pairedFixture();
     const dir = await tempDir();
-    const docx = join(dir, 'report.docx');
+    const docx = join(dir, 'report.pptx');
     await writeFile(docx, 'bytes');
     const empty = join(dir, 'empty.txt');
     await writeFile(empty, '');
@@ -90,7 +90,7 @@ describe('sealedPost', () => {
       calls++;
       return Promise.resolve(okUpload(`fil_${'a'.repeat(20)}`));
     }) as typeof globalThis.fetch;
-    const post = (path: string, strict?: true) =>
+    const post = (path: string) =>
       sealedPost({
         store: fixture.store,
         config: fixture.config,
@@ -100,57 +100,65 @@ describe('sealedPost', () => {
         server: 'https://api.twring.com',
         token: baseConfig.token,
         fetch,
-        ...(strict && { strict }),
       });
     for (const [path, code] of [
       [docx, 'unsupported_file_type'],
       [empty, 'empty_file'],
       [big, 'file_too_large'],
     ] as const) {
-      const error = await post(path, true).catch((e: unknown) => e);
+      const error = await post(path).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(UploadError);
       expect((error as UploadError).code).toBe(code);
     }
     expect(calls).toBe(0);
-    // Without strict (a reply) the file becomes a line, as before.
-    const kept = await post(docx);
-    const opened = openIncoming(fixture.phoneCtx, kept.sealed[0]!);
-    expect((opened as { payload: SealedPayload }).payload.text).toContain('Could not send');
   });
 
-  it('lists only files that were uploaded and says in one plain line which could not be sent', async () => {
+  it('asks which kind of chat this is before any file goes up, and stores nothing by asking', async () => {
     const fixture = pairedFixture();
     const dir = await tempDir();
-    const good = join(dir, 'good.txt');
-    const bad = join(dir, 'bad.txt');
-    const empty = join(dir, 'empty.txt');
-    await writeFile(good, 'ok');
-    await writeFile(bad, 'no');
-    await writeFile(empty, '');
-    let n = 0;
-    const fetch = (() =>
-      Promise.resolve(
-        n++ === 0
-          ? okUpload(`fil_${'a'.repeat(20)}`)
-          : new Response(JSON.stringify({ error: { code: 'storage_full', message: 'x' } }), {
-              status: 507,
-            }),
-      )) as unknown as typeof globalThis.fetch;
-    const post = await sealedPost({
-      store: fixture.store,
-      config: fixture.config,
-      localAgent: AGENT,
-      text: '',
-      paths: [good, bad, empty],
-      server: 'https://api.twring.com',
-      token: baseConfig.token,
-      fetch,
+    const [notes, plan, empty] = ['notes.txt', 'plan.docx', 'empty.txt'].map((n) => join(dir, n));
+    await writeFile(notes!, 'plain notes');
+    await writeFile(plan!, 'the document itself');
+    await writeFile(empty!, '');
+    const sent: { size: number; url: URL }[] = [];
+    const refuse = (code: string, status: number) => () =>
+      new Response(JSON.stringify({ error: { code, message: 'x', request_id: 'r' } }), { status });
+    const post = (paths: string[], answer: () => Response) => {
+      sent.length = 0;
+      return sealedPost({
+        store: fixture.store,
+        config: fixture.config,
+        localAgent: AGENT,
+        text: 'hi',
+        paths,
+        server: 'https://api.twring.com',
+        token: baseConfig.token,
+        fetch: ((url: string, init?: RequestInit) => {
+          sent.push({ size: (init!.body as Buffer).byteLength, url: new URL(url) });
+          return Promise.resolve(answer());
+        }) as typeof globalThis.fetch,
+      });
+    };
+    await expect(post([notes!, plan!], refuse('seal_required', 409))).rejects.toMatchObject({
+      code: 'private_office_file',
+      message: "Word and Excel files can't be sent in a private chat yet.",
     });
-    expect(post.fileIds).toEqual([`fil_${'a'.repeat(20)}`]);
-    const payload = (openIncoming(fixture.phoneCtx, post.sealed[0]!) as { payload: SealedPayload })
-      .payload;
-    expect(payload.files).toHaveLength(1);
-    expect(payload.text).toBe('Could not send bad.txt.\nCould not send empty.txt: it is empty.');
+    // Nothing of either file: one empty question, which no server keeps.
+    expect(sent.map(({ size }) => size)).toEqual([0]);
+    expect(sent[0]!.url.search).not.toMatch(/plan|notes|sealed/);
+    await expect(post([notes!, plan!], refuse('bad_request', 400))).rejects.toMatchObject({
+      code: 'not_private',
+    });
+    expect(sent).toHaveLength(1);
+    // Not knowing is not "ordinary": the message fails instead of going out plain.
+    await expect(post([plan!], refuse('rate_limited', 429))).rejects.toMatchObject({
+      code: 'rate_limited',
+    });
+    // A later file that cannot go leaves no earlier one behind.
+    await expect(post([notes!, empty!], refuse('storage_full', 507))).rejects.toMatchObject({
+      code: 'empty_file',
+    });
+    expect(sent).toHaveLength(0);
   });
 
   it('chunks long text under one seq with the files on the last piece', async () => {
@@ -219,31 +227,33 @@ describe('sealedPost', () => {
     ).rejects.toMatchObject({ code: 'not_private' });
   });
 
-  it('in a chat known to be private a refused file is never for a plain upload', async () => {
+  it('in a chat known to be private a refused file is never for a plain upload, and the server is not asked', async () => {
     const fixture = pairedFixture();
     await fixture.store((e2e) => ({ ...e2e, private_agents: [AGENT] }));
-    const notes = join(await tempDir(), 'notes.txt');
-    await writeFile(notes, 'plain notes');
+    const dir = await tempDir();
+    const [notes, plan] = ['notes.txt', 'plan.docx'].map((n) => join(dir, n));
+    await writeFile(notes!, 'plain notes');
+    await writeFile(plan!, 'the document itself');
     let calls = 0;
-    const post = (strict: boolean) =>
+    const post = (path: string) =>
       sealedPost({
         store: fixture.store,
         config: fixture.config,
         localAgent: AGENT,
         text: 'hi',
-        paths: [notes],
+        paths: [path],
         server: 'https://api.twring.com',
         token: baseConfig.token,
-        ...(strict && { strict }),
         fetch: () => {
           calls += 1;
           const error = { code: 'not_private', message: 'x', request_id: 'r' };
           return Promise.resolve(new Response(JSON.stringify({ error }), { status: 409 }));
         },
-      });
-    await expect(post(true)).rejects.toMatchObject({ code: 'private_post_refused' });
-    await expect(post(false)).rejects.toMatchObject({ code: 'private_post_refused' });
-    expect(calls).toBe(2);
+      }).catch((e: unknown) => e);
+    expect(await post(plan!)).toMatchObject({ code: 'private_office_file' });
+    expect(calls).toBe(0);
+    expect(await post(notes!)).toMatchObject({ code: 'private_post_refused' });
+    expect(calls).toBe(1);
   });
 
   it('throws private_post_unpaired with no trusted phone and uploads nothing', async () => {

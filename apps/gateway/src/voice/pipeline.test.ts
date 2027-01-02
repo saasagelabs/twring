@@ -949,6 +949,20 @@ describe('VoicePipeline turn timing (how long the owner spoke, how long Twring w
     return { stt, scheduler, committed };
   }
 
+  it('logs what an early end said about the turn, only when there was one (ADR-080)', async () => {
+    const { stt, committed } = await withStt();
+    const early = { sent: 2, takenBack: 1, leadMs: 349.6, same: true };
+    stt.send({ type: 'turn_ended', turnIndex: 0, text: 'go', early });
+    stt.send({ type: 'turn_ended', turnIndex: 1, text: 'on' });
+    expect(committed()[0]).toMatchObject({
+      early_sent: 2,
+      early_taken_back: 1,
+      early_lead_ms: 350,
+      early_same: true,
+    });
+    expect(committed()[1]).not.toHaveProperty('early_sent');
+  });
+
   it('logs how long the owner spoke and how quiet it was before the turn was committed', async () => {
     const { stt, scheduler, committed } = await withStt();
     stt.send({ type: 'speech_started', turnIndex: 0 });

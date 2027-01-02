@@ -167,7 +167,10 @@ it('tracks a live call to a specific saved agent', async () => {
   expect(registry.hasLiveCallToAgent('owner', saved.agentId)).toBe(true);
   expect(registry.hasLiveCallToAgent('other', saved.agentId)).toBe(false);
   expect(registry.hasLiveCallToAgent('owner', `agt_${'b'.repeat(20)}`)).toBe(false);
-  await registry.end(created.call_id);
+  const ended = registry.end(created.call_id);
+  // Already while the call winds down: an answer that comes right after the hang-up is announced.
+  expect(registry.hasLiveCallToAgent('owner', saved.agentId)).toBe(false);
+  await ended;
   expect(registry.hasLiveCallToAgent('owner', saved.agentId)).toBe(false);
 });
 afterEach(async () => {

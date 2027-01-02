@@ -15,6 +15,9 @@ import { apiErrorCopy, type ErrorCopy } from '@/api/errors';
 import { startCall } from '@/call/start';
 import { Avatar } from '@/components/Avatar';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { OfflineLine } from '@/components/OfflineLine';
+import { useReloadWhenOnline } from '@/net/load-notices';
+import { usePhoneOnline } from '@/net/usePhoneOnline';
 import { GhostButton } from '@/components/GhostButton';
 import { ListRow } from '@/components/ListRow';
 import { RecentsEmpty } from '@/components/RecentsEmpty';
@@ -56,6 +59,9 @@ const savedHistory: ResourceCache<HistoryEntry[]> = {
 const DELETE_ACTION = 'delete';
 const DELETE_ACTIONS = [{ name: DELETE_ACTION, label: 'Delete from Recents' }] as const;
 
+/** The quiet line shown instead of the error while the calls on screen are from before. */
+const OFFLINE_SAVED_CALLS = "Can't connect. Showing saved calls.";
+
 /** What a failed clear says; an older self-hosted server has no clear endpoint (404/405). */
 function clearErrorCopy(error: unknown): ErrorCopy {
   if (
@@ -89,6 +95,7 @@ export default function HistoryScreen() {
     // Asked again like on the Agents tab: an empty list offers only agents that are online.
     { pollMs: STATUS_POLL_MS, cache: savedAgents },
   );
+  useReloadWhenOnline(usePhoneOnline(), [history, agents]);
   useEffect(() => {
     // A saved copy is only for show: it must not undo what a newer list already set.
     if (history.data && !history.stale) setMissedEntries(history.data);
@@ -216,13 +223,18 @@ export default function HistoryScreen() {
           ))}
         </View>
       )}
-      {history.error !== undefined && (
-        <ErrorNotice error={history.error} onRetry={() => history.reload()} />
-      )}
+      {history.error !== undefined &&
+        (history.error.network && entries.length > 0 ? (
+          <OfflineLine text={OFFLINE_SAVED_CALLS} />
+        ) : (
+          <ErrorNotice error={history.error} onRetry={() => history.reload()} />
+        ))}
       {history.data !== undefined && entries.length === 0 && (
         <RecentsEmpty
           agents={offer.call}
           onCall={(agent) => startCall({ agentId: agent.id, name: agent.name })}
+          offline={offer.offline}
+          onOffline={({ id }) => router.push({ pathname: '/agents/[id]', params: { id } })}
           {...(offer.connect && { onConnect: () => router.push('/connect') })}
         />
       )}

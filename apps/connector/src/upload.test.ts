@@ -37,6 +37,8 @@ describe('connector file upload', () => {
     ['notes.md', 'text/markdown'],
     ['table.csv', 'text/csv'],
     ['data.json', 'application/json'],
+    ['Plan.DOCX', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    ['sales.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
   ])('infers %s and sends the connector token', async (name, mimeType) => {
     const fetch = vi.fn((_url: string | URL | Request, _init?: RequestInit) =>
       Promise.resolve(response()),
@@ -88,13 +90,37 @@ describe('connector file upload', () => {
     }
   });
 
+  it("shows the server's own reason for a file it checked, without control characters", async () => {
+    const refused = (code: string, message: string) =>
+      uploadFile({
+        ...file,
+        name: 'a.docx',
+        bytes: Buffer.from('PK'),
+        fetch: () =>
+          Promise.resolve(
+            new Response(JSON.stringify({ error: { code, message, request_id: 'r' } }), {
+              status: 415,
+            }),
+          ),
+      });
+    await expect(
+      refused('unsupported_file_type', "This Word file has macros,\u001b[2J\nso it can't be sent."),
+    ).rejects.toMatchObject({
+      code: 'unsupported_file_type',
+      message: "This Word file has macros, [2J so it can't be sent.",
+    });
+    await expect(refused('storage_full', 'Other words.')).rejects.not.toMatchObject({
+      message: 'Other words.',
+    });
+  });
+
   it('refuses unsupported extensions locally', async () => {
     const fetch = vi.fn(() => Promise.resolve(response()));
     await expect(
       uploadFile({ ...file, name: 'archive.zip', bytes: Buffer.from('ok'), fetch }),
     ).rejects.toMatchObject({
       code: 'unsupported_file_type',
-      message: 'Twring can send photos, PDFs and text files.',
+      message: 'Twring can send photos, PDFs, Word, Excel and text files.',
     });
     expect(fetch).not.toHaveBeenCalled();
   });

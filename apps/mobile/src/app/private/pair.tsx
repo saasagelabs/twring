@@ -372,6 +372,8 @@ export default function PrivatePairScreen() {
     return (
       <Screen
         title="Private chats"
+        back
+        backButton={false}
         footer={
           step.offerRecovery ? (
             <View style={styles.actions}>
@@ -435,6 +437,8 @@ export default function PrivatePairScreen() {
     return (
       <Screen
         title="Private chats"
+        back
+        backButton={false}
         footer={<PrimaryButton label="Done" onPress={() => router.back()} />}
       >
         <View style={styles.step}>

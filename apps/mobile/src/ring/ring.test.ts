@@ -18,7 +18,9 @@ import {
 } from './invite-state';
 import { PUSH_REFRESH_MS, PushRegistration, type PushRegistrationDeps } from './push-registration';
 import {
+  applyFields,
   formFromSettings,
+  minutesLabel,
   normalizeClock,
   persistRingSettings,
   ringSummary,
@@ -710,6 +712,33 @@ describe('ring settings', () => {
       ok: true,
       settings: { dnd: false, quiet_hours: null, call_transcripts: false },
     });
+  });
+
+  it('sends the wait before a soon message rings only to a server that reports it', () => {
+    const old = { dnd: false, quiet_hours: null };
+    expect(formFromSettings(old).soonRingAfterS).toBeUndefined();
+    expect(settingsFromForm({ ...formFromSettings(old), soonRingAfterS: 300 }, 'UTC', old)).toEqual(
+      { ok: true, settings: old },
+    );
+    const known = { ...old, soon_ring_after_s: 600 };
+    const form = formFromSettings(known);
+    expect(form.soonRingAfterS).toBe(600);
+    expect(sameForm(form, { ...form, soonRingAfterS: 60 })).toBe(false);
+    // Another change carries it along.
+    expect(settingsFromForm({ ...form, dnd: true }, 'UTC', known)).toEqual({
+      ok: true,
+      settings: { dnd: true, quiet_hours: null, soon_ring_after_s: 600 },
+    });
+    const quiet = { enabled: true, start: '23:00', end: '06:30', tz: 'UTC' };
+    const later = { ...known, quiet_hours: quiet };
+    expect(
+      settingsFromForm({ ...formFromSettings(later), soonRingAfterS: 60 }, 'UTC', later),
+    ).toEqual({ ok: true, settings: { ...later, soon_ring_after_s: 60 } });
+    expect(applyFields(form, ['soonRingAfter'], { ...form, soonRingAfterS: 60 })).toEqual({
+      ...form,
+      soonRingAfterS: 60,
+    });
+    expect([60, 120, 1800].map(minutesLabel)).toEqual(['1 minute', '2 minutes', '30 minutes']);
   });
 
   it('carries call transcripts, off by default, and sends them once known', () => {

@@ -1,7 +1,14 @@
-import type { Task, ThreadMessage } from '@twring/contracts';
+import {
+  choiceAnswerText,
+  choiceQuestionText,
+  type Task,
+  type ThreadMessage,
+} from '@twring/contracts';
 
 import { fileMarker } from '../e2e/sealed-files';
 import type { OpenedMessage } from '../e2e/sealed-thread';
+import { isFromTwring } from './after-call';
+import { CHOICE_ANSWERED } from './choice';
 import { STATE_LABELS, taskGroups } from './tasks';
 
 /** The most messages one export holds; the server keeps fewer per thread today. */
@@ -124,6 +131,14 @@ function body(message: ThreadMessage, opened?: ReadonlyMap<string, OpenedMessage
       return `_Rang your phone: ${escapeInline(message.reason)} (${message.outcome})_`;
     case 'approval':
       return `_Asked to approve: ${escapeInline(message.title)} (${message.status})_`;
+    case 'choice': {
+      const answer = message.answer
+        ? `You answered: ${escapeInline(choiceAnswerText(message, message.answer))}`
+        : message.status === 'answered'
+          ? CHOICE_ANSWERED
+          : 'Not answered';
+      return [quote(choiceQuestionText(message)), `_${answer}_`].join(LINE + LINE);
+    }
     case 'notice':
       return '_New conversation started_';
     case 'sealed': {
@@ -143,6 +158,7 @@ function body(message: ThreadMessage, opened?: ReadonlyMap<string, OpenedMessage
 
 function speaker(message: ThreadMessage, agentName: string): string {
   if (message.kind === 'sealed') return message.author === 'user' ? 'You' : agentName;
+  if (isFromTwring(message)) return 'Twring';
   return message.kind === 'user_text' || message.kind === 'call' ? 'You' : agentName;
 }
 
@@ -185,7 +201,12 @@ export function renderChatMarkdown(messages: ThreadMessage[], options: MarkdownO
     return lines.join('\n');
   }
   for (const message of messages) {
-    lines.push(`**${speaker(message, name)}** (${stamp(message.created_at)}):`, '');
+    const starred =
+      (message.kind === 'user_text' || message.kind === 'agent_text') && message.starred === true;
+    lines.push(
+      `**${speaker(message, name)}** (${stamp(message.created_at)}${starred ? ', Starred' : ''}):`,
+      '',
+    );
     const text = body(message, options.opened);
     if (text) lines.push(text, '');
     const files = attachmentLine(message);

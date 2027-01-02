@@ -91,6 +91,7 @@ describe('Deepgram Flux STT', () => {
     expect(tuned!.get('eot_threshold')).toBe('0.85');
     expect(tuned!.get('eot_timeout_ms')).toBe('3000');
     expect(plain!.has('eot_threshold')).toBe(false);
+    expect(tuned!.has('eager_eot_threshold')).toBe(false);
     expect(plain!.has('eot_timeout_ms')).toBe(false);
   });
 
@@ -155,8 +156,52 @@ describe('Deepgram Flux STT', () => {
       { type: 'partial', turnIndex: 0, text: 'Hi I' },
       { type: 'partial', turnIndex: 0, text: 'Hi I need' },
       { type: 'partial', turnIndex: 0, text: 'Hi I need help.' },
-      { type: 'turn_ended', turnIndex: 0, text: 'Hi I need help.' },
+      {
+        type: 'turn_ended',
+        turnIndex: 0,
+        text: 'Hi I need help.',
+        early: { sent: 1, takenBack: 0, leadMs: expect.any(Number) as number, same: true },
+      },
     ]);
+  });
+
+  it('measures the early end: sent, taken back, how long before the real one (ADR-080)', async () => {
+    const factory = fakeSocketFactory();
+    const events: SttEvent[] = [];
+    let now = 1_000;
+    await createDeepgramStt({
+      apiKey: KEY,
+      model: 'flux-general-en',
+      eotThreshold: 0.85,
+      eagerEotThreshold: 0.6,
+      now: () => now,
+      socketFactory: factory,
+    }).open((event) => events.push(event), signal());
+    const socket = factory.sockets[0]!;
+    expect(new URL(socket.url).searchParams.get('eager_eot_threshold')).toBe('0.6');
+    const earlyOf = () => {
+      const last = events.at(-1)!;
+      return 'early' in last ? last.early : undefined;
+    };
+    socket.receive(turn('StartOfTurn', 0, 'book'));
+    socket.receive(turn('EagerEndOfTurn', 0, 'book a table'));
+    now += 200;
+    socket.receive(turn('TurnResumed', 0, 'book a table for'));
+    socket.receive(turn('EagerEndOfTurn', 0, 'book a table for two'));
+    now += 350;
+    socket.receive(turn('EndOfTurn', 0, 'book a table for two'));
+    expect(earlyOf()).toEqual({ sent: 2, takenBack: 1, leadMs: 350, same: true });
+
+    // Taken back and never sent again: it would have been wrong, and there is no time to measure.
+    socket.receive(turn('StartOfTurn', 1, 'and'));
+    socket.receive(turn('EagerEndOfTurn', 1, 'and'));
+    socket.receive(turn('TurnResumed', 1, 'and'));
+    socket.receive(turn('EndOfTurn', 1, 'and wine'));
+    expect(earlyOf()).toEqual({ sent: 1, takenBack: 1 });
+
+    socket.receive(turn('StartOfTurn', 2, 'thanks'));
+    socket.receive(turn('EndOfTurn', 2, 'thanks'));
+    expect(earlyOf()).toBeUndefined();
   });
 
   it('summarises Flux word confidence on the committed turn', async () => {

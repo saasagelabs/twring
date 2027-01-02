@@ -50,6 +50,23 @@ These are internal starting targets, not contractual user promises. Tune with be
 - `duck_released` with reason `quiet` (2026-12-26) is a click whose duck lifted after 300 ms of quiet instead of 1.2 s (always `click: true`, never a false duck). `since_quiet_ms` on `barge_in_ducked` and `barge_in` is the time since the call's last such release, absent before the first: a `barge_in` with a small value means the click was the start of an interruption.
 - `caller_voice_episode` with `heard: false` is caller voice over the agent that STT never reported (diagnostics only, 2026-12-05); `caller_voice_summary` gives the per-call counts and `unheard_loud_ms_total`.
 - Voice pause (ADR-015, 2026-12-05): `voice_paused` is the answer paused on 200 ms of caller voice without an STT word (`voice_ms`, `detect_ms`); `barge_in` with `source: voice` is a pause STT turned into the cut (`pause_ms`); `voice_resumed` is a pause that came to nothing (`reason`, `paused_ms`; cap 3 unconfirmed per call, then `voice_pause_disabled`). `caller_voice_episode` carries `cut_source`, `paused` and `resumed`. `duck_released` with `click: true` is a short bump, not counted as a false duck.
+- Loudspeaker hold (ADR-015, 2026-12-30; switch `SPEAKER_HOLD`: `off`, `shadow` or `on`, Android loudspeaker only): `voice_hold` takes the place of `voice_paused` when the pause is a hold (`voice_ms`, `detect_ms`, `speech_prob`, `margin_db` over the echo floor, `sure: true` when a short piece started it, `stt_open` when the call's own hearing was already in a turn without words). `barge_in` with `hold: true` is a hold that became the cut; `voice_resumed` with `hold: true` ended without one and carries `hold_strikes` (in a row) and `hold_strikes_total` (the whole call); `voice_hold_disabled` ends the hold for the call, with `reason` `in_a_row` (3) or `total` (6). In `shadow`, `voice_hold_shadow` has the fields of `voice_hold`, and `caller_voice_episode` carries `would_hold: true`. Before turning it on, compare `voice_hold_shadow` with `heard` on the same episodes, and check that a silent caller on the loudspeaker gives none.
+- Loud scraps (ADR-015, 2026-12-30; switch `SPEAKER_HOLD_LOUD`: `off`, `shadow` or `on`, needs `SPEAKER_HOLD=on`): `trigger` on `voice_hold` and `voice_hold_shadow` says what started the hold, `sure` (a short piece that is surely speech) or `loud` (loud scraps; `voice_ms` is then their loud time); absent for the plain 200 ms. In `shadow`, `voice_hold_shadow` with `trigger: loud` is a hold it would have begun, and an ordinary `voice_hold` may follow it. `barge_in` and `voice_resumed` carry `trigger: loud` for a hold it began, `voice_resumed` also `loud_strikes` (in a row) and `loud_strikes_total` (the whole call); one with speech in it adds to `hold_strikes` instead. `voice_hold_loud_disabled` ends only this trigger for the call, with `reason` `in_a_row` (3) or `total` (6). Before turning it on, check that a silent caller on the loudspeaker gives no `trigger: loud`.
+- "Yes?" in a hold (ADR-015, 2026-12-31; switch `SPEAKER_HOLD_LINE`): `hold_line` is one said (`since_hold_ms`, `since_quiet_ms`, `audio_ms`, `speech_ms` of clear caller speech, `stt_open`). `hold_line_answered` (`after_ms`) is a hold that then became the cut, `hold_line_unanswered` (`reason`, `in_a_row`) one that did not. `hold_line_skipped` with `not_ready` came before the sound was made, `hold_line_failed` (`reason_code`) is a voice that could not make it. `echo_rejected` with phase `hold_line` is the line itself, heard back; `after_line_ms` is how long after its end the phone still sent sound (must stay under 500, `HOLD_LINE_LATE_MS`); `echo_passed` with that phase is a turn that was let through, so one or two words there may be an echo that came later. Judge it by `since_hold_ms` to words: the share of holds understood within 2 s must go up.
+- Second listener in a hold (ADR-015, 2026-12-30; switch `SPEAKER_HOLD_SECOND`: `off`, `shadow` or `on`): numbers and codes only.
+
+| Event | Fields |
+| --- | --- |
+| `voice_hold_second` | Its first real words in a hold: `phase` (`partial` or `turn`), `words`, `since_hold_ms`, `began_ms` (its turn's start from the onset). |
+| `second_ignored` | Once a hold and reason: `reason_code` (`began_before`, `echo`, `other_script`, `main_words`: the call's own hearing has words), `words`. |
+| `second_turn_committed` | Its turns became the caller's turn: `generation_id`, `reason` (`second_done`, `quiet`, `discarded`, `cap`), `turns`, `words`, `hold_ms`, `since_last_ms`, `main` (`silent`, or `open`: the own hearing was in a turn without words), `conf_mean`. The `barge_in` after it has `heard_by: second`, and its `caller_voice_episode` keeps `heard: false`. |
+| `second_turn_shadow` | The same fields, in `shadow`: `on` would have done it. Once a hold. |
+| `second_turn_unused` | The hold ended without using it: `reason_code` (`not_clear`: our detector did not hear the caller clearly, `no_turn`: no finished turn, `approval`), `words`. |
+| `second_late_dropped`, `second_late_trimmed` | The own hearing reported the words afterwards: `reason_code` (`no_new_speech`: our detector heard no voice since, `same_words`, `echo`: of the new answer, in a turn that was open when the words were used, `approval`: one was waiting and the turn may be from before it, so it was asked again; `new_words` when trimmed), `late_ms`, `words`, `words_kept`. |
+
+Before turning it on, compare `second_turn_shadow` with what the own hearing reported right after. A `second_late_trimmed` with nearly all words kept is a copy that was heard differently, or a new sentence that lost its first words. A `second_late_dropped` with `no_new_speech` and a `late_ms` well after the usual delay may be a real turn our detector missed.
+
+- `voice_trace` (switch `VOICE_TRACE`, off by default, for test servers): one line per 2 s of an Android loudspeaker call with the loudness (dBFS), speech score (0 to 100), agent frames sent and output state (0 playing or silent, 1 ducked, 2 paused) of each 20 ms. Numbers only: no sound, no words, and neither can be rebuilt from it. It replays a real call through the echo bar.
 - Voice pause speech gate (ADR-015, 2026-12-06): `speech_model_loaded` (`ms`) or `speech_model_unavailable` (`reason`: `model_missing`, `runtime_missing`, `load_failed`) once at startup; `speech_detector_failed` (`call_id`) when a call's Silero inference fails and it falls back to level only; `voice_paused` carries `speech_prob`; `caller_voice_episode` carries `speech_max` (highest Silero probability, omitted without one) and `speech_ms` (loud frames called speech).
 
 Agent response latency itself is measured separately because the connected agent is external.
@@ -99,12 +116,26 @@ call_ended
 call_failed
 ```
 
+The greeting a call opens with (ADR-077), never its words or a name:
+
+- `greeting_line` (`generation_id`, `caller_named`: whether it had a name to use).
+- `greeting_skipped` (`reason`: `caller_speaking` when a voice was heard for the whole 6 s it waits, `turn` when the caller's words were already sent, or `call_ended` during the wait).
+- `presence_cue_cut` with `kind: greeting` and `played_ms`: the caller talked over it.
+
+It logs a `tts_first_audio` like every Twring line: leave that `generation_id` out of the agent's figures.
+
+Questions with fixed answers in chats (ADR-074), never with their words:
+
+- `choice_asked` (`agent_id`, `message_id`, `options`: how many answers it offers).
+- `choice_settled` (`agent_id`, `message_id`, `status`: `answered`, `expired` or `cancelled`).
+
 Rings held during another call (ADR-063), never with the agent's words:
 
 - `ring_held` (`invite_id`, `agent_id`): a ring waits for the owner's call to end.
 - `ring_released` (`held_ms`, `others`: how many more were waiting): it rings now.
 - `ring_held_missed` (`held_ms`, `why`: `stale` after 10 minutes, `superseded` by a newer one, or the refusal code): a missed call without ringing.
-- `ring_held_dropped` (`why`): `called_agent` (the owner was on a call with that agent in the meantime) or `replaced` (the same agent rang again).
+- `ring_held_dropped` (`why`): `called_agent` (the owner was on a call with that agent in the meantime) `replaced` (the same agent rang again) or `seen` (the owner read or answered the message it was about).
+- `result_delivered` carries `urgency` and `ring` (`now`, `later`, `no`) for a message with an urgency (ADR-073).
 - `ring_release_failed`, `ring_held_expiry_failed`: a store error; the ring still becomes a missed call when its time runs out, tried again each minute.
 
 Watch the ratio of `ring_released` to `ring_held`, and `held_ms`.
@@ -322,7 +353,8 @@ Language detection (ADR-068, `LANGUAGE_DETECT=shadow`) logs codes and counts, ne
 | `lang_beside_lost` | The English session beside failed for the first time since the hearing opened (`reason_code`), and is opened once more if that can help; `cap` or `breaker`: no place for it after a drop. |
 | `lang_hearing_back`, `lang_hearing_back_failed` | After an undo the English session hears the call again, or it was lost and could not open (`reason_code`) and the many-language session goes on. |
 | `lang_switch_rolled_back` | `language`, `reason_code`: `exception` (nothing changed; also `lang_detect_off` with `switch_failed`) or `voice` (the new voice could not open or broke for good: the old voice and lines are back). |
-| `lang_reverted` | The call went back to English: `language`, `reason_code` (`english`: two English turns in a row; `long`: one of 10 words or more; `asked`: the caller asked for English), `heard_by` (`english` or `many`: the model whose words showed it), `turns` and `english_turns` since the switch, `confirmed`, `after_ms`. `lang_revert_failed`: the undo threw. |
+| `lang_reverted` | The call went back to English: `language`, `reason_code` (`english`: two English turns in a row; `long`: one of 10 words or more; `asked`: the caller asked for English; `tapped`: "Not right?" on the phone, without `heard_by`), `heard_by` (`english` or `many`: the model whose words showed it), `turns` and `english_turns` since the switch, `confirmed`, `after_ms`. `lang_revert_failed`: the undo threw. |
+| `lang_voice_lost` | The voice of a call that began in Tamil, Hindi, Russian or Japanese could not open or broke for good: the call goes on in English. |
 | `answer_unread` | An answer dropped at going back and left on the screen: `reason` is `voice_failed` or `undone`. |
 | `tts_replaced`, `tts_restored` | The new voice is open (`attempts`), or the old one was taken back. |
 | `lang_hearing_fallback` | Hearing could not reopen after a drop, so the English model hears the call. |

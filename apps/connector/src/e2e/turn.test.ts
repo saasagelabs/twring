@@ -1,10 +1,12 @@
 import {
+  AFTER_CALL_JOBS_FEATURE,
   APPROVAL_DETAIL_FEATURE,
   base64urlEncode,
   deviceIdFor,
   generateSealKeyPair,
   MAX_RELAY_MESSAGE_BYTES,
   MAX_SEALED_REPLY_CHUNKS,
+  OFFICE_FILES_FEATURE,
   SCOPED_SESSIONS_FEATURE,
   DEVICES_CHANGED_FEATURE,
   SEALED_CANCEL_FEATURE,
@@ -16,19 +18,24 @@ import {
 } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
+import { withWorkLines, type AgentWork } from '../agents';
 import { LocalAgentError, type LocalAgentAdapter, type LocalAgentEvent } from '../events';
 import { ResultOutbox } from '../outbox';
 import { e2eConfigSchema, ensureDeviceKey, type E2eConfig, type TrustedDevice } from './keys';
 import { openIncoming, ReplayWindow, sealOutgoing, type SealContext } from './sealed';
 import { baseConfig } from './test-fixtures';
 import {
+  AGENT_FAILED_TEXT,
   CHUNK_INTERVAL_MS,
   helloFeatures,
+  NOT_STARTED_TEXT,
   PrivateChats,
+  PROVIDER_ERROR_TEXT,
   privateTurnText,
   SIGNED_OUT_TEXT,
   UNKNOWN_SENDER_BUDGET,
   UNKNOWN_SENDERS_BUDGET,
+  USAGE_LIMIT_TEXT,
 } from './turn';
 
 const AGENT = 'claude-code';
@@ -45,6 +52,7 @@ interface FakeRunOptions {
   down?: boolean;
   agentThrows?: boolean | Error;
   now?: () => number;
+  work?: AgentWork;
 }
 
 function fakeRun(options: FakeRunOptions = {}) {
@@ -80,16 +88,19 @@ function fakeRun(options: FakeRunOptions = {}) {
   let dropped = false;
   let up = options.down !== true;
   const outbox = new ResultOutbox();
-  const adapter: LocalAgentAdapter = {
+  const turnOptions: unknown[] = [];
+  const bare: LocalAgentAdapter = {
     // eslint-disable-next-line @typescript-eslint/require-await
-    async *sendTurn(text: string): AsyncIterable<LocalAgentEvent> {
+    async *sendTurn(text, _signal, turn): AsyncIterable<LocalAgentEvent> {
       inputs.push(text);
+      turnOptions.push(turn);
       if (options.agentThrows instanceof Error) throw options.agentThrows;
       if (options.agentThrows) throw new Error('agent crashed');
       for (const piece of options.agentSays ?? ['ok']) yield { type: 'text', text: piece };
     },
     close: () => undefined,
   };
+  const adapter = withWorkLines(bare, options.work);
   const chats = new PrivateChats({
     connectorId: baseConfig.connector_id,
     e2e: () => e2e,
@@ -144,6 +155,7 @@ function fakeRun(options: FakeRunOptions = {}) {
     receive: (frame: Parameters<PrivateChats['receive']>[0]) => chats.receive(frame),
     agentInput: () => inputs.at(-1),
     agentTurns: () => inputs.length,
+    agentTurnOptions: () => turnOptions.at(-1),
     sent: (type: 'sealed.reply') => sent.filter((f): f is Reply => f.type === type),
     phoneOpens: (frame: Reply) => {
       const opened = openIncoming({ ...phoneCtx, seen: new ReplayWindow() }, frame.sealed);
@@ -166,6 +178,19 @@ function fakeRun(options: FakeRunOptions = {}) {
   };
   return run;
 }
+
+describe('work lines in a private chat', () => {
+  it('takes them out of the answer and marks the turn as private for the agent', async () => {
+    const run = fakeRun({
+      agentSays: ['On it.\n⟪wo', 'rk abcd docs working: Update the docs⟫\nStarting now.'],
+      work: { tag: 'abcd', offered: () => undefined, takeUnsaved: () => undefined },
+    });
+    const frame = run.sealedFromPhone({ text: 'update the docs' });
+    await run.receive(frame);
+    expect(run.phoneReads(frame.message_id)).toBe('On it.\nStarting now.');
+    expect(run.agentTurnOptions()).toMatchObject({ surface: 'text', sealed: true });
+  });
+});
 
 describe('forged messages', () => {
   it('limits config writes and replies for a burst from one unknown sender', async () => {
@@ -350,13 +375,19 @@ describe('private turns', () => {
     expect(run.phoneReads(message.message_id)).toMatch(/went wrong/);
   });
 
-  it('says Claude Code is signed out when the agent reports a sign-in failure', async () => {
-    const run = fakeRun({
-      agentThrows: new LocalAgentError('agent_signed_out', 'Claude Code is signed out'),
-    });
+  it.each([
+    ['agent_signed_out', SIGNED_OUT_TEXT],
+    ['agent_key_missing', AGENT_FAILED_TEXT],
+    ['agent_usage_limit', USAGE_LIMIT_TEXT],
+    ['agent_provider_error', PROVIDER_ERROR_TEXT],
+    ['agent_unavailable', NOT_STARTED_TEXT],
+    ['agent_failed', AGENT_FAILED_TEXT],
+    ['constructor', AGENT_FAILED_TEXT],
+  ])('says why when the agent fails with %s', async (code, text) => {
+    const run = fakeRun({ agentThrows: new LocalAgentError(code, 'inner detail') });
     const message = run.sealedFromPhone({ text: 'hi' });
     await run.receive(message);
-    expect(run.phoneReads(message.message_id)).toBe(SIGNED_OUT_TEXT);
+    expect(run.phoneReads(message.message_id)).toBe(text);
   });
 
   it('caps a reply of 4-byte characters at the stored limit, every frame under the relay limit', async () => {
@@ -449,7 +480,12 @@ describe('private turns', () => {
 
 describe('helloFeatures', () => {
   it('does not announce sealed_chat without a trusted phone', () => {
-    expect(helloFeatures(undefined)).toEqual([SCOPED_SESSIONS_FEATURE, APPROVAL_DETAIL_FEATURE]);
+    expect(helloFeatures(undefined)).toEqual([
+      SCOPED_SESSIONS_FEATURE,
+      OFFICE_FILES_FEATURE,
+      APPROVAL_DETAIL_FEATURE,
+      AFTER_CALL_JOBS_FEATURE,
+    ]);
     expect(helloFeatures(ensureDeviceKey(baseConfig).config.e2e)).not.toContain(
       SEALED_CHAT_FEATURE,
     );
@@ -473,7 +509,9 @@ describe('helloFeatures', () => {
       }),
     ).toEqual([
       SCOPED_SESSIONS_FEATURE,
+      OFFICE_FILES_FEATURE,
       APPROVAL_DETAIL_FEATURE,
+      AFTER_CALL_JOBS_FEATURE,
       SEALED_CHAT_FEATURE,
       SEALED_CANCEL_FEATURE,
       DEVICES_CHANGED_FEATURE,

@@ -1,5 +1,5 @@
 import type { AccountKeyterms, DeepgramConfig } from '@twring/config/gateway';
-import type { SpeakerLanguage } from '@twring/contracts';
+import type { SpeakerLanguage, SwitchLanguage } from '@twring/contracts';
 
 import {
   CARTESIA_PREVIEW_STT_MODEL,
@@ -23,7 +23,12 @@ import { createXaiStt, type XaiSttOptions } from './xai-stt';
 export interface CallSttOptions {
   deepgram: Pick<
     DeepgramConfig,
-    'apiKey' | 'sttModel' | 'sttLanguageHints' | 'sttEotThreshold' | 'sttEotTimeoutMs'
+    | 'apiKey'
+    | 'sttModel'
+    | 'sttLanguageHints'
+    | 'sttEotThreshold'
+    | 'sttEagerEotThreshold'
+    | 'sttEotTimeoutMs'
   >;
   /** XAI_STT_* settings, used only when a person listens on their own xAI key. */
   xai: { endpointingMs: number; smartTurn?: number; smartTurnTimeoutMs?: number };
@@ -49,6 +54,8 @@ export interface CallSttOptions {
     scheduler: Scheduler;
     logger: LanguageDetectLogger;
     live?: boolean;
+    /** What a live call may switch to; Tamil alone when absent. */
+    languages?: readonly SwitchLanguage[];
   };
   createDeepgram?: (options: DeepgramSttOptions) => SttProvider;
   createXai?: (options: XaiSttOptions) => SttProvider;
@@ -121,12 +128,16 @@ export function createCallStt(
         const indonesian = language === 'id';
         // Tamil callers mix in English, and a call that switched by itself may go back (ADR-069).
         const tamil = language === 'ta';
+        const switchedTo = speech?.detectLanguage === true ? language : undefined;
+        // Hindi callers do the same: with Hindi alone as the hint, English comes out in Hindi letters.
+        const withEnglish = tamil || language === 'hi' || switchedTo !== undefined;
         const model = indonesian
           ? INDONESIAN_STT_MODEL
           : tamil
             ? LANGUAGE_DETECT_STT_MODEL
             : MULTILINGUAL_STT_MODEL;
-        const eotThreshold = tamil ? LIVE_EOT_THRESHOLD : config.sttEotThreshold;
+        const eotThreshold =
+          tamil || switchedTo !== undefined ? LIVE_EOT_THRESHOLD : config.sttEotThreshold;
         const deepgramOn = (apiKey: string) =>
           deepgram({
             apiKey,
@@ -135,11 +146,17 @@ export function createCallStt(
             languageHints:
               language === undefined
                 ? config.sttLanguageHints
-                : tamil
+                : withEnglish
                   ? ['en', language]
                   : [language],
             keyterms,
             ...(eotThreshold !== undefined && { eotThreshold }),
+            // Measured on the English model only (ADR-080).
+            ...(config.sttEagerEotThreshold !== undefined &&
+              language === undefined &&
+              config.sttModel.endsWith('-en') && {
+                eagerEotThreshold: config.sttEagerEotThreshold,
+              }),
             ...(config.sttEotTimeoutMs !== undefined && { eotTimeoutMs: config.sttEotTimeoutMs }),
           });
         const primary = deepgramOn(speech?.deepgram?.apiKey ?? config.apiKey);

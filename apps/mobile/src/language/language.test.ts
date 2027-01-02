@@ -7,6 +7,7 @@ import {
   languageAccessibilityLabel,
   languageName,
   offeredLanguages,
+  switchesNote,
   voiceLanguageNote,
   voicesForLanguage,
 } from './language';
@@ -31,10 +32,24 @@ describe('language names', () => {
 
 describe('offeredLanguages', () => {
   it('is the ten open languages unless the server offers a trial one', () => {
-    expect(offeredLanguages()).toEqual(SPEAKER_LANGUAGES);
-    expect(offeredLanguages([])).toEqual(SPEAKER_LANGUAGES);
-    expect(offeredLanguages(['id'])).toEqual([...SPEAKER_LANGUAGES, 'id']);
-    expect(offeredLanguages(['id', 'id', 'en'])).toEqual([...SPEAKER_LANGUAGES, 'id']);
+    const all = new Set<string>(SPEAKER_LANGUAGES);
+    expect(new Set(offeredLanguages())).toEqual(all);
+    expect(offeredLanguages(['id', 'id', 'en'])).toHaveLength(all.size + 1);
+  });
+
+  it('is in alphabetical order of the names shown, other letters last', () => {
+    expect(offeredLanguages(['ta']).map(languageName)).toEqual([
+      ...['Deutsch', 'English', 'Español', 'Français', 'Italiano', 'Nederlands', 'Português'],
+      ...['Русский', 'हिन्दी', 'தமிழ்', '日本語'],
+    ]);
+  });
+});
+
+describe('switchesNote', () => {
+  it('names what a call switches to by itself', () => {
+    expect(switchesNote([])).toBeUndefined();
+    expect(switchesNote(['ta'])).toContain(' switches to Tamil by itself');
+    expect(switchesNote(['ta', 'hi', 'ru'])).toContain(' switches to Hindi, Russian or Tamil by');
   });
 });
 

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadTurnFiles,
   makeTurnFolder,
+  memberFilesFolder,
   sweepTurnFolders,
   turnFoldersRoot,
   uniqueName,
@@ -37,6 +38,31 @@ describe('turn folders', () => {
     expect(turnFoldersRoot().startsWith(fake)).toBe(true);
     await turn.cleanup();
     expect(existsSync(turn.directory)).toBe(false);
+  });
+
+  it("a team member's files go in a folder of their own, removed when the process exits", async () => {
+    const one = (await memberFilesFolder('a'.repeat(32)))!;
+    const two = (await memberFilesFolder('b'.repeat(32)))!;
+    expect(one).not.toBe(two);
+    const turn = await makeTurnFolder('a'.repeat(32));
+    expect(dirname(turn.directory)).toBe(one);
+    await turn.cleanup();
+    expect(existsSync(turn.directory)).toBe(false);
+    // Still running: a second copy that starts now leaves it alone.
+    expect(await sweepTurnFolders()).toBe(0);
+    expect(existsSync(one)).toBe(true);
+    process.emit('exit', 0);
+    expect(existsSync(one) || existsSync(two)).toBe(false);
+  });
+
+  it('a linked root gives a team member no folder, and their turn still gets one', async () => {
+    const target = join(fake, 'precious');
+    mkdirSync(target);
+    symlinkSync(target, turnFoldersRoot(), 'junction');
+    expect(await memberFilesFolder('a'.repeat(32))).toBeUndefined();
+    const turn = await makeTurnFolder('a'.repeat(32));
+    expect(dirname(turn.directory)).toBe(fake);
+    await turn.cleanup();
   });
 
   it('a start removes what a killed copy left and keeps the folders of a running one', async () => {

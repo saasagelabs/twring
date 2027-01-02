@@ -15,11 +15,14 @@ import {
   type LinkRequestDetails,
   MAX_RELAY_MESSAGE_BYTES,
   normalizePairingCode,
+  pairingEmailRequestSchema,
+  pairingRequestSchema,
   parseConnectorEndpoint,
   type ClaimResponse,
   type ConnectorEndpoint,
   type Connector,
   type ConnectorListResponse,
+  type ConnectAgentKey,
   type ErrorCode,
   type ErrorResponse,
   type LocalAgent,
@@ -35,6 +38,9 @@ import { WebSocketServer } from 'ws';
 import { devUserResolver, type ProfileResolver, type UserResolver } from '../auth';
 import { relinkConnectorContact, type RelinkDeps } from '../agents/relink';
 import { defaultVoiceId } from '../agents/voices';
+import { emailWithin, ownAddress } from '../email/email-me';
+import { connectLineEmail } from '../email/first-hour-emails';
+import type { EmailSender } from '../email/sender';
 import { FixedWindowLimiter, ipKey, rateKey } from '../rate-limit';
 import { newAgentId } from '../calls/ids';
 import type { ConnectorCallStatus } from '../calls/routes';
@@ -43,7 +49,15 @@ import type { AgentRecord, Stores } from '../store/repositories';
 
 import type { ConnectorHub } from './hub';
 import { FailureLimiter, LinkBook, ownerDisplayName, type LinkRequest } from './link-requests';
-import { hashConnectorToken, newConnectorId, newConnectorToken, type PairingBook } from './pairing';
+import {
+  hashConnectorToken,
+  newConnectorId,
+  newConnectorToken,
+  PAIRING_TTL_MS,
+  type Pairing,
+  type PairingBook,
+} from './pairing';
+import { goUrl, longSetupMessage, shortSetupLine } from './setup-line';
 import type { ConnectorRecord } from './store';
 
 export const CONNECTOR_SOCKET_PATH = '/v1/connectors/socket';
@@ -88,6 +102,10 @@ export interface ConnectorRoutesOptions {
    * from the phone gets. Unset: the standard default.
    */
   defaultVoiceId?: string;
+  /** The short line to an agent (ADR-082): where its page is, and who gets it. Unset: none. */
+  goLink?: { base: string; agents: readonly ConnectAgentKey[] };
+  /** "Email it to me" (ADR-083); `server` is this server as the long message names it. */
+  emailLine?: { send: EmailSender; server: string; replyTo?: string };
   now?: () => Date;
 }
 
@@ -238,18 +256,105 @@ export function registerConnectorRoutes(app: FastifyInstance, options: Connector
   const tooMany = (reply: FastifyReply) =>
     sendError(reply, 429, 'rate_limited', 'Too many requests. Wait a minute and try again.');
 
+  const getsShortLine = (agent: ConnectAgentKey | undefined): boolean =>
+    agent !== undefined && options.goLink?.agents.includes(agent) === true;
+  const logClaimed = (request: FastifyRequest, pairing: Pairing, startedAt: number) =>
+    request.log.info(
+      {
+        event: 'pairing_claimed',
+        agent: pairing.agent ?? 'none',
+        seconds: Math.max(0, Math.round((now().getTime() - startedAt) / 1000)),
+      },
+      'pairing claimed',
+    );
+
   app.post('/v1/connectors/pairings', (request, reply): PairingResponse | FastifyReply => {
     if (stores === undefined) return unavailable(reply);
     if (limited(writeLimiter, request)) return tooMany(reply);
-    const pairing = pairings.create(userFor(request));
+    const picked = pairingRequestSchema.safeParse(request.body);
+    const agent = picked.success ? picked.data.agent : undefined;
+    const pairing = pairings.create(userFor(request), { ...(agent !== undefined && { agent }) });
+    request.log.info(
+      { event: 'pairing_created', agent: agent ?? 'none', short: getsShortLine(agent) },
+      'pairing created',
+    );
     void reply.code(201);
     return {
       pairing_id: pairing.pairingId,
       code: pairing.code,
       expires_at: new Date(pairing.expiresAt).toISOString(),
       server_time: now().toISOString(),
+      ...(options.goLink !== undefined && {
+        go_url: goUrl(options.goLink.base, pairing.code),
+        go_agents: [...options.goLink.agents],
+      }),
+      ...(options.emailLine !== undefined &&
+        ownAddress(options.profileFor, request) !== undefined && { can_email: true }),
     };
   });
+
+  const { emailLine } = options;
+  if (emailLine !== undefined) {
+    // Per pairing for as long as the book can hold it, then per person. A send that failed gives
+    // its place back, so tries are counted on their own.
+    const perPairing = new FixedWindowLimiter(3, 3 * PAIRING_TTL_MS);
+    const perHour = new FixedWindowLimiter(6, 3_600_000);
+    const perDay = new FixedWindowLimiter(12, 24 * 3_600_000);
+    const triesPerHour = new FixedWindowLimiter(12, 3_600_000);
+    app.post<{ Params: { id: string } }>(
+      '/v1/connectors/pairings/:id/email',
+      async (request, reply) => {
+        if (limited(writeLimiter, request)) return tooMany(reply);
+        const userId = userFor(request);
+        const pairing = pairings.get(userId, request.params.id);
+        const to = ownAddress(options.profileFor, request);
+        if (pairing === undefined || to === undefined) {
+          return sendError(reply, 404, 'not_found', 'No such pairing.');
+        }
+        const parsed = pairingEmailRequestSchema.safeParse(request.body);
+        if (!parsed.success) return sendError(reply, 400, 'bad_request', 'Pick what to email.');
+        if (pairing.connectorId !== undefined || pairings.peek(pairing.code) === undefined) {
+          return sendError(reply, 409, 'pairing_invalid', 'That code was used or it expired.');
+        }
+        const { agent } = parsed.data;
+        // Never a line this server does not offer for that agent: the long message always works.
+        const line = parsed.data.line === 'short' && getsShortLine(agent) ? 'short' : 'long';
+        const outcome = await emailWithin(
+          emailLine.send,
+          {
+            to,
+            ...(emailLine.replyTo !== undefined && { replyTo: emailLine.replyTo }),
+            ...connectLineEmail(
+              agent,
+              line,
+              line === 'short'
+                ? shortSetupLine(goUrl(options.goLink!.base, pairing.code))
+                : longSetupMessage(pairing.code, emailLine.server),
+            ),
+          },
+          {
+            sent: [
+              [perPairing, pairing.pairingId],
+              [perHour, userId],
+              [perDay, userId],
+            ],
+            tries: [[triesPerHour, userId]],
+          },
+        );
+        request.log.info(
+          { event: 'pairing_line_emailed', agent: agent ?? 'none', line, outcome },
+          'pairing line email',
+        );
+        if (outcome === 'limited') {
+          return sendError(reply, 429, 'rate_limited', 'Too many emails. Try again later.');
+        }
+        if (outcome !== 'sent') {
+          return sendError(reply, 503, 'service_unavailable', "We couldn't send the email.");
+        }
+        return reply.code(204).send();
+      },
+    );
+  }
 
   app.get<{ Params: { id: string } }>(
     '/v1/connectors/pairings/:id',
@@ -326,7 +431,9 @@ export function registerConnectorRoutes(app: FastifyInstance, options: Connector
         if (updated === undefined) {
           return sendError(reply, 401, 'connector_invalid', 'This computer is no longer linked.');
         }
+        const startedAt = pairing.expiresAt - PAIRING_TTL_MS;
         pairings.completed(pairing, record.id);
+        logClaimed(request, pairing, startedAt);
         const added =
           pairing.autoAgents === true
             ? await addAdvertisedAgents(
@@ -365,7 +472,9 @@ export function registerConnectorRoutes(app: FastifyInstance, options: Connector
         ...(shared && { shared: true as const }),
       };
       await stores.connectors.create(record);
+      const startedAt = pairing.expiresAt - PAIRING_TTL_MS;
       pairings.completed(pairing, record.id);
+      logClaimed(request, pairing, startedAt);
       const added =
         pairing.autoAgents === true
           ? await addAdvertisedAgents(

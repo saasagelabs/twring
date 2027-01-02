@@ -9,7 +9,9 @@
 #                                 let people you add use them)
 #   twring register               register this server again with the ring service (after a move)
 #   twring audio check [--full]   can phones reach call audio (--full: also 7882/udp)
-#   twring update                 newest version of your track, with automatic roll back
+#   twring audio own              carry calls on this server, if it was not set up to
+#   twring update                 newest version of your track, with Caddy, LiveKit and this
+#                                 command, with automatic roll back
 #   twring backup [file]          encrypted backup of everything (asks for a passphrase)
 #   twring restore <file>         bring a backup back
 #   twring logs                   the server's recent logs
@@ -22,8 +24,12 @@ ROOT="${TWRING_ROOT:-/opt/twring}"
 BIN_DIR="${TWRING_BIN_DIR:-/usr/local/bin}"
 VERSIONS_URL="https://twring.com/selfhost/versions.json"
 CONNECT_URL="https://twring.com/downloads/twring-connect.mjs"
+KIT_URL="https://twring.com/selfhost/kit.tar.gz"
 REPO="ghcr.io/saasagelabs/twring"
 VOLUME="twring_twring-data"
+# Raised when an update needs a step older commands do not have. `twring update` never puts a command
+# with a lower number, or none, in place of this one.
+COMMAND=1
 YES=no
 WORK=""
 
@@ -32,14 +38,17 @@ die() {
   printf 'Stopped: %s\n' "$*" >&2
   exit 1
 }
-cleanup() { if [ -n "$WORK" ]; then rm -rf "$WORK"; fi; }
-trap cleanup EXIT
+cleanup() {
+  if [ "$RECOVER" = audio ]; then undo_own_audio; fi
+  if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
+}
 # What an interrupted command (Ctrl-C, TERM, a closed terminal) must put back: nothing, the
 # stopped server (and, in an update, the data copy it was making), or a half-done update.
 # The trap can run inside a command whose output is thrown away (the ready check), so it says
 # what it does on the script's own output, kept on fd 3.
 RECOVER=none
 exec 3>&1
+trap cleanup EXIT
 on_signal() {
   trap '' INT TERM HUP
   # Every step runs even if one fails: a closed terminal makes each message fail to write.
@@ -54,6 +63,15 @@ on_signal() {
       dc start twring >/dev/null 2>&1 || true
       # The copy holds the data unencrypted, and the update it was for is not happening.
       rm -f "$ROOT/rollback/data.tar"
+      ;;
+    audio)
+      say "Interrupted: going back to the settings from before..." >&3
+      undo_own_audio
+      ;;
+    livekit)
+      # The check's own listener holds the call ports.
+      docker rm -f twring-probe-echo >/dev/null 2>&1 || true
+      dc start livekit >/dev/null 2>&1 || true
       ;;
     rollback)
       say "Interrupted: going back to the previous version and data..." >&3
@@ -160,6 +178,49 @@ ring_line() {
   esac
 }
 
+# Whether to look for a newer version: TWRING_UPDATE_CHECK in twring.env, as the server reads it.
+update_check_on() {
+  value=$(sed -n 's/^[[:space:]]*TWRING_UPDATE_CHECK[[:space:]]*=//p' "$ROOT/twring.env" | tail -n 1 |
+    sed 's/[[:space:]]#.*//' | tr -d "\"' \t\r" | tr '[:upper:]' '[:lower:]')
+  case $value in off | false | no | 0) return 1 ;; esac
+}
+
+# One line when `twring update` would install a newer version of this server's track. Says nothing
+# when twring.com cannot be reached within 3 seconds, or its list is not one we know.
+update_line() {
+  update_check_on || return 0
+  VERSIONS=$(curl --proto '=https' --tlsv1.2 -fsS --connect-timeout 2 --max-time 3 \
+    -A twring-selfhost -H 'accept: application/json' "$VERSIONS_URL" 2>/dev/null | head -c 65536) || return 0
+  digest=$(json_digest "$TWRING_VERSION")
+  [ -n "$digest" ] || return 0
+  # "x.y.z sha256:..." lines; the versions of this image and of the track, compared as numbers.
+  newer=$(printf '%s' "$VERSIONS" | tr ',{}' '\n\n\n' |
+    sed -n 's/^[[:space:]]*"\([0-9][0-9.]*\)"[[:space:]]*:[[:space:]]*"\(sha256:[0-9a-f]\{64\}\)".*/\1 \2/p' |
+    awk -v here="${TWRING_IMAGE##*@}" -v track="$digest" '
+      $1 !~ /^[0-9]+[.][0-9]+[.][0-9]+$/ || length($1) > 20 { next }
+      $2 == here { mine = $1 }
+      $2 == track { next_one = $1 }
+      END {
+        if (mine == "" || next_one == "") exit
+        split(mine, a, "."); split(next_one, b, ".")
+        for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) {
+          if (b[i] + 0 > a[i] + 0) print next_one
+          exit
+        }
+      }')
+  if [ -n "$newer" ]; then say "Update ready: Twring $newer. To install it, run: twring update"; fi
+}
+
+# A server set up for Twring's audio service, which is not open: what the owner can do.
+no_calls() {
+  say "Call audio: none, so calls do not work on this server (Twring's audio service is not open yet)"
+  if [ "$TWRING_SETUP" = caddy ]; then
+    say "  To carry calls on this server, run: twring audio own"
+  else
+    say "  Rings and chats work. For calls, Twring needs a machine where it can use ports 80, 443, 7881 and 7882 itself."
+  fi
+}
+
 cmd_status() {
   say "Address: $TWRING_ADDRESS"
   if [ "$TWRING_AUDIO" = own ]; then
@@ -169,7 +230,7 @@ cmd_status() {
       say "Call audio: this server"
     fi
   else
-    say "Call audio: Twring's audio service"
+    no_calls
   fi
   say "Version: $TWRING_VERSION ($TWRING_IMAGE)"
   dc ps
@@ -183,6 +244,7 @@ cmd_status() {
   else
     say "The server is not answering yet."
   fi
+  update_line || true
 }
 
 # Whose agents to link: --user, else TWRING_AGENT_USER, else the person who ran sudo, else asked.
@@ -366,28 +428,159 @@ report() {
   done
 }
 
+# Puts back the settings from before `twring audio own`. That folder is there only while a change is
+# under way, and install.conf says `own` only once the server runs that way: so after a power loss the
+# next run finds the folder and starts by putting the old settings back.
+old_settings() {
+  for name in install.conf compose.yml Caddyfile twring.env; do
+    cp -p "$ROOT/before-own-audio/$name" "$ROOT/$name.new" && mv "$ROOT/$name.new" "$ROOT/$name" || return 1
+  done
+  rm -rf "$ROOT/before-own-audio"
+  for name in install.conf compose.yml Caddyfile twring.env livekit.yaml; do rm -f "$ROOT/$name.new" 2>/dev/null || true; done
+}
+
+undo_own_audio() {
+  RECOVER=none
+  # A second Ctrl-C must not leave this half done.
+  trap '' INT TERM HUP
+  say "Putting the old settings back. This can take a minute..." >&3
+  if ! old_settings; then
+    say "The old settings could not be put back (is the disk full?). They are kept in $ROOT/before-own-audio. Make room, then run: twring audio own" >&3
+    return 0
+  fi
+  dc up -d --force-recreate --remove-orphans >/dev/null 2>&1 || true
+  if wait_ready 60; then
+    say "Everything is as it was before." >&3
+  else
+    say "The settings are as they were before, but Twring is not ready. See: twring logs" >&3
+  fi
+}
+
+# From Twring's audio service (which is not open) to this server's own. People, phones, chats and
+# keys stay: only the containers' settings change.
+cmd_audio_own() {
+  if [ "$TWRING_AUDIO" = own ]; then
+    say "This server carries its own calls already. To see whether phones can reach it, run: twring audio check --full"
+    return 0
+  fi
+  [ "$TWRING_SETUP" = caddy ] ||
+    die "This server was installed with TWRING_PUBLIC_URL, so it cannot carry calls. For calls, Twring needs a machine where it can use ports 80, 443, 7881 and 7882 itself."
+  if [ -d "$ROOT/before-own-audio" ]; then
+    say "An earlier try was cut off."
+    undo_own_audio
+    [ ! -d "$ROOT/before-own-audio" ] || exit 1
+    trap on_signal INT TERM HUP
+  fi
+  # The server is not ready until it reaches its call audio under this name.
+  getent ahosts "livekit.$TWRING_PROBE_ADDRESS" >/dev/null 2>&1 ||
+    die "Calls need a second name, and livekit.$TWRING_PROBE_ADDRESS was not found. In your DNS, point it at this machine like $TWRING_PROBE_ADDRESS, then run this again. Nothing was changed."
+  subnet=$(sed -n "s|^ *- subnet: '\([0-9.]*\)[.]0/24' *\$|\1|p" "$ROOT/compose.yml" | head -n 1)
+  [ -n "$subnet" ] || die "$ROOT/compose.yml is not as the installer wrote it. Nothing was changed. Write to support@twring.com."
+  confirm "This restarts Twring and replaces compose.yml and Caddyfile (the old ones are kept in $ROOT/own-audio-old-settings). Continue?"
+  VERSIONS=$(fetch "$VERSIONS_URL") || die "Could not reach twring.com. Nothing was changed."
+  WHAT="The change"
+  get_kit
+  livekit_key="API$(openssl rand -hex 8)"
+  livekit_secret=$(openssl rand -hex 32)
+  [ ${#livekit_key} -eq 19 ] && [ ${#livekit_secret} -eq 64 ] || die "openssl could not make random keys. Nothing was changed."
+  for name in compose.own.yml Caddyfile.tmpl; do
+    sed -e "s|{{TWRING_IMAGE}}|$TWRING_IMAGE|g" -e "s|{{ADDRESS}}|$TWRING_PROBE_ADDRESS|g" -e "s|{{AUDIO}}|own|g" \
+      -e "s|{{SUBNET}}|$subnet.0/24|g" -e "s|{{CADDY_IP}}|$subnet.2|g" -e "s|{{SERVER_IP}}|$subnet.3|g" \
+      -e "s|{{LIVEKIT_IP}}|$subnet.4|g" "$WORK/kit/$name" >"$WORK/$name"
+    # A newer kit may know settings this command does not.
+    if grep -q '{{[A-Z_]*}}' "$WORK/$name"; then die "Run twring update first, then this again. Nothing was changed."; fi
+  done
+  for image in $(sed -n 's/^ *image: \([a-z][^ ]*\) *$/\1/p' "$WORK/compose.own.yml"); do
+    docker pull "$image" >/dev/null || die "Could not download $image. Nothing was changed."
+  done
+
+  # Whole or not there at all: its being there is what says that a try was cut off.
+  rm -rf "$ROOT/before-own-audio.new"
+  mkdir "$ROOT/before-own-audio.new"
+  chmod 700 "$ROOT/before-own-audio.new"
+  for name in compose.yml Caddyfile install.conf twring.env; do cp -p "$ROOT/$name" "$ROOT/before-own-audio.new/$name"; done
+  sync
+  mv "$ROOT/before-own-audio.new" "$ROOT/before-own-audio"
+  # From here every way out but success goes through undo_own_audio (on_signal, cleanup).
+  RECOVER=audio
+  (umask 077 && {
+    sed -e '/^LIVEKIT_API_KEY=/d' -e '/^LIVEKIT_API_SECRET=/d' "$ROOT/before-own-audio/twring.env"
+    # The file's last line may have no newline: it must not swallow the first key.
+    say ""
+    say "LIVEKIT_API_KEY=$livekit_key"
+    say "LIVEKIT_API_SECRET=$livekit_secret"
+  } >"$ROOT/twring.env.new")
+  chmod 600 "$ROOT/twring.env.new"
+  cp "$WORK/compose.own.yml" "$ROOT/compose.yml.new"
+  cp "$WORK/Caddyfile.tmpl" "$ROOT/Caddyfile.new"
+  cp "$WORK/kit/livekit.yaml.tmpl" "$ROOT/livekit.yaml.new"
+  # LiveKit runs as 65532 and must read its file; it holds nothing secret.
+  chmod 644 "$ROOT/compose.yml.new" "$ROOT/Caddyfile.new" "$ROOT/livekit.yaml.new"
+  sed -e "s|^TWRING_SETUP=.*|TWRING_SETUP='own'|" -e "s|^TWRING_AUDIO=.*|TWRING_AUDIO='own'|" \
+    "$ROOT/before-own-audio/install.conf" >"$ROOT/install.conf.new"
+  chmod 600 "$ROOT/install.conf.new"
+  sync
+  for name in twring.env compose.yml Caddyfile livekit.yaml; do mv "$ROOT/$name.new" "$ROOT/$name"; done
+  # Recreated, not only started: Caddy's own settings file is another one now.
+  if ! output=$(dc up -d --force-recreate 2>&1 </dev/null); then
+    printf '%s\n' "$output" >&2
+    say "Docker could not start Twring with its own call audio (the error is above). If it names port 7881 or 7882, stop the program that uses it, then try again."
+    exit 1
+  fi
+  # The first certificate for the livekit name can take a while.
+  if ! wait_ready 120; then
+    say "Twring was not ready within 120 seconds with its own call audio. Check that livekit.$TWRING_PROBE_ADDRESS points at this machine and that ports 80 and 443 are open."
+    exit 1
+  fi
+  mv "$ROOT/install.conf.new" "$ROOT/install.conf"
+  RECOVER=none
+  # The old compose.yml and Caddyfile stay, for the owner's own changes in them; the keys do not.
+  rm -f "$ROOT/before-own-audio/twring.env" "$ROOT/before-own-audio/install.conf"
+  rm -rf "$ROOT/own-audio-old-settings"
+  mv "$ROOT/before-own-audio" "$ROOT/own-audio-old-settings"
+  load
+  say "This server carries its own calls now. Checking whether phones can reach it..."
+  # A subshell: a check that cannot run does not fail the change. It has no traps of its own, so
+  # RECOVER is set here too: Ctrl-C during the check must not leave call audio stopped.
+  RECOVER=livekit
+  (YES=yes && cmd_audio check --full) || true
+  RECOVER=none
+}
+
 cmd_audio() {
-  [ "${1:-}" = check ] || die "Usage: twring audio check [--full]"
+  if [ "${1:-}" = own ]; then
+    cmd_audio_own
+    return 0
+  fi
+  [ "${1:-}" = check ] || die "Usage: twring audio check [--full], or twring audio own"
   CLOSED=no
   if [ "$TWRING_SETUP" != own ]; then
     RESULT=$(admin probe --address "$TWRING_PROBE_ADDRESS" --checks https) || die "Twring's ring service could not run the check. Try again in a minute."
     report https
+    no_calls
   elif [ "${2:-}" = --full ]; then
     confirm "This stops call audio for up to 10 seconds (do not run it during a call). Continue?"
+    RECOVER=livekit
     dc stop livekit >/dev/null 2>&1
     docker run -d --rm --name twring-probe-echo -p 7881:7881/tcp -p 7882:7882/udp \
       -e TWRING_PROBE_ECHO_SECONDS=10 "$TWRING_IMAGE" node dist/probe-echo.js >/dev/null 2>&1 || true
     RESULT=$(admin probe --address "$TWRING_PROBE_ADDRESS" --checks https,tcp7881,udp7882) || RESULT=""
     docker rm -f twring-probe-echo >/dev/null 2>&1 || true
     dc start livekit >/dev/null 2>&1
+    RECOVER=none
+    [ -n "$RESULT" ] || die "Twring's ring service could not run the check. Try again in a minute: twring audio check --full"
     report https tcp7881 udp7882
   else
     RESULT=$(admin probe --address "$TWRING_PROBE_ADDRESS" --checks https,tcp7881) || die "Twring's ring service could not run the check. Try again in a minute."
     report https tcp7881
     say "  (7882/udp is checked by: twring audio check --full)"
   fi
+  if [ "$TWRING_AUDIO" = own ] && ! getent ahosts "livekit.$TWRING_PROBE_ADDRESS" >/dev/null 2>&1; then
+    say "  The name livekit.$TWRING_PROBE_ADDRESS: not found. Calls need it: in your DNS, point it at this machine."
+  fi
   if [ "$CLOSED" = yes ]; then
     say "If the server is at a cloud provider, open the same ports in its firewall or security group too."
+    if [ "$TWRING_AUDIO" = own ]; then say "Calls work once those ports are open."; fi
   fi
 }
 
@@ -579,8 +772,11 @@ link_hint() {
   fi
 }
 
-# What an update cut off by a power loss left behind.
-STARTS=yes
+# What an update cut off by a power loss left behind. (Handed on when update_command starts the
+# newer command.)
+STARTS=${TWRING_UPDATE_STARTS:-yes}
+# Whether the update changes Caddy, which is then checked too.
+CADDY_CHANGES=no
 finish_cut_update() {
   if [ ! -f "$ROOT/rollback/data.tar" ]; then
     rm -f "$ROOT/rollback/restoring"
@@ -596,8 +792,9 @@ finish_cut_update() {
     dc up -d >/dev/null 2>&1 || true
   else
     dc up -d >/dev/null 2>&1 || true
+    [ "$(pinned caddy "$ROOT/rollback/compose.yml")" = "$(pinned caddy "$ROOT/compose.yml")" ] || CADDY_CHANGES=yes
   fi
-  if wait_ready 60; then
+  if update_ready; then
     rm -f "$ROOT/rollback/data.tar"
     return 0
   fi
@@ -609,7 +806,99 @@ finish_cut_update() {
   # Never over an earlier one, which may be the last good copy.
   [ ! -e "$aside" ] || aside="$ROOT/rollback/data-before-update-$(date +%Y%m%d-%H%M%S).tar"
   mv "$ROOT/rollback/data.tar" "$aside"
-  say "The version it installed does not start. A copy of the data from before it is kept, unencrypted, in $aside: delete it once all is well."
+  say "The version it installed does not work: $WHY A copy of the data from before it is kept, unencrypted, in $aside: delete it once all is well."
+}
+
+# The published kit (the templates and this command), checked, in $WORK/kit.
+WHAT="The update"
+get_kit() {
+  kit_digest=$(json_digest kit)
+  [ -n "$kit_digest" ] || die "The published version list has no installer kit. $WHAT was not started."
+  new_work
+  fetch "$KIT_URL" -o "$WORK/kit.tar.gz" || die "Could not download the installer kit. $WHAT was not started."
+  [ "sha256:$(file_sha256 "$WORK/kit.tar.gz")" = "$kit_digest" ] ||
+    die "The installer kit does not match its published checksum. $WHAT was not started. Try again in a minute."
+  { mkdir "$WORK/kit" && tar -xzf "$WORK/kit.tar.gz" -C "$WORK/kit"; } || die "The installer kit could not be opened. $WHAT was not started."
+}
+
+# This command first: a newer one may know steps this one does not. Hands the update over to it.
+# It stays if the server is rolled back: it works with older versions too.
+update_command() {
+  # Set: this is the renewed one already.
+  [ -z "${TWRING_UPDATE_STARTS:-}" ] || return 0
+  if cmp -s "$WORK/kit/twring" "$BIN_DIR/twring"; then return 0; fi
+  number=$(sed -n 's/^COMMAND=\([0-9]\{1,6\}\)$/\1/p' "$WORK/kit/twring" | head -n 1)
+  if [ "${number:-0}" -lt "$COMMAND" ]; then return 0; fi
+  # Beside the old one, so the swap is a rename: the shell running this file keeps the old one.
+  if ! { cp "$WORK/kit/twring" "$BIN_DIR/twring.new" && chmod 755 "$BIN_DIR/twring.new" &&
+    sync && mv -f "$BIN_DIR/twring.new" "$BIN_DIR/twring"; } 2>/dev/null; then
+    rm -f "$BIN_DIR/twring.new" 2>/dev/null || true
+    say "Could not renew the twring command in $BIN_DIR. Going on with the one here."
+    return 0
+  fi
+  say "Renewed the twring command."
+  # exec runs no EXIT trap.
+  cleanup
+  TWRING_UPDATE_STARTS=$STARTS exec sh "$BIN_DIR/twring" update
+}
+
+# The image $1 in the compose file $2, when its line is as the installer writes it: a version and
+# its digest.
+pinned() {
+  sed -n "s|^ *image: \($1:v\{0,1\}[0-9][0-9.]*@sha256:[0-9a-f]\{64\}\) *\$|\1|p" "$2" | head -n 1
+}
+
+# Whether version $1 is newer than $2, compared as numbers.
+newer() {
+  printf '%s %s\n' "$1" "$2" | awk '{
+    split($1, a, "."); split($2, b, ".")
+    for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit !(a[i] + 0 > b[i] + 0)
+    exit 1
+  }'
+}
+
+tag_of() {
+  tag=${1#*:}
+  tag=${tag%@*}
+  printf '%s' "${tag#v}"
+}
+
+# Caddy and LiveKit as the kit pins them, into $WORK/images.sed. An image the owner chose
+# themselves (no digest, or a newer version) stays.
+other_images() {
+  : >"$WORK/images.sed"
+  for name in caddy livekit/livekit-server; do
+    now=$(pinned "$name" "$ROOT/compose.yml")
+    next=$(pinned "$name" "$WORK/kit/compose.own.yml")
+    if [ -z "$now" ] || [ -z "$next" ] || [ "$now" = "$next" ]; then continue; fi
+    if newer "$(tag_of "$now")" "$(tag_of "$next")"; then continue; fi
+    say "Downloading $name $(tag_of "$next")..."
+    # Docker itself refuses content that does not match the digest.
+    docker pull "$next" >/dev/null || die "Could not download $name. Nothing was changed."
+    printf 's|image: %s|image: %s|\n' "$now" "$next" >>"$WORK/images.sed"
+    [ "$name" != caddy ] || CADDY_CHANGES=yes
+  done
+}
+
+# Whether Caddy takes connections. The server's own ready check does not go through it.
+wait_caddy() {
+  tries=$(($1 / 2))
+  while [ "$tries" -gt 0 ]; do
+    if dc exec -T twring node -e "const s=require('node:net').connect(443,'caddy',()=>process.exit(0));s.on('error',()=>process.exit(1));s.setTimeout(3000,()=>process.exit(1))" >/dev/null 2>&1 </dev/null; then
+      return 0
+    fi
+    tries=$((tries - 1))
+    sleep 2
+  done
+  return 1
+}
+
+# Whether the version put in place works, or in WHY what is wrong.
+update_ready() {
+  WHY="Twring did not report ready within 60 seconds."
+  wait_ready 60 || return 1
+  WHY="Caddy took no connections on port 443. If you changed its settings and they need your own Caddy version, remove @sha256:... from its image line in $ROOT/compose.yml: twring update then leaves Caddy alone."
+  [ "$CADDY_CHANGES" = no ] || wait_caddy 30
 }
 
 cmd_update() {
@@ -622,7 +911,10 @@ cmd_update() {
   digest=$(json_digest "$version")
   [ -n "$digest" ] || die "Version $version is not published."
   new_image="$REPO@$digest"
-  if [ "$new_image" = "$TWRING_IMAGE" ]; then
+  get_kit
+  update_command
+  other_images
+  if [ "$new_image" = "$TWRING_IMAGE" ] && [ ! -s "$WORK/images.sed" ]; then
     [ "$STARTS" = yes ] || die "Twring $version is the newest, but it does not start. See: twring logs"
     say "Twring is up to date ($version)."
     link_hint
@@ -651,13 +943,14 @@ cmd_update() {
   sync
   RECOVER=rollback
 
-  sed "s|image: '$TWRING_IMAGE'|image: '$new_image'|" "$ROOT/rollback/compose.yml" >"$ROOT/compose.yml.new"
+  sed -e "s|image: '$TWRING_IMAGE'|image: '$new_image'|" -f "$WORK/images.sed" \
+    "$ROOT/rollback/compose.yml" >"$ROOT/compose.yml.new"
   mv "$ROOT/compose.yml.new" "$ROOT/compose.yml"
   sed "s|^TWRING_IMAGE=.*|TWRING_IMAGE='$new_image'|" "$ROOT/rollback/install.conf" >"$ROOT/install.conf.new"
   chmod 600 "$ROOT/install.conf.new"
   mv "$ROOT/install.conf.new" "$ROOT/install.conf"
   dc up -d >/dev/null 2>&1 || true
-  if wait_ready 60; then
+  if update_ready; then
     RECOVER=none
     # The copy is only for going back; it holds the data unencrypted, so it goes now.
     rm -f "$ROOT/rollback/data.tar"
@@ -666,7 +959,7 @@ cmd_update() {
     return 0
   fi
 
-  say "The new version did not report ready within 60 seconds. Going back to the previous version and data..."
+  say "The new version does not work: $WHY Going back to the previous version and data..."
   roll_back
   RECOVER=none
   if wait_ready 60; then
@@ -747,6 +1040,6 @@ case $command in
   stop) load && dc stop && say "Twring is stopped." ;;
   register) load && whole_data && cmd_register ;;
   uninstall) load && cmd_uninstall "$@" ;;
-  '' | help | --help | -h) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  '' | help | --help | -h) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "Unknown command $command. Run twring help." ;;
 esac

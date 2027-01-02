@@ -27,6 +27,13 @@ describe('apiErrorCopy', () => {
       message: "You've used your voice minutes. Choose a plan in Settings.",
       retryable: false,
     });
+    const quiet = apiErrorCopy(new ApiError('http', 'owner_unavailable', 'req-1', undefined, 409));
+    expect(quiet).toMatchObject({
+      message: 'That time is inside your quiet hours. Pick another time.',
+      retryable: false,
+    });
+    const full = apiErrorCopy(new ApiError('http', 'planned_ring_limit', 'req-1', undefined, 409));
+    expect(full.message).toContain('already have 5 calls planned');
     const noRing = apiErrorCopy(new ApiError('http', 'no_minutes', 'req-1', undefined, 409));
     expect(noRing).toMatchObject({
       message: "You have no voice minutes left, so your phone won't ring.",

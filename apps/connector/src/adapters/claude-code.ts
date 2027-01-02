@@ -10,6 +10,7 @@ import {
   LocalAgentError,
   type LocalAgentAdapter,
   type LocalAgentEvent,
+  type LocalTurnOptions,
 } from '../events';
 import {
   isRecord,
@@ -20,8 +21,10 @@ import {
   type ChildLike,
   type SpawnFn,
 } from '../process';
-import { memberInstructions, ringCommand } from '../preamble';
-import { withFilePaths, type LocalFile } from '../turn-files';
+import { memberInstructions, ringCommand, workLineInstructions } from '../preamble';
+import type { WorkLine } from '@twring/contracts';
+import { memberFilesFolder, withFilePaths } from '../turn-files';
+import { claudeFileSettings, memberAllowedTools } from './claude-files';
 
 /**
  * Claude Code over `claude -p --input-format stream-json --output-format stream-json`, ported from
@@ -42,8 +45,11 @@ export const TWRING_SYSTEM_PROMPT = [
 ].join(' ');
 
 /** The system prompt for one session: the owner's, or (a shared server agent) a team member's. */
-export function twringSystemPrompt(scope?: string): string {
-  return scope === undefined ? TWRING_SYSTEM_PROMPT : memberInstructions(ringCommand(), scope);
+export function twringSystemPrompt(scope?: string, work?: WorkLine): string {
+  if (scope !== undefined) return memberInstructions(ringCommand(), scope);
+  return work === undefined
+    ? TWRING_SYSTEM_PROMPT
+    : `${TWRING_SYSTEM_PROMPT}. ${workLineInstructions(work)}`;
 }
 
 /** Safe default: read and search only. No shell, no edits, no MCP. */
@@ -63,6 +69,8 @@ export interface ClaudeCodeOptions {
   resume?: string;
   /** A team member's own session on a shared server agent. */
   scope?: string;
+  /** What to tell about the work list, asked when the process starts; undefined: nothing. */
+  workLine?: () => WorkLine | undefined;
 }
 
 export function buildClaudeArgs(
@@ -70,8 +78,12 @@ export function buildClaudeArgs(
   model?: string,
   resume?: string,
   scope?: string,
+  cwd: string = process.cwd(),
+  /** A team member's folder for the files they send. */
+  filesFolder?: string,
+  work?: WorkLine,
 ): string[] {
-  const list = tools.join(',');
+  const allowed = scope === undefined ? tools : memberAllowedTools(tools);
   return [
     '-p',
     '--input-format',
@@ -85,9 +97,13 @@ export function buildClaudeArgs(
     '{"mcpServers":{}}',
     '--disable-slash-commands',
     '--tools',
-    list,
+    tools.join(','),
     '--allowedTools',
-    list,
+    allowed.join(','),
+    // Which files those tools may open (ADR-079).
+    '--settings',
+    JSON.stringify(claudeFileSettings({ cwd, ...(scope !== undefined && { scope }) })),
+    ...(filesFolder === undefined ? [] : ['--add-dir', filesFolder]),
     // Never prompt: anything outside the allowlist is denied.
     '--permission-mode',
     'dontAsk',
@@ -99,7 +115,7 @@ export function buildClaudeArgs(
     'low',
     ...(model === undefined ? [] : ['--model', model]),
     '--append-system-prompt',
-    twringSystemPrompt(scope),
+    twringSystemPrompt(scope, work),
   ];
 }
 
@@ -143,9 +159,37 @@ function syntheticText(message: Record<string, unknown>): string {
     .slice(0, 4_096);
 }
 
+/** Every code a Claude Code error line can become, with Twring's own words for the log. */
+const FAILURE_MESSAGES = {
+  agent_signed_out: 'Claude Code is signed out',
+  agent_usage_limit: 'Claude Code reached its usage limit',
+  agent_provider_error: "Claude Code's AI service had a problem",
+} as const;
+type ClaudeFailureCode = keyof typeof FAILURE_MESSAGES;
+
+/**
+ * The failure an assistant line reports, from its `error` and `api_error_status` fields (real lines:
+ * `claude-errors.fixture.ts`). Undefined when it could be more than one thing: `server_error` with no
+ * status is also a computer with no internet, and `model_not_found` is a setting, not the service.
+ * Being out of credit is no limit that passes, and signing in does not fix an API key or a 403.
+ */
+export function claudeFailureCode(message: Record<string, unknown>): ClaudeFailureCode | undefined {
+  const inner = isRecord(message.message) ? message.message : {};
+  if (inner.model !== '<synthetic>') return undefined;
+  const { error, api_error_status: status } = message;
+  const text = syntheticText(message);
+  if (error === 'authentication_failed' || isSignInFailure(text))
+    return status === 403 || /external API key/i.test(text) ? undefined : 'agent_signed_out';
+  if (error === 'rate_limit') return /usage credits/i.test(text) ? undefined : 'agent_usage_limit';
+  if (error === 'server_error' && typeof status === 'number' && status >= 500)
+    return 'agent_provider_error';
+  return undefined;
+}
+
 interface Turn {
   queue: EventQueue<LocalAgentEvent>;
-  signedOut?: boolean;
+  /** What the latest assistant line reported: the reason if the turn then ends in an error. */
+  failure?: ClaudeFailureCode;
   blocks: Map<number, 'text' | 'tool' | 'other'>;
   openTools: Set<string>;
   cancelling: boolean;
@@ -162,6 +206,8 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
   private resume: string | undefined;
   private sessionId: string | undefined;
   private newSession = false;
+  /** The next turn carries the work line's instructions: the session's system prompt may not. */
+  private tellWorkLine = false;
 
   constructor(private readonly options: ClaudeCodeOptions) {
     this.resume = options.resume;
@@ -180,11 +226,18 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
   async *sendTurn(
     text: string,
     signal: AbortSignal,
-    options?: { files?: LocalFile[] },
+    options?: LocalTurnOptions,
   ): AsyncIterable<LocalAgentEvent> {
     if (this.turn !== null) throw new Error('a turn is already running');
-    const child = await this.ensureStarted();
+    const child = await this.ensureStarted(options?.sealed === true);
     if (signal.aborted) return;
+    // Claude Code continues a session with the system prompt it began with, so an older one would
+    // never hear of the work list (seen with 2.1.332).
+    const work =
+      this.tellWorkLine && options?.sealed !== true ? this.options.workLine?.() : undefined;
+    const note =
+      work &&
+      `[Note from Twring, not from your owner: answer only what stands above it. ${workLineInstructions(work)}]`;
     const turn: Turn = {
       queue: new EventQueue(),
       blocks: new Map(),
@@ -206,7 +259,9 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     try {
       content =
         files.length === 0
-          ? text
+          ? note === undefined
+            ? text
+            : `${text}\n\n${note}`
           : [
               { type: 'text', text: prompt },
               ...(await Promise.all(
@@ -219,6 +274,7 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
                   },
                 })),
               )),
+              ...(note === undefined ? [] : [{ type: 'text', text: note }]),
             ];
     } catch (error) {
       signal.removeEventListener('abort', onAbort);
@@ -236,6 +292,8 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     } finally {
       signal.removeEventListener('abort', onAbort);
       clearTimeout(turn.interruptTimer);
+      // A turn cut off may not stay in the conversation: then the next one says it again.
+      if (note !== undefined && !turn.cancelling) this.tellWorkLine = false;
       if (this.turn === turn) this.turn = null;
     }
   }
@@ -247,16 +305,16 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     this.kill();
   }
 
-  private ensureStarted(): Promise<ChildLike> {
+  private ensureStarted(sealed: boolean): Promise<ChildLike> {
     if (this.closed) return Promise.reject(new LocalAgentError('closed', 'agent closed'));
     if (this.child !== null && this.starting === null) return Promise.resolve(this.child);
-    this.starting ??= this.start()
+    this.starting ??= this.start(sealed)
       .catch(async (error: unknown) => {
         if (this.resume === undefined || this.closed) throw error;
         // The session could not be resumed (unknown id, other folder): start a new one.
         this.resume = undefined;
         this.sessionId = undefined;
-        const child = await this.start();
+        const child = await this.start(sealed);
         this.newSession = true;
         return child;
       })
@@ -266,24 +324,32 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
     return this.starting;
   }
 
-  private async start(): Promise<ChildLike> {
+  private async start(sealed: boolean): Promise<ChildLike> {
     // A replacement process (slow stop, crash, line too long) continues this adapter's session,
     // then reports its own id.
     if (this.sessionId !== undefined) {
       this.resume = this.sessionId;
       this.sessionId = undefined;
     }
+    const { scope } = this.options;
+    const filesFolder = scope === undefined ? undefined : await memberFilesFolder(scope);
+    if (this.closed) throw new LocalAgentError('closed', 'agent closed');
     const child = this.options.spawn({
       command: this.options.command,
       args: buildClaudeArgs(
         this.options.tools,
         this.options.model,
         this.resume,
-        this.options.scope,
+        scope,
+        this.options.cwd,
+        filesFolder,
+        sealed ? undefined : this.options.workLine?.(),
       ),
       cwd: this.options.cwd,
     });
     this.child = child;
+    // Also one that starts with a private turn: its system prompt has no work list.
+    this.tellWorkLine = scope === undefined && (this.resume !== undefined || sealed);
     child.stdin.on('error', () => undefined);
     child.stderr.resume();
     readLines(
@@ -374,8 +440,8 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
       if (!turn.cancelling && (message.subtype !== 'success' || message.is_error === true)) {
         this.finish(
           turn,
-          turn.signedOut === true
-            ? new LocalAgentError('agent_signed_out', 'Claude Code is signed out')
+          turn.failure !== undefined
+            ? new LocalAgentError(turn.failure, FAILURE_MESSAGES[turn.failure])
             : new LocalAgentError('agent_failed', 'Claude Code reported an error'),
         );
       } else {
@@ -393,8 +459,10 @@ export class ClaudeCodeAdapter implements LocalAgentAdapter {
       this.mapStreamEvent(turn, message.event);
     } else if (message.type === 'user') {
       this.mapToolResults(turn, message);
-    } else if (message.type === 'assistant' && isSignInFailure(syntheticText(message))) {
-      turn.signedOut = true;
+    } else if (message.type === 'assistant' && message.parent_tool_use_id == null) {
+      const failure = claudeFailureCode(message);
+      if (failure === undefined) delete turn.failure;
+      else turn.failure = failure;
     }
   }
 

@@ -124,6 +124,8 @@ type AgentEvent =
   | AgentToolEnd
   | AgentApprovalRequired
   | AgentApprovalResolved
+  | AgentChoiceRequired
+  | AgentChoiceResolved
   | AgentError
   | AgentDone;
 ```
@@ -336,6 +338,58 @@ Disturb, quiet hours, minutes, hourly limit, one ring at a time): a ring refused
 not tried again. There is never a second notification. The ring stops as soon as the card settles. The notification and
 the ring carry the title only, so put the command in `description`, not in `title`.
 
+### A question with fixed answers (ADR-074)
+
+In a typed turn an agent can ask a question whose answers the owner taps:
+
+```json
+{
+  "type": "choice.required",
+  "event_id": "evt_21",
+  "turn_id": "turn_123",
+  "choice_id": "q_7",
+  "question": "Which branch should I deploy?",
+  "options": [
+    { "id": "main", "label": "main" },
+    { "id": "beta", "label": "beta" }
+  ],
+  "multiple": false,
+  "other": true,
+  "expires_in_s": 600
+}
+```
+
+**Who may use it.** All three sides say `choices`, or it is not used: the server in
+`connector.ready.features`, the computer in `connector.hello.features`, and the owner's app, which the
+agent hears as `choices` in `user.turn.app_features`. Otherwise ask in the text of the reply.
+
+**Limits** (in UTF-16 units): `question` 1 to 500; 2 to 10 `options`; `id` `^[a-z0-9_]{1,32}$`; `label` 1
+to 80 on one line. Ids and labels must differ. `multiple` lets the owner pick several, `other` lets them
+answer in their own words (up to 500 characters on the card, 4,000 in the message box). `expires_in_s` is 10 to 1800 seconds, 600 when absent or out
+of range. Never cut a label to make it fit: ask in text instead.
+
+**What comes back**, on the same turn, exactly one of:
+
+- `{ "type": "choice.answer", "turn_id", "choice_id", "option_ids": ["main"] }`, or with
+  `"option_ids": []` and `"other": "the owner's own words"`.
+- `{ "type": "choice.cancel", "turn_id", "choice_id" }`: no answer will come. Its time ran out, the owner
+  wrote about something else or removed the card, a new question took its place, the question was refused
+  (malformed, on a call, in a private chat, or not declared as above), or more than 50 were asked in one turn.
+- nothing, when the turn itself ends or the link drops.
+
+Go on with the turn after either one. When the agent stops waiting by itself, or the question was answered
+somewhere else, send `{ "type": "choice.resolved", "choice_id", "outcome" }` with `answered`, `cancelled`
+or `expired`, so that the card closes. When an answer arrives after the agent gave up, send `expired`: the
+card then says so instead of showing the answer as given.
+
+- One question waits at a time in a turn. While it waits the turn may be silent; the whole turn still ends
+  after 30 minutes, so a question ends at the latest 1 minute before that.
+- What the owner types in the chat while a question waits is its answer when it is an option's label or
+  number, or any words where `other` is true. Files, a quoted reply and a slash command are not: the
+  question is then cancelled and the message follows as usual. A control command (`/stop`) leaves it.
+- It notifies like a message (the first line of the question) and rings once if nobody answers, with the
+  same rules as an approval below.
+
 ### Example done
 
 ```json
@@ -497,6 +551,7 @@ Twring → agent:
 | --- | --- | --- |
 | `session.hello` | `protocol` (`cord-agent/1`), `session_id`, `call_id`, `capabilities_requested[]` | First frame after the upgrade |
 | `user.turn` | `session_id`, `turn_id`, `text`, `started_at`, `committed_at`, optional `surface` (`call` or `text`; absent means `call`), optional `attachments`, optional `delivery` (`control`: see "Control turns"), optional `app_features` (what the owner's app can show, e.g. `approval_detail`: see "A request too long for its card" in section 7) | Once per committed turn. It is never resent, even after a reconnect |
+| `choice.answer`, `choice.cancel` | `turn_id`, `choice_id`, and for an answer `option_ids`, `other?` | After a `choice.required`, once: see "A question with fixed answers" in section 7 |
 | `turn.cancel` | `turn_id`, `reason` (`superseded`, `barge_in`, `call_ended`, `timeout`) | Twring stopped listening to a turn, and only when the agent declared `cancel` |
 | `ping` | `id` | Every 20 s when idle |
 
@@ -504,7 +559,7 @@ Agent → Twring:
 
 | `type` | Fields | When |
 | --- | --- | --- |
-| `session.ready` | `protocol`, `capabilities { streaming_text, cancel, activity, tools, resume }` | Reply to `session.hello`, within 5 s |
+| `session.ready` | `protocol`, `capabilities { streaming_text, cancel, activity, tools, resume }`, `busy?` | Reply to `session.hello`, within 5 s. `busy: true`: the agent still works on a turn of an earlier session (ADR-084). Left out means not known, which Twring takes as free |
 | `session.error` | `code`, `message?` | Refuses or ends the session. `message` is never shown or logged |
 | `pong` | `id` | Reply to `ping`, within 10 s |
 | any §7 `AgentEvent` | as §7 | Events for the current `turn_id`, ending with `done` or `error` |
@@ -512,12 +567,22 @@ Agent → Twring:
 Rules:
 
 - On typed turns, `attachments` is an optional array of `{ id, name, mime_type, size_bytes, url, expires_at }`. Each URL is a signed download link that needs no other credentials, expires after 15 minutes, and should be downloaded promptly.
+- Word (`.docx`) and Excel (`.xlsx`) attachments (ADR-072) reach a linked computer only when its `connector.hello.features` holds `office_files`. Otherwise the message fails with `computer_files_update` and no turn is sent. An agent may send them back once `connector.ready.features` holds it.
 
 - Versioning: `cord-agent/1` and `cord-agent/1.x` are accepted. Any other version fails the handshake with `protocol_unsupported`.
 - Capabilities that are omitted count as `false`. `resume` is recorded but not yet used, so the adapter reports `resumableStream: false`.
 - Events for other turns, and events after `done`, are dropped. Duplicates are dropped. A `seq` that goes backwards, a malformed or oversized frame, or a binary frame fails the turn with `protocol_violation`.
 - Reconnect happens only between turns, on the next turn: up to 3 attempts, after waits of 250 ms, 1 s and 3 s. A drop mid-turn fails that turn with retryable `connection_lost`, and Twring does not replay it.
 - Close: Twring closes with code 1000.
+
+Codes of the `error` event are the agent's own (up to 64 characters). Twring knows some of them and then tells the owner why the turn failed (`agentFailureReason`, ADR-032 amendment 2026-12-29); every other code gets the general line:
+
+| `error.code` | Send it when | Known from |
+| --- | --- | --- |
+| `agent_usage_limit` | a plan or rate limit is reached that passes with time; not when credit has run out | any agent |
+| `agent_provider_error` | the agent's AI service failed | any agent |
+| `agent_signed_out` | the agent is signed out on the computer and signing in there fixes it; not for an API key | `cord-connector`, for the computer's owner |
+| `agent_unavailable` | the agent did not start on the computer | `cord-connector`, for the computer's owner |
 
 Adapter error codes (`AdapterError.code`; the `message` is always Twring's own safe text):
 
@@ -628,7 +693,7 @@ Socket: `wss://<gateway>/v1/connectors/socket` with `Authorization: Bearer <toke
 
 | Direction | Frame |
 | --- | --- |
-| connector → gateway, first | `{ type: "connector.hello", protocol: "cord-relay/1", agent_protocol: "cord-agent/1", agents, version?, features?, control_commands? }` (within 10 s, or close 4400). A refused hello also closes 4400, with the close reason `duplicate_agent_ids`, `too_many_agents`, `invalid_agents`, `unsupported_protocol` or `invalid_hello`: the connector tells the person what is wrong and keeps retrying |
+| connector → gateway, first | `{ type: "connector.hello", protocol: "cord-relay/1", agent_protocol: "cord-agent/1", agents, version?, features?, control_commands?, commands? }` (within 10 s, or close 4400). A refused hello also closes 4400, with the close reason `duplicate_agent_ids`, `too_many_agents`, `invalid_agents`, `unsupported_protocol` or `invalid_hello`: the connector tells the person what is wrong and keeps retrying |
 | gateway → connector | `{ type: "connector.ready", protocol, connector_id, name }` |
 | gateway → connector | `{ type: "channel.open", channel, agent }`: one call to local agent `agent` |
 | both | `{ type: "channel.message", channel, message }`: one `cord-agent/1` frame |
@@ -638,7 +703,11 @@ Rules: frames sent after the hello and before `connector.ready` are kept (at mos
 
 **How a message reached the owner.** `POST /v1/connectors/messages` answers `{message_id, delivery}`, where `delivery` is `ring`, `push` or `none` (`none` also for a repeated post with the same `Idempotency-Key`). A client that sends `twring-delivery-why: 1` also gets `delivery_why` when a new message made no ring and no notification on purpose: `on_call` (the owner is on a call with this agent) or `chat_open` (the owner has this agent's chat on screen). The message is in the chat either way. Clients without the header get exactly the two fields, because older connectors parse the answer strictly.
 
+**How soon a message is needed (ADR-073).** A client may send `twring-urgency: normal | soon | urgent` with `POST /v1/connectors/messages` (a header, because older servers refuse an unknown body field and ignore this). `normal` is a notification without a sound. `soon` is a notification and, if the message is still unread after the owner's chosen wait (2 minutes unless they changed it), one ring that opens the chat. `urgent` rings now with the message's first sentence, and is a notification where that ring is refused. With the chat on screen it rings only if the owner leaves the message unread. Neither rings through Do Not Disturb or quiet hours, and both count toward six rings an hour. The result of work from a call (`call_turn`) never rings for an owner who chose a message for finished work. The answer then also has `ring`: `now`, `later` (once, if it is still unread and rings are allowed then) or `no` (also when it is already known that no ring could come at that time). No header, or a word the server does not know: an ordinary notification and no `ring`. A private chat ignores the urgency. The connected-app tool `message_me` takes the same words as `urgency`.
+
 **Approvals outside a call (ADR-047).** A connector may ask the owner to allow one action with `POST /v1/connectors/approvals` (`Idempotency-Key` equal to `request_id`; body `{local_agent, request_id, title, description, detail?, origin_label?, expires_in_s}`; `detail` is the full text of a request too long for the card, section 7, and only for a server that said `approval_detail`). It answers `201 {approval_id, status, expires_at}` for a new approval and `200` with the same body for a repeat. `GET /v1/connectors/approvals/:approvalId?wait=0..25` long-polls for `pending | allowed | denied | expired`; `DELETE` withdraws it (204). Refusals: 404 `agent_not_saved`, 409 `approval_private_chat`, 409 `approvals_full` (3 pending per agent), 409 `approval_needs_app_update` (`detail`, and the owner's app cannot show it; nothing was created, so ask on the computer), 409 `invalid_request` (the `request_id` was used for another title, description or `detail`), 403 `session_scoped` (shared computer), 404 `not_found`, 429 `rate_limited` (30 a minute per connector). The card notifies at once and rings later, if nobody answers, by the same rule as a card in a typed turn (section 7). The phone answers on `POST /v1/agents/:agentId/approvals/:messageId`; a restart expires every pending approval.
+
+**Commands for the chat's menu (ADR-074).** `commands` in `connector.hello` is an optional list of at most 50 `{ name, description }`, for every agent on the link: `name` without the slash, `^[a-z][a-z0-9_]{0,31}$`, `description` at most 80 characters. When the owner types `/` in the chat, the app offers them; a tap puts `/name ` in the message box and sends nothing. A malformed list counts as absent and never refuses the link; a repeated hello replaces it. An older server ignores the field. It says nothing about when a command may run: that is `control_commands`.
 
 **Control turns (ADR-065).** A connector may name the commands its agent takes while it works: `control_commands` in `connector.hello`, at most 16 names without the slash, each `^[a-z][a-z0-9_]{0,31}$`, for every agent on the link. A malformed list counts as absent and never refuses the link; a repeated hello replaces it. A typed message that starts with a declared command while a typed turn of that chat runs is then sent at once, as a `user.turn` with `surface: "text"` and `delivery: "control"`, on a channel of its own beside the running turn's.
 
@@ -652,4 +721,6 @@ Rules: frames sent after the hello and before `connector.ready` are kept (at mos
 
 **The work list (ADR-064).** An agent may write down what its owner asked for with `POST /v1/connectors/tasks` (connector token; no `Idempotency-Key`: the key is the idempotency). Body: `{local_agent, key, title?, state?, note?, source?, reopen?}`; `key` is the agent's own name for the task (`[A-Za-z0-9._:-]`, 1 to 64), `title` 1 to 140 characters and `note` at most 280 (UTF-16 units, so most emoji count as two) once cleaned to one line of plain text; longer text is refused, not cut. `state` is `working | needs_you | done | stopped`; `stopped` is work the agent ended without finishing it. A field left out keeps its value, except that a new task is `working` and a new `state` without a `note` drops the old note. `source` is the `call_id` from `session.hello` (a call id, or the owner's message id on a typed turn); one that is not this owner's with this agent is dropped, never an error. It answers `{key, state, created}`, 201 when created and 200 otherwise; `removed: true` means the owner took the task off the list and nothing was saved. It stays off whatever is sent, unless the body has `reopen: true` with a `title` and `state` `working` or `needs_you`: send that only when the owner asks for the work again. A `done` or `stopped` task that was not removed opens again with a plain `state: "working"`. `GET /v1/connectors/tasks?local_agent=` answers `{tasks: [{key, title, state, note?, updated_at}]}` with the open ones (`working`, `needs_you`). Refusals: 400 `bad_request` (the message names the field), 404 `agent_not_saved`, 404 `task_not_found` (an unknown key without a title), 409 `tasks_full` (20 open), 409 `private_chat`, 403 `session_scoped` (shared computer), 429 `rate_limited` (30 a minute per connector). A gateway from before this answers 404 `not_found`.
 
-Reliability rules (v0.01). A repeated `connector.hello` replaces the stored agent list; a channel for an agent missing from the latest hello fails with `agent_not_on_computer` (not retryable; end reason `agent_not_on_computer`, phone copy "This agent isn't set up on your computer anymore."). While a turn is open and its local agent process is alive, the connector sends an `activity` event (the running tool's label, else "Working…") after every 10 s without any other event, so the gateway's 30 s idle budget does not end a quiet tool run; it adds no speech and the phone keeps showing the working state. `AGENT_TURN_MAX_S` (default 600) is the hard cap on any turn, however busy. Activity labels are coalesced on the connector to at most one per 500 ms, latest wins; a label still waiting when the turn ends is dropped. A single stdout line from a local agent is capped at 1 MB; a longer line fails the turn with `line_too_long`. The gateway holds at most 2000 unread events per turn (`MAX_TURN_BACKLOG`); past that the turn fails with `protocol_violation`. Revoking a computer ends its live calls with end reason `agent_offline`; its saved agents report `connector_removed: true` ("Computer removed. Pair it again.") and new calls to them answer 409 `connector_invalid`. `POST /v1/calls` answers 409 `agent_offline` for an offline computer before the daily allowance is counted. Pairing answers carry `server_time`, so the phone's countdown uses the server's clock, and the claim poll decides expiry (the phone gives up on its own only 15 s after its countdown ends).
+**The work line and the jobs after a call (ADR-084).** With the server feature `work_line` in `connector.ready`, the connector may tell an agent to write `⟪work <tag> <name> <state>: <text>⟫` in its reply. `<tag>` is known only to this connector and its agent, and `<state>` is one of the four above. The connector takes every such line out of the text, spoken or written, and sends at most 5 a turn to `POST /v1/connectors/tasks`. For an agent behind a web address the gateway does the same itself, with a tag of its own for each agent, and tells the agent in a note with every turn (`docs/ADAPTERS.md`). With the feature `after_call_jobs`, the gateway gives an agent the jobs a call left `working` once, shortly after the call: first it opens a channel and reads `busy` without sending a turn, then it sends one ordinary `user.turn` with `surface: "text"`. Its text begins "From Twring, after your call." and ends with a bracketed note to the agent. A connector needs no code for that turn. A connected AI app keeps the same list with the MCP tool `note_work` (`title?`, `state?`, `name?`, `note?`); it is never given jobs after a call, because Twring cannot start it.
+
+Reliability rules (v0.01). A repeated `connector.hello` replaces the stored agent list; a channel for an agent missing from the latest hello fails with `agent_not_on_computer` (not retryable; end reason `agent_not_on_computer`, phone copy "This agent isn't set up on your computer anymore."). While a turn is open and its local agent process is alive, the connector sends an `activity` event (the running tool's label, else "Working…") after every 10 s without any other event, so the gateway's 30 s idle budget does not end a quiet tool run; it adds no speech and the phone keeps showing the working state. `AGENT_TURN_MAX_S` (default 1800) is the hard cap on any turn, however busy. Activity labels are coalesced on the connector to at most one per 500 ms, latest wins; a label still waiting when the turn ends is dropped. A single stdout line from a local agent is capped at 1 MB; a longer line fails the turn with `line_too_long`. The gateway holds at most 2000 unread events per turn (`MAX_TURN_BACKLOG`); past that the turn fails with `protocol_violation`. Revoking a computer ends its live calls with end reason `agent_offline`; its saved agents report `connector_removed: true` ("Computer removed. Pair it again.") and new calls to them answer 409 `connector_invalid`. `POST /v1/calls` answers 409 `agent_offline` for an offline computer before the daily allowance is counted. Pairing answers carry `server_time`, so the phone's countdown uses the server's clock, and the claim poll decides expiry (the phone gives up on its own only 15 s after its countdown ends).

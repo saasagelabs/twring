@@ -306,7 +306,7 @@ export default function PrivateRecoveryScreen() {
       );
     case 'saved':
       return (
-        <Screen title="Recovery key" footer={done}>
+        <Screen title="Recovery key" back backButton={false} footer={done}>
           <View style={styles.step}>
             {heading('Recovery key saved')}
             {support('Keep the paper safe. A new phone can use it to read your private chats.')}
@@ -402,7 +402,7 @@ export default function PrivateRecoveryScreen() {
       );
     case 'restored':
       return (
-        <Screen title="Recovery key" footer={done}>
+        <Screen title="Recovery key" back backButton={false} footer={done}>
           <View style={styles.step}>
             {heading('Restored')}
             {support('Private: only your phone and your computer can read this')}

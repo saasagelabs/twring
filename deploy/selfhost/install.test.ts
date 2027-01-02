@@ -207,6 +207,30 @@ describe.skipIf(!canRun)('install.sh', { timeout: 60_000 }, () => {
     expect(b.docker()).toHaveLength(0);
   });
 
+  it('on an existing install renews only the twring command, from the checked kit', () => {
+    const b = box();
+    mkdirSync(b.root, { recursive: true });
+    mkdirSync(b.binDir, { recursive: true });
+    writeFileSync(`${b.root}/twring.env`, 'TWRING_ADMIN_TOKEN=keep-me\n');
+    writeFileSync(`${b.binDir}/twring`, 'an older command');
+    const kept = (env: Record<string, string>) => {
+      const { status, out } = b.run(INSTALL, ['--yes'], env);
+      expect(status).toBe(0);
+      expect(out).toContain('twring update');
+      expect(readFileSync(`${b.binDir}/twring`, 'utf8')).toBe('an older command');
+    };
+    kept({ STUB_VERSIONS: '' });
+    kept({ STUB_VERSIONS: versions(OLD, { kit: NEW }) });
+
+    const { status, out } = b.run(INSTALL, ['--yes']);
+    expect(status).toBe(0);
+    expect(out).toContain('Renewed the twring command');
+    expect(sha(`${b.binDir}/twring`)).toBe(sha(TWRING));
+    expect(readFileSync(`${b.root}/twring.env`, 'utf8')).toBe('TWRING_ADMIN_TOKEN=keep-me\n');
+    expect(b.docker()).toHaveLength(0);
+    expect(b.run(INSTALL, ['--yes']).out).not.toContain('Renewed');
+  });
+
   it('stops when the pulled image does not match the published digest', () => {
     const b = box();
     const { status, out } = b.run(INSTALL, ['--yes'], { ...BASE_ENV, STUB_DIGEST_MISMATCH: '1' });
@@ -291,6 +315,7 @@ describe.skipIf(!canRun)('install.sh', { timeout: 60_000 }, () => {
       expect(env).toMatch(/^LIVEKIT_API_KEY=API[0-9a-f]{16}$/m);
       expect(env).toContain('TWRING_SERVER_KEY_FILE=/data/keys/server-key.pem');
       expect(env).toContain('TWRING_RELAY_KEY_FILE=/data/keys/relay-key');
+      expect(env).toMatch(/^TWRING_UPDATE_CHECK=on$/m);
       expect(chmodded(b, '600', `${b.root}/twring.env.new`)).toBe(true);
       expect(chmodded(b, '644', `${b.root}/livekit.yaml`)).toBe(true);
       if (!WIN) {
@@ -364,7 +389,7 @@ describe.skipIf(!canRun)('install.sh', { timeout: 60_000 }, () => {
     expect(readFileSync(`${all.root}/install.conf`, 'utf8')).not.toContain('TWRING_MEDIA=');
   });
 
-  it('audio auto chooses Twring audio when 7881 and 7882 are closed, and prints firewall lines', () => {
+  it('audio auto keeps own audio when both ports are closed, and says calls do not work yet', () => {
     const b = box();
     const { status, out } = b.run(INSTALL, ['--yes'], {
       ...BASE_ENV,
@@ -376,14 +401,81 @@ describe.skipIf(!canRun)('install.sh', { timeout: 60_000 }, () => {
     expect(out).toContain('ufw allow 7881/tcp');
     expect(out).toMatch(/cloud provider/);
     expect(out).toContain('twring link');
+    // Said again at the end, after the address.
+    expect(out.indexOf('Calls do not work yet')).toBeGreaterThan(out.indexOf('Twring is running'));
+    expect(out).not.toContain("Twring's audio service");
     const compose = parse(readFileSync(`${b.root}/compose.yml`, 'utf8')) as {
       services: Record<string, { environment?: Record<string, string> }>;
     };
+    // Opening the ports later is all it takes.
+    expect(Object.keys(compose.services).sort()).toEqual(['caddy', 'livekit', 'twring']);
+    expect(compose.services.twring!.environment!.TWRING_AUDIO).toBe('own');
+    expect(readFileSync(`${b.root}/Caddyfile`, 'utf8')).toContain('livekit');
+    expect(readFileSync(`${b.root}/twring.env`, 'utf8')).toContain('LIVEKIT_API_SECRET=');
+    expect(readFileSync(`${b.root}/install.conf`, 'utf8')).not.toContain('TWRING_MEDIA');
+    expect(b.calls().some((c) => c.cmd === 'runuser')).toBe(false);
+  });
+
+  it('audio auto does not call the ports closed when the check itself failed', () => {
+    const b = box();
+    const { status, out } = b.run(INSTALL, ['--yes'], {
+      ...BASE_ENV,
+      TWRING_LINK_AGENTS: 'no',
+      STUB_PROBE_FAIL: '1',
+    });
+    expect(status).toBe(0);
+    expect(out).not.toContain('Calls do not work yet');
+    expect(out).not.toContain('ufw allow');
+    expect(out).toContain('twring audio check --full');
+    expect(readFileSync(`${b.root}/compose.yml`, 'utf8')).toContain("TWRING_AUDIO: 'own'");
+  });
+
+  it('stops with the error from Docker when the call ports cannot open, and drops the registration', () => {
+    const b = box();
+    const { status, out } = b.run(INSTALL, ['--yes'], { ...BASE_ENV, STUB_ECHO_FAIL: '1' });
+    expect(status).toBe(1);
+    expect(out).toContain('could not open 7881/tcp and 7882/udp');
+    expect(out).toContain('address already in use');
+    expect(b.docker().some((c) => c.args.includes('unregister'))).toBe(true);
+    expect(existsSync(`${b.root}/twring.env`)).toBe(false);
+  });
+
+  it('with a domain, stops before anything is installed when its livekit name is missing', () => {
+    const b = box();
+    const env = { ...BASE_ENV, TWRING_LINK_AGENTS: 'no', TWRING_DOMAIN: 'ring.example.com' };
+    const { status, out } = b.run(INSTALL, ['--yes'], { ...env, STUB_NO_DNS: '1' });
+    expect(status).toBe(1);
+    expect(out).toContain('livekit.ring.example.com was not found');
+    expect(b.docker().some((c) => c.args.includes('register'))).toBe(false);
+    expect(existsSync(`${b.root}/install.conf`)).toBe(false);
+    // Rings and chats alone do not need the second name.
+    const rings = { ...env, STUB_NO_DNS: '1', TWRING_AUDIO: 'twring' };
+    expect(box().run(INSTALL, ['--yes'], rings).status).toBe(0);
+
+    const ok = box();
+    expect(ok.run(INSTALL, ['--yes'], env).status).toBe(0);
+    expect(ok.run(TWRING, ['audio', 'check'], { STUB_NO_DNS: '1' }).out).toContain(
+      'livekit.ring.example.com: not found',
+    );
+    expect(ok.run(TWRING, ['audio', 'check']).out).not.toContain('not found');
+  });
+
+  it('TWRING_AUDIO=twring still works, and says calls do not', () => {
+    const b = box();
+    const { status, out } = b.run(INSTALL, ['--yes'], {
+      ...BASE_ENV,
+      TWRING_LINK_AGENTS: 'no',
+      TWRING_AUDIO: 'twring',
+    });
+    expect(status).toBe(0);
+    expect(out).toContain('twring audio own');
+    expect(out).toContain('Rings and chats work on this server, calls do not');
+    const compose = parse(readFileSync(`${b.root}/compose.yml`, 'utf8')) as {
+      services: Record<string, unknown>;
+    };
     expect(Object.keys(compose.services).sort()).toEqual(['caddy', 'twring']);
-    expect(compose.services.twring!.environment!.TWRING_AUDIO).toBe('twring');
     expect(readFileSync(`${b.root}/Caddyfile`, 'utf8')).not.toContain('livekit');
     expect(readFileSync(`${b.root}/twring.env`, 'utf8')).not.toContain('LIVEKIT');
-    expect(b.calls().some((c) => c.cmd === 'runuser')).toBe(false);
   });
 
   it('audio auto keeps own audio over TCP only, and asks for 7882/udp', () => {
@@ -423,7 +515,7 @@ describe.skipIf(!canRun)('install.sh', { timeout: 60_000 }, () => {
 
   it('in a sandbox writes the Twring-audio compose file without Caddy or LiveKit', () => {
     const b = box();
-    const { status } = b.run(INSTALL, ['--yes'], {
+    const { status, out } = b.run(INSTALL, ['--yes'], {
       ...BASE_ENV,
       TWRING_LINK_AGENTS: 'no',
       TWRING_PUBLIC_URL: 'https://abc123.sandbox.example.dev',
@@ -431,6 +523,7 @@ describe.skipIf(!canRun)('install.sh', { timeout: 60_000 }, () => {
       TWRING_TRUSTED_PROXIES: '10.0.0.0/8',
     });
     expect(status).toBe(0);
+    expect(out).toContain('Rings and chats work on this server, calls do not');
     const compose = parse(readFileSync(`${b.root}/compose.yml`, 'utf8')) as {
       services: Record<string, { environment?: Record<string, string>; ports?: string[] }>;
     };
@@ -925,6 +1018,8 @@ describe.skipIf(!canRun)('agent linking as a person, not root', { timeout: 60_00
 function installed() {
   const b = box();
   mkdirSync(b.root, { recursive: true });
+  mkdirSync(b.binDir, { recursive: true });
+  copyFileSync(TWRING, `${b.binDir}/twring`);
   writeFileSync(`${b.root}/twring.env`, 'TWRING_ADMIN_TOKEN=x\n');
   writeFileSync(
     `${b.root}/install.conf`,
@@ -1074,6 +1169,209 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(b.docker().some((c) => c.args.includes('stop'))).toBe(false);
   });
 
+  describe('audio own', () => {
+    /** A server the older installer set up for Twring's audio service. */
+    const older = () => {
+      const b = box();
+      const { status } = b.run(INSTALL, ['--yes'], {
+        ...BASE_ENV,
+        TWRING_LINK_AGENTS: 'no',
+        TWRING_AUDIO: 'twring',
+        STUB_NETWORKS: '172.29.0.0/16',
+      });
+      expect(status).toBe(0);
+      // Without its newline, the last line must not swallow the first new key.
+      const env = readFileSync(`${b.root}/twring.env`, 'utf8');
+      writeFileSync(`${b.root}/twring.env`, `${env}MY_OWN=kept`);
+      return b;
+    };
+    const FILES = ['compose.yml', 'Caddyfile', 'install.conf', 'twring.env'];
+    const read = (b: ReturnType<typeof box>) =>
+      FILES.map((name) => readFileSync(`${b.root}/${name}`, 'utf8'));
+
+    it('moves the server to its own call audio and keeps everything else', () => {
+      const b = older();
+      const said = b.run(TWRING, ['status']).out;
+      expect(said).toContain('calls do not work on this server');
+      expect(said).toContain('twring audio own');
+      const before = read(b);
+
+      const { status, out } = b.run(TWRING, ['audio', 'own', '--yes']);
+      expect(out).toContain('This server carries its own calls now');
+      expect(out).toContain('Call audio over UDP (7882/udp): open');
+      expect(out).not.toContain('Calls work once those ports are open');
+      expect(status).toBe(0);
+
+      const [compose, caddy, conf, env] = read(b) as [string, string, string, string];
+      expect(compose).not.toContain('{{');
+      const services = (
+        parse(compose) as {
+          services: Record<
+            string,
+            {
+              image: string;
+              environment?: Record<string, string>;
+              networks: { twring: { ipv4_address: string } };
+            }
+          >;
+        }
+      ).services;
+      expect(Object.keys(services).sort()).toEqual(['caddy', 'livekit', 'twring']);
+      expect(services.twring!.image).toBe(`${REPO}@${OLD}`);
+      expect(services.twring!.environment!.TWRING_AUDIO).toBe('own');
+      expect(services.twring!.environment!.CORD_PUBLIC_URL).toBe('https://203-0-113-7.sslip.io');
+      // The network the server already has.
+      const net = /subnet: '([0-9.]+)\.0\/24'/.exec(before[0]!)![1]!;
+      expect(net).not.toContain('172.29');
+      expect(compose).toContain(`subnet: '${net}.0/24'`);
+      expect(services.livekit!.networks.twring.ipv4_address).toBe(`${net}.4`);
+      expect(caddy).toContain('livekit.203-0-113-7.sslip.io');
+      expect(existsSync(`${b.root}/livekit.yaml`)).toBe(true);
+      expect(conf).toContain("TWRING_SETUP='own'");
+      expect(conf).toContain("TWRING_AUDIO='own'");
+      expect(env.startsWith(before[3]!)).toBe(true);
+      expect(env).toMatch(/^MY_OWN=kept$/m);
+      expect(env).toMatch(/^LIVEKIT_API_KEY=API[0-9a-f]{16}$/m);
+      expect(env).toMatch(/^LIVEKIT_API_SECRET=[0-9a-f]{64}$/m);
+      expect(out).not.toMatch(/[0-9a-f]{64}$/m);
+      expect(chmodded(b, '600', `${b.root}/twring.env.new`)).toBe(true);
+      expect(
+        b.docker().some((c) => c.args.includes('up') && c.args.includes('--force-recreate')),
+      ).toBe(true);
+      expect(
+        b.docker().some((c) => c.args[0] === 'pull' && c.args[1]!.startsWith('livekit/')),
+      ).toBe(true);
+      expect(b.run(TWRING, ['audio', 'own', '--yes']).out).toContain('already');
+      expect(b.run(TWRING, ['status']).out).toContain('Call audio: this server');
+    });
+
+    it('says which ports are still closed', () => {
+      const b = older();
+      const { status, out } = b.run(TWRING, ['audio', 'own', '--yes'], {
+        STUB_WEB_PROBE: '{"https":{"ok":true},"tcp7881":{"ok":false},"udp7882":{"ok":false}}',
+      });
+      expect(status).toBe(0);
+      expect(out).toContain('ufw allow 7882/udp');
+      expect(out).toContain('Calls work once those ports are open');
+    });
+
+    it.each([
+      ['Docker cannot start it', { STUB_UP_FAIL: 'port 7881 is already allocated' }],
+      ['it does not get ready', { STUB_READY_BAD: 'livekit/livekit-server' }],
+      ['it is interrupted', { STUB_SIGNAL_AT: 'up' }],
+    ])('puts everything back when %s', (_, env) => {
+      const b = older();
+      const before = read(b);
+      const { status, out } = b.run(TWRING, ['audio', 'own', '--yes'], env);
+      expect(status).toBe(1);
+      expect(out).not.toContain('carries its own calls now');
+      expect(read(b)).toEqual(before);
+      expect(out).toContain('Everything is as it was before');
+      expect(existsSync(`${b.root}/before-own-audio`)).toBe(false);
+    });
+
+    it('puts everything back when a file cannot be put in place', () => {
+      const b = older();
+      const before = read(b);
+      writeFileSync(`${b.root}/livekit.yaml`, 'old');
+      mkdirSync(`${b.root}/livekit.yaml.new`);
+      const { status, out } = b.run(TWRING, ['audio', 'own', '--yes']);
+      expect(status).toBe(1);
+      expect(out).toContain('Everything is as it was before');
+      expect(read(b)).toEqual(before);
+    });
+
+    it('does not claim all is well when the old setup does not start again', () => {
+      const b = older();
+      const before = read(b);
+      const { status, out } = b.run(TWRING, ['audio', 'own', '--yes'], { STUB_READY: 'no' });
+      expect(status).toBe(1);
+      expect(out).toContain('but Twring is not ready');
+      expect(out).not.toContain('Everything is as it was before');
+      expect(read(b)).toEqual(before);
+    });
+
+    it('after a power loss half-way, starts again from the old settings', () => {
+      const b = older();
+      const before = read(b);
+      mkdirSync(`${b.root}/before-own-audio`);
+      FILES.forEach((name, i) => writeFileSync(`${b.root}/before-own-audio/${name}`, before[i]!));
+      writeFileSync(`${b.root}/compose.yml`, '');
+      const { status, out } = b.run(TWRING, ['audio', 'own', '--yes']);
+      expect(out).toContain('An earlier try was cut off');
+      expect(out).toContain('This server carries its own calls now');
+      expect(status).toBe(0);
+      expect(existsSync(`${b.root}/before-own-audio`)).toBe(false);
+      expect(readdirSync(`${b.root}/own-audio-old-settings`).sort()).toEqual([
+        'Caddyfile',
+        'compose.yml',
+      ]);
+      expect(readFileSync(`${b.root}/own-audio-old-settings/Caddyfile`, 'utf8')).toBe(before[1]);
+
+      // A backup from before the change, put back: the command works again.
+      FILES.forEach((name, i) => writeFileSync(`${b.root}/${name}`, before[i]!));
+      const again = b.run(TWRING, ['audio', 'own', '--yes']);
+      expect(again.out).not.toContain('cut off');
+      expect(again.status).toBe(0);
+    });
+
+    it('a check that cannot run is not called closed ports', () => {
+      const b = older();
+      const { status, out } = b.run(TWRING, ['audio', 'own', '--yes'], {
+        STUB_WEB_PROBE_FAIL: '1',
+      });
+      expect(status).toBe(0);
+      expect(out).toContain('This server carries its own calls now');
+      expect(out).toContain('could not run the check');
+      expect(out).not.toContain('ufw allow');
+    });
+
+    it('an interrupted full check starts call audio again', () => {
+      const b = installed();
+      const { status } = b.run(TWRING, ['audio', 'check', '--full', '--yes'], {
+        STUB_SIGNAL_AT: 'dist/probe-echo.js',
+      });
+      expect(status).toBe(1);
+      // The check's listener goes first: it holds the ports.
+      const [echo, start] = b.docker().slice(-2);
+      expect(echo!.args).toEqual(['rm', '-f', 'twring-probe-echo']);
+      expect(start!.args.slice(-2)).toEqual(['start', 'livekit']);
+    });
+
+    it.each([
+      ['the kit does not match its checksum', { STUB_VERSIONS: versions(OLD, { kit: NEW }) }],
+      ['twring.com cannot be reached', { STUB_VERSIONS: '' }],
+      ['an image cannot be downloaded', { STUB_PULL_FAIL: 'livekit' }],
+      ['its livekit name is missing', { STUB_NO_DNS: '1' }],
+      ['nobody confirmed', {}],
+    ])('changes nothing when %s', (why, env) => {
+      const b = older();
+      const before = read(b);
+      const args = why === 'nobody confirmed' ? [] : ['--yes'];
+      const { status } = b.run(TWRING, ['audio', 'own', ...args], env);
+      expect(status).toBe(1);
+      expect(read(b)).toEqual(before);
+      expect(existsSync(`${b.root}/before-own-audio`)).toBe(false);
+      expect(b.docker().some((c) => c.args.includes('--force-recreate'))).toBe(false);
+    });
+
+    it('cannot help a server behind TWRING_PUBLIC_URL, and says what works there', () => {
+      const b = box();
+      b.run(INSTALL, ['--yes'], {
+        ...BASE_ENV,
+        TWRING_LINK_AGENTS: 'no',
+        TWRING_PUBLIC_URL: 'https://abc123.sandbox.example.dev',
+      });
+      const said = b.run(TWRING, ['status']).out;
+      expect(said).toContain('Rings and chats work');
+      expect(said).not.toContain('twring audio own');
+      const { status, out } = b.run(TWRING, ['audio', 'own', '--yes']);
+      expect(status).toBe(1);
+      expect(out).toContain('TWRING_PUBLIC_URL');
+      expect(b.run(TWRING, ['audio', 'check']).out).toContain('calls do not work');
+    });
+  });
+
   it('status counts people and phones in plain words, not the raw answer', () => {
     const b = installed();
     const { out } = b.run(TWRING, ['status'], {
@@ -1083,6 +1381,61 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(out).toContain('People: 3 (1 admin), phones: 4');
     expect(out).toContain('Server id: srv_abc');
     expect(out).not.toContain('"server_id"');
+  });
+
+  describe('status and a newer version', () => {
+    const listed = (images: Record<string, string>) => JSON.stringify({ images }, null, 2);
+    const status = (list: string, b = installed()) => {
+      const { status: code, out } = b.run(TWRING, ['status'], { STUB_VERSIONS: list });
+      expect(code).toBe(0);
+      return out;
+    };
+    const LINE = 'Update ready: Twring 1.0.10. To install it, run: twring update';
+
+    it('says so in one line, comparing versions as numbers', () => {
+      const b = installed();
+      const out = status(listed({ '1.0.10': NEW, '1.0.9': OLD, latest: NEW }), b);
+      expect(out).toContain(LINE);
+      const curl = b.calls().filter((c) => c.cmd === 'curl');
+      expect(curl).toHaveLength(1);
+      expect(curl[0]!.args).toEqual(expect.arrayContaining(['--max-time', '3']));
+      expect(curl[0]!.args).not.toContain('-L');
+      // Nothing about this server goes along.
+      expect(curl[0]!.args.join(' ')).not.toMatch(/sha256|sslip|1\.0/);
+      expect(b.docker().some((c) => c.args[0] === 'pull')).toBe(false);
+    });
+
+    it.each([
+      ['the newest already runs', { '1.0.9': OLD, latest: OLD }],
+      ['the track points to an older version', { '1.0.10': OLD, '1.0.9': NEW, latest: NEW }],
+      ['the running image is not listed', { '1.0.10': NEW, latest: NEW }],
+      ['the track is gone', { '1.0.10': NEW, '1.0.9': OLD }],
+    ])('says nothing when %s', (_, images) => {
+      expect(status(listed(images))).not.toContain('Update ready');
+    });
+
+    it('follows the track in install.conf: a server held to one version hears nothing', () => {
+      const b = installed();
+      const conf = readFileSync(`${b.root}/install.conf`, 'utf8');
+      writeFileSync(`${b.root}/install.conf`, conf.replace("'latest'", "'1.0.9'"));
+      const list = listed({ '1.0.10': NEW, '1.0.9': OLD, latest: NEW });
+      expect(status(list, b)).not.toContain('Update ready');
+    });
+
+    it('offline or a broken list: the same status, no error', () => {
+      const plain = status(listed({}));
+      expect(plain).toContain('Server id:');
+      for (const list of ['', '<html>', '[]', listed({ '1.0.$(id)': NEW, latest: NEW })])
+        expect(status(list)).toBe(plain);
+    });
+
+    it.each(['off', '"OFF"', 'false', 'off # not needed'])('%s: asks nobody', (value) => {
+      const b = installed();
+      writeFileSync(`${b.root}/twring.env`, `TWRING_ADMIN_TOKEN=x\nTWRING_UPDATE_CHECK=${value}\n`);
+      const list = listed({ '1.0.10': NEW, '1.0.9': OLD, latest: NEW });
+      expect(status(list, b)).not.toContain('Update ready');
+      expect(b.calls().some((c) => c.cmd === 'curl')).toBe(false);
+    });
   });
 
   it('status says when call media runs over TCP only', () => {
@@ -1170,6 +1523,172 @@ describe.skipIf(!canRun)('twring', { timeout: 60_000 }, () => {
     expect(status).toBe(0);
     expect(out).toContain('up to date');
     expect(b.docker().some((c) => c.args[0] === 'pull')).toBe(false);
+  });
+
+  describe('update and the rest of the kit', () => {
+    const kitImage = (name: string) =>
+      new RegExp(`image: (${name}:\\S+)`).exec(readFileSync(`${HERE}compose.own.yml`, 'utf8'))![1]!;
+    const CADDY = kitImage('caddy');
+    const LIVEKIT = kitImage('livekit/livekit-server');
+    const old = (name: string) => `${name}@sha256:${'e'.repeat(64)}`;
+    const compose = (b: ReturnType<typeof installed>) =>
+      readFileSync(`${b.root}/compose.yml`, 'utf8');
+    /** A server whose compose file also has these Caddy and LiveKit images. */
+    const withImages = (caddy: string, livekit: string) => {
+      const b = installed();
+      writeFileSync(
+        `${b.root}/compose.yml`,
+        `${compose(b)}  caddy:\n    image: ${caddy}\n  livekit:\n    image: ${livekit}\n`,
+      );
+      return b;
+    };
+    const pulls = (b: ReturnType<typeof installed>) =>
+      b
+        .docker()
+        .filter((c) => c.args[0] === 'pull')
+        .map((c) => c.args[1]);
+
+    it('brings Caddy and LiveKit to the versions of the kit, also when Twring is the newest', () => {
+      for (const latest of [NEW, OLD]) {
+        const b = withImages(old('caddy:2.9.10'), old('livekit/livekit-server:v1.9.0'));
+        const { status, out } = b.run(TWRING, ['update'], { STUB_VERSIONS: versions(latest) });
+        expect(out).toContain('Updated to latest');
+        expect(status).toBe(0);
+        expect(compose(b)).toBe(
+          `services:\n  twring:\n    image: '${REPO}@${latest}'\n  caddy:\n    image: ${CADDY}\n  livekit:\n    image: ${LIVEKIT}\n`,
+        );
+        expect(pulls(b)).toEqual(expect.arrayContaining([CADDY, LIVEKIT]));
+        expect(existsSync(`${b.root}/rollback/data.tar`)).toBe(false);
+        const again = b.run(TWRING, ['update'], { STUB_VERSIONS: versions(latest) });
+        expect(again.out).toContain('up to date');
+      }
+    });
+
+    it('leaves an image the owner chose: a newer version, or one without a digest', () => {
+      const b = withImages(old('caddy:99.0.0'), 'livekit/livekit-server:v1.9.0');
+      const before = compose(b);
+      const { status, out } = b.run(TWRING, ['update']);
+      expect(status).toBe(0);
+      expect(out).toContain('up to date');
+      expect(compose(b)).toBe(before);
+      expect(pulls(b)).toEqual([]);
+    });
+
+    it('goes back to the old Caddy when the new one takes no connections', () => {
+      const b = withImages(old('caddy:2.9.10'), LIVEKIT);
+      const before = compose(b);
+      const { status, out } = b.run(TWRING, ['update'], {
+        STUB_VERSIONS: versions(NEW),
+        STUB_CADDY_BAD: CADDY,
+      });
+      expect(status).toBe(1);
+      expect(out).toContain('Rolled back');
+      expect(out).toContain('remove @sha256');
+      expect(compose(b)).toBe(before);
+    });
+
+    it('changes nothing when an image cannot be downloaded', () => {
+      const b = withImages(old('caddy:2.9.10'), LIVEKIT);
+      const before = compose(b);
+      const { status, out } = b.run(TWRING, ['update'], {
+        STUB_VERSIONS: versions(NEW),
+        STUB_PULL_FAIL: 'caddy',
+      });
+      expect(status).toBe(1);
+      expect(out).toContain('Could not download caddy');
+      expect(compose(b)).toBe(before);
+      expect(b.docker().some((c) => c.args.includes('stop'))).toBe(false);
+    });
+
+    it('renews the twring command first, and the new one does the update', () => {
+      const b = installed();
+      const command = `${b.binDir}/twring`;
+      writeFileSync(command, `${readFileSync(TWRING, 'utf8')}# an older command\n`);
+      const { status, out } = b.run(command, ['update'], { STUB_VERSIONS: versions(NEW) });
+      expect(status).toBe(0);
+      expect(out.match(/Renewed the twring command/g)).toHaveLength(1);
+      expect(out.match(/Updated to latest/g)).toHaveLength(1);
+      expect(sha(command)).toBe(sha(TWRING));
+      expect(compose(b)).toContain(NEW);
+      // Nothing of the downloads is left behind.
+      expect(readdirSync(b.dir).filter((name) => name.startsWith('tmp.'))).toEqual([]);
+    });
+
+    it('a kit with an older command, or a damaged one, never replaces this one', () => {
+      const kit = (command?: string) => {
+        const b = installed();
+        const dir = `${b.dir}/kit`;
+        mkdirSync(dir);
+        for (const name of KIT_FILES) copyFileSync(join(HERE, name), join(dir, name));
+        if (command !== undefined) writeFileSync(`${dir}/twring`, command);
+        b.run('-c', [`cd kit && tar -czf ../kit.tar.gz ${KIT_FILES.join(' ')}`]);
+        // Cut short: tar unpacks a part of it, then fails.
+        const file = `${b.dir}/kit.tar.gz`;
+        if (command === undefined) {
+          const whole = readFileSync(file);
+          writeFileSync(file, whole.subarray(0, whole.length - 2000));
+        }
+        const env = {
+          STUB_KIT: file,
+          STUB_VERSIONS: versions(NEW, { kit: `sha256:${sha(file)}` }),
+        };
+        return { b, env };
+      };
+      const older = kit('#!/bin/sh\necho an older command\n');
+      const { status } = older.b.run(TWRING, ['update'], older.env);
+      expect(status).toBe(0);
+      expect(compose(older.b)).toContain(NEW);
+      expect(sha(`${older.b.binDir}/twring`)).toBe(sha(TWRING));
+
+      const { b, env } = kit();
+      writeFileSync(`${b.binDir}/twring`, 'a command');
+      expect(b.run(INSTALL, ['--yes'], env).out).toContain('could not be opened');
+      expect(b.run(TWRING, ['update'], env).status).toBe(1);
+      expect(readFileSync(`${b.binDir}/twring`, 'utf8')).toBe('a command');
+      expect(compose(b)).toContain(OLD);
+    });
+
+    it('a cut-off update that left a Caddy that does not work is not called good', () => {
+      const b = withImages(old('caddy:2.9.10'), LIVEKIT);
+      cutOff(b, true);
+      writeFileSync(`${b.root}/compose.yml`, compose(b).replace(old('caddy:2.9.10'), CADDY));
+      const { status, out } = b.run(TWRING, ['update'], {
+        STUB_VERSIONS: versions(NEW),
+        STUB_CADDY_BAD: CADDY,
+      });
+      expect(status).toBe(1);
+      expect(out).toContain('Caddy took no connections');
+      expect(existsSync(`${b.root}/rollback/data-before-update.tar`)).toBe(true);
+    });
+
+    it('a kit that does not match its checksum, or is not there, changes nothing', () => {
+      for (const env of [
+        { STUB_VERSIONS: versions(NEW, { kit: OLD }), STUB_KIT: kitPath },
+        { STUB_VERSIONS: versions(NEW), STUB_KIT: '' },
+      ]) {
+        const b = installed();
+        writeFileSync(`${b.binDir}/twring`, 'an older command');
+        const before = compose(b);
+        const { status, out } = b.run(TWRING, ['update'], env);
+        expect(status).toBe(1);
+        expect(out).toContain('The update was not started');
+        expect(compose(b)).toBe(before);
+        expect(readFileSync(`${b.binDir}/twring`, 'utf8')).toBe('an older command');
+        expect(b.docker()).toHaveLength(0);
+      }
+    });
+
+    it('a version that does not start is still said after the command was renewed', () => {
+      const b = installed();
+      writeFileSync(`${b.binDir}/twring`, 'an older command');
+      cutOff(b, true);
+      const { status, out } = b.run(TWRING, ['update'], {
+        STUB_VERSIONS: versions(NEW),
+        STUB_READY_BAD: NEW.replace('sha256:', ''),
+      });
+      expect(status).toBe(1);
+      expect(out).toContain('it does not start');
+    });
   });
 
   it('a successful update removes the plaintext data copy', () => {

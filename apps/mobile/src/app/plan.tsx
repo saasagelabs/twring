@@ -1,9 +1,7 @@
-import type { MeUsagePlan } from '@twring/contracts';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { twringApi } from '@/api';
-import { buyFlow, restoreFlow, type FlowDeps, type FlowMessage } from '@/billing/buy-flow';
+import { buyFlow, restoreFlow, type FlowMessage } from '@/billing/buy-flow';
 import {
   buyLabel,
   paywallCopy,
@@ -14,49 +12,17 @@ import {
 } from '@/billing/paywall-model';
 import { planName } from '@/billing/plan-copy';
 import { usePlan } from '@/billing/use-plan';
+import { useFlowDeps, useOffer } from '@/billing/use-store';
 import { GhostButton } from '@/components/GhostButton';
 import { Icon } from '@/components/Icon';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { goBack, Screen } from '@/components/Screen';
 import { Skeleton } from '@/components/Skeleton';
 import { TextButton } from '@/components/TextButton';
-import { playCallFeedback } from '@/platform/haptics';
-import { purchases, type Offer, type StorePackage } from '@/platform/purchases';
+import { purchases, type StorePackage } from '@/platform/purchases';
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/privacy/policy-sections';
 import { openLegal } from '@/settings/open-legal';
 import { radius, space, type, usePalette } from '@/theme/tokens';
-
-type OfferState = { status: 'loading' } | { status: 'done'; offer: Offer | undefined };
-
-/** Loads what the store sells this person; undefined when it cannot (shown as a retry). */
-function useOffer(plan: MeUsagePlan | undefined): { state: OfferState; retry: () => void } {
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ key: string; offer: Offer | undefined } | undefined>();
-  const which = plan?.offering;
-  const want =
-    which !== undefined && which !== 'none' && purchases() !== undefined ? which : undefined;
-  const key = `${want ?? 'none'}:${attempt}`;
-  useEffect(() => {
-    const store = purchases();
-    if (want === undefined || store === undefined) return;
-    let live = true;
-    store.offer(want).then(
-      (offer) => live && setResult({ key, offer }),
-      () => live && setResult({ key, offer: undefined }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [want, key]);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const state: OfferState =
-    want === undefined
-      ? { status: 'done', offer: undefined }
-      : result?.key === key
-        ? { status: 'done', offer: result.offer }
-        : { status: 'loading' };
-  return { state, retry };
-}
 
 export default function PlanScreen() {
   const palette = usePalette();
@@ -70,8 +36,7 @@ export default function PlanScreen() {
   );
   /** The card the person tapped; shown through selectionFor so it falls back to the default. */
   const [selected, setSelected] = useState<PaidPlan | undefined>(undefined);
-  const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(later.current), []);
+  const deps = useFlowDeps(reload);
   const [legalNotice, setLegalNotice] = useState<string | undefined>(undefined);
   const platform = Platform.OS === 'ios' ? 'ios' : 'android';
 
@@ -95,17 +60,6 @@ export default function PlanScreen() {
 
   const model = paywallModel(plan, state.offer, platform);
   const store = purchases();
-  const deps: FlowDeps = {
-    buy: (pkg) => store?.buy(pkg) ?? Promise.resolve({ ok: false, reason: 'store_problem' }),
-    restore: () => store?.restore() ?? Promise.resolve({ ok: false, reason: 'store_problem' }),
-    refreshPlan: async () => twringApi()?.refreshPlan(),
-    reload,
-    reloadLater: () => {
-      clearTimeout(later.current);
-      later.current = setTimeout(reload, 5000);
-    },
-    feedback: (kind) => playCallFeedback(kind === 'success' ? 'connected' : 'error'),
-  };
 
   /** `at` keeps the message next to the button that started it. */
   async function run(task: () => Promise<FlowMessage | undefined>, at: 'footer' | 'body') {

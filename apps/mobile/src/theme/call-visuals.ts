@@ -1,10 +1,6 @@
-import type { CallState } from '@twring/contracts';
-
 import type { VisualizerMode } from '@/call/levels';
 
 import type { Palette } from './tokens';
-
-type CallStatus = CallState['status'];
 
 /** Which semantic color the voice orb wears in each mode. */
 export type OrbRole =
@@ -87,27 +83,4 @@ export function avatarColor(id: string): string {
 export function avatarInitial(name: string): string {
   const first = Array.from(name.trim())[0];
   return first === undefined ? '?' : first.toUpperCase();
-}
-
-/** The small pill at the top of the call: is the line up? Separate from what the agent is doing. */
-export type PillTone = 'connecting' | 'connected' | 'reconnecting';
-
-export function connectionPill(status: CallStatus): { label: string; tone: PillTone } | undefined {
-  switch (status) {
-    case 'PREPARING':
-    case 'CONNECTING':
-      return { label: 'Connecting…', tone: 'connecting' };
-    case 'LISTENING':
-    case 'USER_SPEAKING':
-    case 'AGENT_WORKING':
-    case 'AGENT_SPEAKING':
-    case 'ENDING':
-      return { label: 'Connected', tone: 'connected' };
-    case 'RECONNECTING':
-      return { label: 'Reconnecting…', tone: 'reconnecting' };
-    case 'IDLE':
-    case 'ENDED':
-    case 'FAILED':
-      return undefined;
-  }
 }

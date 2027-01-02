@@ -301,9 +301,12 @@ export const relayAudioCallIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 export const relayAudioSessionRequestSchema = z.object({ call_id: relayAudioCallIdSchema });
 
-/** `audio_unavailable`: Twring-run call audio could not be reached (verbatim app copy). */
+/**
+ * `audio_unavailable`: the server counts on Twring-run call audio, which is not open (verbatim app
+ * copy). Change this when it opens.
+ */
 export const AUDIO_UNAVAILABLE_MESSAGE =
-  "Twring's audio service can't be reached right now. Try again in a minute.";
+  "Calls aren't set up on this server yet. Whoever runs it can run twring audio own on the server, or read Twring's server guide.";
 /** `audio_unreachable`: the server's own call audio could not be reached (verbatim app copy). */
 export const AUDIO_UNREACHABLE_MESSAGE =
   "Call audio isn't reachable on your server. Run twring audio check on the server.";
@@ -397,8 +400,8 @@ export const relayInstallAddressRequestSchema = z
 export const relayInstallAddressResponseSchema = z.object({ address: z.string() });
 
 /**
- * `DELETE /v1/installs/self` (relay key, no body): deletes this install with its phones, usage,
- * call audio records and email send records; 204. Run by `twring uninstall`.
+ * `DELETE /v1/installs/self` (relay key, no body): deletes this install with its phones, usage and
+ * call audio records; 204. Run by `twring uninstall`. A hash of its email address stays for a day.
  */
 export const RELAY_DELETE_INSTALL_PATH = '/v1/installs/self';
 

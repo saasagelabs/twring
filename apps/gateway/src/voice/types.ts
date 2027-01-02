@@ -75,11 +75,21 @@ export interface TurnLanguages {
   byCode: Readonly<Record<string, number>>;
 }
 
+/** What the provider's early "probably done" said about a turn. Measured only (ADR-080). */
+export interface EarlyEnd {
+  /** How often it was sent, and how often it was taken back because the caller went on. */
+  sent: number;
+  takenBack: number;
+  /** The last one that was not taken back: how long before the real end, and with the same words. */
+  leadMs?: number;
+  same?: boolean;
+}
+
 export type SttEvent =
   /** The provider is confident a new user turn has begun (Flux StartOfTurn). */
   | { type: 'speech_started'; turnIndex: number }
   /** A started turn ended with no words (noise): nothing to commit. */
-  | { type: 'speech_discarded'; turnIndex: number }
+  | { type: 'speech_discarded'; turnIndex: number; early?: EarlyEnd }
   /** Interim text for the current turn. Display only; never drives agent work. */
   | {
       type: 'partial';
@@ -97,6 +107,7 @@ export type SttEvent =
       languages?: TurnLanguages;
       /** One for each word, when the provider sent all of them. Never logged. */
       wordConfidences?: readonly number[];
+      early?: EarlyEnd;
     }
   | { type: 'error'; error: VoiceError };
 
@@ -127,9 +138,25 @@ export interface SttCall {
    * The switch was wrong: lines and voice go back to what they were. False when there is nothing to
    * undo any more (the new voice had failed, or the call is over).
    */
-  undoLanguage?(): boolean;
+  undoLanguage?(tapped: boolean): boolean;
   /** Whether these finished words are the agent's own voice, picked up by the caller's phone. */
   ownVoice?(text: string): boolean;
+  /**
+   * What the second listener hears beside the call's hearing (ADR-015 loudspeaker hold), live
+   * detection only (ADR-068). Its turns are numbered on their own.
+   */
+  besideHeard?(event: Exclude<SttEvent, { type: 'error' }>): void;
+  /** That second listener is gone, or is the call's hearing now; a new one numbers from the start. */
+  besideGone?(): void;
+}
+
+export interface AttachedStt {
+  detectAudioMs(): number | undefined;
+  /**
+   * The caller says that the switch to `language` was wrong: as `SttCall.undoLanguage`, and the call
+   * never switches to it by itself again. False when it is not in that language any more.
+   */
+  takeBack?(language: SpeakerLanguage): boolean;
 }
 
 export interface SttProvider {
@@ -138,7 +165,7 @@ export interface SttProvider {
    * Names the call before its first `open`. Only a provider that listens for the language has it;
    * the answer reads the audio it sent to its second listener so far, undefined when none started.
    */
-  attachCall?(call: SttCall): { detectAudioMs(): number | undefined };
+  attachCall?(call: SttCall): AttachedStt;
   open(onEvent: (event: SttEvent) => void, signal: AbortSignal): Promise<SttSession>;
 }
 

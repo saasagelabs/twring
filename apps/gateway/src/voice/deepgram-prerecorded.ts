@@ -1,9 +1,31 @@
 import type { SpeakerLanguage } from '@twring/contracts';
 import { z } from 'zod';
 
+import {
+  chooseHearing,
+  needsSecondHearing,
+  NOT_HEARD,
+  type Hearing,
+  type HearingName,
+} from './note-hearings';
+
 const responseSchema = z.object({
+  /** How long the recording is, in seconds. */
+  metadata: z.object({ duration: z.number() }).optional().catch(undefined),
   results: z.object({
-    channels: z.array(z.object({ alternatives: z.array(z.object({ transcript: z.string() })) })),
+    channels: z.array(
+      z.object({
+        alternatives: z.array(
+          z.object({
+            transcript: z.string(),
+            /** How sure Deepgram is, 0 to 1. Missing reads as sure. */
+            confidence: z.number().optional().catch(undefined),
+            /** With `language=multi`: the languages it heard. */
+            languages: z.array(z.string()).optional().catch(undefined),
+          }),
+        ),
+      }),
+    ),
   }),
 });
 
@@ -25,21 +47,39 @@ export { isKeyRefusal };
 /** A brief provider failure (5xx, a dropped connection) is retried once after this long. */
 export const TRANSCRIBE_RETRY_MS = 500;
 
+const FIRST_TIMEOUT_MS = 30_000;
+/** Short: the phone stops waiting at 45 s, and the first hearing may have used 30. */
+const SECOND_TIMEOUT_MS = 10_000;
+
+/** A second hearing was needed. Numbers and codes only, never the words. */
+export interface HeardAgain {
+  /** The language the note was first heard in. */
+  first: SpeakerLanguage;
+  /** Whether the first hearing had any words. */
+  firstEmpty: boolean;
+  /** The hearing that was used; `first` when none was better. */
+  used: HearingName;
+  /** How sure each hearing was, 0 to 1. */
+  confidence: Partial<Record<HearingName, number>>;
+}
+
 export function createPrerecordedTranscriber(
   apiKey: string,
   doFetch: typeof fetch = fetch,
   retryMs = TRANSCRIBE_RETRY_MS,
   /** The provider refused the word list (a 4xx): the note went again without it. */
   onKeytermsRefused?: (status: number) => void,
+  onHeardAgain?: (result: HeardAgain) => void,
 ) {
-  const attempt = async (
+  const listen = async (
     audio: Uint8Array,
     contentType: string,
     signal: AbortSignal | undefined,
     keyterms: readonly string[],
     key: string,
-    language: SpeakerLanguage,
-  ): Promise<string> => {
+    language: SpeakerLanguage | 'multi',
+    timeoutMs: number,
+  ): Promise<Hearing> => {
     const controller = new AbortController();
     let timedOut = false;
     const abort = () => controller.abort();
@@ -47,7 +87,8 @@ export function createPrerecordedTranscriber(
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, 30_000);
+    }, timeoutMs);
+    if (signal?.aborted) controller.abort();
     try {
       // nova-3 hears every speaker language (ADR-036); English is sent exactly as before.
       const query = new URLSearchParams({
@@ -68,9 +109,14 @@ export function createPrerecordedTranscriber(
         throw new PrerecordedTranscriptionError('provider_failure', response.status);
       const parsed = responseSchema.safeParse(await response.json());
       if (!parsed.success) throw new PrerecordedTranscriptionError('provider_failure');
-      const transcript = parsed.data.results.channels[0]?.alternatives[0]?.transcript.trim() ?? '';
-      if (!transcript) throw new PrerecordedTranscriptionError('empty');
-      return transcript;
+      const best = parsed.data.results.channels[0]?.alternatives[0];
+      const transcript = best?.transcript.trim() ?? '';
+      return {
+        transcript,
+        confidence: transcript ? (best?.confidence ?? 1) : 0,
+        languages: best?.languages ?? [],
+        seconds: parsed.data.metadata?.duration ?? 0,
+      };
     } catch (error) {
       if (error instanceof PrerecordedTranscriptionError) throw error;
       throw new PrerecordedTranscriptionError(timedOut ? 'timeout' : 'provider_failure');
@@ -78,6 +124,49 @@ export function createPrerecordedTranscriber(
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
     }
+  };
+  const attempt: TranscribeAttempt = async (
+    audio,
+    contentType,
+    signal,
+    keyterms,
+    key,
+    language,
+  ) => {
+    const first = await listen(
+      audio,
+      contentType,
+      signal,
+      keyterms,
+      key,
+      language,
+      FIRST_TIMEOUT_MS,
+    );
+    if (!needsSecondHearing(first)) return first.transcript;
+    // A hearing that fails only loses the second chance, never what was heard first.
+    // Many languages at once, and Tamil, which `multi` often does not know.
+    const again = (other: 'multi' | 'ta'): Promise<Hearing> =>
+      other === language
+        ? Promise.resolve(NOT_HEARD)
+        : listen(audio, contentType, signal, [], key, other, SECOND_TIMEOUT_MS).catch(
+            () => NOT_HEARD,
+          );
+    const [multi, ta] = await Promise.all([again('multi'), again('ta')]);
+    const hearings = { first, multi, ta };
+    const used = chooseHearing(language, hearings);
+    onHeardAgain?.({
+      first: language,
+      firstEmpty: !first.transcript,
+      used,
+      confidence: {
+        first: first.confidence,
+        multi: multi.confidence,
+        ...(language !== 'ta' && { ta: ta.confidence }),
+      },
+    });
+    const { transcript } = hearings[used];
+    if (!transcript) throw new PrerecordedTranscriptionError('empty');
+    return transcript;
   };
   return withTranscribeRetry(attempt, apiKey, retryMs, onKeytermsRefused);
 }

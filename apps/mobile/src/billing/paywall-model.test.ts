@@ -171,15 +171,15 @@ describe('paywallModel', () => {
     );
   });
 
-  it('INR shows incl. GST, USD shows plus local tax', () => {
+  it('says the same about tax in every country', () => {
     const inr: Offer = {
       plus: pkg('twring_plus_monthly', '₹999', 'INR'),
       pro: pkg('twring_pro_monthly', '₹1,999', 'INR'),
     };
-    expect(paywallModel(freePlan, inr, 'android').lines).toContain('Prices include GST.');
-    expect(paywallModel(freePlan, offer, 'android').lines).toContain(
-      'Prices plus local tax where applicable.',
-    );
+    const lines = paywallModel(freePlan, inr, 'android').lines;
+    expect(lines).toEqual(paywallModel(freePlan, offer, 'android').lines);
+    expect(lines).toContain('Your store shows the final price before you pay.');
+    expect(lines.join(' ')).not.toMatch(/GST|local tax/);
   });
 
   it('iOS wording names the Apple ID, the App Store and where to cancel', () => {

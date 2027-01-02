@@ -1,5 +1,7 @@
 import type { Agent, ThreadMessage, ThreadSummary } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../api/client';
+import { apiErrorCopy } from '../api/errors';
 import {
   dateLabel,
   failedSendText,
@@ -200,6 +202,20 @@ describe('chat presentation', () => {
       "Didn't go through: this chat is private. Record the voice note again.",
     );
   });
+  it('says why the agent failed for the codes a computer sends', () => {
+    const plain = messageStatus('failed', 'Hermes', 'agent_failed');
+    for (const code of [
+      'agent_signed_out',
+      'agent_unavailable',
+      'agent_usage_limit',
+      'agent_provider_error',
+    ]) {
+      const text = messageStatus('failed', 'Hermes', code);
+      expect(text).toMatch(/^Didn't go through: (your|the) agent/);
+      expect(text).not.toBe(plain);
+      expect(text).not.toContain('your computer');
+    }
+  });
   it('computer_update and private_unsent have copy', () => {
     expect(messageStatus('failed', 'Hermes', 'private_unsent')).toBe(
       "Didn't go through: the app closed before this was sent. Send it again.",
@@ -323,6 +339,29 @@ describe('failedSendText', () => {
     expect(failedSendText('Claude Code', 'toString', 'The server said no.')).toBe(
       "Didn't go through: The server said no.",
     );
+  });
+
+  it('says which file problem it was', () => {
+    expect(failedSendText('Claude Code', 'computer_files_update', undefined)).toBe(
+      "Didn't go through: update Twring on your computer to send Word and Excel files.",
+    );
+    expect(
+      failedSendText(
+        'Claude Code',
+        undefined,
+        apiErrorCopy(
+          new ApiError(
+            'http',
+            'unsupported_file_type',
+            undefined,
+            undefined,
+            415,
+            undefined,
+            "This Word file has macros, so it can't be sent.",
+          ),
+        ).message,
+      ),
+    ).toBe("Didn't go through: This Word file has macros, so it can't be sent.");
   });
 
   it('says why a private message could not be sent, never "try again later"', () => {

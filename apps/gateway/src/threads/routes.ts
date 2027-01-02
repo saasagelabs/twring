@@ -1,8 +1,11 @@
 import {
   type SpeakerLanguage,
-  APPROVAL_DETAIL_FEATURE,
+  OFFICE_FILES_FEATURE,
+  OFFICE_MIME_TYPES,
   approvalDetailResponseSchema,
   approvalDecisionRequestSchema,
+  agentCommandsResponseSchema,
+  choiceAnswerRequestSchema,
   sealedApprovalDecisionRequestSchema,
   agentIdSchema,
   fileIdSchema,
@@ -15,11 +18,14 @@ import {
   sendSealedMessageRequestSchema,
   setPrivateRequestSchema,
   SEALED_CHAT_FEATURE,
+  starredPageResponseSchema,
+  starredQuerySchema,
   taskIdSchema,
   taskListResponseSchema,
   threadListResponseSchema,
   threadMessageIdSchema,
   threadMessageSchema,
+  VOICE_NOTE_EMPTY_FEATURE,
   voiceNoteQuerySchema,
   type ThreadMessage,
 } from '@twring/contracts';
@@ -35,7 +41,7 @@ import { FixedWindowLimiter } from '../rate-limit';
 import { toSafeError } from '../redact';
 import type { AgentRecord, AgentRepository } from '../store/repositories';
 import { voiceNoteBilledSeconds } from './voice-note-length';
-import { clientFeatures, messageForApp } from './approval-details';
+import { clientFeatures, messageForApp, NOTED_APP_FEATURES } from './approval-details';
 import { ThreadServiceError, type ThreadService } from './service';
 import type { SqliteThreadStore } from './store';
 import { quoteOf } from './quote';
@@ -106,19 +112,21 @@ export interface ThreadRoutesOptions {
   planErrorMins?: PlanErrorsMinBuild;
 }
 
-/** Media list cursor: the oldest item seen, as opaque base64url of `created_at|file id`. */
-const mediaCursor = {
+/** A list's cursor: the oldest item seen, as opaque base64url of `created_at|id`. */
+const listCursor = (idSchema: z.ZodType<string>) => ({
   encode: (createdAt: string, id: string) =>
     Buffer.from(`${createdAt}|${id}`, 'utf8').toString('base64url'),
   decode: (cursor: string): { createdAt: string; id: string } | undefined => {
     const [createdAt, id, ...rest] = Buffer.from(cursor, 'base64url').toString('utf8').split('|');
     return rest.length === 0 &&
       z.iso.datetime().safeParse(createdAt).success &&
-      fileIdSchema.safeParse(id).success
+      idSchema.safeParse(id).success
       ? { createdAt: createdAt!, id: id! }
       : undefined;
   },
-};
+});
+const mediaCursor = listCursor(fileIdSchema);
+const starredCursor = listCursor(threadMessageIdSchema);
 
 const queryInteger = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().safe());
 const pageQuery = z
@@ -153,7 +161,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
   const agentFor = async (userId: string, agentId: string) =>
     agentIdSchema.safeParse(agentId).success && (await options.agents.get(userId, agentId));
   /**
-   * Notes what the app in use can show, for the next long approval. Only where someone is in a
+   * Notes what the app in use can show, e.g. for the next long approval. Only where someone is in a
    * chat, and where every app sends its features, so silence means an app that has none.
    */
   const appFor = (request: FastifyRequest, userId: string): ReadonlySet<string> => {
@@ -161,10 +169,14 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     if (options.recentlyDeleted?.(userId) !== true)
       options.store.setAppFeatures(
         userId,
-        features.has(APPROVAL_DETAIL_FEATURE) ? [APPROVAL_DETAIL_FEATURE] : [],
+        NOTED_APP_FEATURES.filter((feature) => features.has(feature)),
       );
     return features;
   };
+  /** The answer to a send, stop or decision, as this app may see its message. */
+  const messageBody = (request: FastifyRequest, message: ThreadMessage) => ({
+    message: threadMessageSchema.parse(messageForApp(message, clientFeatures(request.headers))),
+  });
   /** The agent to write to, or the error already sent (404, or 409 for an outdated link). */
   const writable = async (
     userId: string,
@@ -188,19 +200,23 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     return record;
   };
   /** The card no longer waits: the answer carries it as it is now. */
+  const cardOver = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    cause: ThreadServiceError,
+    code: GatewayErrorCode,
+    text: string,
+  ): FastifyReply =>
+    reply.code(409).send({
+      error: { code, message: text, request_id: request.id },
+      message: messageForApp(cause.current ?? null, clientFeatures(request.headers)) ?? undefined,
+    });
   const approvalOver = (
     request: FastifyRequest,
     reply: FastifyReply,
     cause: ThreadServiceError,
   ): FastifyReply =>
-    reply.code(409).send({
-      error: {
-        code: 'approval_already_decided',
-        message: 'Approval is no longer pending.',
-        request_id: request.id,
-      },
-      message: messageForApp(cause.current ?? null, clientFeatures(request.headers)) ?? undefined,
-    });
+    cardOver(request, reply, cause, 'approval_already_decided', 'Approval is no longer pending.');
   const sendFailure = (reply: FastifyReply, cause: unknown): FastifyReply => {
     if (cause instanceof ThreadServiceError) {
       if (cause.code === 'queue_full')
@@ -243,7 +259,14 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     if (refusal) return error(reply, refusal.status, refusal.code, refusal.message);
     if (cause instanceof PrerecordedTranscriptionError)
       return cause.code === 'empty'
-        ? error(reply, 400, 'bad_request', "Couldn't hear anything in that voice note.")
+        ? error(
+            reply,
+            400,
+            clientFeatures(reply.request.headers).has(VOICE_NOTE_EMPTY_FEATURE)
+              ? 'voice_note_empty'
+              : 'bad_request',
+            "Couldn't hear anything in that voice note.",
+          )
         : error(
             reply,
             502,
@@ -334,13 +357,17 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     );
     // Any phone still signed in reads the list with every message, in the background too: that never
     // says the person went back to an old app. Someone without a chat (or account) leaves no note.
-    if (features.has(APPROVAL_DETAIL_FEATURE) && existing.some((thread) => thread !== undefined))
+    if (
+      NOTED_APP_FEATURES.some((feature) => features.has(feature)) &&
+      existing.some((thread) => thread !== undefined)
+    )
       appFor(request, userId);
     return threadListResponseSchema.parse({
       threads: existing
         .filter((v) => v !== undefined)
         .map((v) => ({ ...v, last_message: messageForApp(v.last_message, features) })),
       files: options.filesEnabled === true,
+      stars: true,
     });
   });
 
@@ -387,13 +414,13 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         request.params.agentId,
         body.data.client_id,
       );
-      if (prior) return reply.code(200).send({ message: threadMessageSchema.parse(prior) });
+      if (prior) return reply.code(200).send(messageBody(request, prior));
       const sendKey = `${userId}\0${request.params.agentId}\0${body.data.client_id}`;
       const pending = sends.get(sendKey);
       if (pending) {
         try {
           const result = await pending;
-          return reply.code(200).send({ message: threadMessageSchema.parse(result.message) });
+          return reply.code(200).send(messageBody(request, result.message));
         } catch (cause) {
           return sendFailure(reply, cause);
         }
@@ -419,9 +446,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       try {
         const result = await work;
         if (!result.created) release();
-        return reply
-          .code(result.created ? 201 : 200)
-          .send({ message: threadMessageSchema.parse(result.message) });
+        return reply.code(result.created ? 201 : 200).send(messageBody(request, result.message));
       } catch (cause) {
         release();
         return sendFailure(reply, cause);
@@ -460,7 +485,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
           server_readable: consent,
         } = query.data;
         const prior = await options.store.findUserMessageByClientId(userId, agentId, clientId);
-        if (prior) return reply.code(200).send({ message: threadMessageSchema.parse(prior) });
+        if (prior) return reply.code(200).send(messageBody(request, prior));
         // A private chat hears a voice note only with the person's consent (ADR-044), checked
         // before any audio leaves for transcription.
         const privateChat = await options.store.isPrivate(userId, agentId);
@@ -491,7 +516,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         ) => {
           try {
             const result = await pending;
-            return reply.code(200).send({ message: threadMessageSchema.parse(result.message) });
+            return reply.code(200).send(messageBody(request, result.message));
           } catch (cause) {
             return sendFailure(reply, cause);
           }
@@ -629,10 +654,19 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         try {
           const result = await work;
           created = result.created;
-          return reply
-            .code(created ? 201 : 200)
-            .send({ message: threadMessageSchema.parse(result.message) });
+          return reply.code(created ? 201 : 200).send(messageBody(request, result.message));
         } catch (cause) {
+          // Why a note was refused, for the log: its size and length tell a silent recording.
+          if (cause instanceof PrerecordedTranscriptionError && cause.code === 'empty')
+            request.log.warn(
+              {
+                event: 'voice_note_empty',
+                language: language ?? 'en',
+                duration_ms: durationMs,
+                bytes: request.body.length,
+              },
+              'no words heard in a voice note',
+            );
           return sendFailure(reply, cause);
         } finally {
           if (!created) {
@@ -667,7 +701,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       const message = await options.service.stop(userId, request.params.messageId);
       if (!message || message.agent_id !== request.params.agentId)
         return error(reply, 404, 'not_found', 'No such message.');
-      return { message: threadMessageSchema.parse(message) };
+      return messageBody(request, message);
     },
   );
 
@@ -702,7 +736,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
               body.data!.decision,
               body.data!.read === true,
             );
-        return { message: threadMessageSchema.parse(message) };
+        return messageBody(request, message);
       } catch (cause) {
         if (cause instanceof ThreadServiceError) {
           if (cause.code === 'approval_not_found')
@@ -726,6 +760,48 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
         }
         throw cause;
       }
+    },
+  );
+
+  // The answer to a question with fixed answers (ADR-074).
+  app.post<{ Params: { agentId: string; messageId: string } }>(
+    '/v1/agents/:agentId/choices/:messageId',
+    { bodyLimit: 16 * 1024 },
+    async (request, reply) => {
+      const userId = userFor(request);
+      const { agentId, messageId } = request.params;
+      if (!(await agentFor(userId, agentId)) || !threadMessageIdSchema.safeParse(messageId).success)
+        return error(reply, 404, 'not_found', 'No such question.');
+      const body = choiceAnswerRequestSchema.safeParse(request.body);
+      if (!body.success) return error(reply, 400, 'bad_request', 'Invalid answer.');
+      if (!writes.tryAcquire(userId)) return limited(reply);
+      try {
+        const message = await options.service.answerChoice(userId, agentId, messageId, body.data);
+        return messageBody(request, message);
+      } catch (cause) {
+        if (!(cause instanceof ThreadServiceError)) throw cause;
+        if (cause.code === 'choice_not_found')
+          return error(reply, 404, 'not_found', 'No such question.');
+        if (cause.code === 'choice_invalid')
+          return error(reply, 400, 'bad_request', 'This question does not take that answer.');
+        if (cause.code === 'choice_conflict')
+          return cardOver(request, reply, cause, 'choice_settled', 'This question has ended.');
+        throw cause;
+      }
+    },
+  );
+
+  // The agent's commands for the chat's `/` menu (ADR-074).
+  app.get<{ Params: { agentId: string } }>(
+    '/v1/agents/:agentId/commands',
+    async (request, reply) => {
+      const userId = userFor(request);
+      if (!(await agentFor(userId, request.params.agentId)))
+        return error(reply, 404, 'not_found', 'No such agent.');
+      if (!taskReads.tryAcquire(userId)) return limited(reply);
+      return agentCommandsResponseSchema.parse({
+        commands: await options.service.commands(userId, request.params.agentId),
+      });
     },
   );
 
@@ -791,6 +867,64 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     },
   );
 
+  // Stars (ADR-076): both are idempotent, and answer with the message as it now is.
+  for (const [method, on] of [
+    ['PUT', true],
+    ['DELETE', false],
+  ] as const)
+    app.route<{ Params: { agentId: string; messageId: string } }>({
+      method,
+      url: '/v1/agents/:agentId/messages/:messageId/star',
+      bodyLimit: 1024,
+      handler: async (request, reply) => {
+        const userId = userFor(request);
+        const { agentId, messageId } = request.params;
+        if (!(await agentFor(userId, agentId)))
+          return error(reply, 404, 'not_found', 'No such agent.');
+        if (!threadMessageIdSchema.safeParse(messageId).success)
+          return error(reply, 404, 'not_found', 'No such message.');
+        if (!writes.tryAcquire(userId)) return limited(reply);
+        try {
+          return messageBody(request, options.service.star(userId, agentId, messageId, on));
+        } catch (cause) {
+          if (cause instanceof ThreadServiceError && cause.code === 'message_not_found')
+            return error(reply, 404, 'not_found', 'No such message.');
+          if (cause instanceof ThreadServiceError && cause.code === 'not_starrable')
+            return error(reply, 409, 'not_starrable', "This message can't be starred.");
+          throw cause;
+        }
+      },
+    });
+
+  app.get<{ Params: { agentId: string }; Querystring: Record<string, unknown> }>(
+    '/v1/agents/:agentId/starred',
+    async (request, reply) => {
+      const userId = userFor(request);
+      if (!(await agentFor(userId, request.params.agentId)))
+        return error(reply, 404, 'not_found', 'No such agent.');
+      const query = starredQuerySchema.safeParse(request.query);
+      const before =
+        query.success && query.data.cursor !== undefined
+          ? starredCursor.decode(query.data.cursor)
+          : undefined;
+      if (!query.success || (query.data.cursor !== undefined && !before))
+        return error(reply, 400, 'bad_request', 'Invalid starred query.');
+      if (!reads.tryAcquire(userId)) return limited(reply);
+      const page = await options.store.listStarred(userId, request.params.agentId, {
+        limit: query.data.limit,
+        ...(before && { before }),
+      });
+      const features = clientFeatures(request.headers);
+      return starredPageResponseSchema.parse({
+        items: page.items.map((item) => ({
+          message: messageForApp(item.message, features),
+          starred_at: item.starredAt,
+        })),
+        next_cursor: page.next ? starredCursor.encode(page.next.createdAt, page.next.id) : null,
+      });
+    },
+  );
+
   app.get<{ Params: { agentId: string }; Querystring: Record<string, unknown> }>(
     '/v1/agents/:agentId/media',
     async (request, reply) => {
@@ -808,6 +942,9 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
       const page = await options.store.listMedia(userId, request.params.agentId, {
         limit: query.data.limit,
         ...(before && { before }),
+        ...(!clientFeatures(request.headers).has(OFFICE_FILES_FEATURE) && {
+          withoutTypes: OFFICE_MIME_TYPES,
+        }),
       });
       const last = page.items.at(-1);
       return mediaPageResponseSchema.parse({
@@ -854,7 +991,7 @@ export function registerThreadRoutes(app: FastifyInstance, options: ThreadRoutes
     const body = readMarkerRequestSchema.safeParse(request.body);
     if (!body.success) return error(reply, 400, 'bad_request', 'Invalid read marker.');
     if (!writes.tryAcquire(userId)) return limited(reply);
-    await options.store.markRead(userId, request.params.agentId, body.data.seq);
+    await options.service.markRead(userId, request.params.agentId, body.data.seq);
     return reply.code(204).send();
   });
 

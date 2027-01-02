@@ -48,6 +48,21 @@ describe('call api', () => {
     expect(calls[0]?.init.body).toBe('{"agent_id":"agt_abcdefghij0123456789"}');
   });
 
+  it('names the app build, so the server sends the plan codes this build understands', async () => {
+    const calls: RequestInit[] = [];
+    const client = createCallApi({
+      baseUrl: 'https://api.cord.invalid',
+      requireSecureMedia: true,
+      appVersion: '1.2.0 (93) android',
+      fetch: (_url, init) => {
+        calls.push(init);
+        return Promise.resolve(jsonResponse(201, SESSION));
+      },
+    });
+    await client.create(signal());
+    expect(calls[0]?.headers).toMatchObject({ 'x-app-version': '1.2.0 (93) android' });
+  });
+
   it('refuses an insecure media URL when secure media is required', async () => {
     const insecure = { ...SESSION, livekit: { ...SESSION.livekit, url: 'ws://10.0.2.2:7880' } };
     await expect(api(() => jsonResponse(201, insecure)).client.create(signal())).rejects.toEqual(
@@ -68,6 +83,26 @@ describe('call api', () => {
     expect(error).toBeInstanceOf(CallApiError);
     expect(error).toMatchObject({ kind: 'http', code: 'capacity_exceeded', requestId: 'req-1' });
     expect((error as Error).message).not.toContain('internal detail');
+  });
+
+  it("keeps the guide limit's sentence, which says whether the day or the month ran out", async () => {
+    const message =
+      "You've had this month's 10 demo calls. Connect your own agent to keep talking.";
+    const { client } = api(() =>
+      jsonResponse(429, {
+        error: {
+          code: 'demo_limit_reached',
+          message,
+          request_id: 'req-1',
+          resets_at: '2027-02-01T00:00:00.000Z',
+        },
+      }),
+    );
+    await expect(client.create(signal())).rejects.toMatchObject({
+      code: 'demo_limit_reached',
+      serverMessage: message,
+      resetsAt: new Date('2027-02-01T00:00:00.000Z'),
+    });
   });
 
   it('classifies network failures and malformed bodies', async () => {

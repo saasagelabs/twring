@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type TwringApi } from '../api/client';
 
 import { CallApiError, type CallApi } from './api';
-import { approvalCountdown, approvalPhrase } from './approval';
+import { approvalCountdown, approvalHint, approvalPhrase } from './approval';
 import {
   CallController,
   MAX_MIC_RESTARTS,
@@ -92,6 +92,7 @@ class FakeTransport implements CallTransport {
     return this.connected.promise;
   }
 
+  send?: CallTransport['send'];
   muteCalls: boolean[] = [];
   failMute = false;
   /** Holds every mute change until it settles, to queue work behind one. */
@@ -160,6 +161,7 @@ function setup(
   const ended: string[] = [];
   const telemetry: CallTelemetryEvent[] = [];
   const invalid: string[] = [];
+  const micProfiles: string[] = [];
   const api: CallApi = {
     create: options.create ?? (() => create.promise),
     end: (callId, signal) => {
@@ -176,6 +178,7 @@ function setup(
       status: () => Promise.resolve(options.permission ?? 'granted'),
     },
     ...(options.background !== undefined && { background: options.background }),
+    rememberMicProfile: (profile) => micProfiles.push(profile),
     timers,
     telemetry: (event) => telemetry.push(event),
     onInvalidTransition: (state, event) => invalid.push(`${state.status}+${event.type}`),
@@ -185,7 +188,17 @@ function setup(
     const status = controller.getView().call.status;
     if (statuses.at(-1) !== status) statuses.push(status);
   });
-  return { controller, timers, transport, create, ended, telemetry, invalid, statuses };
+  return {
+    controller,
+    timers,
+    transport,
+    create,
+    ended,
+    telemetry,
+    invalid,
+    statuses,
+    micProfiles,
+  };
 }
 
 /** Drives a call to LISTENING. */
@@ -212,6 +225,16 @@ const approvalMessage = (approvalId = 'approval_1'): StatusMessage => ({
 });
 
 describe('call approvals', () => {
+  it('sent again when only a tap counts, the card says so', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const emit = (message: StatusMessage) => ctx.transport.emit({ type: 'status', message });
+    emit(approvalMessage());
+    expect(ctx.controller.getView().approval?.tapOnly).toBeUndefined();
+    emit({ ...approvalMessage(), tap_only: true } as StatusMessage);
+    expect(ctx.controller.getView().approval).toMatchObject({ id: 'approval_1', tapOnly: true });
+  });
+
   it('sets, replaces, and clears only the matching approval; call end clears it too', async () => {
     const ctx = setup();
     await connect(ctx);
@@ -370,6 +393,8 @@ describe('approval copy', () => {
   });
 
   it('formats the remaining time in whole seconds', () => {
+    expect(approvalHint({})).toBe('Say yes or no, or tap');
+    expect(approvalHint({ tapOnly: true })).toBe('Tap Allow or Deny');
     expect(approvalCountdown(105_000, 0)).toBe('1:45');
     expect(approvalCountdown(105_000, 4_100)).toBe('1:41');
     expect(approvalCountdown(105_000, 106_000)).toBe('0:00');
@@ -397,6 +422,18 @@ describe('CallController happy path', () => {
       t_ms: 1200,
     });
     expect(ctx.invalid).toEqual([]);
+  });
+
+  it("keeps the server's microphone setup for the next app start, without touching the call", async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const before = ctx.controller.getView();
+    ctx.transport.emit({
+      type: 'status',
+      message: { v: 1, type: 'mic_profile', call_id: CALL_ID, profile: 'vr' },
+    });
+    expect(ctx.micProfiles).toEqual(['vr']);
+    expect(ctx.controller.getView()).toBe(before);
   });
 
   it('shows the gateway hearing the caller', async () => {
@@ -581,6 +618,29 @@ describe('CallController happy path', () => {
     expect(ctx.controller.getView().caption).toEqual({ turnIndex: 1, text: 'next', final: false });
   });
 
+  it('starting to speak clears the last question, and its late packets stay away', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const say = (turn_index: number, text: string, final: boolean) =>
+      ctx.transport.emit({
+        type: 'status',
+        message: { v: 1, type: 'caption', call_id: CALL_ID, turn_index, text, final },
+      });
+    const speak = (seq: number) =>
+      ctx.transport.emit({
+        type: 'status',
+        message: { v: 1, type: 'floor', call_id: CALL_ID, seq, floor: 'user_speaking' },
+      });
+    say(2, 'What time is it?', true);
+    speak(1);
+    expect(ctx.controller.getView().caption?.text).toBe('');
+    say(1, 'an older turn', true);
+    expect(ctx.controller.getView().caption?.text).toBe('');
+    say(3, 'And in', false);
+    speak(2);
+    expect(ctx.controller.getView().caption?.text).toBe('And in');
+  });
+
   it('mirrors the gateway floor through a whole turn, ignoring stale updates', async () => {
     const ctx = setup();
     await connect(ctx);
@@ -659,6 +719,96 @@ describe('CallController happy path', () => {
     expect(ctx.controller.getView().reply).toBeUndefined();
     expect(ctx.controller.getView().notice).toBeUndefined();
     expect(ctx.controller.getView().call.status).toBe('USER_SPEAKING');
+  });
+
+  it('shows the language a call switched to, and sends that it is wrong', async () => {
+    const ctx = setup();
+    const sent: unknown[] = [];
+    let away = false;
+    ctx.transport.send = (message) => {
+      if (away) return Promise.reject(new Error('away'));
+      sent.push(message);
+      return Promise.resolve();
+    };
+    ctx.controller.wrongLanguage();
+    await connect(ctx);
+    const language = (code: 'ta' | 'en', switched: boolean) =>
+      ctx.transport.emit({
+        type: 'status',
+        message: { v: 1, type: 'language', call_id: CALL_ID, language: code, switched },
+      });
+    language('ta', true);
+    expect(ctx.controller.getView().hearing).toBe('ta');
+    language('en', false);
+    expect(ctx.controller.getView().hearing).toBeUndefined();
+    ctx.controller.wrongLanguage();
+    expect(sent).toEqual([]);
+    language('ta', true);
+    ctx.controller.wrongLanguage();
+    ctx.controller.wrongLanguage();
+    await settle();
+    expect(ctx.controller.getView().hearing).toBeUndefined();
+    expect(sent).toEqual([{ v: 1, type: 'wrong_language', language: 'ta' }]);
+    // Not sent: the line is there to be tapped again, unless the call is over.
+    away = true;
+    language('ta', true);
+    ctx.controller.wrongLanguage();
+    await settle();
+    expect(ctx.controller.getView().hearing).toBe('ta');
+    ctx.controller.wrongLanguage();
+    void ctx.controller.hangUp();
+    await settle();
+    expect(ctx.controller.getView().hearing).toBeUndefined();
+  });
+
+  it('shows a line of Twring’s own until the agent’s next words or the caller’s', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const emit = (message: StatusMessage) => ctx.transport.emit({ type: 'status', message });
+    const line = (id: string, text: string) =>
+      emit({ v: 1, type: 'agent_line', call_id: CALL_ID, line_id: id, text });
+    const reply = (text: string, final = false) =>
+      emit({ v: 1, type: 'agent_text', call_id: CALL_ID, turn_id: 'turn_1', text, final });
+    line('gen_1', 'One moment.');
+    expect(ctx.controller.getView().line).toEqual({ id: 'gen_1', text: 'One moment.' });
+    reply('Let me check.');
+    expect(ctx.controller.getView().line).toBeUndefined();
+    line('gen_2', 'Still working.');
+    // The agent is done, with no more words: it is not working any more.
+    reply('Let me check.', true);
+    expect(ctx.controller.getView().line).toBeUndefined();
+    reply('Let me check. It is ten.', true);
+    expect(ctx.controller.getView().line).toBeUndefined();
+    // Seen before the line: it does not flow in again.
+    expect(ctx.controller.getView().reply?.already).toBe('Let me check.');
+    line('gen_3', 'Still working.');
+    const caption = (text: string) =>
+      emit({ v: 1, type: 'caption', call_id: CALL_ID, turn_index: 4, text, final: false });
+    caption('Wait');
+    expect(ctx.controller.getView().line).toBeUndefined();
+    line('gen_4', 'Okay, stopped.');
+    expect(ctx.controller.getView().caption).toMatchObject({ text: 'Wait', already: 'Wait' });
+    emit({ v: 1, type: 'floor', call_id: CALL_ID, seq: 1, floor: 'user_speaking' });
+    expect(ctx.controller.getView().line).toBeUndefined();
+  });
+
+  it('keeps the reason with its notice only, until the caller speaks', async () => {
+    const ctx = setup();
+    await connect(ctx);
+    const emit = (message: StatusMessage) => ctx.transport.emit({ type: 'status', message });
+    const notice = { v: 1, type: 'notice', call_id: CALL_ID, code: 'agent_failed' } as const;
+    emit({ ...notice, reason: 'usage_limit' });
+    expect(ctx.controller.getView()).toMatchObject({
+      notice: 'agent_failed',
+      noticeReason: 'usage_limit',
+    });
+    emit(notice);
+    expect(ctx.controller.getView().notice).toBe('agent_failed');
+    expect(ctx.controller.getView().noticeReason).toBeUndefined();
+    emit({ ...notice, reason: 'computer_offline' });
+    emit({ v: 1, type: 'floor', call_id: CALL_ID, seq: 1, floor: 'user_speaking' });
+    expect(ctx.controller.getView().notice).toBeUndefined();
+    expect(ctx.controller.getView().noticeReason).toBeUndefined();
   });
 
   it('shows the not-streaming notice alongside the reply without replacing it', async () => {
@@ -813,6 +963,30 @@ describe('CallController failures', () => {
     });
   });
 
+  it("says the month's guide calls are used up, not today's", async () => {
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.reject(
+      new CallApiError(
+        'http',
+        'demo_limit_reached',
+        'req-9',
+        new Date(2099, 1, 1, 5, 30),
+        "You've had this month's 10 demo calls. Connect your own agent to keep talking.",
+      ),
+    );
+    await settle();
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'FAILED',
+      error: {
+        code: 'DEMO_LIMIT_REACHED',
+        message: "You've used this month's 10 Twring guide calls. They're back on 1 February.",
+      },
+    });
+    demoLine.reset();
+  });
+
   it('explains a call refused for the daily limit, with when it resets', async () => {
     const ctx = setup();
     void ctx.controller.start();
@@ -915,7 +1089,7 @@ describe('CallController failures', () => {
     [
       'audio_unavailable',
       'AUDIO_UNAVAILABLE',
-      "Twring's audio service can't be reached right now. Try again in a minute.",
+      "Calls aren't set up on this server yet. Whoever runs it can run twring audio own on the server, or read Twring's server guide.",
     ],
     [
       'audio_unreachable',
@@ -979,7 +1153,27 @@ describe('CallController failures', () => {
     expect(seen?.aborted).toBe(true);
     expect(ctx.controller.getView().call).toMatchObject({
       status: 'FAILED',
-      error: { code: 'CALL_SESSION_CREATE_FAILED' },
+      error: {
+        code: 'CALL_SESSION_CREATE_FAILED',
+        message: 'Check your internet and try again.',
+      },
+    });
+  });
+
+  it.each([
+    [new CallApiError('network'), 'Check your internet and try again.'],
+    [new CallApiError('http', 'internal_error', 'req-1'), "We couldn't start the call. Try again."],
+    [new CallApiError('invalid_response'), "We couldn't start the call. Try again."],
+    [new Error('odd'), "We couldn't start the call. Try again."],
+  ])('blames the internet only when the server never answered (%s)', async (error, message) => {
+    const ctx = setup();
+    void ctx.controller.start();
+    await settle();
+    ctx.create.reject(error);
+    await settle();
+    expect(ctx.controller.getView().call).toMatchObject({
+      status: 'FAILED',
+      error: { code: 'CALL_SESSION_CREATE_FAILED', message, retryable: true },
     });
   });
 

@@ -20,6 +20,8 @@ export interface LanguageRoutesOptions {
   writeRatePerMinute: number;
   /** Reads per client per minute. Unlimited when unset. */
   readRatePerMinute?: number;
+  /** What calls in English switch to by themselves (ADR-069). */
+  switchesTo?: readonly SpeakerLanguage[];
 }
 
 function sendError(
@@ -45,9 +47,11 @@ export function registerLanguageRoutes(app: FastifyInstance, options: LanguageRo
       : new FixedWindowLimiter(options.readRatePerMinute, 60_000);
   // The trial languages on offer ride along only when there are any (ADR-059).
   const { trialLanguages } = options.store;
+  const { switchesTo = [] } = options;
   const settings = (language: SpeakerLanguage): LanguageSettings => ({
     language,
     ...(trialLanguages.length > 0 && { trial_languages: [...trialLanguages] }),
+    ...(switchesTo.length > 0 && { switches_to: [...switchesTo] }),
   });
   const tooMany = (reply: FastifyReply) =>
     sendError(reply, 429, 'rate_limited', 'Too many requests. Wait a minute and try again.');

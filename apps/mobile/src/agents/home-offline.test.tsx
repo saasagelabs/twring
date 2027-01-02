@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   show: vi.fn(),
   firstDrawn: vi.fn(),
   toggle: vi.fn(),
+  pick: ((): { ready: boolean; agent?: string } => ({ ready: true }))(),
+  forgetPick: vi.fn(() => Promise.resolve()),
   notice: null as { id: string; text: string } | null,
 }));
 
@@ -42,11 +44,16 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('@/agents/agent-cache', () => ({
   savedAgents: {},
-  OFFLINE_SAVED_AGENTS: 'No connection. Showing your agents from last time.',
+  OFFLINE_SAVED_AGENTS: "Can't connect. Showing saved agents.",
 }));
 vi.mock('@/auth', () => ({
   addBeforeSignOut: () => undefined,
   useAuth: () => ({ status: 'signed_in', userId: 'u1' }),
+}));
+vi.mock('@/agents/agent-choice', () => import('./agent-choice'));
+vi.mock('@/agents/connect-pick', () => ({
+  connectPick: { forget: mocks.forgetPick },
+  useConnectPick: () => mocks.pick,
 }));
 vi.mock('@/agents/pins', () => import('./pins'));
 vi.mock('@/agents/use-pin-menu', () => ({
@@ -88,6 +95,8 @@ vi.mock('@/platform/shortcuts', () => ({
   publishRecentShortcuts: vi.fn(),
   shortcutsGeneration: () => 0,
 }));
+vi.mock('@/net/usePhoneOnline', () => ({ usePhoneOnline: () => true }));
+vi.mock('@/net/load-notices', () => ({ useReloadWhenOnline: () => undefined }));
 vi.mock('@/hooks/foreground', () => ({ useFocusRefresh: () => undefined }));
 vi.mock('@/hooks/useResource', () => ({
   STATUS_POLL_MS: 1,
@@ -137,6 +146,8 @@ for (const name of [
   'CallButton',
   'HelpButton',
   'ErrorNotice',
+  'FinishCard',
+  'OfflineLine',
   'Icon',
   'IconButton',
   'ListRow',
@@ -158,6 +169,7 @@ type Props = {
   right?: ReactNode;
   online?: boolean;
   title?: string;
+  text?: string;
   line?: string;
   accessibilityLabel?: string;
   accessibilityHint?: string;
@@ -165,6 +177,10 @@ type Props = {
   pinned?: boolean;
   onPress?: () => void;
   onLongPress?: () => void;
+  footer?: ReactNode;
+  agent?: string;
+  onContinue?: () => void;
+  onAnother?: () => void;
   accessibilityActions?: { name: string; label: string }[];
   onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
 };
@@ -191,6 +207,8 @@ beforeEach(() => {
   mocks.action = 'call';
   mocks.demo = 'unknown';
   mocks.notice = null;
+  mocks.pick = { ready: true };
+  mocks.forgetPick.mockClear();
   mocks.pins = { ready: true, ids: [] };
   mocks.show.mockClear();
   mocks.toggle.mockClear();
@@ -215,12 +233,24 @@ describe('agents home offline', () => {
     const tree = await render();
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(tree.some((e) => e.type === 'ErrorNotice')).toBe(false);
-    expect(JSON.stringify(tree.map((e) => e.props.children))).toContain(
-      'No connection. Showing your agents from last time.',
+    expect(tree.find((e) => e.type === 'OfflineLine')?.props.text).toBe(
+      "Can't connect. Showing saved agents.",
     );
     expect(tree.find((e) => e.type === 'ListRow')?.props.title).toBe('Home agent');
     const avatar = tree.find((e) => e.type === 'Avatar');
     expect(avatar?.props.online).toBeUndefined();
+  });
+
+  it('a lost connection over a loaded list is the quiet line; any other fault is the card', async () => {
+    const shown = async (error: unknown, data: unknown[] | null = [agent]) => {
+      mocks.resource = { data: data ?? undefined, stale: false, error, loading: false };
+      const tree = await render();
+      return ['OfflineLine', 'ErrorNotice'].filter((name) => tree.some((e) => e.type === name));
+    };
+    expect(await shown({ message: 'x', network: true })).toEqual(['OfflineLine']);
+    expect(await shown({ message: 'x' })).toEqual(['ErrorNotice']);
+    expect(await shown({ message: 'x', network: true }, [])).toEqual(['ErrorNotice']);
+    expect(await shown({ message: 'x', network: true }, null)).toEqual(['ErrorNotice']);
   });
 
   it('a fresh empty list stays on Agents: first run is decided at the root', async () => {
@@ -428,5 +458,57 @@ describe('agents home pins', () => {
     const tree = await render();
     expect(agentRows(tree)).toHaveLength(0);
     expect(tree.filter((e) => e.type === 'Skeleton')).toHaveLength(3);
+  });
+});
+
+describe('agents home with a picked agent left to finish', () => {
+  const empty = { data: [], stale: false, error: undefined, loading: false };
+  const footer = (tree: ReactElement<Props>[]) =>
+    tree.find((e) => e.type === 'Screen')?.props.footer;
+
+  it('shows its card in place of the empty words and the button', async () => {
+    mocks.resource = empty;
+    mocks.pick = { ready: true, agent: 'claude-code' };
+    const tree = await render();
+    const card = tree.find((e) => e.type === 'FinishCard');
+    expect(card?.props.agent).toBe('claude-code');
+    expect(card?.props.line).toBe(false);
+    expect(footer(tree)).toBeUndefined();
+    expect(JSON.stringify(tree.map((e) => e.props.children))).not.toContain('No agents yet');
+    expect(tree.find((e) => e.type === 'ListRow')?.props.line).toBe(
+      'Not sure? Call and ask how to connect your agent.',
+    );
+    card?.props.onContinue?.();
+    expect(mocks.push).toHaveBeenCalledWith({
+      pathname: '/connect',
+      params: { agent: 'claude-code' },
+    });
+    expect(mocks.forgetPick).not.toHaveBeenCalled();
+    card?.props.onAnother?.();
+    expect(mocks.forgetPick).toHaveBeenCalledTimes(1);
+    expect(mocks.push).toHaveBeenLastCalledWith('/connect');
+  });
+
+  it('is as before with no pick, and holds the launch until the pick is read', async () => {
+    mocks.resource = empty;
+    let tree = await render();
+    expect(tree.some((e) => e.type === 'FinishCard')).toBe(false);
+    expect(footer(tree)).toBeDefined();
+    mocks.pick = { ready: false };
+    mocks.firstDrawn.mockClear();
+    tree = await render();
+    expect(footer(tree)).toBeUndefined();
+    expect(mocks.firstDrawn).not.toHaveBeenCalled();
+  });
+
+  it('forgets the pick once the account has an agent, but not from a saved list', async () => {
+    mocks.pick = { ready: true, agent: 'codex' };
+    mocks.resource = { ...empty, data: [agent], stale: true };
+    await render();
+    expect(mocks.forgetPick).not.toHaveBeenCalled();
+    mocks.resource = { ...empty, data: [agent] };
+    const tree = await render();
+    expect(mocks.forgetPick).toHaveBeenCalled();
+    expect(tree.some((e) => e.type === 'FinishCard')).toBe(false);
   });
 });

@@ -5,6 +5,7 @@ import {
   AUDIO_UNAVAILABLE_MESSAGE,
   AUDIO_UNREACHABLE_MESSAGE,
   FILE_QUOTA_BYTES,
+  MAX_PLANNED_RINGS_PER_USER,
   type SpeechProvider,
 } from '@twring/contracts';
 
@@ -14,6 +15,8 @@ import {
   dailyLimitMessage,
   DEMO_UNAVAILABLE_MESSAGE,
   demoLimitMessage,
+  demoMonthLimitMessage,
+  isDemoMonthLimit,
   serviceBusyMessage,
 } from '../usage/copy';
 
@@ -21,11 +24,13 @@ import { ApiError } from './client';
 
 /** What went wrong and what to do next (UX_UI_SPEC §19). `detail` is the optional technical line. */
 export interface ErrorCopy {
+  /** A few words above the message, for the notice box. The message also reads well alone. */
+  title?: string;
   message: string;
   detail?: string;
   /** True when trying the same thing again may work. */
   retryable: boolean;
-  /** Set only when the phone could not reach the server at all (no network). */
+  /** Set when the server was not reached or did not answer: the connection, not a fault. */
   network?: true;
 }
 
@@ -60,12 +65,18 @@ export function apiErrorCopy(
   switch (error.kind) {
     case 'network':
       return {
-        message: "Twring couldn't reach its server. Check your internet connection and try again.",
+        title: "Can't connect right now",
+        message: 'Check your internet and try again.',
         retryable: true,
         network: true,
       };
     case 'timeout':
-      return { message: 'The server took too long to answer. Try again.', retryable: true };
+      return {
+        title: 'Slow connection',
+        message: 'This took too long. Check your internet and try again.',
+        retryable: true,
+        network: true,
+      };
     case 'cancelled':
       return { message: 'The request was cancelled.', retryable: true };
     case 'file_missing':
@@ -92,6 +103,14 @@ export function apiErrorCopy(
         message: 'The message you replied to is gone. Send yours without the reply.',
         retryable: false,
       });
+    case 'voice_note_empty':
+      return withDetail({
+        message:
+          'No words were heard in this voice note. Record it again, or check Language you speak in Settings.',
+        retryable: false,
+      });
+    case 'not_starrable':
+      return withDetail({ message: "This message can't be starred.", retryable: false });
     case 'message_in_progress':
       return withDetail({
         message: 'Your agent is still answering this message. Stop it first, then delete it.',
@@ -181,7 +200,12 @@ export function apiErrorCopy(
     case 'daily_limit_reached':
       return withDetail({ message: dailyLimitMessage(error.resetsAt), retryable: false });
     case 'demo_limit_reached':
-      return withDetail({ message: demoLimitMessage(error.resetsAt), retryable: false });
+      return withDetail({
+        message: isDemoMonthLimit(error.serverMessage)
+          ? demoMonthLimitMessage(error.resetsAt)
+          : demoLimitMessage(error.resetsAt),
+        retryable: false,
+      });
     case 'demo_unavailable':
       return withDetail({ message: DEMO_UNAVAILABLE_MESSAGE, retryable: false });
     case 'service_busy':
@@ -222,6 +246,8 @@ export function apiErrorCopy(
       return withDetail({ message: "You're already on a call. End it first.", retryable: true });
     case 'approval_already_decided':
       return withDetail({ message: 'This approval was already decided.', retryable: false });
+    case 'choice_settled':
+      return withDetail({ message: 'This question has ended.', retryable: false });
     case 'approval_unread':
       return withDetail({
         message: 'Read the full request before you allow it.',
@@ -265,7 +291,10 @@ export function apiErrorCopy(
       });
     case 'unsupported_file_type':
       return withDetail({
-        message: 'Twring can send photos, PDFs and text files. This file is another type.',
+        // The server's sentence says what is wrong with this file, e.g. that it has macros.
+        message:
+          serverMessage ??
+          'Twring can send photos, PDFs, Word, Excel and text files. This file is another type.',
         retryable: false,
       });
     case 'storage_full':
@@ -336,7 +365,7 @@ export function apiErrorCopy(
         retryable: true,
       });
     case 'audio_unavailable':
-      return withDetail({ message: AUDIO_UNAVAILABLE_MESSAGE, retryable: true });
+      return withDetail({ message: AUDIO_UNAVAILABLE_MESSAGE, retryable: false });
     case 'audio_unreachable':
       return withDetail({ message: AUDIO_UNREACHABLE_MESSAGE, retryable: false });
     case 'audio_paused':
@@ -389,10 +418,25 @@ export function apiErrorCopy(
         message: 'This call was already answered or declined.',
         retryable: false,
       });
+    // Planned rings (ADR-081). The app hears `owner_unavailable` only for a time in quiet hours.
+    case 'owner_unavailable':
+      return withDetail({
+        message: 'That time is inside your quiet hours. Pick another time.',
+        retryable: false,
+      });
+    case 'planned_ring_unavailable':
+      return withDetail({
+        message: "This agent can't plan a call right now. Try again later.",
+        retryable: false,
+      });
+    case 'planned_ring_limit':
+      return withDetail({
+        message: `You already have ${MAX_PLANNED_RINGS_PER_USER} calls planned. Cancel one to plan another.`,
+        retryable: false,
+      });
     // Codes only the connector (ADR-024) or the landing page's waitlist sees; listed so this
     // switch stays exhaustive.
     case 'agent_not_saved':
-    case 'owner_unavailable':
     case 'owner_busy':
     case 'no_ring_phone':
     case 'ring_pending':

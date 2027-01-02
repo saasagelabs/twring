@@ -10,18 +10,21 @@ import { workBarParts, workTitle } from '@/threads/tasks';
 export function WorkBar({
   name,
   tasks,
+  now,
   onPress,
 }: {
   name: string;
   tasks: readonly Task[];
+  now: Date;
   onPress: () => void;
 }) {
   const palette = usePalette();
-  const parts = workBarParts(tasks);
+  const parts = workBarParts(tasks, now.getTime());
   if (!parts.length) return null;
   const color = {
     needs_you: palette.accent,
     working: palette.textPrimary,
+    silent: palette.textSecondary,
     done: palette.textSecondary,
   };
   return (

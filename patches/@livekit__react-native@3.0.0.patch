@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/com/livekit/reactnative/LiveKitReactNative.kt b/android/src/main/java/com/livekit/reactnative/LiveKitReactNative.kt
-index a54aa27ea78b3c73fe38a0f1f75e75b699dd2e50..d779bf163a09aea41cf20db89087ec80bace284c 100644
+index a54aa27ea78b3c73fe38a0f1f75e75b699dd2e50..7ff8283e8caae3b1b108de6242daa6b3e847e6be 100644
 --- a/android/src/main/java/com/livekit/reactnative/LiveKitReactNative.kt
 +++ b/android/src/main/java/com/livekit/reactnative/LiveKitReactNative.kt
 @@ -3,7 +3,7 @@ package com.livekit.reactnative
@@ -11,7 +11,15 @@ index a54aa27ea78b3c73fe38a0f1f75e75b699dd2e50..d779bf163a09aea41cf20db89087ec80
  import com.livekit.reactnative.audio.AudioType
  import com.livekit.reactnative.audio.processing.AudioProcessingController
  import com.livekit.reactnative.audio.processing.AudioRecordSamplesDispatcher
-@@ -78,7 +78,12 @@ object LiveKitReactNative {
+@@ -68,6 +68,7 @@ object LiveKitReactNative {
+ 
+         setupAdm(context)
+         options.audioDeviceModule = adm
++        TwringMic.stagingProperty(context, "debug.twring.trials")?.let { options.fieldTrials = it }
+         // CustomAudioProcessingController can't be instantiated before WebRTC is loaded.
+         options.audioProcessingFactoryFactory = Callable {
+             val apc = CustomAudioProcessingController()
+@@ -78,13 +79,24 @@ object LiveKitReactNative {
      }
  
      private fun setupAdm(context: Context) {
@@ -21,10 +29,175 @@ index a54aa27ea78b3c73fe38a0f1f75e75b699dd2e50..d779bf163a09aea41cf20db89087ec80
 +        // echo canceller. Use WebRTC's software echo canceller (AEC3, on through the JS
 +        // echoCancellation constraint) and no built-in noise suppressor. See docs/DECISIONS.md.
 +        val useHardwareAudioProcessing = false
-+        Log.i("LiveKitReactNative", "Twring: built-in echo canceller and noise suppressor off, WebRTC echo cancelling on")
++        val mic = TwringMic.choose(context)
++        val levels = TwringMic.stagingProperty(context, "debug.twring.miclog") == "1"
++        Log.i(TwringMic.TAG, "microphone set up as ${mic.key}, WebRTC echo cancelling on")
  
          adm = JavaAudioDeviceModule.builder(context)
              .setUseHardwareAcousticEchoCanceler(useHardwareAudioProcessing)
+             .setUseHardwareNoiseSuppressor(useHardwareAudioProcessing)
+             .setAudioAttributes(audioType.audioAttributes)
+-            .setSamplesReadyCallback(audioRecordSamplesDispatcher)
++            .setAudioSource(mic.source)
++            .setAudioRecordStateCallback(TwringMicGain(context, mic))
++            .setSamplesReadyCallback(
++                if (levels) TwringMicLevels(audioRecordSamplesDispatcher) else audioRecordSamplesDispatcher
++            )
+             .createAudioDeviceModule()
+     }
+ 
+diff --git a/android/src/main/java/com/livekit/reactnative/TwringMic.kt b/android/src/main/java/com/livekit/reactnative/TwringMic.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e8f562c7e7fe2a04a4d7ccf2c346557bafcd7e7
+--- /dev/null
++++ b/android/src/main/java/com/livekit/reactnative/TwringMic.kt
+@@ -0,0 +1,146 @@
++package com.livekit.reactnative
++
++import android.annotation.SuppressLint
++import android.content.Context
++import android.media.AudioFormat
++import android.media.AudioManager
++import android.media.MediaRecorder.AudioSource
++import android.media.audiofx.AutomaticGainControl
++import android.os.Build
++import android.os.Handler
++import android.os.Looper
++import android.os.SystemClock
++import android.util.Log
++import livekit.org.webrtc.audio.JavaAudioDeviceModule
++import java.nio.ByteBuffer
++import java.nio.ByteOrder
++import kotlin.math.abs
++import kotlin.math.log10
++import kotlin.math.max
++
++/**
++ * Twring: how a call opens the microphone. Android applies the phone maker's echo canceller, noise
++ * suppressor and automatic gain to every VOICE_COMMUNICATION recording. WebRTC switches the first
++ * two off for us but not the gain. Measured on 30 December, the gain is not what cuts the caller while
++ * the agent speaks, so calls keep the setup they always had (ADR-075 in Twring's docs/DECISIONS.md).
++ */
++internal enum class TwringMic(val key: String, val source: Int, val gainOff: Boolean) {
++    VOICE_CALL("vc", AudioSource.VOICE_COMMUNICATION, false),
++    VOICE_CALL_NO_GAIN("vc_nogain", AudioSource.VOICE_COMMUNICATION, true),
++    RECOGNITION("vr", AudioSource.VOICE_RECOGNITION, true),
++    MIC("mic", AudioSource.MIC, true),
++    RAW("raw", AudioSource.UNPROCESSED, true);
++
++    companion object {
++        const val TAG = "TwringMic"
++        val DEFAULT = VOICE_CALL
++
++        private fun of(key: String?) = values().firstOrNull { it.key == key }
++
++        /** Test phones on the staging app, then the server's choice for this model, then ours. */
++        fun choose(context: Context): TwringMic =
++            of(stagingProperty(context, "debug.twring.mic"))
++                ?: of(context.getSharedPreferences("twring_audio", Context.MODE_PRIVATE).getString("mic_profile", null))
++                ?: DEFAULT
++
++        /** A property set over adb. Read by the staging app only: production never looks. */
++        @SuppressLint("PrivateApi")
++        fun stagingProperty(context: Context, name: String): String? {
++            if (!context.packageName.endsWith(".staging")) return null
++            return try {
++                val value = Class.forName("android.os.SystemProperties")
++                    .getMethod("get", String::class.java)
++                    .invoke(null, name) as? String
++                value?.takeIf { it.isNotEmpty() }
++            } catch (e: Exception) {
++                null
++            }
++        }
++    }
++}
++
++/** Keeps the phone's automatic gain off for as long as our recording runs. */
++internal class TwringMicGain(context: Context, private val mic: TwringMic) :
++    JavaAudioDeviceModule.AudioRecordStateCallback {
++    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
++    private val main = Handler(Looper.getMainLooper())
++    private var gain: AutomaticGainControl? = null
++    private var recording = false
++
++    override fun onWebRtcAudioRecordStart() {
++        main.post {
++            // A recording that broke off may never have said it stopped: its handle is dead.
++            letGo()
++            recording = true
++            hold(ATTEMPTS, null)
++        }
++    }
++
++    override fun onWebRtcAudioRecordStop() {
++        main.post {
++            recording = false
++            letGo()
++        }
++    }
++
++    private fun letGo() {
++        main.removeCallbacksAndMessages(this)
++        gain?.release()
++        gain = null
++    }
++
++    /**
++     * Android lists every app's recordings without names. Ours is the only one with our source, seen
++     * twice in a row; with another app recording the same way at this moment, nothing is touched.
++     */
++    private fun hold(attempts: Int, seen: Int?) {
++        if (!recording) return
++        try {
++            val ours = audio.activeRecordingConfigurations.filter { it.clientAudioSource == mic.source }
++            val session = ours.singleOrNull()?.clientAudioSessionId
++            if (session == null || session != seen) {
++                if (attempts > 1) main.postAtTime({ hold(attempts - 1, session) }, this, SystemClock.uptimeMillis() + RETRY_MS)
++                else Log.w(TwringMic.TAG, "gain not checked: ${ours.size} recordings")
++                return
++            }
++            val state = if (mic.gainOff) switchOff(session) else "left on"
++            Log.i(TwringMic.TAG, "recording: ${mic.key}, input device ${ours.single().audioDevice?.type}, automatic gain $state")
++        } catch (e: RuntimeException) {
++            Log.w(TwringMic.TAG, "gain not checked: ${e.javaClass.simpleName}")
++        }
++    }
++
++    private fun switchOff(session: Int): String {
++        if (!AutomaticGainControl.isAvailable()) return "not on this phone"
++        gain = AutomaticGainControl.create(session)
++        gain?.setEnabled(false)
++        return if (gain?.enabled == false) "off" else "could not switch off"
++    }
++
++    private companion object {
++        const val ATTEMPTS = 10
++        const val RETRY_MS = 100L
++    }
++}
++
++/**
++ * Staging only, with debug.twring.miclog=1: the microphone's level before WebRTC's echo canceller,
++ * five times a second. Levels only, never sound.
++ */
++internal class TwringMicLevels(private val next: JavaAudioDeviceModule.SamplesReadyCallback) :
++    JavaAudioDeviceModule.SamplesReadyCallback {
++    private var peak = 0
++    private var since = 0L
++
++    override fun onWebRtcAudioRecordSamplesReady(samples: JavaAudioDeviceModule.AudioSamples) {
++        next.onWebRtcAudioRecordSamplesReady(samples)
++        if (samples.audioFormat != AudioFormat.ENCODING_PCM_16BIT) return
++        val pcm = ByteBuffer.wrap(samples.data).order(ByteOrder.nativeOrder()).asShortBuffer()
++        while (pcm.hasRemaining()) peak = max(peak, abs(pcm.get().toInt()))
++        val now = SystemClock.elapsedRealtime()
++        if (now - since < 200) return
++        since = now
++        Log.i(TwringMic.TAG, "raw ${if (peak == 0) -99 else (20 * log10(peak / 32768.0)).toInt()}")
++        peak = 0
++    }
++}
 diff --git a/android/src/main/java/com/livekit/reactnative/audio/AudioSwitchManager.java b/android/src/main/java/com/livekit/reactnative/audio/AudioSwitchManager.java
 index 0e96a261a7c67b485d0e0994b49e4327ede5b070..2dd7d1f5e1ca11f786563562c0bb8578355b34a8 100644
 --- a/android/src/main/java/com/livekit/reactnative/audio/AudioSwitchManager.java

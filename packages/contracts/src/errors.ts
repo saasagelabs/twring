@@ -66,6 +66,8 @@ export const errorCodeSchema = z.enum([
    * nothing was sent to the computer.
    */
   'approval_unread',
+  /** The question no longer waits: answered from another phone, ended or withdrawn (409, ADR-074). */
+  'choice_settled',
   /**
    * A computer sent the full text of a request, and the owner's app cannot show it (409): ask some
    * other way.
@@ -107,12 +109,23 @@ export const errorCodeSchema = z.enum([
   'ring_pending',
   /** More than the allowed rings per agent per hour (409). */
   'ring_rate_limited',
+  /** This agent cannot ring at a planned time (a private chat, an app agent, no phone) (409). */
+  'planned_ring_unavailable',
+  /** The person already has the most rings planned that one person can have (409). */
+  'planned_ring_limit',
   /** A thread already has five messages waiting for its agent. */
   'thread_queue_full',
   /** A reply named a message that is not in this chat (deleted, or never there) (400). */
   'reply_to_not_found',
+  /**
+   * No words were heard in a voice note; the same recording will not do better (400). Only to an
+   * app that announces VOICE_NOTE_EMPTY_FEATURE; older apps get `bad_request`.
+   */
+  'voice_note_empty',
   /** A message cannot be deleted while its agent is still answering it; stop it first (409). */
   'message_in_progress',
+  /** Only a typed or written message of a chat that is not private takes a star (409, ADR-076). */
+  'not_starrable',
   /** The invite stopped ringing before it was answered (410). */
   'invite_expired',
   /** The invite was already answered, declined, missed, or cancelled (409). */

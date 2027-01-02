@@ -909,7 +909,7 @@ export function savedAgentResolver(
   policy: EndpointPolicy,
   userFor: UserResolver = devUserResolver,
   shared?: SharedAgents,
-  /** The caller's display name, heard on their own agents' calls (ADR-042). */
+  /** The caller's display name: greets them (ADR-077), heard on their own agents' calls (ADR-042). */
   profileFor?: ProfileResolver,
   /** TRIAL_LANGUAGES (ADR-059): with `id`, an agent keeps an Indonesian voice on calls. */
   trialLanguages: readonly SpeakerLanguage[] = [],
@@ -932,11 +932,12 @@ export function savedAgentResolver(
         ? parseConnectorEndpoint(record.endpoint_url)
         : undefined;
     const { resumeRef, openingTurn, openingLine } = extras;
+    const callerName = profileNameOf(profileFor, request);
     // Account words are the owner's own: a team member on a shared agent gets the agent's list.
     const account =
       ownerId === userId
         ? {
-            ...ownerNameOf(profileFor, request),
+            ...(callerName !== undefined && { ownerName: callerName }),
             words: accountWords(await stores.agents.list(ownerId)),
           }
         : undefined;
@@ -946,6 +947,7 @@ export function savedAgentResolver(
       userId,
       agentId: record.id,
       agentName: record.name,
+      ...(callerName !== undefined && { callerName }),
       protocol: record.protocol,
       // A voice later dropped from the list falls back to the default rather than failing the call.
       // Deepgram is always configured, so it is the safe fallback here.
@@ -966,15 +968,14 @@ export function savedAgentResolver(
   };
 }
 
-function ownerNameOf(
+function profileNameOf(
   profileFor: ProfileResolver | undefined,
   request: FastifyRequest,
-): { ownerName?: string } {
+): string | undefined {
   try {
-    const name = profileFor?.(request).name;
-    return name === undefined ? {} : { ownerName: name };
+    return profileFor?.(request).name;
   } catch {
-    // A request without a signed-in profile (development) simply has no name to listen for.
-    return {};
+    // A request without a signed-in profile (development) simply has no name.
+    return undefined;
   }
 }

@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { BackHandler, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { twringApi } from '@/api';
 import { useAuth } from '@/auth';
@@ -112,15 +112,6 @@ export function FirstRun() {
     void demoLine.load(api, controller.signal);
     return () => controller.abort();
   }, []);
-
-  useEffect(() => {
-    if (path === undefined) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setPath(undefined);
-      return true;
-    });
-    return () => subscription.remove();
-  }, [path]);
 
   if (path === undefined) {
     return (

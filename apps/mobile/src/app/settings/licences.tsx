@@ -1,6 +1,7 @@
 import { FlatList, Platform, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BackSwipe } from '@/components/BackSwipe';
 import { goBack } from '@/components/Screen';
 import { IconButton } from '@/components/IconButton';
 import { bottomEdge } from '@/theme/edges';
@@ -33,40 +34,42 @@ export default function LicencesScreen() {
         },
       ]}
     >
-      <View style={styles.header}>
-        <IconButton icon="back" accessibilityLabel="Back" onPress={goBack} />
-        <Text
-          accessibilityRole="header"
-          style={[type.screenTitle, styles.title, { color: palette.textPrimary }]}
-        >
-          Open-source licences
-        </Text>
-      </View>
-      <FlatList
-        accessibilityRole="list"
-        data={LICENCES}
-        keyExtractor={(item) => `${item.name}@${item.version}`}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        initialNumToRender={20}
-        ListHeaderComponent={
-          <Text style={[type.body, styles.intro, { color: palette.textSecondary }]}>
-            Twring is built with the free software below. Each package keeps its own licence.
-          </Text>
-        }
-        renderItem={({ item }) => (
-          <View
-            accessible
-            accessibilityLabel={`${item.name} ${item.version}, ${item.license}`}
-            style={[styles.row, { borderColor: palette.border }]}
+      <BackSwipe action={goBack} custom={false}>
+        <View style={styles.header}>
+          <IconButton icon="back" accessibilityLabel="Back" onPress={goBack} />
+          <Text
+            accessibilityRole="header"
+            style={[type.screenTitle, styles.title, { color: palette.textPrimary }]}
           >
-            <Text style={[type.bodyEmphasis, { color: palette.textPrimary }]}>{item.name}</Text>
-            <Text style={[type.caption, { color: palette.textTertiary }]}>
-              {item.version} · {item.license}
+            Open-source licences
+          </Text>
+        </View>
+        <FlatList
+          accessibilityRole="list"
+          data={LICENCES}
+          keyExtractor={(item) => `${item.name}@${item.version}`}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.content}
+          initialNumToRender={20}
+          ListHeaderComponent={
+            <Text style={[type.body, styles.intro, { color: palette.textSecondary }]}>
+              Twring is built with the free software below. Each package keeps its own licence.
             </Text>
-          </View>
-        )}
-      />
+          }
+          renderItem={({ item }) => (
+            <View
+              accessible
+              accessibilityLabel={`${item.name} ${item.version}, ${item.license}`}
+              style={[styles.row, { borderColor: palette.border }]}
+            >
+              <Text style={[type.bodyEmphasis, { color: palette.textPrimary }]}>{item.name}</Text>
+              <Text style={[type.caption, { color: palette.textTertiary }]}>
+                {item.version} · {item.license}
+              </Text>
+            </View>
+          )}
+        />
+      </BackSwipe>
     </View>
   );
 }

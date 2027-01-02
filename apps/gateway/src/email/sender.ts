@@ -6,6 +6,8 @@ export interface OutgoingEmail {
   to: string;
   subject: string;
   text: string;
+  /** The same words as `text`, laid out. Fixed text only: nothing a person wrote goes in. */
+  html?: string;
   /** Where replies go. */
   replyTo?: string;
   /**

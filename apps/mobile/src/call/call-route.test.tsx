@@ -24,6 +24,9 @@ const t = vi.hoisted(() => ({
   back: [] as (() => boolean)[],
   start: vi.fn(() => Promise.resolve()),
   reset: vi.fn(),
+  plannedFor: [] as unknown[][],
+  planned: { state: { phase: 'off' }, model: undefined },
+  usedUp: { choices: [] as unknown[], seePlans: false, bought: false, ready: false },
   nav: {
     back: vi.fn(),
     replace: vi.fn(),
@@ -92,6 +95,8 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-reanimated', () => ({
   default: { View: 'Animated.View', Text: 'Animated.Text' },
   cancelAnimation: () => undefined,
+  Easing: { bezier: () => undefined },
+  LinearTransition: { duration: () => ({ easing: () => undefined }) },
   FadeIn: { duration: () => undefined },
   FadeInUp: { duration: () => undefined },
   useAnimatedStyle: () => ({}),
@@ -110,14 +115,13 @@ vi.mock('expo-router', () => ({
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('@/call/ai-caption', () => import('./ai-caption'));
 vi.mock('@/call/audio-routes', () => ({}));
-vi.mock('@/agents/labels', () => ({ callAgentLocation: () => undefined }));
 vi.mock('@/api', () => ({
   twringApi: () => ({ listAgents: () => Promise.resolve(t.agents) }),
 }));
 vi.mock('@/auth', () => ({ useAuth: () => ({ status: 'disabled' }) }));
 vi.mock('@/call/call-screen', () => import('./call-screen'));
 vi.mock('@/call/captions', () => ({}));
-vi.mock('@/call/labels', () => ({}));
+vi.mock('@/call/labels', () => import('./labels'));
 vi.mock('@/call/session', () => ({
   audioRoutes: {},
   audioRoutesWatched: true,
@@ -135,6 +139,9 @@ vi.mock('@/call/feedback-draft', () => ({
 vi.mock('@/call/portrait', () => ({}));
 vi.mock('@/call/wave', () => ({}));
 vi.mock('@/components/ApprovalCard', () => ({ ApprovalCard: 'ApprovalCard' }));
+vi.mock('@/components/call/WordsSwitch', () => ({ WordsSwitch: 'WordsSwitch' }));
+vi.mock('@/call/live-words', () => ({ useLiveWords: () => ({ on: true }) }));
+vi.mock('@/components/call/ReplyWords', () => ({ ReplyWords: 'ReplyWords' }));
 vi.mock('@/components/call/status-height', () => ({}));
 vi.mock('@/components/Avatar', () => ({ Avatar: 'Avatar' }));
 vi.mock('@/components/CallControl', () => ({ CallControl: 'CallControl' }));
@@ -146,11 +153,28 @@ vi.mock('@/components/call/CallFeedback', () => ({ CallFeedback: 'CallFeedback' 
 vi.mock('@/components/call/CallWork', () => ({ CallWork: 'CallWork' }));
 vi.mock('@/components/call/RouteMenu', () => ({ RouteMenu: 'RouteMenu' }));
 vi.mock('@/components/call/RingMeWhenDone', () => ({ RingMeWhenDone: 'RingMeWhenDone' }));
+vi.mock('@/call/planned-ring', () => import('./planned-ring'));
+vi.mock('@/call/use-planned-ring', () => ({
+  usePlannedRing: (...args: unknown[]) => {
+    t.plannedFor.push(args);
+    return t.planned;
+  },
+}));
+vi.mock('@/components/call/PlannedRingCard', () => ({
+  PLANNED_RING_WINDOW_MS: 1000,
+  PlannedRingCard: 'PlannedRingCard',
+}));
 vi.mock('@/components/call/TranscriptToChat', () => ({ TranscriptToChat: 'TranscriptToChat' }));
-vi.mock('@/components/ConnectionPill', () => ({ ConnectionPill: 'ConnectionPill' }));
+vi.mock('@/components/call/UsedUp', () => ({
+  UsedUpBuy: 'UsedUpBuy',
+  UsedUpChoices: 'UsedUpChoices',
+  useUsedUp: () => t.usedUp,
+}));
 vi.mock('@/platform/haptics', () => ({ playCallFeedback: () => undefined }));
 vi.mock('@/components/GhostButton', () => ({ GhostButton: 'GhostButton' }));
 vi.mock('@/components/NoticeLine', () => ({ NoticeLine: 'NoticeLine' }));
+vi.mock('@/components/call/HearingLine', () => ({ HearingLine: 'HearingLine' }));
+vi.mock('@/language/language', () => import('../language/language'));
 vi.mock('@/components/OfflineHelp', () => ({ OfflineHelp: 'OfflineHelp' }));
 vi.mock('@/components/PrimaryButton', () => ({ PrimaryButton: 'PrimaryButton' }));
 vi.mock('@/components/ReportSheet', () => ({ ReportSheet: 'ReportSheet' }));
@@ -165,7 +189,7 @@ vi.mock('@/onboarding/state', () => ({
 }));
 vi.mock('@/platform/ring', () => ({ ringPlatform: { setShowWhenLocked: () => undefined } }));
 vi.mock('@/platform/shortcuts', () => ({}));
-vi.mock('@/theme/call-visuals', () => ({}));
+vi.mock('@/theme/fonts', () => ({ font: {} }));
 vi.mock('@/theme/tokens', () => {
   const of = (value: unknown) =>
     new Proxy({}, { get: (_, key) => (typeof key === 'symbol' ? undefined : value) });
@@ -242,6 +266,7 @@ beforeEach(() => {
   t.focused = true;
   t.agents = [];
   t.back = [];
+  t.planned = { state: { phase: 'off' }, model: undefined };
 });
 afterEach(unmount);
 
@@ -344,6 +369,92 @@ describe('leaving', () => {
     render();
     expect(t.nav.replace.mock.calls).toEqual([['/']]);
     expect(t.nav.back).not.toHaveBeenCalled();
+  });
+});
+
+describe('a call ended with no calling time left', () => {
+  const REFUSED = {
+    call: {
+      status: 'FAILED',
+      error: { code: 'MINUTES_USED_UP', message: 'No minutes.', retryable: false },
+    },
+  } as const;
+  const styled = (e: ReactElement<Props>) => JSON.stringify(e.props.style ?? null);
+  /** The finished screen as drawn, with what there is to buy. */
+  const finished = (usedUp: Partial<typeof t.usedUp>) => {
+    t.usedUp = { choices: [], seePlans: false, bought: false, ready: false, ...usedUp };
+    show({ ...REFUSED, target: INDO });
+    render();
+    const piece = tree.find((e) => typeof e.type === 'function' && 'onLeaveRef' in e.props);
+    const drawn = elements((piece?.type as (props: Props) => ReactNode)(piece!.props));
+    const heading = drawn.find((e) => e.props.accessibilityRole === 'header');
+    return {
+      wave: drawn.some((e) => e.props.onLayout !== undefined),
+      heading: heading?.props.children,
+      headingStyle: heading === undefined ? '' : styled(heading),
+    };
+  };
+
+  it('looks as it always did with nothing to buy, and gives the wave up only for choices', () => {
+    const before = finished({});
+    expect(before).toMatchObject({ wave: true, heading: 'No calling time left' });
+    expect(before.headingStyle).not.toContain('marginTop');
+    unmount();
+    const offers = finished({ choices: [{}] });
+    expect(offers).toMatchObject({ wave: false, heading: 'No calling time left' });
+    expect(offers.headingStyle).toContain('marginTop');
+  });
+
+  it('says "All set" only once the minutes are there', () => {
+    expect(finished({ bought: true }).heading).toBe('Almost there');
+    unmount();
+    expect(finished({ bought: true, ready: true }).heading).toBe('All set');
+  });
+});
+
+describe('planning a ring after a call', () => {
+  const ENDED = { status: 'ENDED', callId: 'call_1' } as const;
+  const finished = (phase: string, view: Partial<CallView> = {}) => {
+    t.planned = { state: { phase }, model: undefined };
+    t.plannedFor = [];
+    show({ call: ENDED, connectedAt: 0, finishedAt: 60_000, target: INDO, ...view });
+    render();
+    const piece = tree.find((e) => typeof e.type === 'function' && 'onLeaveRef' in e.props);
+    const drawn = elements((piece?.type as (props: Props) => ReactNode)(piece!.props));
+    return drawn.map((e) => e.type).filter((type) => typeof type === 'string');
+  };
+
+  it('asks for the called agent, with a second to answer', () => {
+    finished('loading');
+    expect(t.plannedFor).toEqual([[INDO.agentId, 1000]]);
+  });
+
+  it('puts the card above the rating, and only then drops the old button', () => {
+    const drawn = finished('ready');
+    expect(drawn.indexOf('PlannedRingCard')).toBeGreaterThan(drawn.indexOf('UsedUpChoices'));
+    expect(drawn.indexOf('PlannedRingCard')).toBeLessThan(drawn.indexOf('CallFeedback'));
+    expect(drawn).not.toContain('RingMeWhenDone');
+    expect(drawn).toContain('TranscriptToChat');
+  });
+
+  it('is the screen of before when the server has no planned rings', () => {
+    const drawn = finished('off');
+    expect(drawn).not.toContain('PlannedRingCard');
+    expect(drawn).toContain('RingMeWhenDone');
+  });
+
+  it('shows neither while it is not known which it will be', () => {
+    const drawn = finished('loading');
+    expect(drawn).not.toContain('PlannedRingCard');
+    expect(drawn).not.toContain('RingMeWhenDone');
+  });
+
+  it('asks nothing after a short call or the guide', () => {
+    finished('off', { finishedAt: 10_000 });
+    expect(t.plannedFor).toEqual([[undefined, 1000]]);
+    unmount();
+    finished('off', { target: { agentId: DEMO_AGENT_ID, name: 'Twring guide' } });
+    expect(t.plannedFor).toEqual([[undefined, 1000]]);
   });
 });
 

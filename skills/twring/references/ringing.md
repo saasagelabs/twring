@@ -82,6 +82,8 @@ Don't ring:
 - late at night or early morning unless they told you it's fine. Twring enforces their Do Not Disturb and quiet hours, but use judgment too;
 - to chat, to say hello or to confirm you're alive.
 
+A message can ring too: marked `soon` it rings once if they haven't seen it after a while, marked `urgent` it rings now. The same judgment applies, and most messages are neither. Don't also ring for it.
+
 ## When they decline
 
 Declining sends one of three quick replies, or a short typed note:

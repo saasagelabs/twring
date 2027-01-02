@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
+import { micProfileSchema } from '@twring/contracts';
 import { describe, expect, it } from 'vitest';
 
 // Our change to @livekit/react-native lives in one pnpm patch
@@ -33,6 +34,10 @@ const kotlin = readFileSync(
   join(root, 'android/src/main/java/com/livekit/reactnative/LiveKitReactNative.kt'),
   'utf8',
 );
+const mic = readFileSync(
+  join(root, 'android/src/main/java/com/livekit/reactnative/TwringMic.kt'),
+  'utf8',
+);
 const transport = readFileSync(
   join(import.meta.dirname, '../src/call/livekit-transport.ts'),
   'utf8',
@@ -58,7 +63,9 @@ describe('@livekit/react-native Android echo cancelling (patched)', () => {
   it('keeps the call audio attributes and the samples callback LiveKit relies on', () => {
     const body = setupAdmBody();
     expect(body).toContain('.setAudioAttributes(audioType.audioAttributes)');
-    expect(body).toContain('.setSamplesReadyCallback(audioRecordSamplesDispatcher)');
+    expect(body).toMatch(
+      /if \(levels\) TwringMicLevels\(audioRecordSamplesDispatcher\) else audioRecordSamplesDispatcher/,
+    );
   });
 
   it('rebuilds the audio module the same way after invalidate()', () => {
@@ -70,6 +77,33 @@ describe('@livekit/react-native Android echo cancelling (patched)', () => {
 
   it('still asks WebRTC for its own echo cancelling, so the agent never hears itself', () => {
     expect(transport).toMatch(/echoCancellation:\s*true/);
+  });
+});
+
+// Android also puts the phone's automatic gain on every voice call recording, and WebRTC leaves it
+// on. Decision record: ADR-075 in docs/DECISIONS.md.
+describe('@livekit/react-native Android microphone setup (patched)', () => {
+  it('opens the microphone as chosen and changes nothing by default', () => {
+    const body = setupAdmBody();
+    expect(body).toContain('.setAudioSource(mic.source)');
+    expect(body).toContain('.setAudioRecordStateCallback(TwringMicGain(context, mic))');
+    expect(mic).toContain('val DEFAULT = VOICE_CALL\n');
+    expect(mic).toContain('("vc_nogain", AudioSource.VOICE_COMMUNICATION, true)');
+    expect(mic).toContain('gain?.setEnabled(false)');
+    expect(transport).toMatch(/autoGainControl:\s*false/);
+  });
+
+  it('knows the same setups as the server', () => {
+    const keys = [...mic.matchAll(/^ {4}[A-Z_]+\("([a-z_]+)"/gm)].map((match) => match[1]);
+    expect(['default', ...keys]).toEqual(micProfileSchema.options);
+  });
+
+  it('reads test properties in the staging app only', () => {
+    const reader = mic.slice(mic.indexOf('fun stagingProperty('));
+    const gate = reader.indexOf('if (!context.packageName.endsWith(".staging")) return null');
+    expect(gate).toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(reader.indexOf('android.os.SystemProperties'));
+    expect(`${kotlin}${mic}`.match(/SystemProperties/g)).toHaveLength(1);
   });
 });
 

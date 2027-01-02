@@ -1,9 +1,11 @@
 import { isActive } from '@twring/contracts';
+import Constants from 'expo-constants';
 import { useSyncExternalStore } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { apiAuth, setBeforeSignOut } from '@/auth';
 import { twringApi } from '@/api';
+import { appVersionLabel } from '@/api/app-version';
 import { mobileEnv } from '@/config/env';
 import { activeServerUrl, onActiveServerChanged, useActiveServer } from '@/servers/active';
 import { profileStore } from '../servers/profiles';
@@ -13,7 +15,11 @@ import {
   reportInterruptionReactivateFailed,
   reportInterruptionUnrecovered,
 } from '@/observability/sentry';
-import { audioRoutePlatform, callInterruptionPlatform } from '@/platform/audio-route';
+import {
+  audioRoutePlatform,
+  callInterruptionPlatform,
+  rememberMicProfile,
+} from '@/platform/audio-route';
 import { deviceFacts } from '@/platform/device-facts';
 import {
   callBackgroundService,
@@ -57,12 +63,14 @@ export function callController(): CallController | undefined {
     api: createCallApi({
       baseUrl: activeServerUrl(),
       requireSecureMedia: env.CORD_ENV !== 'development',
+      appVersion: appVersionLabel(Constants.expoConfig, Platform.OS),
       ...(auth && { auth }),
       rejectRedirects: profileStore.active().kind === 'selfhost',
     }),
     approvalApi: twringApi()!,
     createTransport: () => new LiveKitCallTransport(),
     rememberMedia: (url) => rememberLiveKitUrl(activeServerUrl(), url),
+    rememberMicProfile,
     microphone: microphonePermission,
     background: callBackgroundService,
     timers: systemTimers,

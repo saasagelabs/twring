@@ -98,7 +98,7 @@ describe('SqliteThreadStore', () => {
         status: 'pending',
         expires_at: '2026-10-13T10:10:00.000Z',
       });
-      expect(await store.expirePendingApprovals()).toBe(1);
+      expect(await store.expirePendingCards()).toBe(1);
       expect(await store.findMessageById('a', agent, second.id)).toMatchObject({
         status: 'expired',
       });

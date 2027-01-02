@@ -28,9 +28,13 @@ const mocks = vi.hoisted(() => {
     chat,
     consent,
     phoneOnline: true,
+    loadError: undefined as undefined | { message: string; retryable: boolean; network?: boolean },
+    platform: { OS: 'android' },
     tasks: [] as unknown[],
+    commands: [{ name: 'help', description: 'Show help' }],
     draft: '',
     setDraft: vi.fn(),
+    dismissKeyboard: vi.fn(),
     effects: [] as (() => unknown)[],
     focusEffects: [] as (() => unknown)[],
     call,
@@ -74,10 +78,10 @@ vi.mock('react-native', () => ({
     announceForAccessibilityWithOptions: vi.fn(),
     announceForAccessibility: vi.fn(),
   },
-  BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   Alert: { alert: vi.fn() },
   FlatList: 'FlatList',
-  Keyboard: { dismiss: vi.fn() },
+  Keyboard: { dismiss: mocks.dismissKeyboard },
+  Platform: mocks.platform,
   Share: { share: vi.fn() },
   Pressable: 'Pressable',
   Text: 'Text',
@@ -102,8 +106,13 @@ vi.mock('expo-router', () => ({
   useLocalSearchParams: () => mocks.params,
   useFocusEffect: (run: () => unknown) => void mocks.focusEffects.push(run),
 }));
+vi.mock('@/agents/agent-cache', () => ({ savedAgents: {} }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn() }));
-vi.mock('expo-haptics', () => ({ selectionAsync: vi.fn(() => Promise.resolve()) }));
+vi.mock('expo-haptics', () => ({
+  selectionAsync: vi.fn(() => Promise.resolve()),
+  notificationAsync: vi.fn(() => Promise.resolve()),
+  NotificationFeedbackType: { Error: 'error' },
+}));
 vi.mock('expo-file-system', () => ({
   File: class {
     constructor(private uri: string) {}
@@ -118,6 +127,8 @@ vi.mock('@/agents/labels', () => ({
 }));
 vi.mock('@/net/load-notices', () => import('../net/load-notices'));
 vi.mock('@/hooks/useTopInset', () => ({ useTopInset: () => 0 }));
+vi.mock('@/threads/chat-store', () => import('./chat-store'));
+vi.mock('@/text/reveal', () => import('../text/reveal'));
 vi.mock('@/threads/chat-nav', () => import('./chat-nav'));
 vi.mock('@/threads/notices', () => import('./notices'));
 vi.mock('@/net/usePhoneOnline', () => ({
@@ -127,7 +138,7 @@ vi.mock('@/net/usePhoneOnline', () => ({
 vi.mock('@/agents/ai-app', () => ({
   aiAppEmptyChat: () => '',
   canCall: () => true,
-  isAiApp: () => false,
+  isAiApp: (agent?: { protocol?: string }) => agent?.protocol === 'mcp-app',
   showComputerCallHint: () => false,
 }));
 vi.mock('@/threads/auto-listen', () => ({ autoListenTarget: () => undefined }));
@@ -151,6 +162,8 @@ for (const [path, name] of [
   ['chat/Bubble', 'Bubble'],
   ['chat/ApprovalSheet', 'ApprovalSheet'],
   ['chat/ChatApproval', 'ChatApproval'],
+  ['chat/ChatChoice', 'ChatChoice'],
+  ['chat/CommandMenu', 'CommandMenu'],
   ['chat/CallCard', 'CallCard'],
   ['chat/CallTasks', 'CallTasks'],
   ['chat/CallTranscript', 'CallTranscript'],
@@ -179,7 +192,13 @@ vi.mock('@/components/chat/StatusLine', () => ({
   StatusLine: 'StatusLine',
   STATUS_LINE_ROOM: 48,
 }));
-vi.mock('@/components/ReportSheet', () => ({ ReportSheet: () => null }));
+vi.mock('@/components/BackSwipe', () => ({
+  SwipeArea: 'SwipeArea',
+  useBackAction: () => ({ native: false, js: true, skipEdge: 32, run: vi.fn() }),
+}));
+vi.mock('@/components/ReportSheet', () => ({ ReportSheet: 'ReportSheet' }));
+vi.mock('@/components/chat/SelectTextScreen', () => ({ SelectTextScreen: 'SelectTextScreen' }));
+vi.mock('@/components/chat/after-sheet', () => import('../components/chat/after-sheet'));
 vi.mock('@/components/chat/MessageActions', () => ({
   MessageActionSheet: 'MessageActionSheet',
   ReplyBar: 'ReplyBar',
@@ -192,9 +211,9 @@ vi.mock('@/components/chat/PrivateChat', () => ({
   PrivateBanner: 'PrivateBanner',
   VoiceNoteWarning: 'VoiceNoteWarning',
 }));
-vi.mock('@/components/chat/status-line', () => ({
+vi.mock('@/components/chat/status-line', async () => ({
   statusLineContent: (input: unknown) => input,
-  latestOwn: () => undefined,
+  latestOwn: (await import('../components/chat/status-line')).latestOwn,
 }));
 vi.mock('@/e2e/private-state', () => import('../e2e/private-state'));
 vi.mock('@/e2e/devices', () => import('../e2e/devices'));
@@ -208,7 +227,7 @@ vi.mock('@/hooks/useResource', () => ({
   useResource: () => ({
     data: mocks.agent,
     loading: false,
-    error: undefined,
+    error: mocks.loadError,
     reload: () => undefined,
   }),
 }));
@@ -221,6 +240,7 @@ vi.mock('@/threads/chats', () => ({
   chatController: () => undefined,
   useChat: () => mocks.chat,
   useAgentTasks: () => mocks.tasks,
+  useAgentCommands: () => mocks.commands,
   useDraft: () => [mocks.draft, mocks.setDraft],
 }));
 vi.mock('@/threads/scroll-state', () => ({
@@ -238,6 +258,8 @@ vi.mock('@/threads/presentation', async () => ({
   messageStatus: () => '',
 }));
 vi.mock('@/threads/tasks', () => import('./tasks'));
+vi.mock('@/threads/after-call', () => import('./after-call'));
+vi.mock('@/components/chat/FromTwringCard', () => ({ FromTwringCard: 'FromTwringCard' }));
 vi.mock('@/threads/message-actions', () => import('./message-actions'));
 vi.mock('@/threads/outbox', () => import('./outbox'));
 
@@ -280,6 +302,8 @@ function setChat(input: { private: boolean; messages: ThreadMessage[]; opened?: 
     privateRemoved: false,
     undelivered: new Set<string>(),
     filesAvailable: true,
+    starsAvailable: !input.private,
+    setStar: vi.fn(() => Promise.resolve()),
     send: vi.fn(),
     sendFiles: vi.fn(),
     sendVoice: vi.fn(),
@@ -290,6 +314,7 @@ function setChat(input: { private: boolean; messages: ThreadMessage[]; opened?: 
     loadUntil: vi.fn(() => Promise.resolve('found')),
     deleteMessage: vi.fn(),
     decideApproval: vi.fn(),
+    answerChoice: vi.fn(),
   };
 }
 function render() {
@@ -320,6 +345,7 @@ beforeEach(() => {
   mocks.state = [];
   mocks.deleted = [];
   mocks.phoneOnline = true;
+  mocks.loadError = undefined;
   mocks.tasks = [];
   mocks.call = undefined;
   mocks.draft = '';
@@ -365,6 +391,16 @@ describe("the header follows the phone's own network", () => {
     expect(of(all, 'Avatar')[0].props.online).toBeUndefined();
     expect(of(all, 'CallButton')[0].props.disabled).toBe(true);
   });
+
+  it('says why an empty chat is empty with no internet, and stays quiet over messages', () => {
+    mocks.phoneOnline = false;
+    mocks.loadError = { message: "Can't connect right now", retryable: true, network: true };
+    expect(of(render().all, 'ErrorNotice')).toHaveLength(1);
+
+    mocks.state = [];
+    setChat({ private: false, messages: [agentText('m1', 1, 'hello')] });
+    expect(of(render().all, 'ErrorNotice')).toHaveLength(0);
+  });
 });
 
 describe('an ordinary chat (flag on or off) is unchanged', () => {
@@ -382,13 +418,108 @@ describe('an ordinary chat (flag on or off) is unchanged', () => {
     expect(JSON.stringify(all)).not.toContain('Private');
   });
 
-  it('renders the messages as before, with Listen on the agent reply', () => {
+  it('renders the messages as before, with the player ready under the agent reply', () => {
     const { items } = render();
     expect(of(items, 'Bubble').map((b) => [b.props.text, b.props.sender, b.props.muted])).toEqual([
       ['hi there', 'Hermes', undefined],
       ['hello', 'You', undefined],
     ]);
     expect(of(items, 'ListenButton').map((b) => b.props.messageId)).toEqual(['m2']);
+  });
+
+  const act = (id: string, action: string) => {
+    const bubble = of(render().items, 'Bubble').find((b) => b.props.text === id)!;
+    (bubble.props.onAction as (name: string) => void)(action);
+  };
+  const choose = (action: string) => {
+    const bubble = of(render().items, 'Bubble').find((b) => b.props.text === 'hi there')!;
+    (bubble.props.onLongPress as () => void)();
+    const sheet = of(render().all, 'MessageActionSheet')[0];
+    (sheet.props.onChoose as (name: string) => void)(action);
+    return sheet.props.onDismiss as () => void;
+  };
+  const player = () => of(render().items, 'ListenButton')[0].props.playRequest;
+
+  it('Twring’s message after a call is a card, never the person’s own bubble', () => {
+    const asked = (status: string): ThreadMessage =>
+      ({
+        ...userText('t1', 1, 'From Twring, after your call. Still to do:\n- Call the bank'),
+        auto: 'after_call',
+        status,
+      }) as ThreadMessage;
+    setChat({ private: false, messages: [asked('answered'), agentText('m2', 2, 'Done.')] });
+    const { items } = render();
+    const card = of(items, 'FromTwringCard')[0];
+    expect(card.props).toMatchObject({ name: 'Hermes' });
+    expect((card.props.actions as { name: string }[]).map((a) => a.name)).toEqual([
+      'copy',
+      'delete',
+    ]);
+    expect(of(items, 'Bubble').map((b) => b.props.own)).toEqual([false]);
+
+    mocks.state = [];
+    setChat({ private: false, messages: [asked('interrupted')] });
+    const again = of(render().items, 'Notice').find((n) => n.props.action === 'Ask again');
+    expect(again?.props.text).toContain('Interrupted');
+  });
+
+  it('Listen in the menu starts the player under that message, each time it is chosen', () => {
+    expect(player()).toBeUndefined();
+    act('hi there', 'listen');
+    expect(player()).toBe(1);
+    act('hi there', 'listen');
+    expect(player()).toBe(2);
+    act('hello', 'listen');
+    expect(player()).toBe(2);
+  });
+
+  it('Select text and Report open at once on Android', () => {
+    choose('select');
+    expect(of(render().all, 'SelectTextScreen')[0].props.text).toBe('hi there');
+    choose('report');
+    expect(of(render().all, 'ReportSheet')[0].props.target).toMatchObject({ messageId: 'm2' });
+  });
+
+  it('on an iPhone they wait until the menu is gone; from a screen reader they do not', () => {
+    mocks.platform.OS = 'ios';
+    try {
+      const gone = choose('select');
+      const shown = () => of(render().all, 'SelectTextScreen')[0].props.text;
+      expect(of(render().all, 'MessageActionSheet')[0].props.target).toBeUndefined();
+      expect(shown()).toBeUndefined();
+      gone();
+      expect(shown()).toBe('hi there');
+      act('hello', 'select');
+      expect(shown()).toBe('hello');
+      const reportGone = choose('report');
+      expect(of(render().all, 'ReportSheet')[0].props.target).toBeUndefined();
+      reportGone();
+      expect(of(render().all, 'ReportSheet')[0].props.target).toMatchObject({ messageId: 'm2' });
+    } finally {
+      mocks.platform.OS = 'android';
+    }
+  });
+
+  it('Star goes to the server and a refusal is said plainly', async () => {
+    const { Alert } = await import('react-native');
+    act('hi there', 'star');
+    expect(mocks.chat.setStar).toHaveBeenCalledWith('m2', true);
+    mocks.chat.setStar = vi.fn(() => Promise.reject(new Error('no')));
+    act('hi there', 'star');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(Alert.alert).toHaveBeenLastCalledWith("Couldn't star this message", expect.any(String));
+  });
+
+  it('shows a star only where the server keeps them', () => {
+    const starred = { ...agentText('m2', 2, 'hi there'), starred: true } as ThreadMessage;
+    setChat({ private: false, messages: [starred] });
+    const bubble = () => of(render().items, 'Bubble')[0].props;
+    expect(bubble().starred).toBe(true);
+    expect(bubble().actions).toContainEqual({ name: 'unstar', label: 'Unstar' });
+    mocks.chat.starsAvailable = false;
+    expect(bubble().starred).toBe(false);
+    expect(JSON.stringify(bubble().actions)).not.toContain('star');
   });
 
   it('sends a voice note at once, with no warning', () => {
@@ -882,6 +1013,24 @@ describe('the work list', () => {
     expect(sheet(render().all).view).toBeUndefined();
   });
 
+  it('shows work from the moment the agent has the message; an AI app only reads it later', () => {
+    const line = () =>
+      of(render().all, 'StatusLine')[0].props as {
+        content: { working: boolean };
+        onStop: () => void;
+      };
+    const sent = { ...userText('m1', 1, 'hi'), status: 'sent' } as ThreadMessage;
+    setChat({ private: false, messages: [sent] });
+    expect(line().content.working).toBe(true);
+    line().onStop();
+    expect(mocks.chat.stop).toHaveBeenCalledWith('m1');
+    setChat({ private: false, messages: [userText('m1', 1, 'hi')] });
+    expect(line().content.working).toBe(false);
+    mocks.agent = { ...mocks.agent, protocol: 'mcp-app' };
+    setChat({ private: false, messages: [sent] });
+    expect(line().content.working).toBe(false);
+  });
+
   it('names the running answer, and Stop uses the existing stop', () => {
     (mocks.chat.state as Record<string, unknown>).progress = { messageId: 'm1', text: '' };
     const props = sheet(render().all);
@@ -921,7 +1070,7 @@ describe('the work list', () => {
       await runEffects();
       render();
       await runEffects();
-      expect(announce).toHaveBeenLastCalledWith('Showing the message you searched for');
+      expect(announce).toHaveBeenLastCalledWith('Showing the message you chose');
       sheet(render().all).onOpen(task({ source: { kind: 'message', message_id: 'm1' } }));
       await vi.advanceTimersByTimeAsync(0);
       render();
@@ -1011,5 +1160,52 @@ describe('a long request (ADR-065)', () => {
     expect(asking()).toBe(true);
     setChat({ private: false, messages: [card({ status: 'allowed', detail_chars: undefined })] });
     expect(asking()).toBe(false);
+  });
+});
+
+describe('a question and the commands (ADR-074)', () => {
+  const question = (status: string): ThreadMessage =>
+    ({
+      ...base,
+      id: 'm1',
+      seq: 1,
+      rev: 1,
+      kind: 'choice',
+      question: 'Which city?',
+      options: [],
+      status,
+    }) as unknown as ThreadMessage;
+
+  it('a tap answers that card, and the status line waits only while it does', () => {
+    setChat({ private: false, messages: [question('pending')] });
+    const { all, items } = render();
+    (of(items, 'ChatChoice')[0].props.onAnswer as (a: unknown) => void)({ option_ids: ['a'] });
+    expect(mocks.chat.answerChoice).toHaveBeenCalledExactlyOnceWith('m1', { option_ids: ['a'] });
+    expect(of(all, 'StatusLine')[0].props.content).toMatchObject({ questioning: true });
+    setChat({ private: false, messages: [question('answered')] });
+    expect(of(render().all, 'StatusLine')[0].props.content).toMatchObject({ questioning: false });
+  });
+
+  it.each([
+    ['', 'pending', 1],
+    ['half a thought', 'pending', 0],
+    ['', 'answered', 0],
+  ])('typed %j, question %s: the keyboard closes %i times', (draft, status, times) => {
+    mocks.draft = draft;
+    setChat({ private: false, messages: [question(status)] });
+    render();
+    mocks.dismissKeyboard.mockClear();
+    for (const run of mocks.effects) run();
+    expect(mocks.dismissKeyboard).toHaveBeenCalledTimes(times);
+  });
+
+  it('a command fills the message box and sends nothing; a private chat has no menu', () => {
+    setChat({ private: false, messages: [] });
+    const menu = of(render().all, 'CommandMenu')[0];
+    (menu.props.onPick as (text: string) => void)('/help ');
+    expect(mocks.setDraft).toHaveBeenLastCalledWith('/help ');
+    expect(mocks.chat.send).not.toHaveBeenCalled();
+    setChat({ private: true, messages: [] });
+    expect(of(render().all, 'CommandMenu')).toEqual([]);
   });
 });

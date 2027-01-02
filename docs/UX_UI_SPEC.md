@@ -110,6 +110,19 @@ Primary empty-state CTA: `Connect Agent`.
 
 ## 6. Connect Agent wizard
 
+### The first agent (ADR-082, ADR-083)
+
+- The app asks which agent the person uses, by name. No tech words.
+- Claude Code and Hermes get one short line to type, on its own two rows: "Set up Twring: read" and
+  `twring.com/go/XXXX-XXXX`. "Email it to me" and "Copy" sit under it. The server names the agents
+  that get it (`go_agents`); every other agent, and every server without the page, gets the long
+  message to paste.
+- On the join page, a computer shows a QR code that opens `twring.com/join/#app` on the phone, and
+  "Email me the link instead" when the server offers it. "Can't scan it?" keeps the store links one
+  tap away. A phone goes straight to its own store button.
+
+### An agent with an address
+
 Suggested steps:
 
 1. identity/name;
@@ -161,7 +174,7 @@ Never echo the saved secret.
              On your computer · Online
 
 SETTINGS       Voice · Words to recognise · Connection
-CALLS          Call history (last five calls)
+CALLS          Planned call · Call history (last five calls)
 CONVERSATION   Start a new conversation · Clear chat
 ADVANCED       Connection details  >   · Delete agent
 ```
@@ -172,6 +185,8 @@ ADVANCED       Connection details  >   · Delete agent
   instead).
 - Short values sit on the right of their row. Nothing unfolds in place: "Connection details" opens
   its own page (connection method, address, model, key, Edit connection).
+- "Planned call" shows only while a ring is planned with this agent: its day and time. A tap opens the
+  sheet with Change and Cancel (section 16).
 - Errors show at the top of the content, never between rows.
 
 Do not turn this into a dense dashboard.
@@ -195,32 +210,46 @@ A fake telephone ring sound is optional and should only be added after testing; 
 Keep the surface calm. Portrait, like a phone call; every band keeps its height:
 
 ```text
-   v        ● Connected
+   < Back                    [words]
 
           ( agent picture )      ring = state: cyan listening, white speaking,
             Claude Code           grey working, amber reconnecting
-          On your computer
+          AI voice · 3:14
 
-            Working…             status, detail line (reserved), clock
+            Working…             status, detail line (reserved)
         Running the tests
-              03:14
 
-     [one visualizer: whoever has the floor]
+     [one waveform: whoever has the floor, in their colour]
 
-   CLAUDE CODE   last 4 lines of what you have heard
-   YOU           last 2 lines of what you said
+      “What did the tests say?”   one place for words, 4 lines
 
      Mute      ( End )      Audio
-            Mic is on
 ```
 
-End is bottom centre and larger than Mute and Audio. Mute and Audio appear once. "Say something"
-shows only while Twring is listening; otherwise the line says the mic is on (or muted, or waiting
-for audio). Transcript opens as a sheet rather than dominating by default.
+The name is there once, and nothing says that all is well: no "Connected", "Mic is on" or where the
+agent runs (owner, 29 December 2026). No small spaced capitals. "AI voice" stays: the person must be
+told they talk to an AI. The one place for words shows the reply while there is one, otherwise what
+the caller last said, in quotes and a quieter colour. The globe of section 11 is not used here.
 
-The reply band shows only what the caller has heard, in step with the voice (ADR-050): it rolls up
+End is bottom centre and larger than Mute and Audio. Mute and Audio appear once. A line under them
+appears only for a problem: "Waiting for audio…" when no sound from the phone arrives, or a sound
+output that could not be used. Muted and reconnecting are said by the status. Transcript opens as a sheet rather than dominating by default.
+
+The reply shows only what the caller has heard, in step with the voice (ADR-050): it rolls up
 as the agent speaks and shows the last 4 lines. When the caller talks over the reply, or the reply
 has played out, it shows the whole reply.
+
+New letters fade in from Twring blue and settle in the colour of the text, at an even pace, here and
+in the chat. With reduced motion they are simply there. The icon opposite Back turns the words of
+the call off and on: off means no words at all, the agent's or the caller's. They are on by default,
+the phone keeps the choice, and the chat is not affected (owner, 29 December 2026).
+
+A word that is on screen never moves to another line and is never written twice, however long the
+answer is and also when it ends: the last words come at reading pace, not all at once.
+
+The ring screen shows who calls: the picture, the name once, "Twring call, AI voice", the reason and
+how long it still rings. No wave behind the name and no small spaced capitals (owner, 29 December
+2026).
 
 ## 11. Voice visualization
 
@@ -231,6 +260,10 @@ States must visually differ:
 - agent working → quiet progress state, not a fake waveform;
 - agent speaking → output-audio-driven waveform;
 - reconnecting → explicit reconnect state.
+
+Outside a call, a small turning globe of dots stands beside "Working": in the chat's status line and
+on an agent's row in Agents. It is there only while the agent is really working, and stands still
+with reduced motion.
 
 ## 12. Agent activity
 
@@ -271,6 +304,9 @@ is no tab, setting or notification for it, and private chats never show it.
   stop are left out, because the message box is off.
 - **Call card**: "Written down on this call" with that call's tasks, each with its state in words. A
   tap opens the same actions.
+- **From Twring** (ADR-084): when Twring gives the agent the jobs a call left open, the chat shows a small
+  card like the call card, with the Twring mark: "From Twring" and "Asked Hermes to start your job" ("your
+  3 jobs"). Never a bubble: neither the person nor the agent wrote it. A long press offers Copy and Delete.
 - The agent's words are plain text everywhere, never markdown or links.
 
 ## 13. Approval
@@ -287,6 +323,41 @@ Send the prepared message to John?
 
 V1 should favor explicit tap approval over loosely interpreted voice approval for consequential actions.
 
+### A question with fixed answers (ADR-074)
+
+A card in the chat with the question, its answers and the time left, in the approval card's style.
+
+- One tap on an answer sends it. When several may be picked, a tap marks one and Send sends them.
+- "Something else", where the agent allows it, opens a field in the card. The message box works too, and
+  the card says so: "Or type your answer below."
+- When it is over the card keeps the question and says how it ended: "You answered: Pune", "This question has
+  ended. You can still type your answer.", "This question was closed without an answer.", or "Answered." when the agent
+  got it elsewhere and does not say what it was. Nothing is left to tap.
+- No connection: "Couldn't send. Try again." An answer is never sent later by itself.
+
+### The message menu and stars (ADR-076)
+
+A long press on a message opens its menu, one row with a small icon for each choice: Reply, Copy, Select text, Listen,
+Star (or Unstar), Share, Delete, Report. A choice that does not apply is left out. A screen reader has the same choices
+as actions on the message.
+
+- **Select text** shows the message alone on a black screen, larger, as readable text without its markdown marks. "Press
+  and hold a word, then drag to choose." "Copy all" says "Copied" for a moment. It fades in; with reduced motion it is
+  simply there.
+- **Listen** reads an agent's reply aloud. Nothing stands under a message until it is chosen: then the small player with
+  Stop, or the reason it could not play with "Try again" and "Close". Chosen again while it plays, it plays on.
+- **Star** puts a small filled star beside the time, in the accent colour (in the bubble's quiet ink on the person's own
+  messages). It shows at once and is undone with "Couldn't star this message" if the server refuses.
+- **Starred** on the agent's page, after Photos and files, lists them, the newest star first: who said it, when, and up
+  to three lines. A tap opens the chat at that message; the star at the end of the row, or a long press, unstars. Empty:
+  "No starred messages yet." and "Press and hold a message in the chat, then tap Star."
+- A private chat has no stars and no Starred row.
+
+### Commands after "/"
+
+Typing "/" shows the agent's own commands over the message box, narrowed as the person types. A tap puts the
+command in the box with a space after it and sends nothing. No list, a private chat or a call: no menu.
+
 ## 14. Interruption UX
 
 When user starts speaking during agent speech:
@@ -296,6 +367,15 @@ When user starts speaking during agent speech:
 - no unnecessary “Cancelling…” state unless an actual cancellable operation matters to the user.
 
 It should feel normal, not like issuing a system command.
+
+### When the call changes language by itself (ADR-069)
+
+One quiet line over the words: "Hearing you in Tamil. Not right?" It stays while the call is in that language, gives
+way to a notice, and is said aloud once. A tap anywhere on it takes it away at once and the call goes on in English.
+Its place is always kept, so nothing on the screen moves. It is not drawn while the agent asks for an OK, and in a
+language whose spoken answers do not count that card says "Tap Allow or Deny" instead of "Say yes or no, or tap".
+
+The language screen lists the languages in alphabetical order of their own names, other letters after the Latin ones.
 
 ## 15. Reconnecting
 
@@ -347,6 +427,25 @@ The transcripts switch is the `call_transcripts` ring setting (ADR-050): on, eve
 transcript goes on its card in the agent's chat. The app can also send the call just
 ended, while the gateway still holds it (10 minutes). Not shown for private chats.
 
+### Ring me tomorrow (ADR-081)
+
+After a good call the agent can ring back once, at a time the person picks. The offer:
+
+> Want a call tomorrow?
+> {name} will ring you with something useful.
+
+- "Ring me tomorrow, 9:00 AM" plans it with one tap. Between midnight and 5 in the morning it asks "Want a call this
+  morning?" and offers today. "Another time" opens the sheet. "When it's done" is the
+  switch of today, "Ring me when it's done".
+- Once planned it reads "Tomorrow, 9:00 AM" and "{name} will ring you. Keep its computer on.", with Change and Cancel.
+- The sheet asks "When should {name} ring?": six ready times, "Choose an exact time", and "If its computer is off then,
+  you get a message."
+- It shows only after a call that connected, lasted at least 30 seconds and ended normally: not after a call cut by the
+  daily limit, nor the demo, and only when the server says within 1 second that this agent can. Otherwise, and
+  on an older server, the screen shows today's switch.
+- When it does not ring, a missed call in the chat says why, such as "Could not ring as planned: its
+  computer was off."
+
 Do not auto-generate a separate Twring AI summary in V1 unless product scope explicitly adds it.
 
 ## 17. Call history
@@ -368,6 +467,8 @@ One header row (title and Twring lockup), then groups: account, calls (whether a
 this phone, Do not disturb, quiet hours, today's calling), language, AI apps, help, privacy and
 data, about.
 
+- "Ring me about an unread message after" (calls) opens a choice of 1, 2, 5, 10 or 30 minutes. It is for
+  messages an agent marks as needed soon (ADR-073). A server without the setting has no such row.
 - Short values (an email, a language, a version) sit on the right of the row; sentences sit under
   the label.
 - Account shows the username ("Choose one" until there is one) and the Twring ID, a code to give
@@ -400,6 +501,9 @@ No agents:
 No history:
 
 > No recent calls. Your calls and missed calls show up here.
+
+Under it, up to three agents to call. With none online: up to three dimmed faces, "Your agents are
+offline. Tap one to see what to do.", and a tap opens that agent's page.
 
 Under it, "Call an agent": up to three agents that can be called now, as faces side by side in the
 order of the Agents tab. A tap calls. With large text they are rows. A person with no agents gets

@@ -106,7 +106,7 @@ describe('turning on private chats for one computer agent', () => {
       api,
     });
     expect(res.status).toBe('failed');
-    expect(res.message).toMatch(/connection/i);
+    expect(res.message).toMatch(/internet/i);
   });
 
   it('says plainly that older messages stay as they are, with no jargon', () => {

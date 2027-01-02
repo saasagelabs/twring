@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   phoneSocketFrameSchema,
   sendMessageRequestSchema,
+  starredQuerySchema,
   threadMessageSchema,
   threadSocketFrameSchema,
 } from './threads';
@@ -100,4 +101,21 @@ it('validates phone socket frames and bounds progress', () => {
     threadSocketFrameSchema.safeParse({ type: 'thread.cleared', agent_id: common.agent_id })
       .success,
   ).toBe(true);
+});
+
+describe('stars', () => {
+  it('only a typed or written message carries one, and only as true', () => {
+    const text = { ...common, kind: 'agent_text', text: 'reply', cut: false, partial: false };
+    const notice = { ...common, kind: 'notice', code: 'new_session' };
+    expect(threadMessageSchema.parse({ ...text, starred: true })).toHaveProperty('starred', true);
+    expect(threadMessageSchema.parse(text)).not.toHaveProperty('starred');
+    expect(threadMessageSchema.safeParse({ ...text, starred: false }).success).toBe(false);
+    expect(threadMessageSchema.parse({ ...notice, starred: true })).not.toHaveProperty('starred');
+  });
+
+  it('a list page is 30 stars unless asked, and 50 at most', () => {
+    expect(starredQuerySchema.parse({})).toEqual({ limit: 30 });
+    expect(starredQuerySchema.parse({ limit: '50' })).toEqual({ limit: 50 });
+    expect(starredQuerySchema.safeParse({ limit: '51' }).success).toBe(false);
+  });
 });

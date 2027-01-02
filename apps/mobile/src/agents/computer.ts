@@ -113,6 +113,12 @@ export function timeLeft(expiresAt: string, now: number): string | undefined {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** The same for a screen reader: whole minutes, so it speaks once a minute and not every second. */
+export function spokenTimeLeft(expiresAt: string, now: number): string {
+  const minutes = Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / 60_000));
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+}
+
 export function validateComputerStep(state: ComputerState): string | undefined {
   switch (state.step) {
     case 'pair':

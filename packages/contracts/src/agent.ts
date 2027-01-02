@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
 import {
+  choiceOptionsSchema,
+  choiceQuestionSchema,
+  MAX_CHOICE_EXPIRES_IN_S,
+  MIN_CHOICE_EXPIRES_IN_S,
+} from './choices';
+import {
   fileIdSchema,
   fileMimeTypeSchema,
   MAX_FILE_NAME_CHARS,
@@ -132,6 +138,36 @@ export const agentEventSchema = z.discriminatedUnion('type', [
     decision: z.enum(['approve', 'deny']),
     by: z.enum(['owner', 'timeout', 'cancelled']),
   }),
+  /**
+   * A question with fixed answers (ADR-074). Only in a typed turn whose `user.turn` had `choices` in
+   * `app_features`; anywhere else Twring answers `choice.cancel`. The agent waits for the answer.
+   */
+  z.object({
+    type: z.literal('choice.required'),
+    ...base,
+    choice_id: id,
+    question: choiceQuestionSchema,
+    options: choiceOptionsSchema,
+    /** Several answers may be picked. */
+    multiple: z.boolean().optional(),
+    /** The person may answer in their own words. */
+    other: z.boolean().optional(),
+    /** How long the agent waits, in seconds. A value out of range counts as absent. */
+    expires_in_s: z
+      .number()
+      .int()
+      .min(MIN_CHOICE_EXPIRES_IN_S)
+      .max(MAX_CHOICE_EXPIRES_IN_S)
+      .optional()
+      .catch(undefined),
+  }),
+  /** The agent stopped waiting for this question, with or without an answer. */
+  z.object({
+    type: z.literal('choice.resolved'),
+    ...base,
+    choice_id: id,
+    outcome: z.enum(['answered', 'cancelled', 'expired']),
+  }),
   z.object({
     type: z.literal('error'),
     ...base,
@@ -168,6 +204,48 @@ export const agentEventSchema = z.discriminatedUnion('type', [
 export type AgentEvent = z.infer<typeof agentEventSchema>;
 export type AgentEventType = AgentEvent['type'];
 
+/**
+ * Why the agent failed a turn, as far as Twring may tell the owner (ADR-032 amendment). A closed
+ * list: only these values reach the phone or the voice, never an agent's own text.
+ */
+export const agentFailureReasonSchema = z.enum([
+  'sign_in_expired',
+  'usage_limit',
+  'agent_not_running',
+  'computer_offline',
+  'provider_error',
+]);
+export type AgentFailureReason = z.infer<typeof agentFailureReasonSchema>;
+
+/** Codes that mean the same from any agent. */
+const FAILURE_REASONS: ReadonlyMap<string, AgentFailureReason> = new Map([
+  ['agent_usage_limit', 'usage_limit'],
+  ['agent_provider_error', 'provider_error'],
+]);
+/** Codes whose reason speaks of "your computer": true only when the agent runs on the listener's. */
+const COMPUTER_FAILURE_REASONS: ReadonlyMap<string, AgentFailureReason> = new Map([
+  ['agent_signed_out', 'sign_in_expired'],
+  ['agent_unavailable', 'agent_not_running'],
+  ['agent_offline', 'computer_offline'],
+  ['connection_lost', 'computer_offline'],
+  ['connection_failed', 'computer_offline'],
+  ['not_connected', 'computer_offline'],
+]);
+
+/**
+ * The reason behind a stable failure code (an `error` event's or an adapter's). Undefined for any
+ * code that is unknown or could mean two things: then only "something went wrong" is true.
+ * `onComputer`: the agent runs on the listener's own computer (`cord-connector`, not one shared with
+ * them).
+ */
+export function agentFailureReason(
+  code: string | undefined,
+  onComputer: boolean,
+): AgentFailureReason | undefined {
+  if (code === undefined) return undefined;
+  return FAILURE_REASONS.get(code) ?? (onComputer ? COMPUTER_FAILURE_REASONS.get(code) : undefined);
+}
+
 /** A committed user turn, sent to the agent exactly once (AGENT_ADAPTER_SPEC §6). */
 export interface UserTurn {
   callId: string;
@@ -175,11 +253,17 @@ export interface UserTurn {
   turnId: string;
   role: 'user';
   text: string;
+  /**
+   * What Twring tells the agent with this turn, never the person's words (the work list, ADR-084).
+   * Only for agents behind a web address: an `openai-chat` one gets it as a system message, the
+   * others after the text.
+   */
+  note?: string;
   /** Absent means a spoken call turn. */
   surface?: 'call' | 'text';
   /** A command sent while another turn of this chat runs (ADR-065); typed turns only. */
   delivery?: 'control';
-  /** What the owner's app can show, for an agent that knows it too (`approval_detail`). */
+  /** What the owner's app can show, for an agent that knows it too (`approval_detail`, `choices`). */
   appFeatures?: string[];
   /** Files the owner attached (typed turns only), as signed links. */
   attachments?: TurnAttachment[];

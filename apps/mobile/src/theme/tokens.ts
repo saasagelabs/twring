@@ -37,6 +37,10 @@ export const type = {
   tabLabel: { fontFamily: font.bodyEmphasis, fontSize: 12 },
   body: { fontFamily: font.body, fontSize: 16, lineHeight: 22 },
   bodyEmphasis: { fontFamily: font.bodyEmphasis, fontSize: 16, lineHeight: 22 },
+  /** Who the call is with. */
+  callName: { fontFamily: font.title, fontSize: 28, letterSpacing: -0.6 },
+  /** What is being said on a call. */
+  callWords: { fontFamily: font.body, fontSize: 18, lineHeight: 26 },
   caption: { fontFamily: font.caption, fontSize: 13 },
   mono: { fontFamily: font.mono, fontSize: 13, letterSpacing: 0.5 },
   microLabel: { fontFamily: font.microLabel, fontSize: 11, letterSpacing: 1.4 },
@@ -144,6 +148,8 @@ export interface Palette {
   glassStrong: string;
   accentFade: string;
   accentRing: string;
+  /** Behind text a finger has selected. */
+  selection: string;
   warningRing: string;
   dangerTint: string;
   surfaceSunken: string;
@@ -208,6 +214,7 @@ const dark: Palette = {
   glassStrong: 'rgba(18,24,30,0.92)',
   accentFade: 'rgba(25,214,242,0.01)',
   accentRing: 'rgba(25,214,242,0.2)',
+  selection: 'rgba(25,214,242,0.35)',
   warningRing: 'rgba(255,181,71,0.2)',
   dangerTint: 'rgba(255,92,108,0.14)',
   surfaceSunken: '#141B22',

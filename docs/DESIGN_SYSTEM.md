@@ -195,7 +195,9 @@ Error component includes:
 - next action;
 - optional diagnostic reference.
 
-Avoid giant destructive visuals for recoverable conditions.
+Avoid giant destructive visuals for recoverable conditions: the notice is a calm dark card, never a red box. A lost or slow connection says so in plain words with no reference, and a list that is already on screen stays there under one small line.
+
+Calling time that runs out is not an error: the call ended, with when the time comes back and no reference.
 
 ## 13. Icons
 

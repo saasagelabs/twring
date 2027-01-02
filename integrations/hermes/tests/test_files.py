@@ -213,7 +213,7 @@ async def upload(handler, **options):
 @pytest.mark.parametrize(
     "name, size, code",
     [
-        ("report.docx", 1, "unsupported_file_type"),
+        ("report.pptx", 1, "unsupported_file_type"),
         ("noending", 1, "unsupported_file_type"),
         ("empty.pdf", 0, "empty_file"),
         ("big.pdf", twring_files.MAX_FILE_BYTES + 1, "file_too_large"),
@@ -253,8 +253,8 @@ def test_a_path_hermes_refuses_or_cannot_check_is_never_opened(tmp_path, allow_p
 
 
 def test_the_owner_reads_the_files_name_and_never_its_path():
-    line = "I could not send report.docx: Twring can send photos, PDFs and text files only."
-    for path in ("/home/me/secret/report.docx", "C:\\Users\\me\\report.docx", "report.docx"):
+    line = "I could not send report.pptx: Twring can send photos, PDFs, Word, Excel and text files only."
+    for path in ("/home/me/secret/report.pptx", "C:\\Users\\me\\report.pptx", "report.pptx"):
         assert not_sent_line(path, "unsupported_file_type") == line
     assert not_sent_line("a.pdf", "some_new_code") == "I could not send a.pdf: it did not reach Twring."
 
@@ -299,6 +299,35 @@ async def test_upload_refusals_keep_twrings_code_and_are_not_retried(status, cod
     assert len(asked) == 1
 
 
+async def test_the_owner_reads_twrings_own_reason_for_a_word_or_excel_file(tmp_path, allow_paths):
+    allow_paths(lambda path: path)
+    (tmp_path / "budget.xlsx").write_bytes(b"PK")
+    said = "This Excel file has macros,\n so it can't be sent."
+    types = []
+
+    def answer(request):
+        types.append(request.headers["content-type"])
+        return httpx.Response(415, json={"error": {"code": "unsupported_file_type", "message": said}})
+
+    async with client(answer) as c:
+        paths = [str(tmp_path / "budget.xlsx")]
+        _, missing = await upload_files(c, SERVER, TOKEN, paths, allowed=True, delivery=uuid.uuid4())
+        assert missing == ["I could not send budget.xlsx. This Excel file has macros, so it can't be sent."]
+        assert types == ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
+        # Off (the default): the file is never looked at, whatever its type.
+        allow_paths(lambda path: pytest.fail("looked at a file"))
+        assert await upload_files(c, SERVER, TOKEN, paths, allowed=False, delivery=uuid.uuid4()) == (
+            [], [twring_files.FILES_OFF_LINE])
+    assert len(types) == 1
+
+
+@pytest.mark.parametrize("message", [None, 5, "", " \n "])
+async def test_a_refusal_without_words_falls_back_to_ours(message):
+    with pytest.raises(FileRefused) as refused:
+        await upload(lambda r: httpx.Response(415, json={"error": {"code": "unsupported_file_type", "message": message}}))
+    assert refused.value.said is None
+
+
 async def test_an_upload_that_fails_twice_hangs_or_answers_nonsense_is_a_failed_file():
     import asyncio
 
@@ -318,15 +347,15 @@ async def test_an_upload_that_fails_twice_hangs_or_answers_nonsense_is_a_failed_
 
 async def test_one_bad_file_does_not_stop_the_others_and_each_has_its_own_client_id(tmp_path, allow_paths):
     allow_paths(lambda path: path)
-    for name in ("a.txt", "b.docx", "c.txt"):
+    for name in ("a.txt", "b.pptx", "c.txt"):
         (tmp_path / name).write_text(name)
     ids = []
     async with client(lambda request: ids.append(request.url.params["client_id"]) or stored()) as c:
         files, missing = await upload_files(
-            c, SERVER, TOKEN, [str(tmp_path / n) for n in ("a.txt", "b.docx", "c.txt")], allowed=True, delivery=uuid.uuid4()
+            c, SERVER, TOKEN, [str(tmp_path / n) for n in ("a.txt", "b.pptx", "c.txt")], allowed=True, delivery=uuid.uuid4()
         )
     assert [file.name for file in files] == ["a.txt", "c.txt"]
-    assert missing == ["I could not send b.docx: Twring can send photos, PDFs and text files only."]
+    assert missing == ["I could not send b.pptx: Twring can send photos, PDFs, Word, Excel and text files only."]
     assert len(set(ids)) == 2 and all(uuid.UUID(i) for i in ids)
 
 

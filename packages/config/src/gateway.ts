@@ -2,9 +2,12 @@ import {
   isTwringHttpsUrl,
   SERVICE_NOTICE_MAX_TEXT,
   serviceNoticeIdSchema,
+  SWITCH_LANGUAGES,
   TRIAL_LANGUAGES,
   twringEnvironmentSchema,
   type ServiceNotice,
+  micProfileSchema,
+  type MicProfile,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -13,6 +16,9 @@ import { parseEnv, type EnvSource } from './parse';
 
 export { ConfigError } from './parse';
 
+/** Agents that follow the short line when GO_LINK_AGENTS is unset: the ones it was tested with. */
+const DEFAULT_GO_LINK_AGENTS = 'claude-code,hermes';
+const goLinkAgentSchema = z.enum(['claude-code', 'codex', 'hermes', 'ai-app', 'other']);
 /** Env booleans are strings; accept only unambiguous spellings. */
 const envBoolean = z.enum(['true', 'false', '1', '0']).transform((v) => v === 'true' || v === '1');
 
@@ -349,6 +355,19 @@ export const gatewayEnvSchema = z
     TWRING_AUDIO: z.enum(['own', 'twring']).optional(),
     /** Self-hosted: the one space every person on this server belongs to. */
     TWRING_SPACE_ID: z.string().min(1).max(64).default('default'),
+    /**
+     * Self-hosted: ask twring.com once a day whether a newer Twring is out, and tell the admins
+     * (ADR-071). On unless clearly turned off; an odd value never stops the server. Ignored on
+     * hosted Twring.
+     */
+    TWRING_UPDATE_CHECK: z
+      .string()
+      .default('on')
+      .transform((value) =>
+        ['off', 'false', 'no', '0'].includes(value.trim().toLowerCase())
+          ? ('off' as const)
+          : ('on' as const),
+      ),
     CONNECTOR_MCP_ENABLED: envBoolean.default(false),
     /** Supabase project URL, e.g. https://<ref>.supabase.co. Public; its JWKS verifies tokens. */
     SUPABASE_URL: z.url({ protocol: /^https?$/ }).optional(),
@@ -396,7 +415,7 @@ export const gatewayEnvSchema = z
      * run, kept alive by its connector's activity) still ends here, so a hung agent cannot hold
      * the turn forever.
      */
-    AGENT_TURN_MAX_S: z.coerce.number().int().min(30).max(3600).default(600),
+    AGENT_TURN_MAX_S: z.coerce.number().int().min(30).max(3600).default(1800),
     /**
      * Kill switch for presence cues while an agent works (ADR-028): the "heard you" tone and the
      * spoken "Still working…" lines. `off` disables both.
@@ -404,9 +423,97 @@ export const gatewayEnvSchema = z
     PRESENCE_CUES: z.enum(['on', 'off']).default('on'),
     /**
      * Kill switch for the short spoken acknowledgement ("Okay, one moment.") when the agent is
-     * still silent 1.5 s after the owner's turn (ADR-032). Also off when PRESENCE_CUES is off.
+     * still silent a few seconds after the owner's turn (ADR-032). Also off when PRESENCE_CUES is off.
      */
     PRESENCE_ACK: z.enum(['on', 'off']).default('on'),
+    /**
+     * When that line comes. A short line of Twring's that is heard already then also ends before the
+     * answer starts (ADR-032, 2027-01-01). 0 is the earlier rule: 1.5 s or 2.5 s, or not at all,
+     * from the call's last answers, and the answer cuts the line.
+     */
+    PRESENCE_ACK_AFTER_MS: z.coerce.number().int().min(0).max(15_000).default(5_000),
+    /**
+     * Kill switch for "Still working on it." coming back, at growing gaps, for as long as an agent
+     * works in silence (ADR-028, 2027-01-01). `off` says it once. Also off when PRESENCE_CUES is off.
+     */
+    PRESENCE_LONG_WAIT: z.enum(['on', 'off']).default('on'),
+    /**
+     * The second "Still working on it." of a long wait also says that the person can hang up, and
+     * that the agent rings (or messages) them when it is done (ADR-028, 2027-01-02). Said once a call,
+     * in English, and only when that is true. Off: the plain line. Needs PRESENCE_LONG_WAIT.
+     */
+    HANG_UP_OFFER_ENABLED: envBoolean.default(false),
+    /**
+     * Kill switch for "About one minute left." before the call's or the day's limit ends a call. The
+     * line before the plan's minutes end stays.
+     */
+    CALL_LIMIT_WARNING: z.enum(['on', 'off']).default('on'),
+    /**
+     * Kill switch for "Got it, still working on it." when the caller's words wait behind a working
+     * turn (ADR-028), and the progress lines after it. Also off when PRESENCE_CUES is off.
+     */
+    PRESENCE_HEARD: z.enum(['on', 'off']).default('on'),
+    /**
+     * Kill switch for the line a call opens with ("Hey Gowri, it's Hermes. What's up?", ADR-077).
+     * Also off when PRESENCE_CUES is off.
+     */
+    PRESENCE_GREETING: z.enum(['on', 'off']).default('on'),
+    /**
+     * How many dB quieter the agent is while an Android phone plays it on the loudspeaker (ADR-015):
+     * a loud agent makes the phone's echo canceller cut the caller's words short. 0 turns it off.
+     */
+    SPEAKER_QUIET_DB: z.coerce.number().min(0).max(18).default(0),
+    /**
+     * One short word silences the agent on an Android loudspeaker, and it listens for 3 s before it
+     * goes on (ADR-015). `shadow` only logs when it would have.
+     */
+    SPEAKER_HOLD: z.enum(['off', 'shadow', 'on']).default('off'),
+    /**
+     * In such a hold, words only the second listener of language detection heard become the caller's
+     * turn when the call's own hearing gave none (ADR-015). Needs SPEAKER_HOLD=on and
+     * LANGUAGE_DETECT=live. `shadow` only logs when it would have.
+     */
+    SPEAKER_HOLD_SECOND: z.enum(['off', 'shadow', 'on']).default('off'),
+    /**
+     * Loud scraps of a voice, which is all some phones let through while the agent talks, start such
+     * a hold too; it ends after 1.5 s when no speech follows (ADR-015). Needs SPEAKER_HOLD=on.
+     * `shadow` only logs when it would have.
+     */
+    SPEAKER_HOLD_LOUD: z.enum(['off', 'shadow', 'on']).default('off'),
+    /**
+     * In such a hold, a short soft "Yes?" in the agent's voice when the caller surely spoke but no
+     * words came: they hear that it is their turn (ADR-015). Needs SPEAKER_HOLD=on.
+     */
+    SPEAKER_HOLD_LINE: envBoolean.default(false),
+    /**
+     * Logs the loudness and speech score of each 20 ms of an Android loudspeaker call, numbers only
+     * (ADR-015), to replay it through the echo bar. For a test server, never for people's calls.
+     */
+    VOICE_TRACE: envBoolean.default(false),
+    /** In calls, a permission question also says what a command can do (ADR-029), in fixed words. */
+    APPROVAL_SPOKEN_FACTS: envBoolean.default(false),
+    /**
+     * The microphone setup per Android model (ADR-075): `moto g86 power 5G=vr;*=vc_nogain`, names as
+     * in `call_route`, `*` for every other phone. A phone uses it from its next start.
+     */
+    MIC_PROFILES: z
+      .string()
+      .optional()
+      .transform((text, ctx) => {
+        const profiles = new Map<string, MicProfile>();
+        for (const entry of (text ?? '').split(';')) {
+          if (entry.trim() === '') continue;
+          const at = entry.lastIndexOf('=');
+          const profile = micProfileSchema.safeParse(entry.slice(at + 1).trim());
+          const model = entry.slice(0, Math.max(at, 0)).trim();
+          if (model === '' || !profile.success) {
+            ctx.addIssue({ code: 'custom', message: 'must be model=profile, split by ;' });
+            return z.NEVER;
+          }
+          profiles.set(model, profile.data);
+        }
+        return profiles;
+      }),
     /** Grace for a one- or two-word normal turn; 0 sends it immediately. */
     SHORT_TURN_HOLD_MS: z.coerce.number().int().min(0).max(3000).default(800),
     /**
@@ -420,6 +527,21 @@ export const gatewayEnvSchema = z
      * clear Tamil sentence (ADR-069). Unset is off.
      */
     LANGUAGE_DETECT: z.enum(['off', 'shadow', 'live']).optional(),
+    /**
+     * What a call switches to by itself under LANGUAGE_DETECT=live (ADR-069), comma-separated, of
+     * `ta`, `hi` and `ru`.
+     */
+    LANGUAGE_SWITCH_TO: z
+      .string()
+      .default('ta')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== ''),
+      )
+      .pipe(z.array(z.enum(SWITCH_LANGUAGES)))
+      .transform((codes) => [...new Set(codes)]),
 
     /** Kill switch: false makes agent connection tests (outbound requests) answer 503. */
     AGENT_TESTS_ENABLED: envBoolean.default(true),
@@ -444,6 +566,47 @@ export const gatewayEnvSchema = z
     PHONE_SOCKET_RATE_PER_MINUTE: ratePerMinute(20),
     THREADS_ENABLED: envBoolean.default(false),
     FILES_ENABLED: envBoolean.default(false),
+    /** Word and Excel files in chats (ADR-072). Off: refused; those already stored stay readable. */
+    OFFICE_FILES_ENABLED: envBoolean.default(true),
+    /** Questions with answers to tap, and the `/` menu, in chats (ADR-074). */
+    CHAT_CHOICES_ENABLED: envBoolean.default(true),
+    /** Agents write their jobs in a line of their reply, which the connector takes out (ADR-084). */
+    WORK_LINE_ENABLED: envBoolean.default(true),
+    /**
+     * Jobs still open when a call ends are given to the agent once, as a message in the chat
+     * (ADR-084). Off: they stay on the list and nothing is sent.
+     */
+    AFTER_CALL_JOBS_ENABLED: envBoolean.default(false),
+    /** "Ring me tomorrow" (ADR-081). Off: no routes, and what is planned waits in its file. */
+    PLANNED_RINGS_ENABLED: envBoolean.default(false),
+    /**
+     * The short line people type to their agent (ADR-082): `<GO_LINK_BASE>/go/<code>`, an https
+     * origin whose web server passes /go/ to this server. Unset: the app shows the long message.
+     */
+    GO_LINK_BASE: z
+      .string()
+      .regex(/^https:\/\/[A-Za-z0-9.-]+(?::[1-9]\d{0,4})?\/?$/, 'must be an https origin')
+      .transform((value) => value.replace(/\/$/, ''))
+      .optional(),
+    /** Comma-separated agents that get the short line; every other one gets the long message. */
+    GO_LINK_AGENTS: z
+      .string()
+      .default(DEFAULT_GO_LINK_AGENTS)
+      .transform((value, ctx) => {
+        const agents = z.array(goLinkAgentSchema).safeParse(
+          value
+            .split(',')
+            .map((agent) => agent.trim())
+            .filter(Boolean),
+        );
+        if (agents.success) return [...new Set(agents.data)];
+        ctx.addIssue({ code: 'custom', message: 'must list known agents, split by commas' });
+        return z.NEVER;
+      }),
+    /** One email an hour after joining on the website to people without the app (ADR-083). */
+    GET_APP_EMAIL_ENABLED: envBoolean.default(false),
+    /** "Email it to me" in the app and "Email me the link" on the join page (ADR-083). */
+    EMAIL_ME_ENABLED: envBoolean.default(false),
     /** Private chats with computer agents (ADR-044): sealed messages relayed as opaque blobs. */
     PRIVATE_CHATS_ENABLED: envBoolean.default(false),
     /** Account ids allowed private chats, comma-separated; unset means everyone once enabled. */
@@ -479,6 +642,11 @@ export const gatewayEnvSchema = z
       .max(24 * 3600)
       .default(3600),
     DAILY_CALLS_PER_USER: z.coerce.number().int().min(0).max(100_000).default(50),
+    /**
+     * Characters of replies a person may have read aloud (Listen) on Twring's key each UTC day
+     * (0 = no limit). 30,000 is about 33 minutes of speech. Hosted Twring only.
+     */
+    LISTEN_DAILY_CHARS_PER_USER: z.coerce.number().int().min(0).max(10_000_000).default(30_000),
     /**
      * Calling seconds a day for named people, replacing DAILY_CALL_SECONDS_PER_USER for them:
      * `userId=seconds` pairs separated by commas (0 = unlimited). Owner-granted exceptions.
@@ -685,6 +853,11 @@ export const gatewayEnvSchema = z
      * cut-offs mid-thought, at the cost of slightly later replies. Unset: Flux's default.
      */
     DEEPGRAM_STT_EOT_THRESHOLD: z.coerce.number().min(0.5).max(1).optional(),
+    /**
+     * Flux's early "probably done" (`eager_eot_threshold`, 0.3 to 0.9, not above the end-of-turn
+     * one): only measured in the logs, calls do not act on it (ADR-080). Unset: Flux sends none.
+     */
+    DEEPGRAM_STT_EAGER_EOT_THRESHOLD: z.coerce.number().min(0.3).max(0.9).optional(),
     /** Flux silence before a forced end of turn (`eot_timeout_ms`, 500–60000; default 5000). */
     DEEPGRAM_STT_EOT_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).optional(),
     /**
@@ -817,6 +990,13 @@ export const gatewayEnvSchema = z
         code: 'custom',
         path: ['TRIAL_LANGUAGES'],
         message: 'ta needs DEEPGRAM_API_KEY to hear Tamil and CARTESIA_API_KEY to speak it',
+      });
+    // Flux refuses it, and every call would then be heard by the backup.
+    if ((env.DEEPGRAM_STT_EAGER_EOT_THRESHOLD ?? 0) > (env.DEEPGRAM_STT_EOT_THRESHOLD ?? 0.7))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['DEEPGRAM_STT_EAGER_EOT_THRESHOLD'],
+        message: 'must not be above DEEPGRAM_STT_EOT_THRESHOLD (0.7 when unset)',
       });
     if ((env.SERVICE_NOTICE_ID === undefined) !== (env.SERVICE_NOTICE_TEXT === undefined))
       ctx.addIssue({
@@ -1418,6 +1598,7 @@ export interface DeepgramConfig {
   sttEnvKeyterms: readonly string[];
   /** Flux `eot_threshold`; undefined keeps Flux's default. */
   sttEotThreshold?: number;
+  sttEagerEotThreshold?: number;
   /** Flux `eot_timeout_ms`; undefined keeps Flux's default. */
   sttEotTimeoutMs?: number;
   ttsModel: string;
@@ -1435,6 +1616,9 @@ export function deepgramConfig(env: GatewayEnv): DeepgramConfig | undefined {
     sttEnvKeyterms: env.DEEPGRAM_STT_KEYTERMS ?? [],
     ...(env.DEEPGRAM_STT_EOT_THRESHOLD !== undefined && {
       sttEotThreshold: env.DEEPGRAM_STT_EOT_THRESHOLD,
+    }),
+    ...(env.DEEPGRAM_STT_EAGER_EOT_THRESHOLD !== undefined && {
+      sttEagerEotThreshold: env.DEEPGRAM_STT_EAGER_EOT_THRESHOLD,
     }),
     ...(env.DEEPGRAM_STT_EOT_TIMEOUT_MS !== undefined && {
       sttEotTimeoutMs: env.DEEPGRAM_STT_EOT_TIMEOUT_MS,

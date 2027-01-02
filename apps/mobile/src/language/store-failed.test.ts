@@ -1,7 +1,11 @@
 import { beforeEach, expect, it, vi, type Mock } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn<() => Promise<{ language: string; trial_languages?: string[] } | undefined>>(),
+  get: vi.fn<
+    () => Promise<
+      { language: string; trial_languages?: string[]; switches_to?: string[] } | undefined
+    >
+  >(),
 }));
 
 const saved = vi.hoisted((): { language: unknown; keep: Mock } => ({
@@ -44,14 +48,17 @@ it('keeps a language already known when a later read fails', async () => {
 });
 
 it('keeps the trial languages a server offers, and none when it sends none', async () => {
-  mocks.get.mockResolvedValueOnce({ language: 'id', trial_languages: ['id'] });
+  mocks.get.mockResolvedValueOnce({
+    ...{ language: 'id', trial_languages: ['id'], switches_to: ['ta'] },
+  });
   await languageStore.load(true);
   expect(languageStore.get()).toStrictEqual({
     status: 'loaded',
     language: 'id',
     trialLanguages: ['id'],
+    switchesTo: ['ta'],
   });
-  mocks.get.mockResolvedValueOnce({ language: 'en', trial_languages: [] });
+  mocks.get.mockResolvedValueOnce({ language: 'en', trial_languages: [], switches_to: [] });
   await languageStore.load(true);
   expect(languageStore.get()).toStrictEqual({ status: 'loaded', language: 'en' });
 });

@@ -5,6 +5,8 @@ import { font } from '@/theme/fonts';
 import { usePalette, radius, type } from '@/theme/tokens';
 import { FOLD_HEIGHT, shouldFold } from '@/threads/presentation';
 import { MessageText } from './MessageText';
+import { LiveMessageText } from './LiveMessageText';
+import type { Reveal } from '@/text/reveal';
 import { Icon } from '@/components/Icon';
 import { callDuration } from '@/threads/presentation';
 import type { Attachment } from '@twring/contracts';
@@ -25,11 +27,14 @@ export function Bubble({
   pendingFiles,
   quote,
   copied,
+  starred = false,
   actions,
   onAction,
   onLongPress,
   muted,
   highlighted,
+  reveal,
+  live = false,
   children,
 }: {
   text: string;
@@ -46,6 +51,8 @@ export function Bubble({
   quote?: { from: string; text: string };
   /** Shows a short "Copied" note under the bubble. */
   copied?: boolean;
+  /** A small star beside the time (ADR-076). */
+  starred?: boolean;
   /** The long-press choices, offered to screen readers as actions too. */
   actions?: { name: string; label: string }[];
   onAction?: (name: string) => void;
@@ -54,6 +61,10 @@ export function Bubble({
   muted?: boolean;
   /** A search hit the chat just jumped to: tinted for a moment. */
   highlighted?: boolean;
+  /** Lets the text out letter by letter: a reply being written, or one whose last letters are due. */
+  reveal?: Reveal;
+  /** The reply is still being written. */
+  live?: boolean;
   /** A private message's photos and files, drawn above the text (`SealedAttachments`). */
   children?: ReactNode;
 }) {
@@ -66,7 +77,7 @@ export function Bubble({
     <View style={[styles.wrap, { alignItems: own ? 'flex-end' : 'flex-start' }]}>
       <Pressable
         accessible={!attachments?.length && !pendingFiles?.length && !children}
-        accessibilityLabel={`${sender}, ${time}: ${quote ? `replying to ${quote.from}, ` : ''}${text}`}
+        accessibilityLabel={`${sender}, ${time}${starred ? ', Starred' : ''}: ${quote ? `replying to ${quote.from}, ` : ''}${text}`}
         accessibilityActions={actions}
         onAccessibilityAction={(event) => onAction?.(event.nativeEvent.actionName)}
         onLongPress={onLongPress}
@@ -116,8 +127,25 @@ export function Bubble({
           // clips like `hidden`, but `hidden` also passes the max height down: one long text
           // was then measured as exactly the fold, never folded, and its end was unreadable.
           <View style={all ? undefined : styles.fold}>
-            <View onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-              <MessageText text={text} onLink={onLink} tone={tone} strong={own} />
+            <View
+              onLayout={(event) => {
+                const measured = event.nativeEvent.layout.height;
+                // Only a height past the fold matters: a reply being written grows every frame.
+                setHeight(shouldFold(measured) ? measured : 0);
+              }}
+            >
+              {reveal ? (
+                <LiveMessageText
+                  text={text}
+                  reveal={reveal}
+                  live={live}
+                  folded={folded}
+                  onLink={onLink}
+                  tone={tone}
+                />
+              ) : (
+                <MessageText text={text} onLink={onLink} tone={tone} strong={own} />
+              )}
             </View>
             {folded && (
               <LinearGradient
@@ -133,7 +161,17 @@ export function Bubble({
             <Text style={{ color: tone.action, fontFamily: font.bodyEmphasis }}>Show all</Text>
           </Pressable>
         )}
-        <Text style={[styles.time, { color: tone.secondary }]}>{time}</Text>
+        <View style={styles.meta}>
+          {starred && (
+            <Icon name="starFilled" size={11} color={own ? tone.secondary : palette.accent} />
+          )}
+          <Text
+            accessibilityLabel={starred ? `${time}, Starred` : undefined}
+            style={[styles.time, { color: tone.secondary }]}
+          >
+            {time}
+          </Text>
+        </View>
       </Pressable>
       {caption && <Text style={[styles.caption, { color: palette.textTertiary }]}>{caption}</Text>}
       {copied && (
@@ -166,7 +204,12 @@ const styles = StyleSheet.create({
   time: {
     fontFamily: font.body,
     fontSize: type.caption.fontSize - 1,
+  },
+  meta: {
+    flexDirection: 'row',
+    alignItems: 'center',
     alignSelf: 'flex-end',
+    gap: 4,
     marginTop: 5,
   },
   caption: { fontFamily: font.mono, fontSize: type.microLabel.fontSize, marginTop: 3 },

@@ -24,7 +24,7 @@ class NewVoice extends FakeTtsProvider {
   }
 }
 
-async function setup() {
+async function setup(options: { fallback?: boolean; starts?: boolean } = {}) {
   const old = new FakeTtsProvider();
   const next = new NewVoice();
   const scheduler = new ManualScheduler();
@@ -36,6 +36,13 @@ async function setup() {
     callId: 'call_aaaaaaaaaaaaaaaaaaaa',
     stt: new FakeSttProvider(),
     tts: old,
+    ...(options.fallback === true && {
+      fallback: {
+        provider: next,
+        onFailed: () => (failed += 1),
+        unless: (error) => error.code === 'auth_failed',
+      },
+    }),
     scheduler,
     logger,
     onUserSpeechStarted: () => undefined,
@@ -53,7 +60,7 @@ async function setup() {
     stopPlayback: () => 0,
     onFatal: (error, which) => fatal.push(`${which} ${error.code}`),
   });
-  await pipeline.start();
+  if (options.starts !== false) await pipeline.start();
   const replace = async () => {
     pipeline.replaceTts(next, () => (failed += 1));
     await flushMicrotasks();
@@ -324,5 +331,70 @@ describe('another voice in the middle of a call (ADR-069)', () => {
     await p.replace();
     expect(p.next.opens).toBe(1);
     expect(p.failed()).toBe(0);
+  });
+});
+
+describe('a first voice with another to fall back to (ADR-069)', () => {
+  const GONE: VoiceError = { code: 'provider_error', recoverable: false };
+
+  it('goes over when the first is gone for good, once', async () => {
+    const p = await setup({ fallback: true });
+    p.old.send({ type: 'error', error: GONE });
+    await flushMicrotasks();
+    expect(p.failed()).toBe(1);
+    expect(p.fatal).toEqual([]);
+    const id = p.say('Hello.');
+    expect(p.next.calls).toEqual([`speak ${id} Hello.`, `flush ${id}`]);
+    p.next.send({ type: 'error', error: GONE });
+    expect(p.fatal).toEqual(['tts provider_error']);
+    expect(p.failed()).toBe(1);
+  });
+
+  it('an error it is not meant for ends the call, at the start and later', async () => {
+    const later = await setup({ fallback: true });
+    later.old.send({ type: 'error', error: REFUSED });
+    expect(later.fatal).toEqual(['tts auth_failed']);
+    const start = await setup({ fallback: true, starts: false });
+    start.old.failNextOpen = REFUSED;
+    await expect(start.pipeline.start()).rejects.toThrow();
+    expect([later.next.opens, start.next.opens, later.failed(), start.failed()]).toEqual([
+      0, 0, 0, 0,
+    ]);
+  });
+
+  it('starts in the second voice when the first cannot open', async () => {
+    const p = await setup({ fallback: true, starts: false });
+    p.old.failNextOpen = GONE;
+    await p.pipeline.start();
+    p.say('Hello.');
+    expect(p.next.calls).toHaveLength(2);
+    expect(p.failed()).toBe(1);
+    await p.pipeline.close();
+    expect(p.next.closed).toBe(1);
+  });
+
+  it('a first voice that hangs is tried twice, so the phone is still waiting', async () => {
+    const p = await setup({ fallback: true, starts: false });
+    const open = p.old.open.bind(p.old);
+    p.old.open = (onEvent) => {
+      p.old.failNextOpen = { code: 'connection_lost', recoverable: true };
+      return open(onEvent);
+    };
+    const started = p.pipeline.start();
+    for (let i = 0; i < 5; i += 1) {
+      await flushMicrotasks();
+      p.scheduler.advance(250);
+    }
+    await started;
+    expect([p.old.opens, p.next.opens, p.failed()]).toEqual([2, 1, 1]);
+    await p.pipeline.close();
+  });
+
+  it('one drop reconnects the first voice', async () => {
+    const p = await setup({ fallback: true });
+    p.old.send({ type: 'error', error: DROP });
+    p.scheduler.advance(5_000);
+    await flushMicrotasks();
+    expect([p.old.opens, p.next.opens, p.failed()]).toEqual([2, 0, 0]);
   });
 });

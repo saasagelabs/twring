@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { agentIdSchema, agentKeytermSchema, MAX_AGENT_KEYTERMS } from './agents';
+import { messageUrgencySchema } from './ring';
 
 export { callableOnComputer, mcpClientKindSchema, type McpClientKind } from './mcp-client';
 
@@ -20,6 +21,7 @@ export const messageMeInputSchema = z
       )
       .max(5)
       .optional(),
+    urgency: messageUrgencySchema.optional(),
   })
   .strict()
   .refine(

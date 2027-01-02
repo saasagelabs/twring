@@ -2,7 +2,14 @@ import {
   localAgentIdSchema,
   localAgentKindSchema,
   SESSION_REF_PATTERN,
+  TEXT_TURN_TAG,
+  NoteEcho,
+  WorkLineFilter,
+  withWorkNote,
+  workNote,
   type LocalAgent,
+  type OpenWork,
+  type WorkLine,
 } from '@twring/contracts';
 import { z } from 'zod';
 
@@ -16,9 +23,10 @@ import {
 import { CodexAdapter } from './adapters/codex';
 import { CommandAdapter } from './adapters/command';
 import { OpenAIAdapter } from './adapters/openai';
-import type { LocalAgentAdapter } from './events';
+import type { LocalAgentAdapter, LocalAgentEvent } from './events';
 import { callPreamble } from './preamble';
 import { findExecutable, type SpawnFn } from './process';
+import type { Unsaved } from './tasks';
 
 /**
  * How to start one agent on this computer. Stays in the local config file; Twring only learns the
@@ -107,6 +115,100 @@ export function scopedSpawn(spawn: SpawnFn, scope: string | undefined): SpawnFn 
   return (request) => spawn({ ...request, env: { ...request.env, TWRING_SESSION_SCOPE: scope } });
 }
 
+/** The work list for one of the owner's agents (ADR-084). */
+export interface AgentWork {
+  tag: string;
+  /** What the server does with work lines now; undefined: it takes none, so the agent hears none. */
+  offered(): WorkLine | undefined;
+  /** What could not be saved for this session, to tell the agent once. */
+  takeUnsaved(sessionRef: string | undefined): Unsaved | undefined;
+  /** Only for an agent told with every turn (`TOLD_EACH_TURN`): its open jobs, by its own names. */
+  open?(): readonly OpenWork[];
+  /** That agent repeats what it reads, so it is told no more. */
+  muted?(): boolean;
+  mute?(): void;
+}
+
+/**
+ * Kinds Twring has no instructions for: a command that only reads stdin, and an address that may
+ * keep no conversation. They are told about the work list after the words of every turn.
+ */
+export const TOLD_EACH_TURN: ReadonlySet<LocalAgentConfig['kind']> = new Set(['command', 'openai']);
+
+/** A turn's text with a note from Twring in front; the typed-message tag stays first. */
+function withNote(note: string, text: string): string {
+  return text.startsWith(`${TEXT_TURN_TAG}\n`)
+    ? `${TEXT_TURN_TAG}\n${note}\n${text.slice(TEXT_TURN_TAG.length + 1)}`
+    : `${note}\n${text}`;
+}
+
+/** After one of these the agent's next words are a new message. */
+const ENDS_MESSAGE: ReadonlySet<LocalAgentEvent['type']> = new Set([
+  'tool.start',
+  'approval.required',
+  'file',
+]);
+
+/**
+ * Takes the work lines out of every answer of `adapter`, whoever reads it (a call, the chat, a
+ * private chat, a result after the call), and gives them as `task` events. Everything else about the
+ * adapter stays its own. `wholeMessages`: each text event is a complete message of the agent.
+ * `eachTurn`: the agent is told about the list with every turn.
+ */
+export function withWorkLines<T extends LocalAgentAdapter>(
+  adapter: T,
+  work: AgentWork | undefined,
+  wholeMessages = false,
+  eachTurn = false,
+): T {
+  const sendTurn = adapter.sendTurn.bind(adapter);
+  adapter.sendTurn = async function* (text, signal, options) {
+    const filter = new WorkLineFilter(work?.tag);
+    const offered =
+      eachTurn && options?.sealed !== true && work?.muted?.() !== true
+        ? work?.offered()
+        : undefined;
+    const note = offered && workNote(offered, work?.open?.());
+    const echo = new NoteEcho(note);
+    const finish = () => {
+      const rest = filter.push(echo.flush());
+      const end = filter.flush();
+      if (echo.echoed) work?.mute?.();
+      return { text: rest.text + end.text, marks: [...rest.marks, ...end.marks] };
+    };
+    const passed = function* (
+      found: ReturnType<WorkLineFilter['flush']>,
+    ): Generator<LocalAgentEvent> {
+      if (found.text !== '') yield { type: 'text', text: found.text };
+      for (const mark of found.marks) yield { type: 'task', ...mark };
+    };
+    const unsaved = work?.takeUnsaved(adapter.sessionRef?.());
+    let reached = false;
+    try {
+      const told = note === undefined ? text : withWorkNote(text, note);
+      const turn = unsaved === undefined ? told : withNote(unsaved.line, told);
+      for await (const event of sendTurn(turn, signal, options)) {
+        reached = true;
+        if (event.type === 'text') {
+          yield* passed(filter.push(echo.push(event.text)));
+          if (wholeMessages) yield* passed(finish());
+          continue;
+        }
+        if (ENDS_MESSAGE.has(event.type)) yield* passed(finish());
+        yield event;
+      }
+    } catch (error) {
+      yield* passed(finish());
+      // The agent never got this turn, so it did not read the note either.
+      if (!reached) unsaved?.putBack();
+      throw error;
+    }
+    if (!reached && signal.aborted) unsaved?.putBack();
+    yield* passed(finish());
+  };
+  return adapter;
+}
+
 /** Session references go back on a command line or into JSON-RPC: plain ids only. */
 const RESUME_REF = SESSION_REF_PATTERN;
 
@@ -122,9 +224,31 @@ export function createAdapter(
   scope?: string,
   /** Local log for lines that stay on this computer (why a custom command failed). */
   log?: (line: string) => void,
+  /** The owner's work list; unused for a team member, who has none. */
+  work?: AgentWork,
+): LocalAgentAdapter {
+  const mine = scope === undefined ? work : undefined;
+  return withWorkLines(
+    bareAdapter(config, baseSpawn, resumeRef, scope, log, mine),
+    mine,
+    // `codex exec` reports each message whole.
+    config.kind === 'codex',
+    TOLD_EACH_TURN.has(config.kind),
+  );
+}
+
+function bareAdapter(
+  config: LocalAgentConfig,
+  baseSpawn: SpawnFn,
+  resumeRef: string | undefined,
+  scope: string | undefined,
+  log: ((line: string) => void) | undefined,
+  work: AgentWork | undefined,
 ): LocalAgentAdapter {
   const resume = resumeRef !== undefined && RESUME_REF.test(resumeRef) ? resumeRef : undefined;
   const spawn = scopedSpawn(baseSpawn, scope);
+  const preamble = (sealed: boolean) =>
+    callPreamble(undefined, scope, sealed ? undefined : work?.offered());
   switch (config.kind) {
     case 'claude-code':
       return new ClaudeCodeAdapter({
@@ -134,6 +258,7 @@ export function createAdapter(
         spawn,
         ...(resume !== undefined && { resume }),
         ...(scope !== undefined && { scope }),
+        ...(work !== undefined && { workLine: () => work.offered() }),
       });
     case 'codex':
       return new CodexAdapter({
@@ -141,7 +266,7 @@ export function createAdapter(
         cwd: config.cwd,
         spawn,
         sandbox: config.codexSandbox ?? 'read-only',
-        preamble: callPreamble(undefined, scope),
+        preamble,
         ...(resume !== undefined && { resume }),
       });
     case 'acp':
@@ -152,7 +277,7 @@ export function createAdapter(
         ...(config.env !== undefined && { env: config.env }),
         spawn,
         allowKinds: config.allowKinds ?? [],
-        preamble: callPreamble(undefined, scope),
+        preamble,
         ...(resume !== undefined && { resume }),
       });
     case 'openai':

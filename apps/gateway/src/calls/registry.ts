@@ -28,6 +28,8 @@ import {
 import type { Scheduler } from './scheduler';
 import type { MediaTransportFactory } from './transport';
 import { usageRates, type RateEnv } from './usage';
+import type { WorkReachCall } from './work-reach';
+import type { WorkReach } from '../conversation/presence';
 import type { RoomService } from '../livekit/rooms';
 import {
   CallAudioError,
@@ -35,7 +37,8 @@ import {
   type CallAudio,
   type CallAudioErrorCode,
 } from '../livekit/call-audio';
-import type { SttProvider, TtsProvider } from '../voice/types';
+import { englishVoiceReads } from '../voice/language-decider';
+import type { SttProvider, TtsProvider, VoiceError } from '../voice/types';
 import { hasFailedOver } from '../voice/failover-tts';
 import { serverXaiListensOnDeepgram, serverXaiTtsSide } from '../voice/server-xai-voice';
 import type { ResolvedSpeech } from '../voice/speech-resolver';
@@ -57,7 +60,28 @@ export interface CallRegistryOptions {
     | 'GATEWAY_AUDIO_TEST_MODE'
     | 'DEBUG_AUDIO_CAPTURE_DIR'
   > &
-    Partial<Pick<GatewayEnv, 'PRESENCE_CUES' | 'PRESENCE_ACK' | 'SHORT_TURN_HOLD_MS'>> &
+    Partial<
+      Pick<
+        GatewayEnv,
+        | 'PRESENCE_CUES'
+        | 'PRESENCE_ACK'
+        | 'PRESENCE_ACK_AFTER_MS'
+        | 'PRESENCE_LONG_WAIT'
+        | 'HANG_UP_OFFER_ENABLED'
+        | 'CALL_LIMIT_WARNING'
+        | 'PRESENCE_HEARD'
+        | 'PRESENCE_GREETING'
+        | 'SHORT_TURN_HOLD_MS'
+        | 'MIC_PROFILES'
+        | 'SPEAKER_QUIET_DB'
+        | 'SPEAKER_HOLD'
+        | 'SPEAKER_HOLD_SECOND'
+        | 'SPEAKER_HOLD_LOUD'
+        | 'SPEAKER_HOLD_LINE'
+        | 'APPROVAL_SPOKEN_FACTS'
+        | 'VOICE_TRACE'
+      >
+    > &
     RateEnv;
   /**
    * The call's audio: the server's own LiveKit or Twring's (self-hosted). Without it, the server's
@@ -112,11 +136,19 @@ export interface CallRegistryOptions {
    * its LiveKit room, for the monthly LiveKit minutes alert. Never blocks or fails the hang-up.
    */
   onRoomUsage?: (gatewayConnectedS: number) => Promise<void>;
+  /** Told when a person's call with a saved agent has started. Must return at once. */
+  onCallStarted?: (call: { ownerId: string; agentId: string }) => void;
   /**
    * Told once when a call with an owner no longer holds their line, however it ended (one that
-   * never started included). `agentId` only when the owner was on the call. Must return at once.
+   * never started included). `agentId` and `callId` only when the owner was on the call. Must return
+   * at once.
    */
-  onCallOver?: (call: { ownerId: string; agentId?: string }) => void;
+  onCallOver?: (call: { ownerId: string; agentId?: string; callId?: string }) => void;
+  /**
+   * Whether work that goes on after this call reaches the person now, and how (ADR-028). Asked only
+   * for a person's own agent on a computer, with HANG_UP_OFFER_ENABLED.
+   */
+  workReach?: (call: WorkReachCall) => Promise<WorkReach | undefined>;
   scheduler: Scheduler;
   logger: CallLogger;
   /** The voice pause's speech gate per call (ADR-015); absent keeps the level-only rule. */
@@ -146,6 +178,8 @@ export interface SavedAgentCall {
   sessionScope?: string;
   agentId: string;
   agentName: string;
+  /** The caller's own profile name, never the owner's, for the greeting (ADR-077). Never logged. */
+  callerName?: string;
   protocol: AgentProtocol;
   voiceId: string;
   /** The agent's words to recognise, for its STT session. */
@@ -361,10 +395,12 @@ export class CallRegistry {
     return applied;
   }
 
+  /** Not one that is being wound down: the caller has left, and news for them may reach them again. */
   hasLiveCallToAgent(userId: string, agentId: string): boolean {
     for (const record of this.calls.values()) {
       if (
         isLive(record.status) &&
+        record.status !== 'ending' &&
         record.agent?.userId === userId &&
         record.agent.agentId === agentId
       )
@@ -471,6 +507,8 @@ export class CallRegistry {
       ).toISOString(),
     };
     if (record.callerJoined !== true) record.answer = answer;
+    if (agent !== undefined)
+      this.options.onCallStarted?.({ ownerId: agent.userId, agentId: agent.agentId });
     return answer;
   }
 
@@ -692,6 +730,13 @@ export class CallRegistry {
     clearTimeout(timer);
   }
 
+  /** Calling seconds the person would have left if this call ended now; Infinity without a limit. */
+  private secondsLeft(record: CallRecord): number {
+    const from = record.answeredAt ?? record.createdAt;
+    const left = Math.min(record.minutesLeft ?? Infinity, record.dailySecondsLeft ?? Infinity);
+    return left - (this.now().getTime() - from.getTime()) / 1000;
+  }
+
   private startRuntime(record: CallRecord, gatewayToken: string): void {
     const { env, transports, scheduler, logger } = this.options;
     const { audio } = this;
@@ -699,6 +744,15 @@ export class CallRegistry {
     record.status = 'connecting';
     // The demo line and the test ring never listen for the caller's language (ADR-068).
     if (agent?.agentId === DEMO_AGENT_ID) delete speech?.detectLanguage;
+    // A backup that reads English only would read Tamil or Hindi as noise: the call goes to English
+    // itself instead (ADR-069).
+    const sides =
+      agent && speech && speechSides(agent.voiceId, speech, this.options.speaksServerXai === true);
+    const inOwnLetters =
+      speech?.language !== undefined &&
+      !englishVoiceReads(speech.language) &&
+      sides?.tts.provider === 'cartesia' &&
+      this.options.ttsForVoice !== undefined;
     const voice = this.options.voice && {
       stt:
         agent && this.options.sttForKeyterms
@@ -706,11 +760,9 @@ export class CallRegistry {
           : this.options.voice.stt,
       tts:
         agent && this.options.ttsForVoice
-          ? this.options.ttsForVoice(agent.voiceId, speech)
+          ? this.options.ttsForVoice(agent.voiceId, speech, inOwnLetters ? { noBackup: true } : {})
           : this.options.voice.tts,
     };
-    const sides =
-      agent && speech && speechSides(agent.voiceId, speech, this.options.speaksServerXai === true);
     const ownKeyProviders = sides && ownKeySides(sides);
     // Indonesian on Deepgram's side may really be heard by Cartesia first (ADR-059), a value
     // installed apps cannot read here, so history leaves the listener out.
@@ -744,14 +796,48 @@ export class CallRegistry {
         ? (language: SpeakerLanguage) =>
             ttsForVoice(agent.voiceId, { ...speech, language }, { noBackup: true })
         : undefined;
-    // The record keeps no plaintext key from here on. The providers hold what they need, and so does
-    // `ttsForLanguage`, in memory for as long as the call lasts.
+    const inEnglish = { ...speech };
+    delete inEnglish.language;
+    const englishTts =
+      inOwnLetters && agent !== undefined && ttsForVoice !== undefined
+        ? {
+            provider: ttsForVoice(agent.voiceId, inEnglish),
+            // A refused key of the person's own ends the call, so the phone can say so (ADR-037).
+            unless: (error: VoiceError) =>
+              sides?.tts.source === 'own' && error.code === 'auth_failed',
+          }
+        : undefined;
+    // The short line of a loudspeaker hold (ADR-015) in the same voice. No backup: without the voice
+    // the hold just stays silent.
+    const holdLineTts =
+      env.SPEAKER_HOLD === 'on' &&
+      env.SPEAKER_HOLD_LINE === true &&
+      ttsForVoice !== undefined &&
+      agent !== undefined
+        ? (language: SpeakerLanguage) =>
+            ttsForVoice(
+              agent.voiceId,
+              // The call's own settings leave English out; naming it would pick another voice.
+              speech === undefined || language === (speech.language ?? 'en')
+                ? speech
+                : { ...speech, language },
+              { noBackup: true },
+            )
+        : undefined;
+    // The record keeps no plaintext key from here on. The providers hold what they need, and so do
+    // `ttsForLanguage` and `holdLineTts`, in memory for as long as the call lasts.
     delete record.speech;
     const createAgent = agent?.createAgent ?? this.options.createAgent;
     const callCapMs = Math.min(env.CALL_MAX_DURATION_S, agent?.maxDurationS ?? Infinity) * 1000;
     const dailyCapMs =
       record.dailySecondsLeft === undefined ? Infinity : record.dailySecondsLeft * 1000;
     const minutesCapMs = record.minutesLeft === undefined ? Infinity : record.minutesLeft * 1000;
+    const { workReach } = this.options;
+    const mayOffer =
+      env.HANG_UP_OFFER_ENABLED === true &&
+      agent?.protocol === 'cord-connector' &&
+      agent.agentOwnerId === undefined &&
+      agent.sessionScope === undefined;
     const runtime = new CallRuntime({
       callId: ids.callId,
       transport: transports({
@@ -766,6 +852,9 @@ export class CallRegistry {
         : env.GATEWAY_AUDIO_TEST_MODE,
       ...(voice && { voice }),
       ...(ttsForLanguage && { ttsForLanguage }),
+      ...(englishTts && { englishTts }),
+      ...(holdLineTts && { holdLineTts }),
+      ...(env.APPROVAL_SPOKEN_FACTS === true && { approvalFacts: true }),
       ...(createAgent && { createAgent }),
       ...(env.DEBUG_AUDIO_CAPTURE_DIR !== undefined && { captureDir: env.DEBUG_AUDIO_CAPTURE_DIR }),
       ...(ownKeyProviders && { ownKeyProviders }),
@@ -782,10 +871,38 @@ export class CallRegistry {
       usageRates: usageRates(env),
       ...(agent?.openingTurn !== undefined && { openingTurn: agent.openingTurn }),
       ...(agent?.openingLine !== undefined && { openingLine: agent.openingLine }),
+      ...(agent !== undefined &&
+        agent.openingTurn === undefined &&
+        env.PRESENCE_CUES !== 'off' &&
+        env.PRESENCE_GREETING !== 'off' && {
+          greeting: {
+            ...(agent.callerName !== undefined && { callerName: agent.callerName }),
+          },
+        }),
       ...(agent !== undefined && { agentName: agent.agentName }),
       ...(speech?.language !== undefined && { language: speech.language }),
       presenceCues: env.PRESENCE_CUES !== 'off',
       acknowledge: env.PRESENCE_ACK !== 'off',
+      ...((env.PRESENCE_ACK_AFTER_MS ?? 0) > 0 && { ackAfterMs: env.PRESENCE_ACK_AFTER_MS }),
+      longWaitLines: env.PRESENCE_LONG_WAIT !== 'off',
+      ...(workReach !== undefined &&
+        mayOffer && {
+          workReach: () =>
+            workReach({
+              userId: agent.userId,
+              agentId: agent.agentId,
+              secondsLeft: this.secondsLeft(record),
+            }),
+        }),
+      limitWarning: env.CALL_LIMIT_WARNING !== 'off',
+      heardLine: env.PRESENCE_HEARD !== 'off',
+      speakerQuietDb: env.SPEAKER_QUIET_DB ?? 0,
+      speakerHold: env.SPEAKER_HOLD ?? 'off',
+      speakerHoldSecond: env.SPEAKER_HOLD_SECOND ?? 'off',
+      speakerHoldLoud: env.SPEAKER_HOLD_LOUD ?? 'off',
+      voiceTrace: env.VOICE_TRACE === true,
+      ...(env.MIC_PROFILES !== undefined && { micProfiles: env.MIC_PROFILES }),
+      sharedAgent: agent?.sessionScope !== undefined,
       ...(env.SHORT_TURN_HOLD_MS !== undefined && { shortTurnHoldMs: env.SHORT_TURN_HOLD_MS }),
       scheduler,
       logger,
@@ -803,11 +920,11 @@ export class CallRegistry {
           );
         });
       },
-      onEnded: ({ failed, reason, usage, transcript }) => {
+      onEnded: ({ failed, reason, usage, awayMs, transcript }) => {
         record.status = failed ? 'failed' : 'ended';
         record.endedAt = this.now();
         this.recordHistory(record, failed, reason, usage, transcript);
-        this.recordFinished(record);
+        this.recordFinished(record, awayMs);
         this.recordRoomUsage(record, usage.gateway_connected_s);
         delete record.answer;
         // A replaced call nobody ever joined was never had: its daily count goes back, so the
@@ -842,7 +959,8 @@ export class CallRegistry {
     try {
       this.options.onCallOver?.({
         ownerId,
-        ...(agent !== undefined && record.callerJoined === true && { agentId: agent.agentId }),
+        ...(agent !== undefined &&
+          record.callerJoined === true && { agentId: agent.agentId, callId: record.ids.callId }),
       });
     } catch (error) {
       this.options.logger.warn(
@@ -901,12 +1019,14 @@ export class CallRegistry {
 
   /**
    * Reports the call's length for the daily allowance (from its start) and the voice minutes (from
-   * the agent's answer, ADR-057). Never blocks or fails the hang-up.
+   * the agent's answer, ADR-057). A caller who was gone when it ended used none of the wait for
+   * them (`awayMs`). Never blocks or fails the hang-up.
    */
-  private recordFinished(record: CallRecord): void {
-    const { ownerId, endedAt } = record;
+  private recordFinished(record: CallRecord, awayMs = 0): void {
+    const { ownerId } = record;
     const { onCallFinished, logger } = this.options;
-    if (endedAt === undefined) return;
+    if (record.endedAt === undefined) return;
+    const endedAt = new Date(record.endedAt.getTime() - awayMs);
     const durationS = Math.max(0, (endedAt.getTime() - record.createdAt.getTime()) / 1000);
     // Voice minutes: only from the agent's answer (0 when it never answered), to the start's period.
     const answeredAt = record.answeredAt;

@@ -17,12 +17,42 @@ export const PROGRESS_LINE_AFTER_MS = 4_000;
 export const GENERIC_PROGRESS_LINE_AFTER_MS = 12_000;
 /** A Twring line this close to its end finishes before the agent's first words, instead of being cut. */
 export const CUE_FINISH_GRACE_MS = 500;
+/** A short line that is heard to its end anyway (`ackAfterMs`) holds the answer back at most this long. */
+export const CUE_WHOLE_MAX_MS = 2_000;
 /** Shortest gap between two progress lines of one turn. */
 export const PROGRESS_LINE_REPEAT_MS = 15_000;
-/** Most progress lines one turn ever gets. */
+/** Most progress lines one turn ever gets; after a heard-line, most that name an activity. */
 export const MAX_PROGRESS_LINES = 4;
 /** A due progress line that cannot play yet (someone is speaking) is looked at again this soon. */
 export const PROGRESS_LINE_RECHECK_MS = 1_000;
+/**
+ * The caller's words wait behind a working turn: after this much silence one line says they were
+ * heard ("Got it, still working on it."), once per turn.
+ */
+export const HEARD_LINE_AFTER_MS = 3_000;
+/**
+ * On a turn with a heard-line, or any silent turn with `longWaitLines`, "Still working on it." comes
+ * this long after the line before it: the first time, the second, and every later one. A wait of
+ * minutes is never all silence.
+ */
+export const HEARD_GENERIC_GAPS_MS = [45_000, 90_000, 180_000] as const;
+/**
+ * How Twring reaches the person with work that goes on after they hang up: what they chose for it
+ * (`after_call_result`), when that can reach them now.
+ */
+export type WorkReach = 'ring' | 'message';
+/**
+ * Said once a call in place of a turn's second "Still working on it.", only when it is true (ADR-028,
+ * 2027-01-02). English only.
+ */
+export const HANG_UP_OFFER: Record<WorkReach, string> = {
+  ring: "Still working on it. You can hang up, and I'll ring you when it's done.",
+  message: "Still working on it. You can hang up, and I'll message you when it's done.",
+};
+/** Whether it is true is looked up this long before the line is due, so the line never waits. */
+export const HANG_UP_OFFER_LEAD_MS = 3_000;
+/** An answer older than this is not used: the plain line is said. */
+export const HANG_UP_OFFER_FRESH_MS = 10_000;
 /** No progress line in an answered ring's opening turn before this (the agent speaks first). */
 export const OPENING_TURN_QUIET_MS = 2_000;
 

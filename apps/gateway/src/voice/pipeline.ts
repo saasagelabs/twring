@@ -8,6 +8,7 @@ import { SttBacklog } from './stt-backlog';
 import { retryTtsId, retryable } from './tts-retry';
 import {
   VoiceProviderError,
+  type EarlyEnd,
   type SttEvent,
   type SttProvider,
   type SttSession,
@@ -121,6 +122,15 @@ export interface VoicePipelineOptions {
   callId: string;
   stt: SttProvider;
   tts: TtsProvider;
+  /**
+   * The voice for when `tts` is lost for good, one that may not read what `tts` reads (ADR-069):
+   * `onFailed` runs as after `replaceTts`. An error `unless` is true for ends the call as without it.
+   */
+  fallback?: {
+    provider: TtsProvider;
+    onFailed: () => void;
+    unless: (error: VoiceError) => boolean;
+  };
   scheduler: Scheduler;
   logger: CallLogger;
   /** STT is confident the caller started a turn. */
@@ -187,7 +197,14 @@ export class VoicePipeline {
    * The voice before the last change: the call goes back to it, once, if the new one breaks for good,
    * or, after `undoReplaceTts`, if the first one cannot open.
    */
-  private previousVoice: { provider: TtsProvider; onFailed?: () => void } | undefined;
+  private previousVoice:
+    | {
+        provider: TtsProvider;
+        onFailed?: () => void;
+        /** Set for `fallback`: the call began in the voice of now, so one silent answer is no reason. */
+        unless?: (error: VoiceError) => boolean;
+      }
+    | undefined;
   private reconnecting = { stt: false, tts: false };
   private attempts = { stt: 0, tts: 0 };
   /** Answers in a row that failed before any of their audio arrived (see SILENT_ANSWERS_FATAL). */
@@ -267,6 +284,7 @@ export class VoicePipeline {
 
   constructor(private readonly options: VoicePipelineOptions) {
     this.ttsProvider = options.tts;
+    this.previousVoice = options.fallback;
   }
 
   /** Opens both providers. Rejects with VoiceProviderError when either cannot connect. */
@@ -274,7 +292,12 @@ export class VoicePipeline {
     const seqAtStart = { ...this.sessionSeq };
     const [stt, tts] = await Promise.allSettled([
       this.openInitially('stt', () => this.openStt()),
-      this.openInitially('tts', () => this.openTts()),
+      // With another voice ready, two tries: each may take 5 s, and the phone waits 20 s for the call.
+      this.openInitially(
+        'tts',
+        () => this.openTts(),
+        this.options.fallback === undefined ? undefined : 1,
+      ).catch((error: unknown) => this.openFallback(error)),
     ]);
     if (this.closed) {
       await Promise.all([
@@ -309,7 +332,29 @@ export class VoicePipeline {
     throw reason;
   }
 
-  private async openInitially<T>(which: 'stt' | 'tts', open: () => Promise<T>): Promise<T> {
+  /** The first voice never opened: the call begins in the other one. */
+  private async openFallback(error: unknown): Promise<TtsSession> {
+    const { fallback } = this.options;
+    const known = error instanceof VoiceProviderError ? error.error : undefined;
+    if (
+      this.closed ||
+      fallback === undefined ||
+      this.previousVoice !== fallback ||
+      (known !== undefined && fallback.unless(known))
+    )
+      throw error;
+    this.previousVoice = undefined;
+    this.ttsProvider = fallback.provider;
+    this.log('tts_restored');
+    fallback.onFailed();
+    return this.openInitially('tts', () => this.openTts(), 1);
+  }
+
+  private async openInitially<T>(
+    which: 'stt' | 'tts',
+    open: () => Promise<T>,
+    retries: number = RECONNECT_DELAYS_MS.length,
+  ): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await open();
@@ -319,7 +364,8 @@ export class VoicePipeline {
           this.closed ||
           !(error instanceof VoiceProviderError) ||
           !error.error.recoverable ||
-          delay === undefined
+          delay === undefined ||
+          attempt >= retries
         )
           throw error;
         this.log(`${which}_connect_retry`, { attempt: attempt + 1 });
@@ -448,9 +494,10 @@ export class VoicePipeline {
   }
 
   /** Back to the voice before the last change, as after a drop. False when there is none. */
-  private restoreVoice(): boolean {
+  private restoreVoice(error?: VoiceError): boolean {
     const previous = this.previousVoice;
-    if (previous === undefined) return false;
+    if (previous === undefined || (error !== undefined && previous.unless?.(error) === true))
+      return false;
     this.previousVoice = undefined;
     const { active } = this;
     this.switchTts(previous.provider);
@@ -707,7 +754,10 @@ export class VoicePipeline {
       }
       case 'speech_discarded':
         if (this.repeatedEnd(event.turnIndex)) return;
-        this.log('user_speech_discarded', { turn_index: event.turnIndex });
+        this.log('user_speech_discarded', {
+          turn_index: event.turnIndex,
+          ...earlyFields(event.early),
+        });
         this.turnStartedAt = undefined;
         this.wordsChangedAt = undefined;
         this.callerSpeaking = false;
@@ -735,6 +785,7 @@ export class VoicePipeline {
           // How long the caller spoke, and how long the words had stopped changing before the turn
           // ended: a long turn of speech, or a long wait after it.
           ...this.turnTiming(),
+          ...earlyFields(event.early),
           ...(event.confidence !== undefined && {
             conf_mean: round2(event.confidence.mean),
             conf_min: round2(event.confidence.min),
@@ -820,9 +871,10 @@ export class VoicePipeline {
           (!event.error.recoverable ||
             (active !== undefined && !active.providerDone && active.resumes >= MAX_SPEECH_RESUMES))
         ) {
-          this.warnProviderError('tts', event.error, event.generationId);
-          this.restoreVoice();
-          return;
+          if (this.restoreVoice(event.error)) {
+            this.warnProviderError('tts', event.error, event.generationId);
+            return;
+          }
         }
         // The answer still being delivered cannot finish on this session. After a drop it waits
         // for the reconnect and goes on from the sentence the caller was hearing (production
@@ -874,7 +926,8 @@ export class VoicePipeline {
     }
     // A voice the call changed to is given up at its first silent answer: the old one can say so.
     const fatal = this.silentFailures + 1 >= SILENT_ANSWERS_FATAL;
-    if ((fatal || this.previousVoice?.onFailed !== undefined) && this.restoreVoice()) return;
+    const changed = this.previousVoice?.onFailed !== undefined && !this.previousVoice.unless;
+    if ((fatal || changed) && this.restoreVoice(error)) return;
     this.failSpeech(active);
     this.silentFailures += 1;
     // Answer after answer failing without a sound (a voice the provider deleted, an account
@@ -1101,7 +1154,7 @@ export class VoicePipeline {
       this.options.onUserSpeechDiscarded();
     }
     if (!error.recoverable) {
-      if (which === 'tts' && this.restoreVoice()) return;
+      if (which === 'tts' && this.restoreVoice(error)) return;
       this.options.onFatal(error, which);
       return;
     }
@@ -1112,7 +1165,7 @@ export class VoicePipeline {
     }
     const delay = RECONNECT_DELAYS_MS[this.attempts[which]];
     if (delay === undefined) {
-      if (which === 'tts' && this.restoreVoice()) return;
+      if (which === 'tts' && this.restoreVoice(error)) return;
       this.options.onFatal({ code: error.code, recoverable: false }, which);
       return;
     }
@@ -1201,5 +1254,16 @@ function errorFields(error: VoiceError): Record<string, string | number> {
     ...(error.reason !== undefined && { reason: error.reason }),
     ...(error.providerCode !== undefined && { provider_code: error.providerCode }),
     ...(error.closeCode !== undefined && { close_code: error.closeCode }),
+  };
+}
+
+/** The provider's early "probably done", as numbers (ADR-080). */
+function earlyFields(early: EarlyEnd | undefined): Record<string, unknown> {
+  if (early === undefined) return {};
+  return {
+    early_sent: early.sent,
+    early_taken_back: early.takenBack,
+    ...(early.leadMs !== undefined && { early_lead_ms: Math.round(early.leadMs) }),
+    ...(early.same !== undefined && { early_same: early.same }),
   };
 }

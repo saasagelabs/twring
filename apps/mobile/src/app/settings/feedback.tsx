@@ -13,15 +13,18 @@ import { feedbackHint, sendFeedback } from '@/feedback/send';
 import { playCallFeedback } from '@/platform/haptics';
 import { space, type, usePalette } from '@/theme/tokens';
 
+/** An unsent note, there again after an accidental swipe back; only for the account that wrote it. */
+let draft: { email: string | undefined; note: string } | undefined;
+
 /** Settings, Send feedback: a note at any time, not only after a call. */
 export default function FeedbackScreen() {
   const palette = usePalette();
   const auth = useAuth();
-  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ kind: 'notice' | 'error'; message: string }>();
   const [sent, setSent] = useState(false);
   const email = auth.status === 'signed_in' ? auth.email : undefined;
+  const [note, setNote] = useState(draft?.email === email ? (draft?.note ?? '') : '');
 
   async function send() {
     const api = twringApi();
@@ -31,6 +34,7 @@ export default function FeedbackScreen() {
     const result = await sendFeedback(api, note);
     setBusy(false);
     if (result.ok) {
+      draft = undefined;
       setSent(true);
       playCallFeedback('connected');
     } else {
@@ -77,6 +81,7 @@ export default function FeedbackScreen() {
             maxLength={MAX_APP_FEEDBACK_CHARS}
             onChangeText={(value) => {
               setNote(value);
+              draft = { email, note: value };
               setError(undefined);
             }}
             inputStyle={styles.input}

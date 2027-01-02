@@ -29,6 +29,7 @@ vi.mock('expo', () => ({
           : {}
       : state.present
         ? {
+            setMicProfile: (profile: string | null) => state.calls.push(`mic:${profile}`),
             listCallDevices: () => state.devices,
             setCommunicationDevice: (output: string) => {
               state.calls.push(`comm:${output}`);
@@ -106,6 +107,13 @@ afterEach(() => {
 });
 
 describe('audio route platform', () => {
+  it("keeps the server's microphone setup, and clears it for the app's own", async () => {
+    const mod = await import('./audio-route');
+    mod.rememberMicProfile('vr');
+    mod.rememberMicProfile('default');
+    expect(state.calls).toEqual(['mic:vr', 'mic:null']);
+  });
+
   it('offers session reactivation on iOS only (Android behaviour unchanged)', async () => {
     let mod = await import('./audio-route');
     expect(mod.callInterruptionPlatform.reactivate).toBeUndefined();

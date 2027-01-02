@@ -7,9 +7,9 @@ import {
   AccessibilityInfo,
   Alert,
   AppState,
-  BackHandler,
   FlatList,
   Keyboard,
+  Platform,
   Share,
   Pressable,
   StyleSheet,
@@ -26,7 +26,6 @@ import { useTopInset } from '@/hooks/useTopInset';
 import { arrivalNumber, arrivalOrder, pickNotice } from '@/threads/notices';
 import {
   agentOffline,
-  hardwareBack,
   HIGHLIGHT_MS,
   jumpOutcome,
   jumpRetry,
@@ -43,6 +42,7 @@ import { ApiError, twringApi } from '@/api';
 import { callAgent } from '@/call/call-agent';
 import { callController, useCallView } from '@/call/session';
 import { Avatar } from '@/components/Avatar';
+import { SwipeArea, useBackAction } from '@/components/BackSwipe';
 import { ComputerCallHint } from '@/components/ComputerCallHint';
 import { SealedAttachments } from '@/components/chat/SealedAttachments';
 import { Bubble } from '@/components/chat/Bubble';
@@ -51,11 +51,15 @@ import { ChatApproval, ChatSealedApproval } from '@/components/chat/ChatApproval
 import { CallCard } from '@/components/chat/CallCard';
 import { CallTasks } from '@/components/chat/CallTasks';
 import { CallTranscript } from '@/components/chat/CallTranscript';
+import { ChatChoice } from '@/components/chat/ChatChoice';
+import { CommandMenu } from '@/components/chat/CommandMenu';
 import { Composer } from '@/components/chat/Composer';
 import { DateSeparator } from '@/components/chat/DateSeparator';
 import { NewReplyPill, UnreadDivider } from '@/components/chat/NewReplyPill';
 import { LinkSheet } from '@/components/chat/LinkSheet';
 import { MessageActionSheet, ReplyBar } from '@/components/chat/MessageActions';
+import { afterSheet } from '@/components/chat/after-sheet';
+import { SelectTextScreen } from '@/components/chat/SelectTextScreen';
 import { ReportSheet } from '@/components/ReportSheet';
 import type { ReportTarget } from '@/report/note';
 import { ListenButton, stopMessageSpeech } from '@/components/chat/ListenButton';
@@ -64,10 +68,13 @@ import { STATUS_LINE_ROOM, StatusLine } from '@/components/chat/StatusLine';
 import { latestOwn, statusLineContent } from '@/components/chat/status-line';
 import { WorkBar } from '@/components/chat/WorkBar';
 import { StreamingReply } from '@/components/chat/WorkingRow';
+import { streamedReply } from '@/threads/chat-store';
+import { CHAT_LAG_MS, Reveal } from '@/text/reveal';
 import { WorkSheet, type WorkView } from '@/components/chat/WorkSheet';
 import { CallButton } from '@/components/CallButton';
 import { OnCallChip } from '@/components/OnCallChip';
 import { useOnCall } from '@/call/on-call';
+import { savedAgents } from '@/agents/agent-cache';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { noticeAction } from '@/e2e/devices';
 import {
@@ -79,6 +86,7 @@ import {
   SERVER_READABLE_MARK,
 } from '@/e2e/private-state';
 import { PrivateBanner, VoiceNoteWarning } from '@/components/chat/PrivateChat';
+import { FromTwringCard } from '@/components/chat/FromTwringCard';
 import { GhostButton } from '@/components/GhostButton';
 import { IconButton } from '@/components/IconButton';
 import { Skeleton } from '@/components/Skeleton';
@@ -89,7 +97,14 @@ import { STATUS_POLL_MS, useResource } from '@/hooks/useResource';
 import { bottomEdge } from '@/theme/edges';
 import { font } from '@/theme/fonts';
 import { type, usePalette } from '@/theme/tokens';
-import { chatController, useAgentTasks, useChat, useDraft } from '@/threads/chats';
+import {
+  chatController,
+  useAgentCommands,
+  useAgentTasks,
+  useChat,
+  useDraft,
+} from '@/threads/chats';
+import { askAgainText, isFromTwring } from '@/threads/after-call';
 import { canRetry } from '@/threads/outbox';
 import {
   firstUnreadSeq,
@@ -109,8 +124,11 @@ import {
   ACTION_LABELS,
   DELETE_CONFIRM,
   DISCARD_CONFIRM,
+  STAR_FAILED,
+  UNSTAR_FAILED,
   deleteFailureCopy,
   messageActions,
+  starFailureCopy,
   type MessageAction,
 } from '@/threads/message-actions';
 
@@ -155,13 +173,7 @@ export default function ChatScreen() {
   }>();
   const topInset = useTopInset();
   const bottomInset = useSafeAreaInsets().bottom;
-  // With nothing behind this chat, hardware Back lands on Agents.
-  useFocusEffect(
-    useCallback(() => {
-      const subscription = BackHandler.addEventListener('hardwareBackPress', hardwareBack);
-      return () => subscription.remove();
-    }, []),
-  );
+  const backSwipe = useBackAction(leaveChat, false);
   const id = typeof agentId === 'string' ? agentId : '';
   useFocusEffect(
     useCallback(() => {
@@ -201,6 +213,7 @@ export default function ChatScreen() {
   const [draft, setDraft] = useDraft(id);
   // The agent's work list (ADR-064): always empty for a private chat or an older server.
   const tasks = useAgentTasks(id);
+  const commands = useAgentCommands(id, draft === '/');
   const [workView, setWorkView] = useState<WorkView>();
   const [focusRequest, setFocusRequest] = useState(0);
   /** The long request whose full text is open. */
@@ -236,6 +249,12 @@ export default function ChatScreen() {
   const [url, setUrl] = useState<string>();
   const [actionTarget, setActionTarget] = useState<ActionTarget>();
   const [reportTarget, setReportTarget] = useState<ReportTarget>();
+  const [selectText, setSelectText] = useState<string>();
+  /** The last Listen chosen from a menu; the number tells one choice from the next. */
+  const [listenChoice, setListenChoice] = useState<{ id: string; count: number }>();
+  /** Holds what a menu choice opens until the menu itself is gone. */
+  const [menuGone] = useState(() => afterSheet(Platform.OS));
+  useEffect(() => () => menuGone.cancel(), [menuGone]);
   const [replyTo, setReplyTo] = useState<{ id: string; from: string; text: string }>();
   const [copiedKey, setCopiedKey] = useState<string>();
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -321,7 +340,8 @@ export default function ChatScreen() {
     unreadFixed.current = true;
     setUnreadSeq(firstUnreadSeq(messages, openedReadSeq));
   }, [messagePage.loading, messages, openedReadSeq]);
-  const name = agent.data?.name ?? 'Agent';
+  // Until the server answers, the name this phone last knew.
+  const name = agent.data?.name ?? savedAgents.peek?.()?.find((a) => a.id === id)?.name ?? 'Agent';
   const aiApp = isAiApp(agent.data);
   const autoListenId = autoListenTarget(messages, listen === '1' && !messagePage.loading);
   useEffect(() => {
@@ -331,7 +351,8 @@ export default function ChatScreen() {
   // With no network on this phone, the computer's cached Online/Offline is stale.
   const phoneOnline = usePhoneOnline();
   const loadSources = [agent, messagePage];
-  const failedLoad = loadNotice(loadSources, phoneOnline);
+  // An empty chat says why it is empty; over messages the header's line is enough.
+  const failedLoad = loadNotice(loadSources, phoneOnline || messages.length === 0);
   useReloadWhenOnline(phoneOnline, loadSources);
   // One notice at a time above the message box: the newest to arrive.
   const noticeKeys = [
@@ -348,8 +369,19 @@ export default function ChatScreen() {
     noticeKeys.map((key) => ({ key, since: arrivalNumber(arrivals, key) })),
   );
   const lastUser = latestOwn(messages);
-  const working = !!chat.state.progress || lastUser?.working === true;
+  // An AI app reads a sent message whenever it next checks: that is not work.
+  const working =
+    !!chat.state.progress || (lastUser?.working === true && !(aiApp && lastUser.status === 'sent'));
   const asking = messages.some((m) => m.kind === 'approval' && m.status === 'pending');
+  const questioning = messages.some((m) => m.kind === 'choice' && m.status === 'pending');
+  const nothingTyped = useRef(true);
+  useEffect(() => {
+    nothingTyped.current = draft.trim() === '';
+  }, [draft]);
+  // With the keyboard up, a card's own words are above the screen and only its buttons show.
+  useEffect(() => {
+    if ((asking || questioning) && nothingTyped.current) Keyboard.dismiss();
+  }, [asking, questioning]);
   // Only from the live chat, which signing out, clearing or another chat empties: the text goes too.
   const fullRequest = chat.state.messages.find(
     (m): m is Extract<ThreadMessage, { kind: 'approval' }> =>
@@ -364,6 +396,13 @@ export default function ChatScreen() {
     }
   };
   const streaming = working && !!chat.state.progress?.text;
+  // One flow of letters per reply. The finished message takes it over, so its last words still
+  // come in softly instead of all at once.
+  const streamOf = streaming ? chat.state.progress?.messageId : undefined;
+  const [stream, setStream] = useState<{ messageId: string; reveal: Reveal }>();
+  if (streamOf !== undefined && stream?.messageId !== streamOf)
+    setStream({ messageId: streamOf, reveal: new Reveal(CHAT_LAG_MS) });
+  const streamedId = streaming ? undefined : streamedReply(messages, stream?.messageId);
   const rows = useMemo(() => {
     const ordered: Row[] = [];
     let previous = '';
@@ -493,7 +532,7 @@ export default function ChatScreen() {
       AccessibilityInfo.announceForAccessibility(
         jumpFor.current === 'task'
           ? 'Showing where you asked for this'
-          : 'Showing the message you searched for',
+          : 'Showing the message you chose',
       );
       list.current?.scrollToIndex({ index: highlightIndex, viewPosition: 0.5, animated: false });
     }, 0);
@@ -626,6 +665,7 @@ export default function ChatScreen() {
     working,
     activity: chat.state.progress?.activity,
     asking,
+    questioning,
     pending: latestPending,
     latest: lastUser,
   });
@@ -643,7 +683,22 @@ export default function ChatScreen() {
     void Haptics.selectionAsync().catch(() => undefined);
     setActionTarget(target);
   };
+  const setStar = (messageId: string, on: boolean) => {
+    chat.setStar(messageId, on).then(
+      () => {
+        void Haptics.selectionAsync().catch(() => undefined);
+        AccessibilityInfo.announceForAccessibility(on ? 'Starred' : 'Star removed');
+      },
+      (error: unknown) => {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
+          () => undefined,
+        );
+        Alert.alert(on ? STAR_FAILED : UNSTAR_FAILED, starFailureCopy(error));
+      },
+    );
+  };
   const runAction = (target: ActionTarget, action: MessageAction, key: string) => {
+    const menuOpen = actionTarget !== undefined;
     setActionTarget(undefined);
     switch (action) {
       case 'reply':
@@ -654,6 +709,19 @@ export default function ChatScreen() {
         setCopiedKey(key);
         clearTimeout(copiedTimer.current);
         copiedTimer.current = setTimeout(() => setCopiedKey(undefined), 2000);
+        return;
+      case 'select':
+        menuGone.open(() => setSelectText(target.text), menuOpen);
+        return;
+      case 'listen': {
+        const messageId = target.id;
+        if (messageId)
+          setListenChoice((last) => ({ id: messageId, count: (last?.count ?? 0) + 1 }));
+        return;
+      }
+      case 'star':
+      case 'unstar':
+        if (target.id) setStar(target.id, action === 'star');
         return;
       case 'share':
         void Share.share({ message: target.text }).catch(() => undefined);
@@ -684,16 +752,18 @@ export default function ChatScreen() {
         ]);
         return;
       }
-      case 'report':
-        if (target.id)
-          setReportTarget({
-            kind: 'reply',
-            messageId: target.id,
-            agentId: id,
-            text: target.text,
-            private: !!chat.private,
-          });
+      case 'report': {
+        if (!target.id) return;
+        const report: ReportTarget = {
+          kind: 'reply',
+          messageId: target.id,
+          agentId: id,
+          text: target.text,
+          private: !!chat.private,
+        };
+        menuGone.open(() => setReportTarget(report), menuOpen);
         return;
+      }
     }
   };
   const actionProps = (target: ActionTarget, key: string) => ({
@@ -713,7 +783,14 @@ export default function ChatScreen() {
     if (item.kind === 'date') return <DateSeparator label={item.label} />;
     if (item.kind === 'unread') return <UnreadDivider />;
     if (item.kind === 'working')
-      return <StreamingReply name={name} text={chat.state.progress?.text} onLink={setUrl} />;
+      return (
+        <StreamingReply
+          name={name}
+          text={chat.state.progress?.text}
+          reveal={stream?.reveal}
+          onLink={setUrl}
+        />
+      );
     if (item.kind === 'pending') {
       const pendingTarget: ActionTarget = {
         clientId: item.clientId,
@@ -817,6 +894,14 @@ export default function ChatScreen() {
           }}
         />
       );
+    if (message.kind === 'choice')
+      return (
+        <ChatChoice
+          message={message}
+          name={name}
+          onAnswer={(answer) => chat.answerChoice(message.id, answer)}
+        />
+      );
     if (message.kind === 'notice' && message.code === 'new_session')
       return <Notice text={`New conversation: ${name} won't remember earlier messages.`} />;
     if (message.kind === 'sealed') {
@@ -903,12 +988,43 @@ export default function ChatScreen() {
       );
     }
     if (message.kind !== 'agent_text' && message.kind !== 'user_text') return null;
+    if (isFromTwring(message))
+      return (
+        <View>
+          <FromTwringCard
+            {...actionProps(
+              {
+                id: message.id,
+                text: message.text,
+                from: 'Twring',
+                actions: messageActions({
+                  kind: 'message',
+                  message,
+                  stars: chat.starsAvailable,
+                }),
+              },
+              message.id,
+            )}
+            text={message.text}
+            name={name}
+            time={timeOf(message.created_at)}
+            highlighted={message.id === highlightId}
+          />
+          {message.status === 'interrupted' && (
+            <Notice
+              text={`Interrupted: ${name} may have started this. Its answer will appear here if it finishes.`}
+              action="Ask again"
+              onPress={() => setDraft(askAgainText(message.text))}
+            />
+          )}
+        </View>
+      );
     const own = message.kind === 'user_text';
     const target: ActionTarget = {
       id: message.id,
       text: message.text,
       from: own ? 'yourself' : name,
-      actions: messageActions({ kind: 'message', message }),
+      actions: messageActions({ kind: 'message', message, stars: chat.starsAvailable }),
     };
     const quote = message.kind === 'user_text' ? message.quote : undefined;
     return (
@@ -916,8 +1032,10 @@ export default function ChatScreen() {
         <Bubble
           {...actionProps(target, message.id)}
           highlighted={message.id === highlightId}
+          starred={chat.starsAvailable && message.starred === true}
           quote={quote && { from: quote.from === 'owner' ? 'You' : name, text: quote.text }}
           text={message.text}
+          reveal={message.id === streamedId ? stream?.reveal : undefined}
           voiceDuration={message.kind === 'user_text' ? message.voice?.duration_s : undefined}
           time={timeOf(message.created_at)}
           sender={own ? 'You' : name}
@@ -942,6 +1060,7 @@ export default function ChatScreen() {
             messageId={message.id}
             name={name}
             autoPlay={message.id === autoListenId}
+            playRequest={listenChoice?.id === message.id ? listenChoice.count : undefined}
           />
         )}
         {own && message.status === 'interrupted' && (
@@ -1023,10 +1142,15 @@ export default function ChatScreen() {
       </View>
       {privateLabel && <PrivateBanner label={privateLabel.text} />}
       {!removed && (
-        <WorkBar name={name} tasks={tasks} onPress={() => setWorkView({ step: 'list' })} />
+        <WorkBar
+          name={name}
+          tasks={tasks}
+          now={now}
+          onPress={() => setWorkView({ step: 'list' })}
+        />
       )}
       <KeyboardAvoidingView behavior="padding" style={styles.body}>
-        <View style={styles.body}>
+        <SwipeArea action={backSwipe.run} enabled={backSwipe.js} skipEdge={backSwipe.skipEdge}>
           {(agent.loading || messagePage.loading) && (
             <View style={styles.skeleton}>
               <Skeleton height={64} />
@@ -1096,7 +1220,7 @@ export default function ChatScreen() {
             />
           )}
           {pill.show && rows.length > 0 && <NewReplyPill count={pill.count} onPress={toBottom} />}
-        </View>
+        </SwipeArea>
         {notice !== undefined && (
           <View style={styles.notice}>
             {notice.key === 'removed' && <Notice text="This agent was removed." />}
@@ -1164,6 +1288,16 @@ export default function ChatScreen() {
                 onCancel={() => setReplyTo(undefined)}
               />
             )}
+            {!onCall && !chat.private && (
+              <CommandMenu
+                commands={commands}
+                draft={draft}
+                onPick={(text) => {
+                  setDraft(text);
+                  setFocusRequest((count) => count + 1);
+                }}
+              />
+            )}
             <Composer
               name={name}
               value={draft}
@@ -1171,6 +1305,7 @@ export default function ChatScreen() {
               onSend={send}
               files={files}
               filesAvailable={chat.filesAvailable}
+              privateChat={!!chat.private}
               onAddFiles={(chosen) => setFiles((current) => [...current, ...chosen].slice(0, 5))}
               onRemoveFile={(clientId) =>
                 setFiles((current) => {
@@ -1237,10 +1372,12 @@ export default function ChatScreen() {
       <MessageActionSheet
         target={actionTarget}
         onClose={() => setActionTarget(undefined)}
+        onDismiss={() => menuGone.dismissed()}
         onChoose={(action) => {
           if (actionTarget) runAction(actionTarget, action, actionKey.current);
         }}
       />
+      <SelectTextScreen text={selectText} onClose={() => setSelectText(undefined)} />
       <ReportSheet target={reportTarget} onClose={() => setReportTarget(undefined)} />
     </View>
   );

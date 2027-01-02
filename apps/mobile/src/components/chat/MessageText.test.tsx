@@ -44,7 +44,7 @@ it('wraps a fenced code block instead of laying it out on one unbounded line', (
   expect(all.some((item) => item.type === 'ScrollView')).toBe(false);
   const code = all.find((item) => item.type === 'Text' && item.props.style?.fontFamily === 'mono');
   expect(code).toBeDefined();
-  expect(code?.props.children).toBe(`${command}\n`);
+  expect(code?.props.children).toBe(command);
   expect(code?.props.selectable).toBe(true);
   expect(code?.props.style).toMatchObject({ color: '#fff' });
   expect(code?.props.numberOfLines).toBeUndefined();
@@ -55,12 +55,19 @@ it('keeps prose around the code block readable', () => {
   const prose = all
     .filter((item) => item.type === 'Text' && typeof item.props.children === 'string')
     .map((item) => item.props.children);
-  expect(prose).toContain('Hermes wants to run this command:\n');
-  expect(prose).toContain('\nAllow it?');
+  expect(prose).toContain('Hermes wants to run this command:');
+  expect(prose).toContain('Allow it?');
 });
 
 it('gives the Copy button exactly the code inside the fences, without the language tag', () => {
   const all = elements(MessageText({ text: 'see\n```ts\nconst a = 1;\n```\nok', onLink: vi.fn() }));
   const button = all.find((item) => (item.type as unknown) === 'CopyCodeButton');
   expect(button?.props.code).toBe('const a = 1;\n');
+});
+
+it('leaves no empty line between words and a code block', () => {
+  const texts = elements(MessageText({ text: 'Run:\n```\nls\n```\nDone', onLink: () => undefined }))
+    .map((element) => element.props.children)
+    .filter((child) => typeof child === 'string');
+  expect(texts).toEqual(['Run:', 'ls', 'Done']);
 });

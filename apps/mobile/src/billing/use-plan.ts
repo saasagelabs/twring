@@ -22,12 +22,18 @@ export async function loadPlan(
   }
 }
 
-export function usePlan(): { plan: MeUsagePlan | undefined; loading: boolean; reload: () => void } {
+/** With `wanted` false nothing is read: a screen that needs the plan only sometimes. */
+export function usePlan(wanted = true): {
+  plan: MeUsagePlan | undefined;
+  loading: boolean;
+  reload: () => void;
+} {
   const [plan, setPlan] = useState<MeUsagePlan | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (!wanted) return;
     const controller = new AbortController();
     void loadPlan(twringApi(), profileStore.active().kind === 'hosted', controller.signal).then(
       (next) => {
@@ -37,11 +43,11 @@ export function usePlan(): { plan: MeUsagePlan | undefined; loading: boolean; re
       },
     );
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, wanted]);
 
   const reload = useCallback(() => {
     setLoading(true);
     setAttempt((n) => n + 1);
   }, []);
-  return { plan, loading, reload };
+  return { plan, loading: wanted && loading, reload };
 }

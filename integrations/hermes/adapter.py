@@ -25,6 +25,7 @@ import itertools
 import json
 import logging
 import os
+import re
 import uuid
 import weakref
 from typing import Any, Callable, Optional
@@ -59,6 +60,8 @@ try:  # loaded by Hermes as a package
         approval_choice,
         approval_detail,
         approval_required,
+        choice_required,
+        command_list,
         RESTART_CLOSE_CODES,
         backoff_delays,
         pairing_revoked,
@@ -75,6 +78,7 @@ try:  # loaded by Hermes as a package
         tool_status,
         typed_approval_required,
         APPROVAL_DETAIL,
+        CHOICES,
         MAX_APPROVAL_DESCRIPTION,
         MAX_APPROVAL_DETAIL,
     )
@@ -101,6 +105,7 @@ try:  # loaded by Hermes as a package
         register_detail_check,
         register_finder,
         register_waiter,
+        shared,
         unregister_asker,
         unregister_detail_check,
         unregister_finder,
@@ -120,6 +125,8 @@ except ImportError:  # loaded directly (tests)
         approval_choice,
         approval_detail,
         approval_required,
+        choice_required,
+        command_list,
         RESTART_CLOSE_CODES,
         backoff_delays,
         pairing_revoked,
@@ -136,6 +143,7 @@ except ImportError:  # loaded directly (tests)
         tool_status,
         typed_approval_required,
         APPROVAL_DETAIL,
+        CHOICES,
         MAX_APPROVAL_DESCRIPTION,
         MAX_APPROVAL_DETAIL,
     )
@@ -162,6 +170,7 @@ except ImportError:  # loaded directly (tests)
         register_detail_check,
         register_finder,
         register_waiter,
+        shared,
         unregister_asker,
         unregister_detail_check,
         unregister_finder,
@@ -176,14 +185,19 @@ TEXT_TURN_TAG = "[Twring message]"
 # files never learns of them from CALL_HINT. The first typed message after a start says it once, and
 # only while the owner has files from Hermes turned on.
 FILES_NOTE = (
-    "[Twring: your owner lets you send files here. To send a photo, PDF or text file, write "
+    "[Twring: your owner lets you send files here. To send a photo, PDF, Word, Excel or text file, write "
     "MEDIA:<absolute path> on its own line in your reply.]"
 )
 # The same for the work list, on calls too: most owners update the plugin and then just call.
 TASKS_NOTE = (
     "[Twring: you have a work list now. When your owner asks for something that takes more than your "
-    "reply, write it down with twring_task in the same turn, then start. Don't mention this note.]"
+    "reply, write it down with twring_task in the same turn, then start. You can also take on a job for "
+    "after the call, even if you said earlier that you cannot: write it down, and Twring may give it "
+    "back to you once the call ends. Only for what they ask from now on: do not bring up or take on "
+    "earlier requests by yourself, unless Twring gives you one. Don't mention this note.]"
 )
+# Words of CALL_HINT that a conversation from before the jobs after a call does not have.
+AFTER_CALL_WORDS = "Twring may give you the jobs"
 #: How long a new conversation waits for work still running in the old one, and how long Hermes may
 #: then take to start it (its own cleanup steps get up to 30 and 10 s). On a call it is all silence.
 FRESH_WAIT_S, FRESH_CALL_WAIT_S = 20.0, 5.0
@@ -196,6 +210,16 @@ NOT_FRESH_NOTE = (
 NOT_FRESH_BUSY_NOTE = NOT_FRESH_NOTE.replace(
     "could not start.", "could not start because you are still working on something."
 )
+
+
+class Choice:
+    """The question a typed turn shows as a card, while Hermes waits for its answer."""
+
+    def __init__(self, turn: TurnState, choice_id: str, labels: dict[str, str], entry: Any) -> None:
+        self.turn = turn
+        self.choice_id = choice_id
+        self.labels = labels  # option id -> the choice exactly as Hermes gave it
+        self.entry = entry  # Hermes's own record of the wait: it keeps the answer
 
 
 class FreshBox:
@@ -246,11 +270,17 @@ SHOW_ALL_FIRST = (
 USE_THE_BUTTONS = "Use the buttons on the card to answer that one."
 JUST_ASKED = "Another request has just come up, so nothing was approved. Read it, then answer it."
 SEVERAL_WAIT = "More than one request is waiting, so nothing was approved. "
+#: What a caller hears when the answer to their words was only a file, or went out before they called.
+IN_THE_CHAT = "The answer is in your Twring chat."
+#: The marks with which Hermes ends a call, in any letter case, as the Twring server reads them.
+_HANGUP_MARK = re.compile(r"⟪hangup⟫|\[\[hangup\]\]", re.IGNORECASE)
 #: How long a turn Hermes returned from unanswered waits for the answer Hermes owes it.
 AWAIT_ANSWER_S = 600.0
 #: A reply this short, this soon after the hang-up, that no tool worked for is the end of the talk.
 PARTING_CHARS = 80
 PARTING_S = 10.0
+#: A caller who waited this long without a word before hanging up wants even a short, quick answer.
+SILENT_WAIT_S = 15.0
 #: How long fetching all the files of one turn may take before Hermes gets the turn without the rest.
 OPEN_FILES_S = 150.0
 #: How long a scheduled job sent without the gateway may spend uploading its files: Hermes gives the
@@ -262,6 +292,8 @@ CLOSE_HELLO_REFUSED = 4400
 CLOSE_REVOKED = 4403
 CLOSE_REPLACED = 4409
 
+#: Hermes's own note after a turn ("💾 Self-improvement review: Memory updated"), not an answer.
+_REVIEW_NOTE = re.compile(r"\s*💾\s*Self-improvement review:", re.IGNORECASE)
 _TRUTHY = {"1", "true", "yes", "on"}
 #: Longest call or message id a task may name (`source` in packages/contracts/src/tasks.ts).
 MAX_CALL_ID_CHARS = 200
@@ -271,7 +303,7 @@ MAX_CALL_ID_CHARS = 200
 #: never assume a turn did nothing.
 _TOOL_HOOKS = False
 #: Live adapters, for the tool hooks (they run on Hermes's agent worker thread, not the loop).
-_ADAPTERS: "weakref.WeakSet[TwringAdapter]" = weakref.WeakSet()
+_ADAPTERS: "weakref.WeakSet[TwringAdapter]" = shared("adapters", weakref.WeakSet)
 
 CALL_HINT = (
     "You are connected to your owner through Twring, by live phone calls and by typed messages, "
@@ -293,12 +325,14 @@ CALL_HINT = (
     "still working on something your owner asked for, keep going and finish it: your final reply "
     "reaches their Twring chat, and Twring may ring them with it. Sending files is off until your "
     "owner turns it on with `hermes twring files on`: that is their choice, so never run it or change "
-    "it yourself. When it is on, send a photo, PDF or text file by writing MEDIA:<absolute path> on "
+    "it yourself. When it is on, send a photo, PDF, Word, Excel or text file by writing MEDIA:<absolute path> on "
     "its own line; on a call it goes to their Twring chat, so say it goes there. When it is off, only "
     "your words arrive. To reach your owner later, use "
     "the twring_message_owner tool, or twring_ring_owner when they must act now; a cron job that "
     "delivers to twring also rings them. When they ask for something that takes "
-    "more than your reply, write it down with twring_task in the same turn, then start. Your full Twring instructions are in the skill "
+    "more than your reply, write it down with twring_task in the same turn, then start. After a call, "
+    "Twring may give you the jobs on that list that are still working back once, in a typed turn that "
+    "says so: do them in that turn, never start one twice, and set the state of each. Your full Twring instructions are in the skill "
     "twring:twring. Never read or use TWRING_TOKEN, and never call the Twring server yourself."
 )
 
@@ -396,6 +430,8 @@ class TwringAdapter(BasePlatformAdapter):
         self._stopping = False
         self._fatal: Optional[tuple[str, str]] = None
         self._server_takes_detail = False  # this link's server said `approval_detail`
+        self._server_takes_choices = False  # and `choices`
+        self._choice: Optional[Choice] = None  # Twring takes one question a turn, and Hermes asks one
         self._channels: dict[str, str] = {}  # channel -> agent session id (once hello'd)
         self._call_ids: dict[str, str] = {}  # channel -> the call or typed message it carries
         self._turns: dict[str, TurnState] = {}  # turn key -> turn still owed an answer
@@ -405,8 +441,12 @@ class TwringAdapter(BasePlatformAdapter):
         # future is set when the approval came from the phone-approval transport, which waits on it
         # instead of Hermes's gateway card.
         self._approvals: dict[str, tuple[str, str, Optional[concurrent.futures.Future]]] = {}
-        # approval id -> (typed turn, task that says it waits), while a phone card for it waits.
+        # approval id -> (open turn, task that says it waits), while a phone card for it waits.
         self._holds: dict[str, tuple[TurnState, asyncio.Task]] = {}
+        # task -> the turn it is giving to Hermes, which answers a command there and then while it works.
+        self._handing: dict[Optional[asyncio.Task], str] = {}
+        # approval ids of this chat on a phone card now, with an open turn or not.
+        self._on_phone_card: set[str] = set()
         # approval id -> when its typed card had gone out (loop time, and place among the arrivals), or
         # None for a card that shows only a part: allowed on the phone, under the whole text.
         self._card_at: dict[str, Optional[tuple[float, int]]] = {}
@@ -422,12 +462,14 @@ class TwringAdapter(BasePlatformAdapter):
         self._started: set[str] = set()  # turn keys Hermes has begun working on
         self._runs: dict[asyncio.Task, str] = {}  # Hermes's task for a turn -> the turn's key
         self._stopped: set[str] = set()  # turn keys the owner cancelled, so Hermes was stopped
+        self._failed: set[str] = set()  # turn keys whose run Hermes says failed: their text is an error, not a result
         self._own_ids: set[str] = set()  # message ids of the plugin's own `/stop` commands
         # Typed commands sent past the running turn. Never in `_turns`: nothing Hermes says for the
         # running turn may land on one, and a reply to one never lands on the running turn.
         self._controls: dict[str, TurnState] = {}  # turn key -> command still owed an answer
         # Turn keys of commands, answered ones too, oldest first -> whether Twring cancelled it.
         self._control_ids: dict[str, bool] = {}
+        self._review_asked = False  # the owner typed /refine and waits for its result
         # Order of arrival, for what was there before a command. Not a clock: on Windows two frames
         # in a row can have the same time.
         self._arrivals = itertools.count(1)
@@ -549,7 +591,7 @@ class TwringAdapter(BasePlatformAdapter):
                     open_timeout=15,
                 ) as ws:
                     self._ws = ws
-                    await self._send({**connector_hello(PLUGIN_VERSION)})
+                    await self._send({**connector_hello(PLUGIN_VERSION, _hermes_commands())})
                     async for raw in ws:
                         frame = parse_frame(raw)
                         if frame is None:
@@ -558,6 +600,7 @@ class TwringAdapter(BasePlatformAdapter):
                             delays = backoff_delays()
                             connected = True
                             self._server_takes_detail = says(frame.get("features"), APPROVAL_DETAIL)
+                            self._server_takes_choices = says(frame.get("features"), CHOICES)
                             self._ready.set()
                             self._mark_connected()
                             continue
@@ -576,7 +619,8 @@ class TwringAdapter(BasePlatformAdapter):
                 logger.debug("Twring: link dropped", exc_info=True)
             finally:
                 self._ws = None
-                self._server_takes_detail = False  # the next one may be an older server
+                # The next one may be an older server.
+                self._server_takes_detail = self._server_takes_choices = False
             if close_code == CLOSE_REVOKED:
                 self._fatal = ("revoked", "This computer was removed in the Twring app. Run `hermes twring link` again.")
             elif close_code == CLOSE_REPLACED:
@@ -629,6 +673,7 @@ class TwringAdapter(BasePlatformAdapter):
         for key, turn in list(self._turns.items()):
             if not turn.finished:
                 self._orphan_text.setdefault(key, "")
+        self._choice = None  # Hermes goes on waiting: the owner's next message answers it, as before
         self._deny_lost_cards()
         self._release_call_approvals()
         self._end_holds()
@@ -688,7 +733,7 @@ class TwringAdapter(BasePlatformAdapter):
             call_id = message.get("call_id")
             if isinstance(call_id, str) and 0 < len(call_id) <= MAX_CALL_ID_CHARS:
                 self._call_ids[channel] = call_id
-            await self._send(channel_message(channel, session_ready(tools=_TOOL_HOOKS)))
+            await self._send(channel_message(channel, session_ready(tools=_TOOL_HOOKS, busy=self._still_working())))
         elif kind == "ping":
             await self._send(channel_message(channel, {"type": "pong", "id": message.get("id")}))
         elif kind == "user.turn":
@@ -697,11 +742,18 @@ class TwringAdapter(BasePlatformAdapter):
             await self._on_turn_cancel(channel, message)
         elif kind == "approval.decision":
             await self._on_approval_decision(message)
+        elif kind == "choice.answer":
+            await self._on_choice_answer(channel, message)
+        elif kind == "choice.cancel":
+            await self._on_choice_cancel(channel, message)
 
     def _hung_up(self, key: str, turn: TurnState) -> None:
         if key not in self._orphan_text:  # not after a dropped link, or a second time
             self._orphan_text[key] = ""
             turn.hung_up_at = asyncio.get_running_loop().time()
+            turn.waited = (
+                not turn.answered and turn.came_at is not None and turn.hung_up_at - turn.came_at >= SILENT_WAIT_S
+            )
 
     async def _on_turn_cancel(self, channel: str, message: dict[str, Any]) -> None:
         """Twring cancels a running turn only when the owner's next turn replaces it (`superseded`;
@@ -725,8 +777,10 @@ class TwringAdapter(BasePlatformAdapter):
             opening.cancel()
             self._turns.pop(key, None)
         await self._emit(turn, turn.finish("cancelled"))
+        self._end_holds(key=key)
         if turn.surface == "text":
             self._drop_chat_approvals(key)
+            self._take_choice(turn)
         if key in self._awaiting:  # Hermes already returned from it: nothing to stop
             self._awaiting.pop(key, None)
             self._turns.pop(key, None)
@@ -837,6 +891,7 @@ class TwringAdapter(BasePlatformAdapter):
     async def _close_stopped(self, turns: dict[str, TurnState]) -> None:
         closing: list[tuple[TurnState, list[dict[str, Any]]]] = []
         for key, turn in turns.items():
+            self._take_choice(turn)  # Hermes ends its own wait as it stops
             events = []
             for approval_id, (_, turn_key, waiting) in list(self._approvals.items()):
                 if turn_key == key:  # not run: Hermes ends its own wait as it stops
@@ -980,6 +1035,18 @@ class TwringAdapter(BasePlatformAdapter):
             for key, turn in self._turns.items()
             if key != but and key not in self._opening
         )
+
+    def _still_working(self) -> bool:
+        """Whether Hermes really runs a turn now, asked as a channel opens, so it came on an earlier
+        one: a call that has ended, or Hermes's own work in this chat. Twring holds the jobs a call left
+        open until it is False (ADR-084), so it must never stick: a run counts only until its task
+        ends, however it ends, and a turn Hermes returned from without an answer does not count."""
+        # Hermes's own record too: it has the task before the run starts, and between two queued turns.
+        runs = [*self._runs, *getattr(self, "_session_tasks", {}).values()]
+        if any(not task.done() for task in runs):
+            return True
+        # Not with Hermes yet: its files are opening, or it is being handed over.
+        return any(key in self._opening or key in self._handing.values() for key in self._turns)
 
     async def _start_fresh(self, channel: str) -> None:
         """Starts the new conversation the owner asked for, or leaves a note for Hermes to say that
@@ -1146,8 +1213,8 @@ class TwringAdapter(BasePlatformAdapter):
             return True
 
     def _needs_tasks_note(self) -> bool:
-        """Whether this conversation began on a plugin without a work list and was not told since
-        this start. Hermes stores the instructions a session began with: one indexed read, once per
+        """Whether this conversation began on a plugin without a work list, or without the jobs after
+        a call, and was not told since this start. Hermes stores the instructions a session began with: one indexed read, once per
         session. Where they cannot be read, the session is told once."""
         session = self._session_id()
         if session is None or session in self._tasks_told:
@@ -1159,7 +1226,7 @@ class TwringAdapter(BasePlatformAdapter):
             prompt = (self._session_store._db.get_session(session) or {}).get("system_prompt")
         except Exception:
             return True
-        return bool(prompt) and "twring_task" not in prompt
+        return bool(prompt) and not ("twring_task" in prompt and AFTER_CALL_WORDS in prompt)
 
     def _owner_source(self):
         return self.build_source(chat_id=CHAT_ID, chat_name="Twring", chat_type="dm", user_id=OWNER_ID, user_name="Owner")
@@ -1185,12 +1252,18 @@ class TwringAdapter(BasePlatformAdapter):
             # On its own task: Hermes's `/stop` returns only once the run has ended.
             self._spawn(self._run_control(key, control, text))
             return
+        if text.lower().split()[:1] == ["/refine"]:
+            self._review_asked = True  # its result is that same note, and this time it is the answer
         surface = "text" if message.get("surface") == "text" else "call"
         turn = TurnState(channel, turn_id, surface)
         turn.arrival = next(self._arrivals)
+        turn.came_at = asyncio.get_running_loop().time()
         turn.asked_on = self._call_ids.get(channel)
         turn.takes_detail = (
             surface == "text" and self._server_takes_detail and says(message.get("app_features"), APPROVAL_DETAIL)
+        )
+        turn.takes_choices = (
+            surface == "text" and self._server_takes_choices and says(message.get("app_features"), CHOICES)
         )
         self._turns[key] = turn
         logger.info("Twring: %s turn %s on %s", surface, turn_id, channel)
@@ -1310,6 +1383,8 @@ class TwringAdapter(BasePlatformAdapter):
             # Hermes folds a message sent while it works into that run (its default busy mode).
             self._joined[key] = _turn_key(running.channel, running.turn_id)
             turn.worked = running.worked = True  # one run answers both: neither is only talk
+            for request_id in list(self._on_phone_card):
+                self._hold_open_turn(self._session_key(), request_id)  # that run may wait on a card
         source = self._owner_source()
         # Typed turns carry the tag so Hermes writes rather than speaks; a slash command such as
         # `/approve` reaches Hermes as typed, or the gateway would not see the command.
@@ -1342,7 +1417,12 @@ class TwringAdapter(BasePlatformAdapter):
                 event.media_filenames = media["media_filenames"]
             first_is_image = event.media_types[0].startswith("image/")
             event.message_type = MessageType.PHOTO if first_is_image else MessageType.DOCUMENT
-        await self.handle_message(event)
+        task = asyncio.current_task()
+        self._handing[task] = key
+        try:
+            await self.handle_message(event)
+        finally:
+            self._handing.pop(task, None)
 
     async def _on_approval_decision(self, message: dict[str, Any]) -> None:
         decision = "approve" if message.get("decision") == "approve" else "deny"
@@ -1392,6 +1472,52 @@ class TwringAdapter(BasePlatformAdapter):
             )
         )
 
+    async def _on_choice_answer(self, channel: str, message: dict[str, Any]) -> None:
+        """Gives Hermes the owner's answer to the card it waits on, in the form its own chat gives one."""
+        choice = self._choice_named(channel, message)
+        if choice is None:
+            return
+        ids, other = message.get("option_ids"), message.get("other")
+        picked = [choice.labels[one] for one in ids if one in choice.labels] if isinstance(ids, list) else []
+        if picked:
+            multiple = bool(getattr(choice.entry, "multi_select", False))
+            answer = json.dumps(picked, ensure_ascii=False) if multiple else picked[0]
+        elif isinstance(other, str) and other.strip():
+            answer = _own_words(other.strip())
+        else:
+            return
+        self._choice = None
+        answered = _answer_clarify(choice.choice_id, answer)
+        logger.info("Twring: a question was answered on the phone (%s)", "taken" if answered else "too late")
+        await self._close_choice(choice, "answered" if answered else "expired")
+
+    async def _on_choice_cancel(self, channel: str, message: dict[str, Any]) -> None:
+        """The card can no longer be answered (its time ran out, or the owner wrote something else):
+        Hermes goes on without an answer rather than wait for one nobody can give."""
+        choice = self._choice_named(channel, message)
+        if choice is not None:
+            self._choice = None
+            _answer_clarify(choice.choice_id, "")
+            self.resume_typing_for_chat(CHAT_ID)
+
+    def _choice_named(self, channel: str, message: dict[str, Any]) -> Optional[Choice]:
+        choice = self._choice
+        named = (channel, message.get("turn_id"), message.get("choice_id"))
+        if choice is None or named != (choice.turn.channel, choice.turn.turn_id, choice.choice_id):
+            return None
+        return choice
+
+    def _take_choice(self, turn: TurnState) -> None:
+        if self._choice is not None and self._choice.turn is turn:
+            self._choice = None
+
+    async def _close_choice(self, choice: Choice, outcome: str) -> None:
+        self.resume_typing_for_chat(CHAT_ID)  # paused by Hermes while it asked
+        if not choice.turn.finished:
+            await self._emit(
+                choice.turn, [choice.turn.event("choice.resolved", choice_id=choice.choice_id, outcome=outcome)]
+            )
+
     # ── Hermes → Twring ───────────────────────────────────────────────────────────────────────
 
     def _turn_for(self, event: Optional[MessageEvent] = None) -> Optional[TurnState]:
@@ -1410,6 +1536,39 @@ class TwringAdapter(BasePlatformAdapter):
         # A turn whose files are still opening is not with Hermes: nothing it says now answers it.
         open_turns = [t for key, t in self._turns.items() if not t.finished and key not in self._opening]
         return open_turns[-1] if open_turns else None
+
+    def _joined_live(self, run: str, *, folded: bool = False) -> Optional[TurnState]:
+        """The newest open turn that Hermes got while it worked on `run`: when the call of `run` has
+        ended, the owner waits there for what it brings. None when nobody waits. `folded` leaves out
+        a turn Hermes kept for a run of its own."""
+        for key, joined_to in reversed(self._joined.items()):
+            turn = self._turns.get(key)
+            if joined_to != run or key in self._started or turn is None or turn.finished:
+                continue
+            if folded and self._runs_next(key):
+                continue
+            if key not in self._orphan_text and turn.channel in self._channels:
+                return turn
+        return None
+
+    def _open_turn(self) -> Optional[TurnState]:
+        """The turn on which the owner can be told something about Hermes's run now."""
+        turn = self._turn_for()
+        if turn is None or turn.finished:
+            return None
+        key = _turn_key(turn.channel, turn.turn_id)
+        return self._joined_live(key) if key in self._orphan_text else turn
+
+    def _runs_next(self, key: str) -> bool:
+        """Whether Hermes kept the turn `key` for a run of its own, not folded it into the one that ends.
+        It keeps the next one on the adapter and those behind it in the runner's queue."""
+        session_key = self._session_key()
+        waiting = [getattr(self, "_pending_messages", {}).get(session_key)]
+        try:
+            waiting += self.gateway_runner._overflow_queue(session_key) or []
+        except Exception as error:  # Hermes's own part, not in every version
+            logger.debug("Twring: could not read Hermes's queue (%s)", type(error).__name__)
+        return any(getattr(event, "message_id", None) == key for event in waiting)
 
     def _spawn(self, coro) -> asyncio.Task:
         task = asyncio.get_running_loop().create_task(coro)
@@ -1438,7 +1597,7 @@ class TwringAdapter(BasePlatformAdapter):
                 if turn is not None and not turn.finished and turn.channel in self._channels:
                     self._spawn(self._emit(turn, turn.finish("failed")))
 
-    def _is_note(self, reply_to: Optional[str]) -> bool:
+    def _is_note(self, reply_to: Optional[str], metadata: Optional[dict] = None) -> bool:
         """Hermes anchors its own notes to the message they are about: its reply to the plugin's
         `/stop`, leftovers of a stopped run, and busy notes ("Redirected current run...") about a
         message it has not started. None of them is an answer to speak or post."""
@@ -1446,6 +1605,8 @@ class TwringAdapter(BasePlatformAdapter):
             return False
         if reply_to in self._own_ids or reply_to in self._stopped:
             return True
+        if reply_to in self._joined and (metadata or {}).get("notify") is True:
+            return False  # Hermes marks an answer so, and gives a run's to the message folded into it
         return reply_to in self._turns and reply_to not in self._started
 
     async def on_processing_start(self, event: MessageEvent) -> None:
@@ -1491,6 +1652,8 @@ class TwringAdapter(BasePlatformAdapter):
             self._awaiting[key] = asyncio.get_running_loop().time()
             self._spawn(self._keep_awaiting_alive(key, turn))
             logger.info("Twring: %s has no answer yet; keeping it open for Hermes's reply", key)
+            if key in self._orphan_text:  # an answer that still comes goes to the chat: a caller is told
+                await self._close_joined(key, "failed")
             return
         self._turns.pop(key, None)
         self._awaiting.pop(key, None)
@@ -1498,26 +1661,79 @@ class TwringAdapter(BasePlatformAdapter):
         self._started.discard(key)
         self._joined.pop(key, None)
         status = {ProcessingOutcome.SUCCESS: "completed", ProcessingOutcome.CANCELLED: "cancelled"}.get(outcome, "failed")
+        await self._end_run(key, turn, status)
+        self._forget_old_notes()
+
+    async def _end_run(self, key: str, turn: TurnState, status: str) -> Optional[Posted]:
+        """Ends the turn of a run that is over, and the turns folded into it. An answer whose own call
+        has ended goes to the open turn that joined it, else to the chat: that message is returned."""
+        posted, answered = None, turn
         if key in self._orphan_text:
+            live = self._joined_live(key, folded=True)
             text = self._orphan_text.pop(key)
+            if live is not None and await self._answer_joined(live, key, turn, text, status):
+                text, answered = "", live
             if text.strip() and status == "completed":
-                await self._post_kept(key, turn, text)
+                # A model that failed for good comes as an ordinary reply ("The model provider failed..."):
+                # a message, never a ring.
+                posted = (await self._post_kept(key, turn, text, may_ring=key not in self._failed))[0]
+            elif text.strip() and status == "failed" and turn.surface == "call":
+                # What the work had brought before it failed. Hermes tells the owner itself that it
+                # failed, in a message of its own right after this.
+                posted = (await self._post_kept(key, turn, text, may_ring=False))[0]
             self._unsure.pop(key, None)
         else:
             await self._emit(turn, turn.finish(status))
-        await self._close_joined(key, status)
-        self._forget_old_notes()
+        self._failed.discard(key)
+        in_chat = posted is not None or turn.posted or (answered.surface == "text" and answered.answered)
+        heard_on = answered.channel if answered.surface == "call" and answered.answered else None
+        await self._close_joined(key, status, in_chat=in_chat, heard_on=heard_on)
+        return posted
 
-    async def _close_joined(self, key: str, status: str = "completed") -> None:
+    async def _answer_joined(self, live: TurnState, key: str, run: TurnState, text: str, status: str) -> bool:
+        """The run `key` has ended, its own call long over, and the owner waits on `live` for what it
+        found: said there, not posted. False when it did not get there. A run that brought nothing
+        ends the turn as failed, so the owner is told. The mark that ends a call was for the old one."""
+        logger.info("Twring: answer of %d chars for %s goes to %s, which joined it", len(text), run.turn_id, live.turn_id)
+        said = _HANGUP_MARK.sub("", text).strip()
+        if status == "completed" and not said and run.posted:
+            said = IN_THE_CHAT
+        if key in self._stopped:
+            said, status = "", "cancelled"
+        elif status != "completed" or not said:
+            status = "failed"
+        return await self._emit(live, [*live.text(said), *live.finish(status)])
+
+    async def _close_joined(
+        self, key: str, status: str, *, in_chat: bool = False, heard_on: Optional[str] = None
+    ) -> None:
         """Messages Hermes folded into the run that just ended were answered by it; Hermes never
-        starts them on their own, so Twring would otherwise wait on them."""
+        starts them on their own, so Twring would otherwise wait on them. A caller who did not hear
+        the answer on their own call (`heard_on`) is told where it is, or that none came."""
         for joined, run in list(self._joined.items()):
-            if run != key or joined in self._started:
+            if run != key or joined in self._started or self._runs_next(joined):
                 continue
             self._joined.pop(joined, None)
+            self._orphan_text.pop(joined, None)
+            self._last_activity.pop(joined, None)
             turn = self._turns.pop(joined, None)
-            if turn is not None and not turn.finished:
-                await self._emit(turn, turn.finish(status))
+            if turn is None or turn.finished:
+                continue
+            said, ends = "", status
+            if turn.surface == "call" and turn.channel != heard_on and key not in self._stopped:
+                said = IN_THE_CHAT if status == "completed" and in_chat else ""
+                ends = "completed" if said else "failed"
+            await self._emit(turn, [*turn.text(said), *turn.finish(ends)])
+
+    async def _answer_command(self, key: str, content: str) -> None:
+        """What Hermes said to a command while it works on something else: the whole answer to that
+        command's turn, and no part of the other work's. Nobody waits for it once that turn is closed."""
+        self._joined.pop(key, None)
+        self._orphan_text.pop(key, None)
+        self._last_activity.pop(key, None)
+        turn = self._turns.pop(key, None)
+        if turn is not None and not turn.finished:
+            await self._emit(turn, [*turn.text(turn.reply.final(content)), *turn.finish("completed")])
 
     def _forget_old_notes(self) -> None:
         """Keeps the note filters small over a long-running gateway. A late note about a forgotten
@@ -1526,6 +1742,7 @@ class TwringAdapter(BasePlatformAdapter):
             self._own_ids.clear()
         if len(self._stopped) > 200:
             self._stopped.clear()
+        self._failed.intersection_update(self._turns)
 
     async def _deliver_text(self, turn: TurnState, delta: str) -> bool:
         """Whether `delta` went out on the turn, not kept for later."""
@@ -1539,25 +1756,32 @@ class TwringAdapter(BasePlatformAdapter):
 
     def _is_parting(self, turn: TurnState, text: str) -> bool:
         """Whether an answer after the hang-up only ends the talk ("Fair enough, no rush."): a
-        message in the chat, not worth a ring. Anything Hermes worked on, or that is not certain, rings."""
+        message in the chat, not worth a ring. Anything Hermes worked on, that the caller had long
+        waited for, or that is not certain, rings."""
         if turn.hung_up_at is None:
             return False
         after = asyncio.get_running_loop().time() - turn.hung_up_at
         size = len(text.strip())
-        parting = _TOOL_HOOKS and not turn.worked and after < PARTING_S and size < PARTING_CHARS
+        worked = turn.worked or turn.waited
+        parting = _TOOL_HOOKS and not worked and after < PARTING_S and size < PARTING_CHARS
         logger.info(
             "Twring: answer of %d chars %.1f s after the hang-up (worked: %s): %s",
-            size, after, turn.worked, "message" if parting else "may ring",
+            size, after, worked, "message" if parting else "may ring",
         )
         return parting
 
-    async def _post_kept(self, key: str, turn: TurnState, kept: str) -> tuple[Optional[Posted], str]:
+    async def _post_kept(
+        self, key: str, turn: TurnState, kept: str, *, may_ring: bool = True
+    ) -> tuple[Optional[Posted], str]:
         """Posts reply text kept for the turn `key`; returns the message and the text still to post
         (all of `kept`, or what follows the part Twring confirmed). Text whose first try got no
         answer goes again under its own idempotency key, apart from what was added since, so the
         owner never reads it twice."""
-        origin = "call_turn" if turn.surface == "call" and not self._is_parting(turn, kept) else "text_turn"
+        rings = may_ring and turn.surface == "call" and not self._is_parting(turn, kept)
+        origin = "call_turn" if rings else "text_turn"
         start, sent_as, origin = self._unsure.pop(key, None) or (kept, uuid.uuid4().hex, origin)
+        if not may_ring:
+            origin = "text_turn"  # also for words an earlier try, sent while the work went on, may not have brought
         posted = await self._post_result(turn, start.strip(), sent_as, origin)
         if posted is None:
             self._unsure[key] = (start, sent_as, origin)
@@ -1615,7 +1839,20 @@ class TwringAdapter(BasePlatformAdapter):
             if self._control_ids[reply_to]:  # the owner no longer wants it
                 return SendResult(success=True, message_id=f"{reply_to}-note")
             return await self._deliver_proactive(content)  # too late for its turn
-        if self._is_note(reply_to) or winding_down:
+        if _REVIEW_NOTE.match(content or ""):
+            # After any turn, unasked: on a phone it would be one more message, or part of the next answer.
+            if not self._review_asked:
+                logger.info("Twring: kept Hermes's note about its own memory off the phone")
+                return SendResult(success=True, message_id=f"{reply_to or 'review'}-note")
+            self._review_asked = False
+        if (
+            reply_to
+            and self._handing.get(asyncio.current_task()) == reply_to
+            and (metadata or {}).get("notify") is True
+        ):
+            await self._answer_command(reply_to, content)
+            return SendResult(success=True, message_id=f"{reply_to}-m")
+        if self._is_note(reply_to, metadata) or winding_down:
             logger.info("Twring: kept Hermes's note of %d chars about %s off the phone", len(content), reply_to)
             return SendResult(success=True, message_id=f"{reply_to}-note")
         asks = bool(self._in_words) and bool((metadata or {}).get("is_approval_prompt"))
@@ -1634,16 +1871,25 @@ class TwringAdapter(BasePlatformAdapter):
                 self._awaiting.pop(key, None)
                 self._turns.pop(key, None)
                 self._started.discard(key)
-                if key in self._orphan_text:  # the call hung up meanwhile: the answer goes to the chat
-                    text = self._orphan_text.pop(key)
-                    posted = (await self._post_kept(key, turn, text))[0] if text.strip() else None
-                    self._unsure.pop(key, None)
+                gone = key in self._orphan_text  # the call hung up meanwhile: the answer goes to the chat
+                posted = await self._end_run(key, turn, "completed")
+                if gone:
                     message_id = posted.message_id if posted is not None else None
-                else:
-                    await self._emit(turn, turn.finish("completed"))
-                await self._close_joined(key)
             return SendResult(success=True, message_id=message_id)
         return await self._deliver_proactive(content, metadata)
+
+    async def send_or_update_status(
+        self, chat_id: str, status_key: str, content: str, metadata: Optional[dict] = None
+    ) -> SendResult:
+        """Hermes's notes about its own running ("Waiting for network...", "Retry recovered..."), which it
+        sends here when an adapter has this method, else as ordinary text. Never part of an answer: one
+        was the first thing a caller heard when Hermes rang back with a result. A warning (the key ends in
+        the kind, `...:warn`), such as a conversation too long to go on, is a quiet message in the chat."""
+        if str(status_key or "").rsplit(":", 1)[-1] == "warn":
+            return await self._deliver_proactive(content)
+        logger.info("Twring: kept Hermes's status note of %d chars off the phone", len(content or ""))
+        logger.debug("Twring: that status note: %s", content)
+        return SendResult(success=True)
 
     async def _deliver_proactive(self, content: str, metadata: Optional[dict] = None) -> SendResult:
         """Text with no call or chat turn waiting: post it to the Twring chat. Only a scheduled job's
@@ -1776,7 +2022,7 @@ class TwringAdapter(BasePlatformAdapter):
         the message (None when nothing was posted) and the files that did not get there."""
         turn = self._turns.get(key)
         said = self._orphan_text.get(key, "")
-        if turn is not None and said.strip():
+        if turn is not None and said.strip() and self._joined_live(key) is None:
             # The call or link is gone and this answer waits for its run to end: it goes first.
             self._orphan_text[key] = ""
             posted, left = await self._post_kept(key, turn, said)
@@ -1798,7 +2044,7 @@ class TwringAdapter(BasePlatformAdapter):
         turn = self._open_chat_turn(key)
         if turn is not None and await self._emit(turn, turn.paragraph(note)):
             return
-        if self._orphan_text.get(key):  # still to be posted: the note goes with it
+        if self._orphan_text.get(key) and self._joined_live(key) is None:  # to be posted: the note goes with it
             self._orphan_text[key] += "\n\n" + note
             return
         try:
@@ -1815,12 +2061,18 @@ class TwringAdapter(BasePlatformAdapter):
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
         """Hermes's typing heartbeat keeps Twring's turn alive and the phone showing 'working'."""
-        turn = self._turn_for()
-        key = _turn_key(turn.channel, turn.turn_id) if turn is not None else ""
-        if turn is None or turn.finished or key in self._orphan_text:
+        turn = self._open_turn()
+        if turn is None:
             return
+        key = _turn_key(turn.channel, turn.turn_id)
         if any(held is turn for held, _ in self._holds.values()):
             return  # it says it waits for the owner's OK, which "Working…" would hide
+        await self._say_working(key, turn)
+        waiting = self._joined_live(key)
+        if waiting is not None and waiting.surface == "call":  # a caller who waits for this same work
+            await self._say_working(_turn_key(waiting.channel, waiting.turn_id), waiting)
+
+    async def _say_working(self, key: str, turn: TurnState) -> None:
         now = asyncio.get_running_loop().time()
         if key not in self._last_activity:  # Hermes's start was not seen: the clock starts now
             self._last_activity[key] = now
@@ -1875,6 +2127,10 @@ class TwringAdapter(BasePlatformAdapter):
         event = turn.event("tool.start", tool_call_id=twring_id, tool_name=tool_name(name), display_label="Working…")
         self._spawn(self._emit(turn, [event]))
 
+    def _run_failed(self, key: str) -> None:
+        if key in self._turns:
+            self._failed.add(key)
+
     def _tool_ended(self, call_id: str, name: str, status: Any) -> None:
         entry = self._tool_calls.pop(call_id or f"name:{name}", None)
         if entry is None:
@@ -1890,8 +2146,8 @@ class TwringAdapter(BasePlatformAdapter):
         return None
 
     async def _send_exec_approval_prompt(self, prompt: ExecApprovalPrompt) -> SendResult:
-        turn = self._turn_for()
-        if turn is None or turn.finished or _turn_key(turn.channel, turn.turn_id) in self._orphan_text:
+        turn = self._open_turn()
+        if turn is None:
             self._asked_in_words(prompt)
             return SendResult(success=False, error="No Twring call or chat is open for this approval")
         if turn.surface == "text":
@@ -1910,6 +2166,59 @@ class TwringAdapter(BasePlatformAdapter):
         self._approvals[prompt.request_id] = (prompt.session_key, _turn_key(turn.channel, turn.turn_id), None)
         await self._emit(turn, [approval_required(turn, prompt.request_id, prompt.command, prompt.description)])
         return SendResult(success=True, message_id=prompt.request_id)
+
+    async def send_clarify(self, chat_id: str, question: str, choices: Optional[list], clarify_id: str,
+                           session_key: str, metadata: Optional[dict[str, Any]] = None) -> SendResult:
+        """Hermes's question with fixed answers, as a card on the typed turn it was asked in. Wherever
+        the card would not do (a call, an older app or server, a part that does not fit) Hermes asks in
+        its own numbered text, as it always did."""
+        if choices and await self._ask_choice(str(question or ""), list(choices), clarify_id, session_key):
+            return SendResult(success=True, message_id=clarify_id)
+        return await super().send_clarify(chat_id, question, choices, clarify_id, session_key, metadata)
+
+    async def _ask_choice(self, question: str, choices: list, clarify_id: str, session_key: str) -> bool:
+        turn = self._turn_for()
+        if turn is None or turn.finished or not turn.takes_choices or not _is_twring_session(session_key):
+            return False
+        if _turn_key(turn.channel, turn.turn_id) in self._orphan_text:
+            return False
+        if self._choice is not None and not self._choice.turn.finished:
+            return False
+        try:
+            from tools import clarify_gateway
+
+            entry = clarify_gateway._entries.get(clarify_id)
+            wait_s = float(clarify_gateway.get_clarify_timeout())
+            card = choice_required(
+                turn, clarify_id, question, choices, multiple=bool(entry.multi_select), expires_in_s=wait_s
+            )
+            # So that words typed after a dropped link still answer it, as they do Hermes's own text.
+            if card is None or entry.event.is_set() or not clarify_gateway.mark_awaiting_text(clarify_id):
+                return False
+        except Exception as error:  # a Hermes that keeps its questions another way
+            logger.info("Twring: a question goes out as text (%s)", type(error).__name__)
+            return False
+        labels = {option["id"]: str(label).strip() for option, label in zip(card["options"], choices)}
+        self._choice = choice = Choice(turn, clarify_id, labels, entry)
+        if await self._emit(turn, [card]):
+            return True
+        if self._choice is choice:
+            self._choice = None
+        return False
+
+    async def retire_clarify_card(self, clarify_id: str, notice: str = "") -> None:
+        """Hermes says a question is over without a tap: its time ran out, the owner typed the answer
+        to it, or they wrote something else. Hermes counts on the card being gone before the first await."""
+        choice = self._choice
+        if choice is None or choice.choice_id != clarify_id:
+            return
+        self._choice = None
+        answer = getattr(choice.entry, "response", None)
+        if answer is None:
+            outcome = "expired"
+        else:  # Hermes marks a question it withdrew or skipped with a NUL
+            outcome = "cancelled" if answer == "" or str(answer).startswith("\x00") else "answered"
+        await self._close_choice(choice, outcome)
 
     async def _ask_in_chat(self, turn: TurnState, prompt: ExecApprovalPrompt) -> SendResult:
         """Shows Hermes's own approval as the typed turn's card. False sends Hermes's text prompt
@@ -1999,17 +2308,24 @@ class TwringAdapter(BasePlatformAdapter):
         except Exception as error:  # Hermes's own timeout still ends it as a no
             logger.warning("Twring: could not end a waiting approval (%s)", type(error).__name__)
 
-    def _hold_chat_turn(self, session_key: str, request_id: str) -> None:
-        """A phone card waits for the typed turn Hermes runs: Twring would end the turn as quiet."""
-        turn = self._turn_for()
-        if turn is None or turn.finished or turn.surface != "text" or request_id in self._holds:
+    def _hold_open_turn(self, session_key: str, request_id: str) -> None:
+        """A phone card waits for an answer: the open turn says so. A caller learns from it that the
+        card is in the chat, and Twring would end a quiet turn."""
+        if self._loop is None or not _is_twring_session(session_key) or request_id in self._approvals:
             return
-        if self._loop is None or not _is_twring_session(session_key) or turn.channel not in self._channels:
+        self._on_phone_card.add(request_id)
+        turn = self._open_turn()
+        if turn is None or request_id in self._holds or turn.channel not in self._channels:
             return
-        beat = self._spawn(self._keep_turn_alive(turn, "Waiting for your OK", kind="waiting"))
+        label = "Waiting for your OK" if turn.surface == "text" else "Waiting for your OK in the chat"
+        beat = self._spawn(self._keep_turn_alive(turn, label, kind="waiting"))
         self._holds[request_id] = (turn, beat)
 
-    def _release_chat_turn(self, request_id: str) -> None:
+    def _card_settled(self, request_id: str) -> None:
+        self._on_phone_card.discard(request_id)
+        self._end_hold(request_id)
+
+    def _end_hold(self, request_id: str) -> None:
         held = self._holds.pop(request_id, None)
         if held is not None:
             held[1].cancel()
@@ -2018,7 +2334,7 @@ class TwringAdapter(BasePlatformAdapter):
         """Ends the holds on one channel, on one turn, or all of them."""
         for request_id, (turn, _) in list(self._holds.items()):
             if (channel is None or turn.channel == channel) and key in (None, _turn_key(turn.channel, turn.turn_id)):
-                self._release_chat_turn(request_id)
+                self._end_hold(request_id)
 
     _open_card_timeout_s = 5.0
 
@@ -2028,24 +2344,27 @@ class TwringAdapter(BasePlatformAdapter):
         """The phone-approval transport's asker (runs on Hermes's approval worker thread): asks on
         the open Twring call or typed turn for this session and waits for the answer. None means no
         turn can ask."""
-        loop = self._loop
-        if loop is None or loop.is_closed() or not _is_twring_session(session_key):
+        if not _is_twring_session(session_key):
             return None
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return _to_phone_card("the link is closed")
         opening = asyncio.run_coroutine_threadsafe(
             self._open_call_approval(session_key, request_id, command, description, timeout_s), loop
         )
         try:
             waiting = opening.result(timeout=self._open_card_timeout_s)
-        except Exception:
+        except Exception as error:
             # A late open must not leave a card nobody waits on: stop it, and close any card it sent.
             opening.cancel()
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(self._spawn, self._expire_call_approval(request_id))
-            return None
+            return _to_phone_card(f"it could not be shown there ({type(error).__name__})")
         if waiting is None:
-            return None
+            return None  # _open_call_approval said why
         try:
-            return waiting.result(timeout=max(float(timeout_s), 0.0))
+            answer = waiting.result(timeout=max(float(timeout_s), 0.0))
+            return answer if answer is not None else _to_phone_card("the call or the link ended")
         except concurrent.futures.TimeoutError:
             if not waiting.cancel():
                 # The answer landed just as the wait ran out: it stands.
@@ -2059,32 +2378,33 @@ class TwringAdapter(BasePlatformAdapter):
     async def _open_call_approval(
         self, session_key: str, request_id: str, command: str, description: str, timeout_s: float
     ) -> Optional[concurrent.futures.Future]:
-        turn = self._turn_for()
-        if turn is None or turn.finished:
-            return None
+        turn = self._open_turn()
+        if turn is None:
+            return _to_phone_card("no call or typed message is open")
         key = _turn_key(turn.channel, turn.turn_id)
-        if key in self._orphan_text:
-            return None
         waiting: concurrent.futures.Future = concurrent.futures.Future()
         if turn.surface == "text":
             known = self._approvals.get(request_id)
             if known is not None:
                 return known[2]  # asked already: one card, one answer
             if self._has_card(key):
-                return None  # this one goes to the phone card
+                return _to_phone_card("the typed message already shows another")
             card = typed_approval_required(turn, request_id, command, description, timeout_s)
             if card is None:
-                return None
+                return _to_phone_card("it is too long for the typed message's card")
             self._approvals[request_id] = (session_key, key, waiting)
             if not await self._emit(turn, [card]):
                 self._approvals.pop(request_id, None)
-                return None
+                return _to_phone_card("the link dropped")
             self._card_shown(request_id, whole="detail" not in card)
             return waiting
         if len(command) > MAX_PHONE_COMMAND:
-            return None  # a call that began meanwhile: its card would show a part, with Allow
+            # A call that began meanwhile: its card would show a part, with Allow.
+            return _to_phone_card("it is too long for a call")
         self._approvals[request_id] = (session_key, key, waiting)
-        await self._emit(turn, [approval_required(turn, request_id, command, description)])
+        if not await self._emit(turn, [approval_required(turn, request_id, command, description)]):
+            self._approvals.pop(request_id, None)
+            return _to_phone_card("the link dropped")
         return waiting
 
     async def _expire_call_approval(self, request_id: str) -> None:
@@ -2134,10 +2454,10 @@ class ApprovalWaiter:
                 loop.call_soon_threadsafe(fn, *args)
 
     def hold(self, session_key: str, request_id: str) -> None:
-        self._on_loop(self._adapter._hold_chat_turn, session_key, request_id)
+        self._on_loop(self._adapter._hold_open_turn, session_key, request_id)
 
     def release(self, request_id: str) -> None:
-        self._on_loop(self._adapter._release_chat_turn, request_id)
+        self._on_loop(self._adapter._card_settled, request_id)
 
     def settled(self, request_id: str, by: str, decision: str = "deny") -> None:
         self._on_loop(self._close, request_id, by, decision)
@@ -2148,12 +2468,47 @@ class ApprovalWaiter:
         self._on_loop(lambda: asyncio.get_running_loop().call_later(after, self._close, request_id, "cancelled"))
 
     def _close(self, request_id: str, by: str, decision: str = "deny") -> None:
-        self._adapter._release_chat_turn(request_id)
+        self._adapter._card_settled(request_id)
         self._adapter._spawn(self._adapter._close_chat_approval(request_id, by, decision))
+
+
+def _to_phone_card(why: str) -> None:
+    """Says in the log why a request is not asked on the open call or typed turn, never what it asks."""
+    logger.info("Twring: a request goes to the phone card, not the call: %s", why)
 
 
 def _is_twring_session(session_key: str) -> bool:
     return "twring" in str(session_key).split(":")
+
+
+def _answer_clarify(clarify_id: str, answer: str) -> bool:
+    """False when Hermes no longer waits for this answer."""
+    try:
+        from tools.clarify_gateway import resolve_gateway_clarify
+
+        return bool(resolve_gateway_clarify(clarify_id, answer))
+    except Exception as error:
+        logger.warning("Twring: could not answer a question (%s)", type(error).__name__)
+        return False
+
+
+def _own_words(text: str) -> str:
+    """A newer Hermes tells the owner they may answer "skip", and has its own mark for it."""
+    from tools import clarify_gateway
+
+    word = getattr(clarify_gateway, "SKIP_WORD", None)
+    return getattr(clarify_gateway, "SKIPPED", text) if word and text.casefold() == word else text
+
+
+def _hermes_commands() -> list[dict[str, str]]:
+    """What the chat offers after "/". A Hermes that does not list its commands offers none."""
+    try:
+        from hermes_cli.commands import COMMAND_REGISTRY
+
+        return command_list(COMMAND_REGISTRY)
+    except Exception as error:
+        logger.info("Twring: no list of commands (%s)", type(error).__name__)
+        return []
 
 
 def _answer(waiting: Optional[concurrent.futures.Future], answer: Optional[str]) -> None:
@@ -2364,6 +2719,25 @@ def _on_post_tool_call(**kwargs: Any) -> None:
     return None
 
 
+def _on_session_end(**kwargs: Any) -> None:
+    """Hermes's on_session_end hook, at the end of every run and before its reply is sent: marks a Twring
+    turn whose run failed. An older Hermes says no `failed`; its error text then counts as an answer."""
+    try:
+        if kwargs.get("failed") is True and (key := _running_message_id()) is not None:
+            _hand_to_adapters("_run_failed", key)
+    except Exception:
+        pass
+    return None
+
+
+def _register_run_hook(ctx) -> None:
+    """Apart from the tool hooks: a Hermes without this one still reports its tools."""
+    try:
+        ctx.register_hook("on_session_end", _on_session_end)
+    except Exception:
+        logger.debug("Twring: run hook not registered", exc_info=True)
+
+
 def _register_tool_hooks(ctx) -> bool:
     """Registers the tool hooks; False (Twring is not told about tools) if this Hermes cannot."""
     register_hook = getattr(ctx, "register_hook", None)
@@ -2414,4 +2788,5 @@ def register(ctx) -> None:
     )
     global _TOOL_HOOKS
     _TOOL_HOOKS = _register_tool_hooks(ctx)
+    _register_run_hook(ctx)
     register_cli(ctx)
