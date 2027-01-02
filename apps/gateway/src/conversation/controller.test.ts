@@ -6742,6 +6742,75 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
     expect(speech.calls.at(-1)).toBe('cancel barge_in');
   });
 
+  describe('a duck on a sure voice STT gave no words for (ADR-086)', () => {
+    /** `ms` of the caller's audio surely was speech. */
+    const voiceFor = (ms: number | undefined) => ({
+      callerSpeechMs: (_since: number, minProb = 0.5) => (minProb >= 0.9 ? ms : 400),
+    });
+    const ducks = (speech: { calls: string[] }) => speech.calls.filter((c) => c === 'duck').length;
+
+    it('does not turn ducking off: the next try still ducks', async () => {
+      const { speech, conversation, logger, scheduler } = await ducking();
+      Object.assign(speech, voiceFor(100));
+      for (let i = 0; i < 5; i += 1) {
+        conversation.callerOnset(ONSET);
+        scheduler.advance(1_200);
+      }
+      expect(ducks(speech)).toBe(5);
+      expect(logger.names()).not.toContain('duck_disabled');
+      // Released and learned exactly as before.
+      expect(speech.calls.filter((c) => c === 'unduck learn')).toHaveLength(5);
+      expect(logger.events.find((e) => e.fields.event === 'duck_released')?.fields).toMatchObject({
+        reason: 'timeout',
+        voice: true,
+      });
+    });
+
+    it('a voice that never becomes words (a TV) still turns it off, after six', async () => {
+      const { speech, conversation, logger, scheduler } = await ducking();
+      Object.assign(speech, voiceFor(400));
+      for (let i = 0; i < 8; i += 1) {
+        conversation.callerOnset(ONSET);
+        scheduler.advance(1_200);
+      }
+      expect(ducks(speech)).toBe(6);
+      expect(logger.names().filter((n) => n === 'duck_disabled')).toHaveLength(1);
+      conversation.userSpeechStarted();
+      conversation.userPartial('hold on');
+      expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    });
+
+    it('noise in between still counts: two of those turn it off as before', async () => {
+      const { speech, conversation, logger, scheduler } = await ducking();
+      for (const ms of [200, 0, 200, 80]) {
+        Object.assign(speech, voiceFor(ms));
+        conversation.callerOnset(ONSET);
+        scheduler.advance(1_200);
+      }
+      expect(logger.names()).toContain('duck_disabled');
+      conversation.callerOnset(ONSET);
+      expect(ducks(speech)).toBe(4);
+    });
+
+    it.each([
+      ['words that were the agent’s own echo', 400],
+      ['no speech detector', undefined],
+    ])('%s count as before', async (_name, ms) => {
+      const { speech, conversation, logger, scheduler } = await ducking();
+      Object.assign(speech, voiceFor(ms));
+      for (let i = 0; i < 2; i += 1) {
+        conversation.callerOnset(ONSET);
+        if (ms !== undefined) {
+          conversation.userSpeechStarted();
+          conversation.userPartial('part one');
+          conversation.userSpeechDiscarded();
+        }
+        scheduler.advance(1_200);
+      }
+      expect(logger.names()).toContain('duck_disabled');
+    });
+  });
+
   it('does not duck once STT heard the turn start, or before the answer is audible', async () => {
     const ctx = await ducking();
     ctx.conversation.userSpeechStarted();
@@ -7395,6 +7464,68 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     conversation.userPartial('hold on');
     expect(speech.calls.at(-1)).toBe('cancel barge_in');
     expect(logger.events.find((e) => e.fields.event === 'barge_in')?.fields.source).toBe('stt');
+  });
+
+  describe('in the first second of an answer (ADR-086)', () => {
+    const clear = (ms: number) => ({
+      callerSpeechMs: (_since: number, minProb = 0.5) => (minProb >= 0.9 ? ms : 200),
+    });
+    const early = async (ms: number, played = 400) => {
+      const ctx = await speaking();
+      ctx.speech.played.set('gen_1', played);
+      Object.assign(ctx.speech, clear(ms));
+      return ctx;
+    };
+
+    it('a clear voice pauses the answer, still without ducking it, and the word cuts', async () => {
+      const { speech, conversation } = await early(100);
+      conversation.callerOnset({ peakDbfs: -10, floorDbfs: -40 });
+      expect(speech.calls).not.toContain('duck');
+      conversation.callerVoiceSustained(VOICE);
+      expect(speech.calls.at(-1)).toBe('pause');
+      conversation.userSpeechStarted();
+      conversation.userPartial('hold on');
+      expect(speech.calls.at(-1)).toBe('cancel barge_in');
+    });
+
+    it('with no words the answer goes on after a second, and it counts as any other pause', async () => {
+      const { speech, conversation, logger, scheduler } = await early(100);
+      conversation.callerVoiceSustained(VOICE);
+      conversation.callerVoiceEnded(ENDED);
+      scheduler.advance(1_300);
+      expect(speech.calls.at(-1)).toBe('resume');
+      expect(resumed(logger)[0]?.false_voice_pauses).toBe(1);
+    });
+
+    it.each([
+      ['not clearly a voice', 80, 400],
+      ['the line before it is still in the last 200 ms', 200, 180],
+    ])('no pause: %s', async (_name, ms, played) => {
+      const { speech, conversation, logger } = await early(ms, played);
+      conversation.callerVoiceSustained(VOICE);
+      expect(speech.calls).not.toContain('pause');
+      expect(
+        logger.events.find((e) => e.fields.event === 'voice_pause_skipped')?.fields.reason,
+      ).toBe('answer_start');
+    });
+
+    it.each(['shadow', 'on'] as const)(
+      'no pause on an Android loudspeaker (hold %s): its echo is loudest there',
+      async (mode) => {
+        const { speech, conversation } = await early(200);
+        conversation.setHold(mode);
+        conversation.callerVoiceSustained(VOICE);
+        conversation.callerVoiceSustained({ ...VOICE, sure: true });
+        expect(speech.calls).not.toContain('pause');
+      },
+    );
+
+    it('a short answer in its last second is still left to end', async () => {
+      const { speech, conversation } = await early(200);
+      speech.totals.set('gen_1', 1_200);
+      conversation.callerVoiceSustained(VOICE);
+      expect(speech.calls).not.toContain('pause');
+    });
   });
 
   it('never in the first second, muted, over Twring lines, or on words STT judged echo', async () => {
