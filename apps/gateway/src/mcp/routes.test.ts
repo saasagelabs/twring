@@ -29,7 +29,7 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-function setup(options: { deleted?: readonly string[] } = {}) {
+function setup(options: { deleted?: readonly string[]; workList?: boolean } = {}) {
   const app = Fastify({ logger: false });
   apps.push(app);
   const agents: AgentRepository = new CollectionAgentRepository(new MemoryCollection());
@@ -92,6 +92,7 @@ function setup(options: { deleted?: readonly string[] } = {}) {
     ring: ring as unknown as RingService,
     threads: threads as unknown as ThreadService,
     threadStore: threadStore as unknown as SqliteThreadStore,
+    workList: options.workList ?? true,
     files: {
       upload: fileUploads,
       check: (bytes: Buffer, type: string | undefined, name: string) =>
@@ -366,6 +367,26 @@ describe('MCP transport and contacts', () => {
     expect(blocked.body).toContain('This app was removed from Twring');
     await contacts.allow(USER, 'app-a');
     expect((await post('ping')).statusCode).toBe(200);
+  });
+
+  it('without the work list, an app is told and offered nothing about it, and can save nothing', async () => {
+    const { post, threads } = setup({ workList: false });
+    const listed = (await post('tools/list')).json().result.tools as unknown[];
+    expect(listed).toEqual(mcpTools.filter((tool) => tool.name !== 'note_work'));
+    expect(listed).toHaveLength(mcpTools.length - 1);
+    // Word for word what apps were told before the work list.
+    expect((await post('initialize', {})).json().result.instructions).toBe(
+      'Ring the owner when attention is needed now. Message them for updates or files, then check replies later. A ring opens this chat when answered.',
+    );
+    const call = { name: 'note_work', arguments: { title: 'Send the report.' } };
+    expect((await post('tools/call', call)).json().error).toMatchObject({
+      code: -32602,
+      message: 'Unknown tool',
+    });
+    expect(threads.saveTask).not.toHaveBeenCalled();
+    expect((await setup().post('initialize', {})).json().result.instructions).toContain(
+      'note_work',
+    );
   });
 
   it('keeps the work list for an app, and says plainly why a job was not saved', async () => {

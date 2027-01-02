@@ -257,6 +257,8 @@ export interface McpRoutesOptions {
   threads: ThreadService;
   threadStore: SqliteThreadStore;
   ring: RingService;
+  /** `WORK_LINE_ENABLED`: whether apps are offered `note_work` (ADR-084). */
+  workList: boolean;
   files?: FileService;
   fileFetchEnv?: 'development' | 'staging' | 'production';
   fetchFile?: typeof fetchAgentFile;
@@ -266,6 +268,7 @@ export interface McpRoutesOptions {
 
 export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOptions): void {
   registerMcpMetadata(app, options.publicUrl, options.supabaseUrl);
+  const tools = mcpTools.filter((tool) => tool.name !== 'note_work' || options.workList);
   const requestLimit = new FixedWindowLimiter(120, 60_000);
   const contactMessages = new FixedWindowLimiter(30, 60_000);
   const userMessages = new FixedWindowLimiter(60, 60_000);
@@ -355,11 +358,14 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
           capabilities: { tools: {} },
           serverInfo: { name: 'twring', title: 'Twring', version: '0.0.0' },
           instructions:
-            'Ring the owner when attention is needed now. Message them for updates or files, then check replies later. A ring opens this chat when answered. Note work that goes on after your reply with note_work, and keep its state true.',
+            'Ring the owner when attention is needed now. Message them for updates or files, then check replies later. A ring opens this chat when answered.' +
+            (options.workList
+              ? ' Note work that goes on after your reply with note_work, and keep its state true.'
+              : ''),
         });
       }
       if (rpc.method === 'ping') return rpcResult(rpc.id ?? null, {});
-      if (rpc.method === 'tools/list') return rpcResult(rpc.id ?? null, { tools: mcpTools });
+      if (rpc.method === 'tools/list') return rpcResult(rpc.id ?? null, { tools });
       if (rpc.method !== 'tools/call') return fail(-32601, 'Method not found');
       const call = z
         .object({ name: z.string(), arguments: z.unknown().optional() })
@@ -367,7 +373,7 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
       if (!call.success) return fail(-32602, 'Invalid params');
       const args = call.data.arguments ?? {};
       const name = call.data.name;
-      const loggedTool = mcpTools.some((tool) => tool.name === name) ? name : 'unknown';
+      const loggedTool = tools.some((tool) => tool.name === name) ? name : 'unknown';
       const logTool = (outcome: string) =>
         request.log.info(
           { event: 'mcp_tool', client_id: identity.clientId, tool: loggedTool, outcome },
@@ -572,7 +578,7 @@ export function registerMcpRoutes(app: FastifyInstance, options: McpRoutesOption
             : '';
           output = result(`From now on, Twring will listen for: ${added.words.join(', ')}.${full}`);
         }
-      } else if (name === 'note_work') {
+      } else if (name === 'note_work' && options.workList) {
         const input = noteWorkInputSchema.safeParse(args);
         if (!input.success) {
           logTool('invalid_params');

@@ -514,6 +514,7 @@ export function buildApp(options: BuildAppOptions): FastifyInstance {
       threads: threads.service,
       threadStore: threads.store,
       ring: ring.service,
+      workList: env.WORK_LINE_ENABLED,
       ...(files && env.FILES_ENABLED && { files: files.service }),
       fileFetchEnv: env.CORD_ENV,
       ...(options.wordsAdded !== undefined && { wordsAdded: options.wordsAdded }),

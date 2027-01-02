@@ -3700,7 +3700,7 @@ not do it after the hang-up, because nothing starts it again. Both belong in Twr
   agents on that computer are told, so text they read cannot make or close a job; at most five count in a turn. The tag
   stays the same after a new link: an agent copies it from earlier in its conversation, which goes on. A connected AI app has the MCP tool
   `note_work`, with the limits and the refusals of ADR-064. Its key is made from the name or title as the Hermes plugin
-  makes one.
+  makes one. With `WORK_LINE_ENABLED=false` it is not offered either (2027-01-02), so one setting covers every agent.
 - **Also an agent Twring cannot give lasting instructions** (amended 2027-01-02): a custom command or an OpenAI address on
   a computer, and an agent behind a web address (`openai-chat`, `cord-rest`, `cord-native`), where the gateway does what
   the connector does. It may keep no conversation, so a note comes with every turn: how to write a job down and which
