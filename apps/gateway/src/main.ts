@@ -1147,6 +1147,7 @@ const deepgramNotes =
               language: heard.first,
               first_empty: heard.firstEmpty,
               used: heard.used,
+              confidence: heard.confidence,
             },
             'voice note heard again in other languages',
           ),

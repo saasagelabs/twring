@@ -103,7 +103,7 @@ describe('prerecorded Deepgram transcription', () => {
 });
 
 describe('a voice note in another language than the chosen one', () => {
-  type Heard = { transcript: string; confidence?: number } | Response;
+  type Heard = { transcript: string; confidence?: number; languages?: string[] } | Response;
   const provider = (heard: Record<string, Heard>) =>
     vi.fn<typeof fetch>().mockImplementation((url) => {
       const language = new URL(url).searchParams.get('language')!;
@@ -131,14 +131,21 @@ describe('a voice note in another language than the chosen one', () => {
     const seen: unknown[] = [];
     const fetcher = provider({
       en: NOTHING,
-      multi: { transcript: 'Hola, ¿qué tal?', confidence: 0.99 },
+      multi: { transcript: 'Hola, ¿qué tal?', confidence: 0.99, languages: ['es'] },
       ta: { transcript: 'x', confidence: 0.6 },
     });
     await expect(hear(fetcher, undefined, seen)).resolves.toBe('Hola, ¿qué tal?');
     expect(languages(fetcher)).toEqual(['en', 'multi', 'ta']);
     expect(urlOf(fetcher.mock.calls[1]![0]).search).not.toContain('keyterm');
     expect(urlOf(fetcher.mock.calls[1]![0]).search).toContain('mip_opt_out=true');
-    expect(seen).toEqual([{ first: 'en', firstEmpty: true, used: 'multi' }]);
+    expect(seen).toEqual([
+      {
+        first: 'en',
+        firstEmpty: true,
+        used: 'multi',
+        confidence: { first: 0, multi: 0.99, ta: 0.6 },
+      },
+    ]);
   });
 
   it('a few unsure words give way to a sure hearing, Tamil included', async () => {

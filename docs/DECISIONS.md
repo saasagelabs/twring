@@ -3762,13 +3762,17 @@ to the agent.
 
 **Decision.**
 
-- When the first hearing is empty or under 0.95 sure, the same note is heard again by the same provider with the same
-  key, in `multi` and in Tamil at the same time.
-- A second hearing is used only when it is at least 0.9 sure and surer than the first. Otherwise the first one stands, and
-  an empty note is still refused: an agent acts on words, so a guess is worse than asking again.
+- When the first hearing is empty, under 0.95 sure, or has fewer words than seconds, the same note is heard again by the
+  same provider with the same key, in `multi` and in Tamil at the same time.
+- `voice/note-hearings.ts` chooses. Two models that heard the same words are right. `multi` is believed from 0.9. The Tamil
+  model is believed from 0.75 when the first hearing was lost (under 0.9, or few words) and `multi` is not surer of another
+  language. Otherwise the first one stands, and an empty note is still refused: an agent acts on words, so a guess is
+  worse than asking again.
+- The owner's first real Tamil note (2 January) was heard as unsure English letters, and the first version of this rule,
+  which asked the Tamil model for 0.9, kept them. Hence the lower limit, and the confidence of each hearing in the log.
 - The chosen language is not changed, and a sure first hearing costs no second request.
 - The log says that a note was heard again or had no words, with lengths and language codes, never the words.
 - An app that announces `voice_note_empty` gets that error code, says what to do, and offers Delete instead of Retry.
 
-**Consequences.** A note that needs it takes one more request time and is sent to Deepgram up to three times. Korean, and some
-short sentences, are still not heard without choosing the language. Notes heard with a person's own xAI key are as before.
+**Consequences.** A note that needs it takes one more request time and is sent to Deepgram up to three times. Korean, Hindi, and
+some short sentences, are still often not heard without choosing the language. Malayalam and Telugu can come out in Tamil letters. Notes heard with a person's own xAI key are as before.

@@ -1,7 +1,17 @@
 import type { SpeakerLanguage } from '@twring/contracts';
 import { z } from 'zod';
 
+import {
+  chooseHearing,
+  needsSecondHearing,
+  NOT_HEARD,
+  type Hearing,
+  type HearingName,
+} from './note-hearings';
+
 const responseSchema = z.object({
+  /** How long the recording is, in seconds. */
+  metadata: z.object({ duration: z.number() }).optional().catch(undefined),
   results: z.object({
     channels: z.array(
       z.object({
@@ -10,6 +20,8 @@ const responseSchema = z.object({
             transcript: z.string(),
             /** How sure Deepgram is, 0 to 1. Missing reads as sure. */
             confidence: z.number().optional().catch(undefined),
+            /** With `language=multi`: the languages it heard. */
+            languages: z.array(z.string()).optional().catch(undefined),
           }),
         ),
       }),
@@ -35,34 +47,20 @@ export { isKeyRefusal };
 /** A brief provider failure (5xx, a dropped connection) is retried once after this long. */
 export const TRANSCRIBE_RETRY_MS = 500;
 
-/**
- * Someone who speaks another language than the chosen one (English until they choose) is heard as
- * nothing, or as a few wrong words the model is unsure of. Below this confidence the note is heard
- * again in `SECOND_HEARINGS`. Measured 2 Jan 2027 on synthetic speech: the right language scored 0.94 or
- * more, a wrong one 0.00 to 1.00 and mostly under 0.93.
- */
-export const SURE_CONFIDENCE = 0.95;
-/** A second hearing counts only from here: a wrong model scores under it, and an agent acts on words. */
-export const SECOND_HEARING_CONFIDENCE = 0.9;
-/** Many languages at once, and Tamil, which `multi` does not know. */
-const SECOND_HEARINGS = ['multi', 'ta'] as const;
 const FIRST_TIMEOUT_MS = 30_000;
 /** Short: the phone stops waiting at 45 s, and the first hearing may have used 30. */
 const SECOND_TIMEOUT_MS = 10_000;
 
-/** A second hearing was needed. Never the words. */
+/** A second hearing was needed. Numbers and codes only, never the words. */
 export interface HeardAgain {
   /** The language the note was first heard in. */
   first: SpeakerLanguage;
   /** Whether the first hearing had any words. */
   firstEmpty: boolean;
   /** The hearing that was used; `first` when none was better. */
-  used: 'first' | (typeof SECOND_HEARINGS)[number];
-}
-
-interface Hearing {
-  transcript: string;
-  confidence: number;
+  used: HearingName;
+  /** How sure each hearing was, 0 to 1. */
+  confidence: Partial<Record<HearingName, number>>;
 }
 
 export function createPrerecordedTranscriber(
@@ -113,7 +111,12 @@ export function createPrerecordedTranscriber(
       if (!parsed.success) throw new PrerecordedTranscriptionError('provider_failure');
       const best = parsed.data.results.channels[0]?.alternatives[0];
       const transcript = best?.transcript.trim() ?? '';
-      return { transcript, confidence: transcript ? (best?.confidence ?? 1) : 0 };
+      return {
+        transcript,
+        confidence: transcript ? (best?.confidence ?? 1) : 0,
+        languages: best?.languages ?? [],
+        seconds: parsed.data.metadata?.duration ?? 0,
+      };
     } catch (error) {
       if (error instanceof PrerecordedTranscriptionError) throw error;
       throw new PrerecordedTranscriptionError(timedOut ? 'timeout' : 'provider_failure');
@@ -139,23 +142,31 @@ export function createPrerecordedTranscriber(
       language,
       FIRST_TIMEOUT_MS,
     );
-    if (first.confidence >= SURE_CONFIDENCE) return first.transcript;
+    if (!needsSecondHearing(first)) return first.transcript;
     // A hearing that fails only loses the second chance, never what was heard first.
-    const again = await Promise.all(
-      SECOND_HEARINGS.filter((other) => other !== language).map(async (other) => ({
-        used: other,
-        ...(await listen(audio, contentType, signal, [], key, other, SECOND_TIMEOUT_MS).catch(
-          (): Hearing => ({ transcript: '', confidence: 0 }),
-        )),
-      })),
-    );
-    let best: Hearing & { used: HeardAgain['used'] } = { used: 'first', ...first };
-    for (const hearing of again)
-      if (hearing.confidence >= SECOND_HEARING_CONFIDENCE && hearing.confidence > best.confidence)
-        best = hearing;
-    onHeardAgain?.({ first: language, firstEmpty: !first.transcript, used: best.used });
-    if (!best.transcript) throw new PrerecordedTranscriptionError('empty');
-    return best.transcript;
+    // Many languages at once, and Tamil, which `multi` often does not know.
+    const again = (other: 'multi' | 'ta'): Promise<Hearing> =>
+      other === language
+        ? Promise.resolve(NOT_HEARD)
+        : listen(audio, contentType, signal, [], key, other, SECOND_TIMEOUT_MS).catch(
+            () => NOT_HEARD,
+          );
+    const [multi, ta] = await Promise.all([again('multi'), again('ta')]);
+    const hearings = { first, multi, ta };
+    const used = chooseHearing(language, hearings);
+    onHeardAgain?.({
+      first: language,
+      firstEmpty: !first.transcript,
+      used,
+      confidence: {
+        first: first.confidence,
+        multi: multi.confidence,
+        ...(language !== 'ta' && { ta: ta.confidence }),
+      },
+    });
+    const { transcript } = hearings[used];
+    if (!transcript) throw new PrerecordedTranscriptionError('empty');
+    return transcript;
   };
   return withTranscribeRetry(attempt, apiKey, retryMs, onKeytermsRefused);
 }
