@@ -3791,10 +3791,12 @@ is older than the speech detector.
   scored 0.9 or more as speech. It counts only toward `DUCK_UNHEARD_BUDGET`: six ducks that came to nothing, of either
   kind, still turn ducking off, so a TV cannot duck the agent all call long. Words judged echo always count as false. The
   volume comes back, and the onset is learned as echo, exactly as before.
-- In an answer's first second the voice pause is allowed after 200 ms of speech with the same 100 ms at 0.9, from 200 ms
+- In an answer's first second the voice pause is allowed after 200 ms of speech with the same 100 ms at 0.9 and the frame that completes it at 0.9 too, from 200 ms
   into the answer (`PAUSE_ANSWER_START_MS`). The duck stays blocked there. Without a speech detector, and on an Android
   loudspeaker with `SPEAKER_HOLD` in `shadow` or `on`, or once its holds turned themselves off, nothing changes.
 - The last second stays as it is: 38 of 46 answers there ended by themselves.
+- Checked with recorded voices through the real call code and detector: in the first second 48 of 48 voices paused the answer, and
+  0 of 72 noises and knocks (4 of 72 before the last frame had to be sure as well).
 
 **Consequences.** Replayed on the same logs (an estimate), clear voices left without a duck fall from 76 to about 31, for
 about 20 more short dips in 617 calls. A false pause at an answer's start costs about a second of silence; three in a call turn

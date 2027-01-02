@@ -1201,6 +1201,7 @@ export class ConversationController {
     const early =
       this.speakerHold === 'off' &&
       !this.holdDisabled &&
+      (voice.speechProb ?? 0) >= HOLD_CLEAR_THRESHOLD &&
       this.clearSpeechSince(scheduler.now() - voice.detectMs - FRAME_MS / 2);
     const skip =
       this.duckSkipReason(true, early) ?? (speech.pause === undefined ? 'unsupported' : undefined);

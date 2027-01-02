@@ -7481,11 +7481,21 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
   });
 
   describe('in the first second of an answer (ADR-086)', () => {
+    /** The detector is sure on the very frame that reports the voice. */
+    const CLEAR = { ...VOICE, speechProb: 0.95 };
+
+    it('a loud noise right after speech is not a voice: the detector has let go by then', async () => {
+      const { speech, conversation } = await early(200);
+      conversation.callerVoiceSustained({ ...VOICE, speechProb: 0.89 });
+      conversation.callerVoiceSustained(VOICE);
+      expect(speech.calls).not.toContain('pause');
+    });
+
     it('no pause once the loudspeaker holds turned themselves off: that echo fooled them already', async () => {
       const { speech, conversation, logger, scheduler } = await pausing();
       conversation.setHold('on');
       for (let i = 0; i < 3; i += 1) {
-        conversation.callerVoiceSustained({ ...VOICE, sure: true });
+        conversation.callerVoiceSustained({ ...CLEAR, sure: true });
         conversation.callerVoiceEnded(ENDED);
         scheduler.advance(6_000);
       }
@@ -7494,11 +7504,11 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
       const before = speech.calls.filter((c) => c === 'pause').length;
       speech.played.set('gen_1', 400);
       Object.assign(speech, { callerSpeechMs: () => 200 });
-      conversation.callerVoiceSustained(VOICE);
+      conversation.callerVoiceSustained(CLEAR);
       expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(before);
       // Past the first second the ordinary pause is there, as before.
       speech.played.set('gen_1', 2_000);
-      conversation.callerVoiceSustained(VOICE);
+      conversation.callerVoiceSustained(CLEAR);
       expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(before + 1);
     });
 
@@ -7516,7 +7526,7 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
       const { speech, conversation } = await early(100);
       conversation.callerOnset({ peakDbfs: -10, floorDbfs: -40 });
       expect(speech.calls).not.toContain('duck');
-      conversation.callerVoiceSustained(VOICE);
+      conversation.callerVoiceSustained(CLEAR);
       expect(speech.calls.at(-1)).toBe('pause');
       conversation.userSpeechStarted();
       conversation.userPartial('hold on');
@@ -7525,7 +7535,7 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
 
     it('with no words the answer goes on after a second, and it counts as any other pause', async () => {
       const { speech, conversation, logger, scheduler } = await early(100);
-      conversation.callerVoiceSustained(VOICE);
+      conversation.callerVoiceSustained(CLEAR);
       conversation.callerVoiceEnded(ENDED);
       scheduler.advance(1_300);
       expect(speech.calls.at(-1)).toBe('resume');
@@ -7537,7 +7547,7 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
       ['the line before it is still in the last 200 ms', 200, 180],
     ])('no pause: %s', async (_name, ms, played) => {
       const { speech, conversation, logger } = await early(ms, played);
-      conversation.callerVoiceSustained(VOICE);
+      conversation.callerVoiceSustained(CLEAR);
       expect(speech.calls).not.toContain('pause');
       expect(
         logger.events.find((e) => e.fields.event === 'voice_pause_skipped')?.fields.reason,
@@ -7549,8 +7559,8 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
       async (mode) => {
         const { speech, conversation } = await early(200);
         conversation.setHold(mode);
-        conversation.callerVoiceSustained(VOICE);
-        conversation.callerVoiceSustained({ ...VOICE, sure: true });
+        conversation.callerVoiceSustained(CLEAR);
+        conversation.callerVoiceSustained({ ...CLEAR, sure: true });
         expect(speech.calls).not.toContain('pause');
       },
     );
@@ -7558,7 +7568,7 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
     it('a short answer in its last second is still left to end', async () => {
       const { speech, conversation } = await early(200);
       speech.totals.set('gen_1', 1_200);
-      conversation.callerVoiceSustained(VOICE);
+      conversation.callerVoiceSustained(CLEAR);
       expect(speech.calls).not.toContain('pause');
     });
   });
