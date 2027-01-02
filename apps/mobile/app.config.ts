@@ -13,7 +13,7 @@ import withoutScreenShare from './plugins/withoutScreenShare.ts';
 const BRAND_NAME = process.env.CORD_APP_NAME?.trim() || 'Twring';
 
 /** Semver shown to users. Bump for each store release. */
-const VERSION_NAME = '1.2.0';
+const VERSION_NAME = '1.2.1';
 
 /**
  * APP_VARIANT selects the installable identity so development, staging, and production builds
