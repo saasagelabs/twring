@@ -2,7 +2,7 @@
 
 **Operator:** {{OPERATOR}}\
 **Contact:** {{CONTACT_EMAIL}}\
-**Effective:** 31 December 2026; the parts about plans and purchases apply from 1 February 2027
+**Effective:** 3 January 2027; the parts about plans and purchases apply from 1 February 2027
 
 Twring is a voice layer for an AI agent you already use. You connect your agent, then call it or type to it in a chat. Twring handles the audio and the chat; your agent does the thinking.
 
