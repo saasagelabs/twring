@@ -6766,6 +6766,20 @@ describe('ConversationController barge-in duck (ADR-015, 2026-12-05)', () => {
       });
     });
 
+    it('a whole turn that was the agent’s own echo, with no words before it, counts as before', async () => {
+      const { speech, conversation, logger } = await ducking();
+      Object.assign(speech, voiceFor(400));
+      for (let i = 0; i < 2; i += 1) {
+        conversation.callerOnset(ONSET);
+        conversation.userSpeechStarted();
+        conversation.userTurn('part one');
+      }
+      expect(released(logger)).toEqual(['echo', 'echo']);
+      expect(logger.names()).toContain('duck_disabled');
+      conversation.callerOnset(ONSET);
+      expect(ducks(speech)).toBe(2);
+    });
+
     it('a voice that never becomes words (a TV) still turns it off, after six', async () => {
       const { speech, conversation, logger, scheduler } = await ducking();
       Object.assign(speech, voiceFor(400));
@@ -7467,6 +7481,27 @@ describe('ConversationController voice pause (ADR-015, 2026-12-05)', () => {
   });
 
   describe('in the first second of an answer (ADR-086)', () => {
+    it('no pause once the loudspeaker holds turned themselves off: that echo fooled them already', async () => {
+      const { speech, conversation, logger, scheduler } = await pausing();
+      conversation.setHold('on');
+      for (let i = 0; i < 3; i += 1) {
+        conversation.callerVoiceSustained({ ...VOICE, sure: true });
+        conversation.callerVoiceEnded(ENDED);
+        scheduler.advance(6_000);
+      }
+      expect(logger.names()).toContain('voice_hold_disabled');
+      conversation.setHold('off'); // what the runtime does then
+      const before = speech.calls.filter((c) => c === 'pause').length;
+      speech.played.set('gen_1', 400);
+      Object.assign(speech, { callerSpeechMs: () => 200 });
+      conversation.callerVoiceSustained(VOICE);
+      expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(before);
+      // Past the first second the ordinary pause is there, as before.
+      speech.played.set('gen_1', 2_000);
+      conversation.callerVoiceSustained(VOICE);
+      expect(speech.calls.filter((c) => c === 'pause')).toHaveLength(before + 1);
+    });
+
     const clear = (ms: number) => ({
       callerSpeechMs: (_since: number, minProb = 0.5) => (minProb >= 0.9 ? ms : 200),
     });

@@ -1197,9 +1197,10 @@ export class ConversationController {
     if (this.cue !== undefined || this.turn?.approval !== undefined) return;
     const { scheduler, speech } = this.options;
     // In an answer's first second only a clear voice pauses it, and never on a loudspeaker hold's
-    // route: the echo is loudest there.
+    // route (the echo is loudest there), nor once the holds turned themselves off.
     const early =
       this.speakerHold === 'off' &&
+      !this.holdDisabled &&
       this.clearSpeechSince(scheduler.now() - voice.detectMs - FRAME_MS / 2);
     const skip =
       this.duckSkipReason(true, early) ?? (speech.pause === undefined ? 'unsupported' : undefined);
@@ -2375,6 +2376,8 @@ export class ConversationController {
     ) {
       this.log('approval_reask_after_echo', { turn_id: this.turn?.id });
     }
+    // Judged echo, so never a voice STT missed (ADR-086).
+    this.endDuck('echo');
     this.userSpeechDiscarded();
     if (
       utterance?.cancelledHangup === true &&

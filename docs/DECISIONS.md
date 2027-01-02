@@ -3793,7 +3793,7 @@ is older than the speech detector.
   volume comes back, and the onset is learned as echo, exactly as before.
 - In an answer's first second the voice pause is allowed after 200 ms of speech with the same 100 ms at 0.9, from 200 ms
   into the answer (`PAUSE_ANSWER_START_MS`). The duck stays blocked there. Without a speech detector, and on an Android
-  loudspeaker with `SPEAKER_HOLD` in `shadow` or `on`, nothing changes.
+  loudspeaker with `SPEAKER_HOLD` in `shadow` or `on`, or once its holds turned themselves off, nothing changes.
 - The last second stays as it is: 38 of 46 answers there ended by themselves.
 
 **Consequences.** Replayed on the same logs (an estimate), clear voices left without a duck fall from 76 to about 31, for
